@@ -45,8 +45,8 @@ impl fmt::Display for ConflictChoice {
         match self {
             ConflictChoice::Skip => write!(f, "Skip"),
             ConflictChoice::Overwrite => write!(f, "Overwrite"),
-            ConflictChoice::Absorb => write!(f, "Absorb (adopt target into overlay)"),
-            ConflictChoice::Diff => write!(f, "Diff (show differences, then decide)"),
+            ConflictChoice::Absorb => write!(f, "Absorb"),
+            ConflictChoice::Diff => write!(f, "Diff"),
         }
     }
 }
@@ -67,14 +67,19 @@ pub(crate) fn prompt_conflict_policy(
         style::path(short_path(&target.to_string_lossy())),
         style::path(short_path(&source.to_string_lossy())),
     );
-    let choices: Vec<_> = ConflictChoice::ALL
-        .iter()
-        .copied()
-        .filter(|choice| !source_read_only || !matches!(choice, ConflictChoice::Absorb))
-        .collect();
+    let choices = conflict_choices(source_read_only);
+    // Bind the filtered input indices: removing Absorb must not move Diff onto the wrong shortcut.
+    let shortcuts = conflict_shortcuts(&choices);
     let selection = Select::new()
         .with_theme(&DialogTheme::default())
         .with_prompt(prompt)
+        .with_help(if source_read_only {
+            "Diff previews differences before choosing"
+        } else {
+            "Absorb adopts the target into the overlay; Diff previews differences before choosing"
+        })
+        .inline()
+        .shortcuts(&shortcuts)
         .default(0)
         .items(
             choices
@@ -84,6 +89,30 @@ pub(crate) fn prompt_conflict_policy(
         .interact()
         .map_err(|e| anyhow::anyhow!("prompt failed: {}", e))?;
     Ok(selection)
+}
+
+fn conflict_choices(source_read_only: bool) -> Vec<ConflictChoice> {
+    ConflictChoice::ALL
+        .iter()
+        .copied()
+        .filter(|choice| !source_read_only || !matches!(choice, ConflictChoice::Absorb))
+        .collect()
+}
+
+fn conflict_shortcuts(choices: &[ConflictChoice]) -> Vec<(char, usize)> {
+    choices
+        .iter()
+        .enumerate()
+        .map(|(index, choice)| {
+            let key = match choice {
+                ConflictChoice::Skip => 's',
+                ConflictChoice::Overwrite => 'o',
+                ConflictChoice::Absorb => 'a',
+                ConflictChoice::Diff => 'd',
+            };
+            (key, index)
+        })
+        .collect()
 }
 
 /// Show a diff between the overlay source and the existing target using `git diff --no-index`.
@@ -1892,13 +1921,57 @@ mod tests {
     fn conflict_choice_display() {
         assert_eq!(format!("{}", ConflictChoice::Skip), "Skip");
         assert_eq!(format!("{}", ConflictChoice::Overwrite), "Overwrite");
-        assert_eq!(
-            format!("{}", ConflictChoice::Absorb),
-            "Absorb (adopt target into overlay)"
-        );
-        assert_eq!(
-            format!("{}", ConflictChoice::Diff),
-            "Diff (show differences, then decide)"
+        assert_eq!(format!("{}", ConflictChoice::Absorb), "Absorb");
+        assert_eq!(format!("{}", ConflictChoice::Diff), "Diff");
+    }
+
+    #[rstest::rstest]
+    fn filtered_conflict_shortcuts_keep_diff_and_exclude_absorb(
+        #[values(false, true)] read_only: bool,
+    ) {
+        let choices = conflict_choices(read_only);
+        let bindings = conflict_shortcuts(&choices);
+        let diff = bindings.iter().find(|(key, _)| *key == 'd').unwrap().1;
+        assert_eq!(choices[diff], ConflictChoice::Diff);
+        assert_eq!(bindings.iter().any(|(key, _)| *key == 'a'), !read_only);
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    fn terminal_conflict_shortcuts_select_diff_after_read_only_filtering(
+        #[values(false, true)] read_only: bool,
+    ) {
+        let name = std::thread::current().name().unwrap().to_owned();
+        if std::env::var("OVER_TEST_CONFLICT_MENU_CHILD").as_deref() == Ok(&name) {
+            assert_eq!(
+                prompt_conflict_policy(Path::new("source"), Path::new("target"), read_only)
+                    .unwrap(),
+                ConflictChoice::Diff
+            );
+            return;
+        }
+        let footer = if read_only {
+            "S/O/D choose"
+        } else {
+            "S/O/A/D choose"
+        };
+        // A must be ignored when Absorb is unavailable; D must still select Diff without Enter.
+        let keys = if read_only { "ad" } else { "d" };
+        let output = std::process::Command::new("python3")
+            .args(["-c", include_str!("../../tests/fixtures/age-pty.py")])
+            .arg(serde_json::to_string(&[(footer, keys)]).unwrap())
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env("OVER_TEST_CONFLICT_MENU_CHILD", &name)
+            .env("OVER_TEST_PTY_RAW_INPUT", "1")
+            .env("NO_COLOR", "1")
+            .env("TERM", "xterm")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
         );
     }
 

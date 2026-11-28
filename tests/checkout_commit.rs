@@ -726,37 +726,61 @@ fn a_partial_commit_cannot_hide_unselected_source_advancement_in_its_checkpoint(
     assert_eq!(fs::read(repo.path().join("index")).unwrap(), before);
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn interactive_message_input_starts_below_the_question_and_records_edited_text() {
+#[cfg(unix)]
+#[rstest::rstest]
+#[case("focusex\u{7f}d\r", Some("focused\n"))]
+#[case("\r", Some("over commit: 1 file changed\n"))]
+#[case("\u{1b}", None)]
+fn interactive_message_input_starts_below_the_question_and_records_edited_text(
+    #[case] answer: &str,
+    #[case] expected: Option<&str>,
+) {
     let fixture = Fixture::new();
     fixture.apply();
     fs::write(fixture.target.join("file"), "selected").unwrap();
     fixture.add();
-    // A real PTY exercises dialoguer's redraw/cursor handling, not just theme strings.
-    let output = Command::new("script")
-        .args(["--quiet", "--return", "--echo", "never", "--command",
-            "exec \"$OVER_TEST_BINARY\" --home \"$OVER_TEST_SOURCE\" commit --overlay ov --target \"$OVER_TEST_HOME\" file", "/dev/null"])
-        .env("OVER_TEST_BINARY", assert_cmd::cargo::cargo_bin("over"))
-        .env("OVER_TEST_SOURCE", &fixture.source)
-        .env("OVER_TEST_HOME", &fixture.home)
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    let head = repo.head().unwrap().target();
+    let index = fs::read(repo.path().join("index")).unwrap();
+    // Raw, prompt-synchronized input exercises choisir's editor rather than the PTY's canonical line discipline.
+    let output = Command::new("python3")
+        .args(["-c", include_str!("fixtures/age-pty.py")])
+        .arg(serde_json::to_string(&[("Commit message for ", answer)]).unwrap())
+        .arg(assert_cmd::cargo::cargo_bin!("over"))
+        .arg("--home")
+        .arg(&fixture.source)
+        .args(["commit", "--overlay", "ov", "--target"])
+        .arg(&fixture.home)
+        .arg("file")
         .env("XDG_STATE_HOME", fixture.temp.path().join("state"))
+        .env("OVER_TEST_PTY_RAW_INPUT", "1")
+        .env("OVER_TEST_PTY_SPLIT_STDOUT", "1")
         .env("NO_COLOR", "1")
-        .env("TERM", "dumb")
-        .write_stdin(b"focusex\x7fd\n")
-        .timeout(std::time::Duration::from_secs(10))
-        .output().unwrap();
-    let transcript = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{transcript}");
+        .env("TERM", "xterm")
+        .timeout(std::time::Duration::from_secs(25))
+        .output()
+        .unwrap();
+    let transcript = String::from_utf8_lossy(&output.stderr);
+    let transcript = console::strip_ansi_codes(&transcript);
+    assert_ne!(output.status.code(), Some(124), "{transcript}");
+    assert_ne!(output.status.code(), Some(125), "{transcript}");
+    assert_eq!(output.status.success(), expected.is_some(), "{transcript}");
     let question = transcript.split_once("Commit message for ").unwrap().1;
     let (heading, input) = question.split_once('\n').unwrap();
     assert!(!heading.contains("focused"), "{transcript}");
-    assert!(input.starts_with("› "), "{transcript}");
-    let repo = git2::Repository::open(&fixture.source).unwrap();
-    assert_eq!(
-        repo.head().unwrap().peel_to_commit().unwrap().message(),
-        Ok("focused\n")
+    assert!(
+        input.trim_start_matches(['\r', ' ']).starts_with("› "),
+        "{transcript}"
     );
+    if let Some(message) = expected {
+        assert_eq!(
+            repo.head().unwrap().peel_to_commit().unwrap().message(),
+            Ok(message)
+        );
+    } else {
+        assert_eq!(repo.head().unwrap().target(), head);
+        assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
+    }
 }
 
 #[test]

@@ -53,7 +53,7 @@ pub(crate) fn prompt_error(error: dialoguer::Error) -> InteractionError {
     }
 }
 
-pub(crate) fn choice_error(error: choisir::Error) -> InteractionError {
+pub(crate) fn choisir_error(error: choisir::Error) -> InteractionError {
     // Classify cancellation without echoing terminal input or plugin-provided text.
     match error {
         choisir::Error::Cancelled => InteractionError::Cancelled,
@@ -84,7 +84,7 @@ impl age::Callbacks for Callbacks {
                 .items(labels.iter().enumerate())
                 .default(1)
                 .interact_opt()
-                .map_err(|error| eprintln!("{}", choice_error(error)))
+                .map_err(|error| eprintln!("{}", choisir_error(error)))
                 .ok()?
         };
         if selection != Some(0) {
@@ -98,11 +98,11 @@ impl age::Callbacks for Callbacks {
             return None;
         }
         let _pause = terminal_result(super::progress::pause())?;
-        prompt_result(
-            dialoguer::Input::with_theme(&super::style::DialogTheme::default())
-                .with_prompt(safe(description))
-                .interact_text(),
-        )
+        choisir::Input::with_theme(&super::style::DialogTheme::default())
+            .with_prompt(safe(description))
+            .interact_text()
+            .map_err(|error| eprintln!("{}", choisir_error(error)))
+            .ok()
     }
 
     fn request_passphrase(&self, description: &str) -> Option<SecretString> {
@@ -123,7 +123,7 @@ impl age::Callbacks for Callbacks {
 mod tests {
     use rstest::rstest;
 
-    use super::{choice_error, prompt_error};
+    use super::{choisir_error, prompt_error};
     use crate::crypt::age::{InteractionError, interaction_error};
 
     #[rstest]
@@ -148,14 +148,24 @@ mod tests {
     }
 
     #[test]
-    fn choice_errors_preserve_cancellation_without_disclosing_terminal_input() {
+    fn choisir_errors_preserve_cancellation_without_disclosing_terminal_input() {
         assert!(matches!(
-            choice_error(choisir::Error::Cancelled),
+            choisir_error(choisir::Error::Cancelled),
             InteractionError::Cancelled
         ));
         let error = choisir::Error::Io(std::io::Error::other("private-input-sentinel"));
-        let message = choice_error(error).to_string();
+        let message = choisir_error(error).to_string();
         assert_eq!(message, InteractionError::Failed.to_string());
         assert!(!message.contains("sentinel"));
+    }
+
+    #[rstest]
+    #[case(choisir::Error::NotTerminal)]
+    #[case(choisir::Error::Configuration("private-input-sentinel".to_owned()))]
+    fn choisir_input_failures_only_report_a_safe_category(#[case] error: choisir::Error) {
+        assert_eq!(
+            choisir_error(error).to_string(),
+            InteractionError::Failed.to_string()
+        );
     }
 }

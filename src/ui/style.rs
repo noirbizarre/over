@@ -236,4 +236,14 @@ mod tests {
         let expected = format!("[~{}identity.txt]", std::path::MAIN_SEPARATOR);
         assert!(console::strip_ansi_codes(&rendered).contains(&expected));
     }
+
+    #[test]
+    fn input_layout_keeps_the_editor_below_its_question() {
+        let mut rendered = String::new();
+        DialogTheme::default()
+            .format_input_prompt(&mut rendered, "Commit message\n", None)
+            .unwrap();
+        // Choisir owns this structural newline; folding it would move the editor back onto the heading.
+        assert_eq!(console::strip_ansi_codes(&rendered), "Commit message\n› ");
+    }
 }

@@ -108,27 +108,24 @@ fn setup_configuration(
         },
         || {
             let _pause = crate::ui::progress::pause()?;
-            ui::info(
-                "Virtual checkout uses ordinary target files from committed source HEAD; symlink edits target files through links to the source.",
-            )?;
             let selection = Select::new()
                 .with_theme(&DialogTheme::default())
-                .with_prompt(
-                    "Choose the repository default materialization (no files will be applied)",
+                .with_prompt("Choose the repository default materialization")
+                .with_help("No files will be applied")
+                .item_with_description(
+                    SetupMode::Checkout,
+                    "Virtual checkout (recommended)",
+                    "Use ordinary target files from committed source HEAD",
                 )
-                .items(
-                    ["Virtual checkout (recommended)", "Symlink"]
-                        .into_iter()
-                        .enumerate(),
+                .item_with_description(
+                    SetupMode::Symlink,
+                    "Symlink",
+                    "Edit source files through links from the target",
                 )
                 .default(0)
                 .interact()
                 .context("materialization selection failed")?;
-            Ok(if selection == 0 {
-                SetupMode::Checkout
-            } else {
-                SetupMode::Symlink
-            })
+            Ok(selection)
         },
     )?;
     if let Some(mode) = selected {

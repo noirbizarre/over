@@ -466,6 +466,9 @@ pub(crate) fn authorize_structural_conflict(ctx: &Ctx, target: &Path) -> Result<
     let selection = Select::new()
         .with_theme(&DialogTheme::default())
         .with_prompt(prompt)
+        .with_help("Overwrite replaces the existing entry with a plain file")
+        .inline()
+        .shortcuts(&[('s', 0), ('o', 1)])
         .default(0)
         .items(
             StructuralChoice::ALL
@@ -499,8 +502,8 @@ impl fmt::Display for BlockChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BlockChoice::Skip => write!(f, "Skip"),
-            BlockChoice::Overwrite => write!(f, "Overwrite (replace the managed block)"),
-            BlockChoice::Diff => write!(f, "Diff (show differences, then decide)"),
+            BlockChoice::Overwrite => write!(f, "Overwrite"),
+            BlockChoice::Diff => write!(f, "Diff"),
         }
     }
 }
@@ -533,6 +536,11 @@ pub(crate) fn resolve_block_conflict(
         let selection = Select::new()
             .with_theme(&DialogTheme::default())
             .with_prompt(prompt)
+            .with_help(
+                "Overwrite replaces the managed block; Diff previews differences before choosing",
+            )
+            .inline()
+            .shortcuts(&[('s', 0), ('o', 1), ('d', 2)])
             .default(0)
             .items(
                 BlockChoice::ALL

@@ -230,12 +230,15 @@ fn patch_mode_requires_a_terminal_instead_of_accepting_piped_choices() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn terminal_choices_stage_one_hunk_and_keep_the_other_unstaged() {
+#[rstest::rstest]
+#[case("\u{1b}[A\r\r")]
+#[case("as")]
+#[case("af")]
+fn terminal_choices_stage_one_hunk_and_keep_the_other_unstaged(#[case] keys: &str) {
     let fixture = Fixture::new();
     let changed = fixture.changed();
-    // Default is Skip; Up selects Accept, then Enter confirms each selection.
-    fixture.interact("\u{1b}[A\r\r");
+    // Both navigation and immediate shortcuts must preserve the same partial-staging result.
+    fixture.interact(keys);
     let staged = fixture.git(&["diff", "--cached", "--no-ext-diff"]);
     let staged = String::from_utf8(staged.stdout).unwrap();
     assert!(staged.contains("+accepted"));
@@ -258,12 +261,15 @@ fn terminal_choices_stage_one_hunk_and_keep_the_other_unstaged() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn terminal_cancellation_discards_an_earlier_accepted_hunk() {
+#[rstest::rstest]
+#[case("\u{1b}[A\r\u{1b}[B\u{1b}[B\r")]
+#[case("ac")]
+#[case("a\u{1b}")]
+fn terminal_cancellation_discards_an_earlier_accepted_hunk(#[case] keys: &str) {
     let fixture = Fixture::new();
     fixture.changed();
     let original = fs::read(fixture.source.join(".git/index")).unwrap();
-    fixture.interact("\u{1b}[A\r\u{1b}[B\u{1b}[B\r");
+    fixture.interact(keys);
     assert_eq!(
         fs::read(fixture.source.join(".git/index")).unwrap(),
         original

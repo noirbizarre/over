@@ -114,6 +114,67 @@ impl Fixture {
 
 #[cfg(unix)]
 #[rstest]
+#[case("default")]
+#[case("replacement")]
+#[case("cancel")]
+fn symlink_input_keeps_path_defaults_separate_from_the_display_hint(#[case] action: &str) {
+    let fixture = Fixture::new();
+    fixture.overlay("one", "target = '~'\nmode = 'symlink'");
+    fixture
+        .temp
+        .child("user-home/referent")
+        .write_str("original")
+        .unwrap();
+    let referent = fixture.path("user-home/referent");
+    let link = fixture.path("home/link");
+    std::os::unix::fs::symlink(&referent, &link).unwrap();
+    let answer = match action {
+        "default" => "\r",
+        "replacement" => "replacement\r",
+        _ => "\u{1b}",
+    };
+    let output = std::process::Command::new("python3")
+        .current_dir(fixture.path("outside"))
+        .args(["-c", include_str!("fixtures/age-pty.py")])
+        .arg(serde_json::to_string(&[("Target for ", answer)]).unwrap())
+        .arg(assert_cmd::cargo::cargo_bin!("over"))
+        .arg("--home")
+        .arg(fixture.path("repo"))
+        .args(["add", "--overlay", "one", "--target"])
+        .arg(fixture.path("home"))
+        .arg(&link)
+        .env("HOME", fixture.path("user-home"))
+        .env("XDG_STATE_HOME", fixture.path("state"))
+        .env("OVER_TEST_PTY_RAW_INPUT", "1")
+        .env("OVER_TEST_PTY_SPLIT_STDOUT", "1")
+        .env("NO_COLOR", "1")
+        .env("TERM", "xterm")
+        .output()
+        .unwrap();
+    let transcript = String::from_utf8_lossy(&output.stderr);
+    let transcript = console::strip_ansi_codes(&transcript);
+    assert_ne!(output.status.code(), Some(124), "{transcript}");
+    assert_ne!(output.status.code(), Some(125), "{transcript}");
+    assert_eq!(output.status.success(), action != "cancel", "{transcript}");
+    assert!(transcript.contains("[~/referent]"), "{transcript}");
+    let sidecar = fixture.path("repo/one/link.link.toml");
+    if action == "cancel" {
+        assert!(!sidecar.exists());
+    } else {
+        let config: toml::Value = toml::from_str(&fs::read_to_string(sidecar).unwrap()).unwrap();
+        let expected = if action == "default" {
+            referent.to_string_lossy().into_owned()
+        } else {
+            "replacement".to_owned()
+        };
+        assert_eq!(config["target"].as_str(), Some(expected.as_str()));
+    }
+    assert_eq!(fs::read_link(link).unwrap(), referent);
+    assert_eq!(fs::read_to_string(referent).unwrap(), "original");
+}
+
+#[cfg(unix)]
+#[rstest]
 #[case("apply", false)]
 #[case("apply", true)]
 #[case("unapply", false)]

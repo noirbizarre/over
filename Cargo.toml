@@ -112,7 +112,7 @@ age = { version = "0.12", default-features = false, features = [
   "ssh",
 ] }
 zeroize = "1"
-choisir = "0.1"
+choisir = "0.2.0"
 dialoguer = "0.12"
 dirs = "7.0"
 etcetera = "0.11"

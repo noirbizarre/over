@@ -28,6 +28,10 @@ administration directories (`.git` and `.over`) are rejected. Existing directory
 or descriptor symlinks must not redirect creation outside the repository, even
 with `--force`.
 
+Omitted `PATH` and `TARGET` values are requested interactively. Enter accepts the
+displayed target default; typing supplies a replacement. Escape or Ctrl+C cancels
+the text prompt before the descriptor or selected files are published.
+
 Relative `TARGET` paths resolve from the new overlay's descriptor directory,
 just as they do during apply, rather than from the invocation's working
 directory. Destination inspection and absorption use that same resolved path.

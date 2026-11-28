@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
+use choisir::{DefaultDisplay, Input, PromptLayout};
 use clap::Args;
-use dialoguer::Input;
 use dirs::home_dir;
 
 use crate::cli::CLI;
@@ -229,6 +229,11 @@ fn add_symlink(
             style::path(symlink_path.display())
         ))
         .default(default_target)
+        .layout(PromptLayout {
+            // Keep abbreviated hints separate from the original path accepted on Enter.
+            input_default_display: DefaultDisplay::Hint,
+            ..Default::default()
+        })
         .interact_text()
         .map_err(|e| anyhow!("target input cancelled: {}", e))?;
     drop(pause);

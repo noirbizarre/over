@@ -31,7 +31,10 @@ pub(crate) fn select(unit: &Unit, dry_run: bool) -> Result<Decision> {
     }
     let choice = Select::new()
         .with_theme(&DialogTheme::default())
-        .with_prompt("Stage this change? Finish applies accepted choices; Cancel discards all")
+        .with_prompt("Stage this change?")
+        .with_help("Finish applies accepted choices; Cancel discards all")
+        .inline()
+        .shortcuts(&[('a', 0), ('s', 1), ('f', 2), ('c', 3)])
         .items([
             (Decision::Accept, "Accept"),
             (Decision::Skip, "Skip"),

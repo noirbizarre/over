@@ -3,10 +3,9 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
-use choisir::{MultiSelect, SearchMode};
+use choisir::{DefaultDisplay, Input, MultiSelect, PromptLayout, SearchMode};
 use clap::Args;
 use config::{Config, File, FileFormat};
-use dialoguer::Input;
 use dirs::home_dir;
 
 use crate::exec::Context;
@@ -62,6 +61,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         None => Input::with_theme(&theme)
             .with_prompt("Target directory")
             .default(DEFAULT_TARGET.to_string())
+            .layout(PromptLayout {
+                // Defaults are display hints, not abbreviated values or editable prefill.
+                input_default_display: DefaultDisplay::Hint,
+                ..Default::default()
+            })
             .interact_text()
             .map_err(|e| anyhow!("prompt cancelled: {}", e))?,
     };

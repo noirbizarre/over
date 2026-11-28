@@ -391,42 +391,58 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
             can_prompt(),
             "select --recipient, --recipients-file, --identity-output or --passphrase"
         );
+        enum KeyType {
+            SoftwareIdentity,
+            Recipient,
+            RecipientFile,
+            Passphrase,
+        }
         match choisir::Select::new()
             .with_theme(&theme)
             .with_prompt("First key type")
-            .items(
-                [
-                    "Generate Age software identity",
-                    "Existing Age/plugin recipient",
-                    "Age recipient file",
-                    "Passphrase",
-                ]
-                .into_iter()
-                .enumerate(),
+            .item_with_description(
+                KeyType::SoftwareIdentity,
+                "Generate Age software identity",
+                "Create a new private identity at an output path",
+            )
+            .item_with_description(
+                KeyType::Recipient,
+                "Existing Age/plugin recipient",
+                "Add a public recipient for a software or device identity",
+            )
+            .item_with_description(
+                KeyType::RecipientFile,
+                "Age recipient file",
+                "Import public recipients from a file",
+            )
+            .item_with_description(
+                KeyType::Passphrase,
+                "Passphrase",
+                "Protect access with a hidden passphrase",
             )
             .default(0)
             .interact()?
         {
-            0 => {
+            KeyType::SoftwareIdentity => {
                 opt.identity_output = Some(
-                    dialoguer::Input::<String>::with_theme(&theme)
+                    choisir::Input::<String>::with_theme(&theme)
                         .with_prompt("Private identity output path")
                         .interact_text()?
                         .into(),
                 )
             }
-            1 => opt.recipient.push(
-                dialoguer::Input::with_theme(&theme)
+            KeyType::Recipient => opt.recipient.push(
+                choisir::Input::with_theme(&theme)
                     .with_prompt("Age recipient")
                     .interact_text()?,
             ),
-            2 => opt.recipients_file.push(
-                dialoguer::Input::<String>::with_theme(&theme)
+            KeyType::RecipientFile => opt.recipients_file.push(
+                choisir::Input::<String>::with_theme(&theme)
                     .with_prompt("Age recipient file")
                     .interact_text()?
                     .into(),
             ),
-            _ => opt.passphrase = true,
+            KeyType::Passphrase => opt.passphrase = true,
         }
     }
     let mut recipients = opt.recipient.clone();
@@ -438,7 +454,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
     }
     if recipients.len() > 1 && opt.name_prefix.is_none() && opt.name.is_none() && can_prompt() {
         opt.name_prefix = Some(
-            dialoguer::Input::with_theme(&theme)
+            choisir::Input::with_theme(&theme)
                 .with_prompt("Imported key name prefix")
                 .interact_text()?,
         );
@@ -455,7 +471,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
         "default".to_owned()
     } else {
         ensure!(can_prompt(), "supply NAME or --name for an additional key");
-        dialoguer::Input::with_theme(&theme)
+        choisir::Input::with_theme(&theme)
             .with_prompt("Key name")
             .interact_text()?
     };
@@ -822,7 +838,7 @@ pub(crate) fn acquire_repository_key_policy(
             .items(labels.iter().enumerate())
             .default(0)
             .interact_on_opt(&console::Term::stderr())
-            .map_err(crate::ui::age::choice_error)?
+            .map_err(crate::ui::age::choisir_error)?
             .ok_or(crate::crypt::age::InteractionError::Cancelled)?;
         let selected = candidates[index];
         // Narrow before hints or identity loading so an unselected device cannot interact or recover.
@@ -854,11 +870,11 @@ pub(crate) fn acquire_repository_key_policy(
             "Age identity file"
         };
         let _pause = crate::ui::progress::pause()?;
-        let path: String = dialoguer::Input::with_theme(&crate::ui::style::DialogTheme::default())
+        let path: String = choisir::Input::with_theme(&crate::ui::style::DialogTheme::default())
             .with_prompt(prompt)
             .allow_empty(true)
             .interact_text_on(&console::Term::stderr())
-            .map_err(crate::ui::age::prompt_error)?;
+            .map_err(crate::ui::age::choisir_error)?;
         if !path.is_empty() {
             sources.push(path.into());
         }

@@ -489,14 +489,15 @@ dependencies = [
 
 [[package]]
 name = "choisir"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9cf59e245dc4e9e2a2d1bc3824b1349d0a4eda35e9276913d39cdca586c5815"
+checksum = "f52a6a8e414a187ac1baaee38e79bff2261db5a16fdb3e19ef225ca85736a50a"
 dependencies = [
  "console",
  "dialoguer",
  "miette",
  "thiserror 2.0.21",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -3496,6 +3497,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "unicode-width"
