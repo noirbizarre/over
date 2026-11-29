@@ -297,8 +297,9 @@ impl Materializer for EphemeralMaterializer {
                     "read-only destination '{}' differs; move it aside or use --force",
                     entry.target.display()
                 );
-                let _pause = crate::ui::progress::pause()?;
-                if !choisir::Confirm::with_theme(&crate::ui::style::DialogTheme::default())
+                let prompts = crate::ui::prompt::Prompts::default();
+                if !prompts
+                    .confirm()
                     .with_prompt(format!(
                         "Overwrite read-only apply destination '{}' ?",
                         entry.target.display()

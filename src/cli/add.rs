@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
-use choisir::{DefaultDisplay, Input, PromptLayout};
+use choisir::{DefaultDisplay, PromptLayout};
 use clap::Args;
 use dirs::home_dir;
 
@@ -11,7 +11,8 @@ use crate::exec::Context;
 use crate::overlays::Repository;
 use crate::ui;
 use crate::ui::emojis;
-use crate::ui::style::{self, DialogTheme};
+use crate::ui::prompt::Prompts;
+use crate::ui::style;
 
 #[derive(Args, Debug)]
 pub struct Params {
@@ -222,8 +223,9 @@ fn add_symlink(
     }
     let default_target = imported_symlink_target(symlink_path, &overlay.root, ctx)?;
 
-    let pause = ui::progress::pause()?;
-    let target: String = Input::with_theme(&DialogTheme::default())
+    let prompts = Prompts::default();
+    let target: String = prompts
+        .input()
         .with_prompt(format!(
             "Target for {}",
             style::path(symlink_path.display())
@@ -236,7 +238,6 @@ fn add_symlink(
         })
         .interact_text()
         .map_err(|e| anyhow!("target input cancelled: {}", e))?;
-    drop(pause);
 
     let config_path = crate::actions::ingest::publish_symlink(overlay, &rel_path, target)?;
 

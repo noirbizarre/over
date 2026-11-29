@@ -6,6 +6,7 @@ use age::secrecy::SecretString;
 use zeroize::Zeroizing;
 
 use crate::crypt::age::InteractionError;
+use crate::ui::prompt::Prompts;
 
 #[derive(Clone, Copy)]
 pub struct Callbacks;
@@ -21,9 +22,15 @@ fn safe(text: &str) -> String {
 fn available() -> bool {
     let available = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     if !available {
-        eprintln!("{0}", InteractionError::Unavailable);
+        diagnostic(InteractionError::Unavailable);
     }
     available
+}
+
+fn diagnostic(error: InteractionError) {
+    let message = error.to_string();
+    // Choisir has released its lifecycle guard before caller diagnostics run.
+    super::progress::with_output(|| eprintln!("{message}"));
 }
 
 fn terminal_result<T, E>(result: Result<T, E>) -> Option<T> {
@@ -31,16 +38,14 @@ fn terminal_result<T, E>(result: Result<T, E>) -> Option<T> {
         Ok(value) => Some(value),
         Err(_) => {
             // Raw UI errors can contain terminal input; report availability without echoing it.
-            eprintln!("{0}", InteractionError::Failed);
+            diagnostic(InteractionError::Failed);
             None
         }
     }
 }
 
 fn prompt_result<T>(result: dialoguer::Result<T>) -> Option<T> {
-    result
-        .map_err(|error| eprintln!("{}", prompt_error(error)))
-        .ok()
+    result.map_err(|error| diagnostic(prompt_error(error))).ok()
 }
 
 pub(crate) fn prompt_error(error: dialoguer::Error) -> InteractionError {
@@ -55,8 +60,8 @@ pub(crate) fn prompt_error(error: dialoguer::Error) -> InteractionError {
 
 pub(crate) fn choisir_error(error: choisir::Error) -> InteractionError {
     // Classify cancellation without echoing terminal input or plugin-provided text.
-    match error {
-        choisir::Error::Cancelled => InteractionError::Cancelled,
+    match error.kind() {
+        choisir::ErrorKind::Cancelled => InteractionError::Cancelled,
         _ => InteractionError::Failed,
     }
 }
@@ -75,20 +80,20 @@ impl age::Callbacks for Callbacks {
         if !available() {
             return None;
         }
-        let _pause = terminal_result(super::progress::pause())?;
+        let prompts = Prompts::default();
         let labels = [safe(yes), safe(no.unwrap_or("Cancel"))];
         let selection = {
-            choisir::Select::new()
-                .with_theme(&super::style::DialogTheme::default())
+            prompts
+                .select()
                 .with_prompt(safe(message))
                 .items(labels.iter().enumerate())
                 .default(1)
                 .interact_opt()
-                .map_err(|error| eprintln!("{}", choisir_error(error)))
+                .map_err(|error| diagnostic(choisir_error(error)))
                 .ok()?
         };
         if selection != Some(0) {
-            eprintln!("{0}", InteractionError::Cancelled);
+            diagnostic(InteractionError::Cancelled);
         }
         selection.map(|selection| selection == 0)
     }
@@ -97,11 +102,12 @@ impl age::Callbacks for Callbacks {
         if !available() {
             return None;
         }
-        let _pause = terminal_result(super::progress::pause())?;
-        choisir::Input::with_theme(&super::style::DialogTheme::default())
+        let prompts = Prompts::default();
+        prompts
+            .input()
             .with_prompt(safe(description))
             .interact_text()
-            .map_err(|error| eprintln!("{}", choisir_error(error)))
+            .map_err(|error| diagnostic(choisir_error(error)))
             .ok()
     }
 
@@ -111,7 +117,7 @@ impl age::Callbacks for Callbacks {
         }
         let _pause = terminal_result(super::progress::pause())?;
         let input = Zeroizing::new(prompt_result(
-            dialoguer::Password::with_theme(&super::style::DialogTheme::default())
+            dialoguer::Password::with_theme(&super::style::dialog_theme())
                 .with_prompt(safe(description))
                 .interact(),
         )?);
@@ -162,6 +168,8 @@ mod tests {
     #[rstest]
     #[case(choisir::Error::NotTerminal)]
     #[case(choisir::Error::Configuration("private-input-sentinel".to_owned()))]
+    #[case(choisir::Error::InputConfiguration("private-input-sentinel".to_owned()))]
+    #[case(choisir::Error::LifecycleAcquisition("private-input-sentinel".to_owned()))]
     fn choisir_input_failures_only_report_a_safe_category(#[case] error: choisir::Error) {
         assert_eq!(
             choisir_error(error).to_string(),

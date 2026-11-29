@@ -48,7 +48,7 @@ Options:
 - An ordinary source-link conflict at the target triggers an interactive prompt
   (skip, overwrite, absorb, diff) unless `--force` or `--no-prompt` is given.
   Press **S**, **O**, **A**, or **D** to choose immediately, or navigate with arrows
-  and confirm with Enter. Enter defaults to **Skip**. **Diff** previews changes
+  or lowercase **j/k** and confirm with Enter. Enter defaults to **Skip**. **Diff** previews changes
   before asking again; **Absorb** adopts the destination into the source and is
   unavailable for read-only sources. Short menus appear inline when space permits.
   Partial-file conflicts use the same **S**/**O**/**D** keys for their available

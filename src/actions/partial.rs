@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use choisir::Select;
 
 use noyalib::compat::serde_yaml as serde_yml;
 use serde::{Deserialize, Serialize};
@@ -33,7 +32,7 @@ use crate::exec::{Action, Ctx};
 use crate::overlays::FileMode;
 use crate::plan::actual::{self, ActualState};
 use crate::ui;
-use crate::ui::style::DialogTheme;
+use crate::ui::prompt::Prompts;
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
 
@@ -423,10 +422,6 @@ enum StructuralChoice {
     Overwrite,
 }
 
-impl StructuralChoice {
-    const ALL: &[StructuralChoice] = &[StructuralChoice::Skip, StructuralChoice::Overwrite];
-}
-
 impl fmt::Display for StructuralChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -458,24 +453,19 @@ pub(crate) fn authorize_structural_conflict(ctx: &Ctx, target: &Path) -> Result<
     }
     // No "loop back and ask again" choice exists here (unlike the block-
     // level conflict below, which has "Diff") — a single prompt suffices.
-    let _pause = ui::progress::pause()?;
+    let prompts = Prompts::default();
     let prompt = format!(
         "Conflict: {} exists and isn't a plain file",
         style::path(short_path(&target.to_string_lossy())),
     );
-    let selection = Select::new()
-        .with_theme(&DialogTheme::default())
+    let selection = prompts
+        .select()
         .with_prompt(prompt)
         .with_help("Overwrite replaces the existing entry with a plain file")
         .inline()
-        .shortcuts(&[('s', 0), ('o', 1)])
         .default(0)
-        .items(
-            StructuralChoice::ALL
-                .iter()
-                .copied()
-                .map(|choice| (choice, choice.to_string())),
-        )
+        .item_with_shortcut(StructuralChoice::Skip, "Skip", 's')
+        .item_with_shortcut(StructuralChoice::Overwrite, "Overwrite", 'o')
         .interact()
         .map_err(|e| anyhow::anyhow!("prompt failed: {}", e))?;
     match selection {
@@ -492,10 +482,6 @@ enum BlockChoice {
     Skip,
     Overwrite,
     Diff,
-}
-
-impl BlockChoice {
-    const ALL: &[BlockChoice] = &[BlockChoice::Skip, BlockChoice::Overwrite, BlockChoice::Diff];
 }
 
 impl fmt::Display for BlockChoice {
@@ -526,34 +512,31 @@ pub(crate) fn resolve_block_conflict(
             target.display()
         );
     }
-    let _pause = ui::progress::pause()?;
+    let prompts = Prompts::default();
     loop {
         let prompt = format!(
             "Conflict: managed block '{}' in {} doesn't match",
             marker,
             style::path(short_path(&target.to_string_lossy())),
         );
-        let selection = Select::new()
-            .with_theme(&DialogTheme::default())
+        let selection = prompts
+            .select()
             .with_prompt(prompt)
             .with_help(
                 "Overwrite replaces the managed block; Diff previews differences before choosing",
             )
             .inline()
-            .shortcuts(&[('s', 0), ('o', 1), ('d', 2)])
             .default(0)
-            .items(
-                BlockChoice::ALL
-                    .iter()
-                    .copied()
-                    .map(|choice| (choice, choice.to_string())),
-            )
+            .item_with_shortcut(BlockChoice::Skip, "Skip", 's')
+            .item_with_shortcut(BlockChoice::Overwrite, "Overwrite", 'o')
+            .item_with_shortcut(BlockChoice::Diff, "Diff", 'd')
             .interact()
             .map_err(|e| anyhow::anyhow!("prompt failed: {}", e))?;
         match selection {
             BlockChoice::Skip => return Ok(false),
             BlockChoice::Overwrite => return Ok(true),
             BlockChoice::Diff => {
+                let _pause = ui::progress::pause()?;
                 let existing = match find_block(current, marker) {
                     BlockState::Found(x) => x,
                     _ => current,

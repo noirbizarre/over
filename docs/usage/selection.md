@@ -74,6 +74,15 @@ choice. Conflicting operand ownership and ambiguous mappings within one overlay
 remain errors. Apply exclusions also filter picker candidates; an excluded active
 context remains a no-op. Sync retains a deliberate choice across a source pull.
 
+Long lists also support **PageUp/PageDown** to move by the visible option area.
+In searchable lists, lowercase **j/k** remain ordinary filter text. In menus
+without search, **j/k** move down/up, alongside arrow navigation and the displayed
+action shortcuts. Short action menus remain inline when space permits.
+
+Boolean confirmations put the **Yes/No** buttons below the question. Arrow keys
+move focus and Enter accepts it; **Y/N** answer directly. Each prompt retains its
+own default and consent requirements.
+
 Active context precedes the host. Ambiguity never invokes host fallback.
 Reporting commands retain their existing fallbacks rather than opening a picker.
 `log` never selects the host implicitly;

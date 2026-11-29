@@ -27,7 +27,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
-use choisir::Confirm;
 use git2::{Repository, RepositoryState};
 
 use crate::actions::git::config::ROOT_PATH;
@@ -38,7 +37,7 @@ use crate::materialize::virtual_checkout::git as vc_git;
 use crate::materialize::virtual_checkout::state as vc_state;
 use crate::status::git as status_git;
 use crate::status::{self, Status};
-use crate::ui::style::DialogTheme;
+use crate::ui::prompt::Prompts;
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
 use crate::xdg::state::StateFile;
@@ -873,8 +872,9 @@ async fn commit_virtual_checkout_with_prompt(
 }
 
 fn prompt_virtual_checkout_commit(count: usize, path: &Path) -> Result<Option<String>> {
-    let _pause = crate::ui::progress::pause()?;
-    let confirmed = Confirm::with_theme(&DialogTheme::default())
+    let prompts = Prompts::default();
+    let confirmed = prompts
+        .confirm()
         .with_prompt(format!(
             "{} staged file{} changed at {} — commit {} now?",
             count,

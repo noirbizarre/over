@@ -4,7 +4,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
-use choisir::{SearchMode, Select};
+use choisir::SearchMode;
 
 use crate::exec::Context;
 use crate::overlays::Overlay;
@@ -46,9 +46,9 @@ pub(super) fn resolve<T>(
     names.sort();
     names.dedup();
     ensure!(!names.is_empty(), "{error}; no selectable overlays found");
-    let _pause = crate::ui::progress::pause()?;
-    let name = Select::new()
-        .with_theme(&crate::ui::style::DialogTheme::default())
+    let prompts = crate::ui::prompt::Prompts::default();
+    let name = prompts
+        .select()
         .with_prompt("Choose an overlay")
         .search(SearchMode::Typeahead)
         .items(names.into_iter().map(|name| (name.clone(), name)))

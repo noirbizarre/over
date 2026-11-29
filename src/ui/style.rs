@@ -1,10 +1,9 @@
 use std::fmt;
 use std::sync::LazyLock;
 
-use choisir::theme::MinimalTheme;
+use choisir::theme::{DisplayRole, MinimalTheme, ThemeDecorator};
 use clap::builder::styling;
 use console::{StyledObject, style};
-use dialoguer::theme::Theme;
 
 pub static TICK_CHARS_BRAILLE_4_6_DOWN: LazyLock<String> = LazyLock::new(|| String::from("⠶⢲⣰⣤⣆⡖"));
 pub static TICK_CHARS_BRAILLE_4_6_UP: LazyLock<String> = LazyLock::new(|| String::from("⠛⠹⠼⠶⠧⠏"));
@@ -79,128 +78,27 @@ pub fn severity<D>(value: D, severity: Severity) -> StyledObject<D> {
     }
 }
 
-/// Keep path presentation and credential masking local; choisir owns widget styling.
-#[derive(Default)]
-pub struct DialogTheme(MinimalTheme);
+static DIALOG_BASE: LazyLock<MinimalTheme> = LazyLock::new(MinimalTheme::default);
 
-impl Theme for DialogTheme {
-    fn format_prompt(&self, f: &mut dyn fmt::Write, prompt: &str) -> fmt::Result {
-        self.0.format_prompt(f, &crate::utils::short_paths(prompt))
-    }
+/// Direct Dialoguer passwords need their own display hooks; choisir transforms logical text separately.
+pub fn dialog_theme() -> ThemeDecorator<'static> {
+    ThemeDecorator::new(&*DIALOG_BASE)
+        .on_password_prompt(|base, writer, prompt| {
+            base.format_password_prompt(writer, &crate::utils::short_paths(prompt))
+        })
+        .on_password_selection(|base, writer, prompt| {
+            // A fixed marker confirms input without disclosing the credential's length.
+            base.format_input_prompt_selection(writer, &crate::utils::short_paths(prompt), "***")
+        })
+}
 
-    fn format_confirm_prompt(
-        &self,
-        f: &mut dyn fmt::Write,
-        prompt: &str,
-        default: Option<bool>,
-    ) -> fmt::Result {
-        self.0
-            .format_confirm_prompt(f, &crate::utils::short_paths(prompt), default)
-    }
-
-    fn format_confirm_prompt_selection(
-        &self,
-        f: &mut dyn fmt::Write,
-        prompt: &str,
-        selection: Option<bool>,
-    ) -> fmt::Result {
-        self.0
-            .format_confirm_prompt_selection(f, &crate::utils::short_paths(prompt), selection)
-    }
-
-    fn format_input_prompt(
-        &self,
-        f: &mut dyn fmt::Write,
-        prompt: &str,
-        default: Option<&str>,
-    ) -> fmt::Result {
-        let default = default.map(crate::utils::short_paths);
-        self.0
-            .format_input_prompt(f, &crate::utils::short_paths(prompt), default.as_deref())
-    }
-
-    fn format_input_prompt_selection(
-        &self,
-        f: &mut dyn fmt::Write,
-        prompt: &str,
-        selection: &str,
-    ) -> fmt::Result {
-        self.0.format_input_prompt_selection(
-            f,
-            &crate::utils::short_paths(prompt),
-            &crate::utils::short_paths(selection),
-        )
-    }
-
-    fn format_password_prompt_selection(
-        &self,
-        f: &mut dyn fmt::Write,
-        prompt: &str,
-    ) -> fmt::Result {
-        // A fixed marker confirms input without disclosing the credential's length.
-        self.format_input_prompt_selection(f, prompt, "***")
-    }
-
-    fn format_select_prompt(&self, f: &mut dyn fmt::Write, prompt: &str) -> fmt::Result {
-        self.0
-            .format_select_prompt(f, &crate::utils::short_paths(prompt))
-    }
-
-    fn format_select_prompt_selection(
-        &self,
-        f: &mut dyn fmt::Write,
-        prompt: &str,
-        selection: &str,
-    ) -> fmt::Result {
-        self.0.format_select_prompt_selection(
-            f,
-            &crate::utils::short_paths(prompt),
-            &crate::utils::short_paths(selection),
-        )
-    }
-
-    fn format_select_prompt_item(
-        &self,
-        f: &mut dyn fmt::Write,
-        text: &str,
-        active: bool,
-    ) -> fmt::Result {
-        self.0
-            .format_select_prompt_item(f, &crate::utils::short_paths(text), active)
-    }
-
-    fn format_multi_select_prompt(&self, f: &mut dyn fmt::Write, prompt: &str) -> fmt::Result {
-        self.0
-            .format_multi_select_prompt(f, &crate::utils::short_paths(prompt))
-    }
-
-    fn format_multi_select_prompt_selection(
-        &self,
-        f: &mut dyn fmt::Write,
-        prompt: &str,
-        selections: &[&str],
-    ) -> fmt::Result {
-        let selections: Vec<_> = selections
-            .iter()
-            .map(|selection| crate::utils::short_paths(selection))
-            .collect();
-        let selections: Vec<_> = selections.iter().map(String::as_str).collect();
-        self.0.format_multi_select_prompt_selection(
-            f,
-            &crate::utils::short_paths(prompt),
-            &selections,
-        )
-    }
-
-    fn format_multi_select_prompt_item(
-        &self,
-        f: &mut dyn fmt::Write,
-        text: &str,
-        checked: bool,
-        active: bool,
-    ) -> fmt::Result {
-        self.0
-            .format_multi_select_prompt_item(f, &crate::utils::short_paths(text), checked, active)
+pub(crate) fn display_text(role: DisplayRole, text: &str) -> String {
+    match role {
+        DisplayRole::Question
+        | DisplayRole::OptionLabel
+        | DisplayRole::DefaultPreview
+        | DisplayRole::AcceptedAnswer => crate::utils::short_paths(text),
+        _ => text.to_owned(),
     }
 }
 
@@ -214,36 +112,16 @@ pub fn clap_styles() -> styling::Styles {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use dialoguer::theme::Theme;
+
+    use super::dialog_theme;
 
     #[test]
     fn password_completion_uses_a_fixed_mask() {
         let mut rendered = String::new();
-        DialogTheme::default()
+        dialog_theme()
             .format_password_prompt_selection(&mut rendered, "Passphrase")
             .unwrap();
         assert_eq!(console::strip_ansi_codes(&rendered), "Passphrase · ***");
-    }
-
-    #[test]
-    fn input_defaults_abbreviate_home_paths() {
-        let Some(home) = dirs::home_dir() else { return };
-        let value = home.join("identity.txt").display().to_string();
-        let mut rendered = String::new();
-        DialogTheme::default()
-            .format_input_prompt(&mut rendered, "Identity", Some(&value))
-            .unwrap();
-        let expected = format!("[~{}identity.txt]", std::path::MAIN_SEPARATOR);
-        assert!(console::strip_ansi_codes(&rendered).contains(&expected));
-    }
-
-    #[test]
-    fn input_layout_keeps_the_editor_below_its_question() {
-        let mut rendered = String::new();
-        DialogTheme::default()
-            .format_input_prompt(&mut rendered, "Commit message\n", None)
-            .unwrap();
-        // Choisir owns this structural newline; folding it would move the editor back onto the heading.
-        assert_eq!(console::strip_ansi_codes(&rendered), "Commit message\n› ");
     }
 }

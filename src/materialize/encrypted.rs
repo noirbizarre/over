@@ -113,8 +113,9 @@ impl Materializer for EncryptedFileMaterializer {
                     prompt,
                     "encrypted target differs; use --force to overwrite it"
                 );
-                let _pause = crate::ui::progress::pause()?;
-                if !choisir::Confirm::with_theme(&crate::ui::style::DialogTheme::default())
+                let prompts = crate::ui::prompt::Prompts::default();
+                if !prompts
+                    .confirm()
                     .with_prompt("Overwrite encrypted file destination?")
                     .default(false)
                     .interact()

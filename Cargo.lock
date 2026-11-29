@@ -489,9 +489,9 @@ dependencies = [
 
 [[package]]
 name = "choisir"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f52a6a8e414a187ac1baaee38e79bff2261db5a16fdb3e19ef225ca85736a50a"
+checksum = "1ca78f98f5fded9e9cf38a088c484ac5c756e60e88ec482ea4334fd1aa734c07"
 dependencies = [
  "console",
  "dialoguer",
