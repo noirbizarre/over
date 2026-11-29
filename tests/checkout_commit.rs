@@ -735,7 +735,10 @@ fn interactive_message_input_starts_below_the_question_and_records_edited_text(
     #[case] answer: &str,
     #[case] expected: Option<&str>,
 ) {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
+    // Exercise wrapped headings on Linux too, rather than relying on macOS's longer temporary paths.
+    fixture.home = fixture.temp.path().join("destination-with-a-long-name-that-forces-the-commit-message-question-to-wrap-across-terminal-rows");
+    fixture.target = fixture.home.join("checkout");
     fixture.apply();
     fs::write(fixture.target.join("file"), "selected").unwrap();
     fixture.add();
@@ -766,10 +769,17 @@ fn interactive_message_input_starts_below_the_question_and_records_edited_text(
     assert_ne!(output.status.code(), Some(125), "{transcript}");
     assert_eq!(output.status.success(), expected.is_some(), "{transcript}");
     let question = transcript.split_once("Commit message for ").unwrap().1;
-    let (heading, input) = question.split_once('\n').unwrap();
-    assert!(!heading.contains("focused"), "{transcript}");
+    let rows: Vec<_> = question.lines().collect();
+    let editor = rows
+        .iter()
+        .position(|row| row.trim_start_matches(['\r', ' ']).starts_with("› "))
+        .expect("the message editor has its own row");
+    assert!(editor > 0, "{transcript}");
+    // Every wrapped heading row must precede the editor, without an inline editor marker or entered text.
     assert!(
-        input.trim_start_matches(['\r', ' ']).starts_with("› "),
+        rows[..editor]
+            .iter()
+            .all(|row| !row.contains('›') && !row.contains("focused")),
         "{transcript}"
     );
     if let Some(message) = expected {
