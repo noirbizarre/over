@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/noirbizarre/over/compare/0.7.0..0.8.0) - 2026-11-29
+
+### 💫 Features
+
+- **ui** Adopt choisir for interactive prompts and overlay selection ([#372](https://github.com/noirbizarre/over/issues/372)) - ([8faca90](https://github.com/noirbizarre/over/commit/8faca90bd6aa269ce7ff9e69b91918989719fc88))
+
+### 🐛 Bug Fixes
+
+- **commit** Infer overlays from paths and commit current contents ([#370](https://github.com/noirbizarre/over/issues/370)) - ([6f39aff](https://github.com/noirbizarre/over/commit/6f39aff5559b51d2a62e0ee0a493ea8979cbca6f))
+
+### 🏗️ Build
+
+- **deps** Bump rstest from 0.28.0 to 0.29.0 ([#374](https://github.com/noirbizarre/over/issues/374)) - ([73151f4](https://github.com/noirbizarre/over/commit/73151f47b30b4991cdc3746a9bb548036b0beab0))
+- **deps** Bump jsonschema from 0.61.2 to 0.63.1 ([#373](https://github.com/noirbizarre/over/issues/373)) - ([889ccc2](https://github.com/noirbizarre/over/commit/889ccc2a63997d92742baf6f07fe355e7354250d))
+- **deps** Bump noyalib from 0.0.62 to 0.0.64 ([#375](https://github.com/noirbizarre/over/issues/375)) - ([64076a2](https://github.com/noirbizarre/over/commit/64076a2167adcdab72e490e90ec037e2f5b4d806))
+
 ## [0.7.0](https://github.com/noirbizarre/over/compare/0.6.1..0.7.0) - 2026-11-27
 
 ### 💫 Features
