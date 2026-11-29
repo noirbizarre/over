@@ -3,14 +3,13 @@
 use std::io::{IsTerminal as _, Write as _};
 
 use anyhow::{Context as _, Result, ensure};
-use dialoguer::Select;
 
 use crate::actions::git::patch::Unit;
 use crate::stage::patch::Decision;
-use crate::ui::style::DialogTheme;
+use crate::ui::prompt::Prompts;
 
 pub(crate) fn select(unit: &Unit, dry_run: bool) -> Result<Decision> {
-    let _pause = super::progress::pause()?;
+    let pause = super::progress::pause()?;
     ensure!(
         dry_run || std::io::stdin().is_terminal(),
         "over add --patch requires a terminal (use --dry-run to preview)"
@@ -26,19 +25,22 @@ pub(crate) fn select(unit: &Unit, dry_run: bool) -> Result<Decision> {
     output.write_all(&unit.patch)?;
     output.flush()?;
     drop(output);
+    drop(pause);
     if dry_run {
         return Ok(Decision::Skip);
     }
-    let choice = Select::with_theme(&DialogTheme::default())
-        .with_prompt("Stage this change? Finish applies accepted choices; Cancel discards all")
-        .items(["Accept", "Skip", "Finish", "Cancel"])
+    let prompts = Prompts::default();
+    let choice = prompts
+        .select()
+        .with_prompt("Stage this change?")
+        .with_help("Finish applies accepted choices; Cancel discards all")
+        .inline()
+        .item_with_shortcut(Decision::Accept, "Accept", 'a')
+        .item_with_shortcut(Decision::Skip, "Skip", 's')
+        .item_with_shortcut(Decision::Finish, "Finish", 'f')
+        .item_with_shortcut(Decision::Cancel, "Cancel", 'c')
         .default(1)
         .interact_opt()
         .context("patch selection interrupted; no choices staged")?;
-    Ok(match choice {
-        Some(0) => Decision::Accept,
-        Some(1) => Decision::Skip,
-        Some(2) => Decision::Finish,
-        _ => Decision::Cancel,
-    })
+    Ok(choice.unwrap_or(Decision::Cancel))
 }

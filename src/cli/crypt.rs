@@ -260,7 +260,7 @@ pub fn policy_inputs(
         .repository(crate::overlays::Repository::new(home.to_path_buf()))
         .root(dirs::home_dir().ok_or_else(|| anyhow::anyhow!("home directory unavailable"))?)
         .build();
-    let overlay = crate::selection::select(&ctx, None, &paths, false)?;
+    let overlay = super::selection::select(&ctx, None, &paths, false)?;
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let routing = overlay.resolve_mappings(&ctx)?;
     let mut inputs = std::collections::BTreeMap::new();
@@ -350,7 +350,7 @@ fn passphrase_with_confirmation(
     }
     let _pause =
         crate::ui::progress::pause().map_err(|_| crate::crypt::age::InteractionError::Failed)?;
-    let theme = crate::ui::style::DialogTheme::default();
+    let theme = crate::ui::style::dialog_theme();
     let mut prompt = dialoguer::Password::with_theme(&theme).with_prompt(label);
     if let Some(confirmation) = confirmation {
         prompt = prompt.with_confirmation(confirmation, "Passphrases do not match");
@@ -361,7 +361,7 @@ fn passphrase_with_confirmation(
 }
 
 fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> {
-    let theme = crate::ui::style::DialogTheme::default();
+    let prompts = crate::ui::prompt::Prompts::default();
     let mut opt = opt.clone();
     // Normalize the compatibility option before applying prompting and import rules.
     opt.name = opt.name.take().or(opt.name_option.take());
@@ -391,37 +391,61 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
             can_prompt(),
             "select --recipient, --recipients-file, --identity-output or --passphrase"
         );
-        match dialoguer::Select::with_theme(&theme)
+        enum KeyType {
+            SoftwareIdentity,
+            Recipient,
+            RecipientFile,
+            Passphrase,
+        }
+        match prompts
+            .select()
             .with_prompt("First key type")
-            .items([
+            .item_with_description(
+                KeyType::SoftwareIdentity,
                 "Generate Age software identity",
+                "Create a new private identity at an output path",
+            )
+            .item_with_description(
+                KeyType::Recipient,
                 "Existing Age/plugin recipient",
+                "Add a public recipient for a software or device identity",
+            )
+            .item_with_description(
+                KeyType::RecipientFile,
                 "Age recipient file",
+                "Import public recipients from a file",
+            )
+            .item_with_description(
+                KeyType::Passphrase,
                 "Passphrase",
-            ])
+                "Protect access with a hidden passphrase",
+            )
             .default(0)
             .interact()?
         {
-            0 => {
+            KeyType::SoftwareIdentity => {
                 opt.identity_output = Some(
-                    dialoguer::Input::<String>::with_theme(&theme)
+                    prompts
+                        .input::<String>()
                         .with_prompt("Private identity output path")
                         .interact_text()?
                         .into(),
                 )
             }
-            1 => opt.recipient.push(
-                dialoguer::Input::with_theme(&theme)
+            KeyType::Recipient => opt.recipient.push(
+                prompts
+                    .input()
                     .with_prompt("Age recipient")
                     .interact_text()?,
             ),
-            2 => opt.recipients_file.push(
-                dialoguer::Input::<String>::with_theme(&theme)
+            KeyType::RecipientFile => opt.recipients_file.push(
+                prompts
+                    .input::<String>()
                     .with_prompt("Age recipient file")
                     .interact_text()?
                     .into(),
             ),
-            _ => opt.passphrase = true,
+            KeyType::Passphrase => opt.passphrase = true,
         }
     }
     let mut recipients = opt.recipient.clone();
@@ -433,7 +457,8 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
     }
     if recipients.len() > 1 && opt.name_prefix.is_none() && opt.name.is_none() && can_prompt() {
         opt.name_prefix = Some(
-            dialoguer::Input::with_theme(&theme)
+            prompts
+                .input()
                 .with_prompt("Imported key name prefix")
                 .interact_text()?,
         );
@@ -450,9 +475,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
         "default".to_owned()
     } else {
         ensure!(can_prompt(), "supply NAME or --name for an additional key");
-        dialoguer::Input::with_theme(&theme)
-            .with_prompt("Key name")
-            .interact_text()?
+        prompts.input().with_prompt("Key name").interact_text()?
     };
     let mut recipient = recipients.first().cloned();
     let mut password = None;
@@ -809,15 +832,17 @@ pub(crate) fn acquire_repository_key_policy(
                 format!("{user}/{name} ({kind})")
             })
             .collect();
-        let _pause = crate::ui::progress::pause()?;
-        let index = dialoguer::Select::with_theme(&crate::ui::style::DialogTheme::default())
-            .with_prompt("Choose a repository key")
-            // The named password prompt supplies context without leaving a duplicate selection report.
+        let prompts = crate::ui::prompt::Prompts::default();
+        let index = prompts
+            .select()
+            // The following credential prompt names the selected key without a redundant answer summary.
             .report(false)
-            .items(&labels)
+            .search(choisir::SearchMode::Typeahead)
+            .with_prompt("Choose a repository key")
+            .items(labels.iter().enumerate())
             .default(0)
             .interact_on_opt(&console::Term::stderr())
-            .map_err(crate::ui::age::prompt_error)?
+            .map_err(crate::ui::age::choisir_error)?
             .ok_or(crate::crypt::age::InteractionError::Cancelled)?;
         let selected = candidates[index];
         // Narrow before hints or identity loading so an unselected device cannot interact or recover.
@@ -848,12 +873,13 @@ pub(crate) fn acquire_repository_key_policy(
         } else {
             "Age identity file"
         };
-        let _pause = crate::ui::progress::pause()?;
-        let path: String = dialoguer::Input::with_theme(&crate::ui::style::DialogTheme::default())
+        let prompts = crate::ui::prompt::Prompts::default();
+        let path: String = prompts
+            .input()
             .with_prompt(prompt)
             .allow_empty(true)
             .interact_text_on(&console::Term::stderr())
-            .map_err(crate::ui::age::prompt_error)?;
+            .map_err(crate::ui::age::choisir_error)?;
         if !path.is_empty() {
             sources.push(path.into());
         }

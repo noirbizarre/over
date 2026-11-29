@@ -2,15 +2,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+use choisir::SearchMode;
 use clap::Args;
-use dialoguer::MultiSelect;
 use dirs::home_dir;
 use noyalib::compat::serde_yaml as serde_yml;
 
 use crate::actions::git::config::{GitConfig, GitRepoConfig, RemoteConfig, WorktreeEntry};
 use crate::overlays::{self, Format, Repository};
 use crate::ui;
-use crate::ui::style::DialogTheme;
+use crate::ui::prompt::Prompts;
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
 
@@ -307,14 +307,21 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             })
             .collect();
 
-        let pause = ui::progress::pause()?;
-        let selections = MultiSelect::with_theme(&DialogTheme::default())
+        let prompts = Prompts::default();
+        let selections = prompts
+            .multi_select()
+            .search(SearchMode::Typeahead)
             .with_prompt("Select properties to export to overlay config")
-            .items(&labels)
-            .defaults(&defaults)
+            .items(labels.iter().copied().enumerate())
+            .defaults(
+                &defaults
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, selected)| selected.then_some(index))
+                    .collect::<Vec<_>>(),
+            )
             .interact()
             .map_err(|e| anyhow!("selection cancelled: {}", e))?;
-        drop(pause);
 
         if selections.is_empty() {
             ui::info(format!(

@@ -3,15 +3,16 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+use choisir::{DefaultDisplay, PromptLayout, SearchMode};
 use clap::Args;
 use config::{Config, File, FileFormat};
-use dialoguer::{Input, MultiSelect};
 use dirs::home_dir;
 
 use crate::exec::Context;
 use crate::overlays::{BASENAME, DEFAULT_TARGET, Format, Repository};
 use crate::ui;
-use crate::ui::style::{self, DialogTheme};
+use crate::ui::prompt::Prompts;
+use crate::ui::style;
 
 use super::CLI;
 
@@ -36,7 +37,7 @@ pub struct Params {
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let home = cli.resolve_home()?;
     let repo = Repository::new(home.clone());
-    let theme = DialogTheme::default();
+    let prompts = Prompts::default();
 
     // Resolve format: --format flag > root config preference > default (toml)
     let format = args
@@ -44,11 +45,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .or_else(|| repo.preferred_format())
         .unwrap_or_default();
 
-    let pause = ui::progress::pause()?;
     // Resolve overlay path (prompt if not provided)
     let path = match &args.path {
         Some(p) => p.clone(),
-        None => Input::with_theme(&theme)
+        None => prompts
+            .input()
             .with_prompt("Overlay path")
             .interact_text()
             .map_err(|e| anyhow!("prompt cancelled: {}", e))?,
@@ -58,14 +59,18 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // Resolve target (prompt with default if not provided)
     let target_str = match &args.target {
         Some(t) => t.clone(),
-        None => Input::with_theme(&theme)
+        None => prompts
+            .input()
             .with_prompt("Target directory")
             .default(DEFAULT_TARGET.to_string())
+            .layout(PromptLayout {
+                // Defaults are display hints, not abbreviated values or editable prefill.
+                input_default_display: DefaultDisplay::Hint,
+                ..Default::default()
+            })
             .interact_text()
             .map_err(|e| anyhow!("prompt cancelled: {}", e))?,
     };
-
-    drop(pause);
 
     // Check the overlay does not already exist
     let descriptor = overlay_root.join(format!("{}.{}", BASENAME, format.extension()));
@@ -101,12 +106,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     if resolved_target.is_dir() && !args.force {
         discover_and_prompt_absorb(
             &resolved_target,
-            &theme,
+            &prompts,
             &mut git_entries,
             &mut files_to_absorb,
         )?;
     }
 
+    drop(prompts);
     // Validate serialization before publishing any descriptor or absorbing files.
     let content = build_descriptor(descriptor_target.as_deref(), format, &git_entries)?;
     Config::builder()
@@ -248,7 +254,7 @@ fn prospective_overlay(
 /// select which files/directories/repos to absorb into the new overlay.
 fn discover_and_prompt_absorb(
     target: &Path,
-    theme: &DialogTheme,
+    prompts: &Prompts,
     git_entries: &mut HashMap<String, String>,
     files_to_absorb: &mut Vec<PathBuf>,
 ) -> Result<()> {
@@ -277,25 +283,26 @@ fn discover_and_prompt_absorb(
 
     items.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let labels: Vec<&str> = items.iter().map(|(l, _, _)| l.as_str()).collect();
-
-    let pause = ui::progress::pause()?;
-    let selections = MultiSelect::with_theme(theme)
+    let selections = prompts
+        .multi_select()
+        .search(SearchMode::Typeahead)
         .with_prompt("Target exists — select entries to absorb")
-        .items(&labels)
+        .items(
+            items
+                .into_iter()
+                .map(|(label, path, is_git)| ((path, is_git), label)),
+        )
         .interact()
         .map_err(|e| anyhow!("prompt cancelled: {}", e))?;
-    drop(pause);
 
-    for idx in selections {
-        let (_, ref path, is_git) = items[idx];
+    for (path, is_git) in selections {
         if is_git {
             // Extract remote origin URL via git2
-            if let Some((name, url)) = extract_git_remote(path) {
+            if let Some((name, url)) = extract_git_remote(&path) {
                 git_entries.insert(name, url);
             }
         } else {
-            files_to_absorb.push(path.clone());
+            files_to_absorb.push(path);
         }
     }
 

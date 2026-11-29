@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
+use choisir::{DefaultDisplay, PromptLayout};
 use clap::Args;
-use dialoguer::Input;
 use dirs::home_dir;
 
 use crate::cli::CLI;
@@ -11,7 +11,8 @@ use crate::exec::Context;
 use crate::overlays::Repository;
 use crate::ui;
 use crate::ui::emojis;
-use crate::ui::style::{self, DialogTheme};
+use crate::ui::prompt::Prompts;
+use crate::ui::style;
 
 #[derive(Args, Debug)]
 pub struct Params {
@@ -27,7 +28,7 @@ pub struct Params {
     #[clap(
         short,
         long,
-        help = "Select the target overlay (otherwise infer from file context)"
+        help = "Select the target overlay (otherwise infer from file context or choose interactively)"
     )]
     overlay: Option<String>,
 
@@ -85,7 +86,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let paths = resolved.clone();
     let explicit = args.overlay.clone();
     let overlay = tokio::task::spawn_blocking(move || {
-        crate::selection::select(&selection_ctx, explicit.as_deref(), &paths, false)
+        super::selection::select(&selection_ctx, explicit.as_deref(), &paths, false)
     })
     .await??;
     if cli.debug {
@@ -222,16 +223,21 @@ fn add_symlink(
     }
     let default_target = imported_symlink_target(symlink_path, &overlay.root, ctx)?;
 
-    let pause = ui::progress::pause()?;
-    let target: String = Input::with_theme(&DialogTheme::default())
+    let prompts = Prompts::default();
+    let target: String = prompts
+        .input()
         .with_prompt(format!(
             "Target for {}",
             style::path(symlink_path.display())
         ))
         .default(default_target)
+        .layout(PromptLayout {
+            // Keep abbreviated hints separate from the original path accepted on Enter.
+            input_default_display: DefaultDisplay::Hint,
+            ..Default::default()
+        })
         .interact_text()
         .map_err(|e| anyhow!("target input cancelled: {}", e))?;
-    drop(pause);
 
     let config_path = crate::actions::ingest::publish_symlink(overlay, &rel_path, target)?;
 

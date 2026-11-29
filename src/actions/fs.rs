@@ -4,7 +4,7 @@ use std::fs::{self, create_dir_all};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use dialoguer::Select;
+use choisir::{Select, SelectItem};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -17,7 +17,7 @@ use walkdir::WalkDir;
 use crate::exec::{Action, Ctx};
 use crate::overlays::{FileMode, Overlay};
 use crate::ui;
-use crate::ui::style::DialogTheme;
+use crate::ui::prompt::Prompts;
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
 
@@ -38,6 +38,16 @@ impl ConflictChoice {
         ConflictChoice::Absorb,
         ConflictChoice::Diff,
     ];
+
+    fn item(self) -> SelectItem<Self> {
+        let shortcut = match self {
+            Self::Skip => 's',
+            Self::Overwrite => 'o',
+            Self::Absorb => 'a',
+            Self::Diff => 'd',
+        };
+        SelectItem::new(self, self.to_string()).shortcut(shortcut)
+    }
 }
 
 impl fmt::Display for ConflictChoice {
@@ -45,8 +55,8 @@ impl fmt::Display for ConflictChoice {
         match self {
             ConflictChoice::Skip => write!(f, "Skip"),
             ConflictChoice::Overwrite => write!(f, "Overwrite"),
-            ConflictChoice::Absorb => write!(f, "Absorb (adopt target into overlay)"),
-            ConflictChoice::Diff => write!(f, "Diff (show differences, then decide)"),
+            ConflictChoice::Absorb => write!(f, "Absorb"),
+            ConflictChoice::Diff => write!(f, "Diff"),
         }
     }
 }
@@ -61,24 +71,40 @@ pub(crate) fn prompt_conflict_policy(
     target: &Path,
     source_read_only: bool,
 ) -> Result<ConflictChoice> {
-    let _pause = ui::progress::pause()?;
+    let prompts = Prompts::default();
+    conflict_menu(&prompts, source, target, source_read_only)
+        .interact()
+        .map_err(|e| anyhow::anyhow!("prompt failed: {}", e))
+}
+
+fn conflict_menu<'a>(
+    prompts: &'a Prompts,
+    source: &Path,
+    target: &Path,
+    source_read_only: bool,
+) -> Select<'a, ConflictChoice> {
     let prompt = format!(
         "Conflict: {} already exists (overlay source: {})",
         style::path(short_path(&target.to_string_lossy())),
         style::path(short_path(&source.to_string_lossy())),
     );
-    let choices: Vec<_> = ConflictChoice::ALL
-        .iter()
-        .copied()
-        .filter(|choice| !source_read_only || !matches!(choice, ConflictChoice::Absorb))
-        .collect();
-    let selection = Select::with_theme(&DialogTheme::default())
+    prompts
+        .select()
         .with_prompt(prompt)
+        .with_help(if source_read_only {
+            "Diff previews differences before choosing"
+        } else {
+            "Absorb adopts the target into the overlay; Diff previews differences before choosing"
+        })
+        .inline()
         .default(0)
-        .items(&choices)
-        .interact()
-        .map_err(|e| anyhow::anyhow!("prompt failed: {}", e))?;
-    Ok(choices[selection])
+        .choices(
+            ConflictChoice::ALL
+                .iter()
+                .copied()
+                .filter(|choice| !source_read_only || !matches!(choice, ConflictChoice::Absorb))
+                .map(ConflictChoice::item),
+        )
 }
 
 /// Show a diff between the overlay source and the existing target using `git diff --no-index`.
@@ -915,8 +941,9 @@ impl Action for EnsureDir {
                             "directory conflict at '{}' (use --force to replace)",
                             path.display()
                         );
-                        let _pause = ui::progress::pause()?;
-                        let overwrite = dialoguer::Confirm::new()
+                        let prompts = Prompts::default();
+                        let overwrite = prompts
+                            .confirm()
                             .with_prompt(format!(
                                 "Replace directory scaffold conflict at '{}' ?",
                                 path.display()
@@ -1887,14 +1914,77 @@ mod tests {
     fn conflict_choice_display() {
         assert_eq!(format!("{}", ConflictChoice::Skip), "Skip");
         assert_eq!(format!("{}", ConflictChoice::Overwrite), "Overwrite");
+        assert_eq!(format!("{}", ConflictChoice::Absorb), "Absorb");
+        assert_eq!(format!("{}", ConflictChoice::Diff), "Diff");
+    }
+
+    #[rstest::rstest]
+    #[case('d')]
+    #[case('D')]
+    fn conflict_shortcuts_select_diff_after_read_only_filtering(
+        #[values(false, true)] read_only: bool,
+        #[case] key: char,
+    ) {
+        use choisir::testing::{Key, ScriptSession};
+
+        let prompts = Prompts::default();
+        // A must be ignored when Absorb is unavailable; D must still select Diff without Enter.
+        let keys = read_only
+            .then_some(Key::Char('a'))
+            .into_iter()
+            .chain([Key::Char(key)]);
+        let mut session = ScriptSession::new(keys);
+        let choice = conflict_menu(
+            &prompts,
+            Path::new("source"),
+            Path::new("target"),
+            read_only,
+        )
+        .interact_with_session(&mut session)
+        .unwrap();
+        assert_eq!(choice, ConflictChoice::Diff);
+        session.assert_finished().unwrap();
+        if read_only {
+            assert!(
+                session.transcript()[0]
+                    .frames()
+                    .iter()
+                    .all(|frame| !frame.plain_rows().join("\n").contains("Absorb"))
+            );
+        }
+    }
+
+    #[rstest::rstest]
+    fn conflict_menus_default_to_skip_and_propagate_cancellation(
+        #[values(false, true)] read_only: bool,
+    ) {
+        use choisir::testing::{Key, ScriptSession};
+
+        let prompts = Prompts::default();
+        let mut session = ScriptSession::new([Key::Enter, Key::Escape]);
         assert_eq!(
-            format!("{}", ConflictChoice::Absorb),
-            "Absorb (adopt target into overlay)"
+            conflict_menu(
+                &prompts,
+                Path::new("source"),
+                Path::new("target"),
+                read_only
+            )
+            .interact_with_session(&mut session)
+            .unwrap(),
+            ConflictChoice::Skip
         );
-        assert_eq!(
-            format!("{}", ConflictChoice::Diff),
-            "Diff (show differences, then decide)"
+        assert!(
+            conflict_menu(
+                &prompts,
+                Path::new("source"),
+                Path::new("target"),
+                read_only
+            )
+            .interact_with_session_opt(&mut session)
+            .unwrap()
+            .is_none()
         );
+        session.assert_finished().unwrap();
     }
 
     #[test]

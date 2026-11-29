@@ -73,6 +73,11 @@ over commit --message "Update client settings" \
 See the [complete checkout example](../examples.md#edit-ordinary-files-with-checkout)
 for source initialization and the mapped layout. Commit does not push a remote.
 
+Without `--message` or `--no-prompt`, enter a single-line message below the
+question. Arrow keys, Home/End, Backspace and Delete edit the draft. An empty or
+whitespace-only answer uses an auto-generated message; Escape or Ctrl+C cancels
+the prompt without committing. Sync-time commit prompts use the same editor.
+
 ## What it does
 
 For ordinary files in the named overlay's own virtual checkout entries (never a `uses`

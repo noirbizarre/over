@@ -112,7 +112,8 @@ age = { version = "0.12", default-features = false, features = [
   "ssh",
 ] }
 zeroize = "1"
-dialoguer = { version = "0.12", features = ["fuzzy-select"] }
+choisir = { version = "0.3.0", features = ["dialoguer-password"] }
+dialoguer = "0.12"
 dirs = "7.0"
 etcetera = "0.11"
 gethostname = "1.1"
@@ -188,6 +189,7 @@ features = ["derive"]
 version = "1.0"
 
 [dev-dependencies]
+choisir = { version = "0.3.0", features = ["testing"] }
 pretty_assertions = { version = "1.4", features = ["unstable"] }
 assert_cmd = { version = "2.2", features = ["color", "color-auto"] }
 assert_fs = { version = "1.1", features = ["color", "color-auto"] }

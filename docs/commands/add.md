@@ -105,6 +105,11 @@ skips all remaining changes. **Cancel** (including Escape) discards every
 choice in the session. Finishing the last choice applies accepted changes.
 An interrupted or failed prompt does not stage any choices.
 
+Press **A**, **S**, **F**, or **C** to accept, skip, finish, or cancel immediately;
+these shortcuts do not need Enter. You can also navigate with arrow keys or
+lowercase **j/k** and confirm with Enter; the default is **Skip**. Choices appear
+inline when they fit the terminal, with explanatory help separate from the question.
+
 Hunks show canonical Git content after clean filters. External diff drivers
 and text conversion tools are not used to generate applicable patches.
 

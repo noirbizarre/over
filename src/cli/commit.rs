@@ -17,7 +17,7 @@ use crate::utils::short_path;
 pub struct Params {
     #[clap(
         long = "overlay",
-        help = "Select the overlay (otherwise infer from paths or active context)"
+        help = "Select the overlay (otherwise infer from paths or active context, then choose interactively)"
     )]
     name: Option<String>,
 
@@ -71,7 +71,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let name = args.name.clone();
     let selection_paths = args.paths.clone();
     let selection = tokio::task::spawn_blocking(move || {
-        crate::selection::select_commit(&selection_ctx, name.as_deref(), &selection_paths)
+        super::selection::commit(&selection_ctx, name.as_deref(), &selection_paths)
     })
     .await??;
     let overlay = selection.overlay;
@@ -286,7 +286,6 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 /// the same "use the default" (never forces the user to type something
 /// just to accept the default).
 fn resolve_message(args: &Params, target: &std::path::Path) -> Result<Option<String>> {
-    let _pause = crate::ui::progress::pause()?;
     if let Some(message) = &args.message {
         return Ok(Some(message.clone()));
     }

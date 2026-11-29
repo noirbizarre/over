@@ -2,11 +2,10 @@ use std::io::{self, IsTerminal};
 
 use anyhow::{Context as _, Result, bail};
 use clap::{Args, ValueEnum};
-use dialoguer::{Confirm, Select};
 
 use crate::actions::git::init::prepare_with;
 use crate::overlays::MaterializationKind;
-use crate::ui::{self, style::DialogTheme};
+use crate::ui::{self, prompt::Prompts};
 
 use super::CLI;
 
@@ -99,31 +98,34 @@ fn setup_configuration(
         no_config,
         io::stdin().is_terminal() && io::stderr().is_terminal(),
         || {
-            let _pause = crate::ui::progress::pause()?;
-            Confirm::with_theme(&DialogTheme::default())
+            let prompts = Prompts::default();
+            prompts
+                .confirm()
                 .with_prompt("No root Over configuration found. Create over.toml?")
                 .default(true)
                 .interact()
                 .context("configuration creation confirmation failed")
         },
         || {
-            let _pause = crate::ui::progress::pause()?;
-            ui::info(
-                "Virtual checkout uses ordinary target files from committed source HEAD; symlink edits target files through links to the source.",
-            )?;
-            let selection = Select::with_theme(&DialogTheme::default())
-                .with_prompt(
-                    "Choose the repository default materialization (no files will be applied)",
+            let prompts = Prompts::default();
+            let selection = prompts
+                .select()
+                .with_prompt("Choose the repository default materialization")
+                .with_help("No files will be applied")
+                .item_with_description(
+                    SetupMode::Checkout,
+                    "Virtual checkout (recommended)",
+                    "Use ordinary target files from committed source HEAD",
                 )
-                .items(["Virtual checkout (recommended)", "Symlink"])
+                .item_with_description(
+                    SetupMode::Symlink,
+                    "Symlink",
+                    "Edit source files through links from the target",
+                )
                 .default(0)
                 .interact()
                 .context("materialization selection failed")?;
-            Ok(if selection == 0 {
-                SetupMode::Checkout
-            } else {
-                SetupMode::Symlink
-            })
+            Ok(selection)
         },
     )?;
     if let Some(mode) = selected {
@@ -157,8 +159,9 @@ fn wants_unlock(params: &Params, encrypted: bool) -> Result<bool> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Ok(false);
     }
-    let _pause = crate::ui::progress::pause()?;
-    match Confirm::with_theme(&DialogTheme::default())
+    let prompts = Prompts::default();
+    match prompts
+        .confirm()
         .with_prompt("Unlock repository encryption before checkout and bootstrap hooks?")
         .default(false)
         .interact()
@@ -258,13 +261,13 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
             params.set_origin,
             io::stdin().is_terminal() && io::stderr().is_terminal(),
             || {
-                let _pause = crate::ui::progress::pause()?;
+                let prompts = Prompts::default();
                 let prompt = format!(
                     "Set origin from {} to {}?",
                     crate::utils::short_path(result.origin.as_deref().unwrap_or("<missing>")),
                     crate::utils::short_path(result.canonical.as_deref().unwrap_or("<missing>"))
                 );
-                Confirm::with_theme(&DialogTheme::default())
+                prompts.confirm()
                     .with_prompt(prompt)
                     .default(false)
                     .interact()

@@ -3934,7 +3934,7 @@ fn syncing_staged_ordinary_files_requires_consent_even_when_generated_edits_exis
     );
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn sync_can_commit_an_ordinary_sibling_with_consent_without_recording_generated_edits() {
     let fixture = Fixture::new(true);
@@ -3943,17 +3943,29 @@ fn sync_can_commit_an_ordinary_sibling_with_consent_without_recording_generated_
     fixture.stage("plain");
     fs::write(fixture.target.join("config"), "preserved generated edit").unwrap();
     let snapshot = fixture.snapshot();
-    let output = Command::new("script")
-        .args(["--quiet", "--return", "--echo", "never", "--command", "exec \"$OVER_TEST_BINARY\" --home \"$OVER_TEST_SOURCE\" sync app --push-only --target \"$OVER_TEST_TARGET\"", "/dev/null"])
-        .env("OVER_TEST_BINARY", assert_cmd::cargo::cargo_bin!("over"))
-        .env("OVER_TEST_SOURCE", &fixture.source)
-        .env("OVER_TEST_TARGET", &fixture.target)
+    let output = Command::new("python3")
+        .args(["-c", include_str!("fixtures/age-pty.py")])
+        .arg(
+            serde_json::to_string(&[
+                ("1 staged file", "y"),
+                ("Commit message", "record ordinary sibling\r"),
+            ])
+            .unwrap(),
+        )
+        .arg(assert_cmd::cargo::cargo_bin!("over"))
+        .arg("--home")
+        .arg(&fixture.source)
+        .args(["sync", "app", "--push-only", "--target"])
+        .arg(&fixture.target)
         .env("XDG_STATE_HOME", fixture.temp.path().join("state"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", fixture.temp.path().join("gitconfig"))
-        .env("NO_COLOR", "1").env("TERM", "dumb")
-        .write_stdin(b"\nrecord ordinary sibling\n")
-        .timeout(std::time::Duration::from_secs(10)).output().unwrap();
+        .env("OVER_TEST_PTY_RAW_INPUT", "1")
+        .env("NO_COLOR", "1")
+        .env("TERM", "xterm")
+        .timeout(std::time::Duration::from_secs(25))
+        .output()
+        .unwrap();
     let transcript = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{transcript}");
     assert!(transcript.contains("1 staged file"), "{transcript}");
