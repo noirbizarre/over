@@ -171,7 +171,8 @@ fn skipped_or_empty_builtins_never_resolve_execution_only_fields() {
 #[test]
 fn builtin_commands_receive_literal_arguments_cwd_and_lifecycle_environment_without_install() {
     let fixture = Fixture::new();
-    fixture.manager("brew", "test \"$OVER_HOOK_ACTIVE:$OVER_HOOK_EVENT:$TOKEN\" = '1:post-apply:rendered' || exit 41; test \"$PWD\" = \"$TEST_TARGET\" || exit 42; printf '%s\\n' \"$@\" >> \"$HOOK_TRACE\"");
+    // macOS exposes temporary paths through /var while the shell may report their /private/var identity.
+    fixture.manager("brew", "test \"$OVER_HOOK_ACTIVE:$OVER_HOOK_EVENT:$TOKEN\" = '1:post-apply:rendered' || exit 41; test \"$(pwd -P)\" = \"$(cd \"$TEST_TARGET\" && pwd -P)\" || exit 42; printf '%s\\n' \"$@\" >> \"$HOOK_TRACE\"");
     let operands = [
         "a b",
         "a'b",
