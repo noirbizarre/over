@@ -6,6 +6,7 @@ use minijinja::value::Serde;
 use serde::Serialize;
 
 mod helpers;
+pub mod typed;
 
 /// Shared namespaces without rediscovering overlays during path rendering or bootstrap.
 #[derive(Serialize)]

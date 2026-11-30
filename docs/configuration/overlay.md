@@ -132,6 +132,51 @@ partial content, and metadata strings remain literal. See
 [Host overlay context](root.md#host-overlay-context) for bootstrap
 template limitations.
 
+### Typed template values
+
+Textual templates render strings, including when the entire template is a single
+`{{ expression }}`. They keep that behavior. Typed templating is a separate,
+opt-in library API for configuration fields whose schema expects native values.
+**No existing configuration field opts in yet**; this API prepares support for
+future consumers such as package-list hook fields.
+
+For an opted-in field, a single complete `{{ expression }}` yields a native
+MiniJinja value, validated against the destination type. Surrounding whitespace
+is allowed; mixed text, multiple output expressions, and statement blocks are
+not typed expressions. For example, an opted-in `Vec<String>` destination can
+evaluate `{{ ['git', 'a package'] }}` without losing package boundaries.
+
+| Destination | Accepted result |
+| --- | --- |
+| List (`Vec<T>`) | Native sequence or iterable; each element must match `T`. Empty and nested lists are supported; order and duplicates are preserved. |
+| Integer | Native integer within the destination's range; strings, booleans, and floats are rejected. |
+| Boolean | Native `true` or `false`; strings and numeric truth values are rejected. |
+| Optional (`Option<T>`) | Native `none` becomes `None`; other values must match `T`. Undefined is an error, not null. |
+| Mapping (`BTreeMap<String, T>`) | Native mapping with string keys and values matching `T`, including nested containers. |
+| String | Literal data, including inside lists and mappings; never evaluated recursively. Use the textual renderer for text templates. |
+
+Strings are never split into lists or parsed as JSON, numbers, or booleans.
+Literal lists and mappings use the same strict type checks. Arbitrary structured
+Rust objects are not supported destinations. Hook `when` expressions retain
+their existing direct-expression semantics and truth rules.
+
+Library consumers deserialize a `TypedValue<T>` and resolve it once their
+rendering context is ready:
+
+```rust
+use over::exec::templates::typed::TypedValue;
+
+let packages: TypedValue<Vec<String>> =
+    serde_json::from_str(r#""{{ ['git', 'a package'] }}""#)?;
+let packages = packages.resolve(&context, "hooks.install[0].packages")?;
+```
+
+The public `over::exec::templates::typed` module documents the API, including
+caller-supplied environments. Resolution errors identify the field, expected
+type, and actual result kind without exposing expression source or values.
+The opt-in wrapper also supplies an authored JSON Schema when the library's
+`schema` feature is enabled.
+
 ### Template filters
 
 The `yesno` filter converts a value to the string `yes` or `no` in all supported
