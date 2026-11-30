@@ -6,6 +6,7 @@ use minijinja::value::Serde;
 use serde::Serialize;
 
 mod helpers;
+pub(crate) use helpers::shell_quote;
 pub mod typed;
 
 /// Shared namespaces without rediscovering overlays during path rendering or bootstrap.

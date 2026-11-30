@@ -30,13 +30,18 @@ overlay-local install and root/overlay post-apply ordering stays unchanged.
 
 Retire top-level `install` configuration with explicit migration diagnostics.
 Use generic hook conditions and shared context for platform selection; introduce
-no package-manager integration, package deduplication, or persistent installation
-state. Keep participant deduplication for diamond dependencies, but execute
+no automatic package-manager selection, implicit package deduplication, or persistent
+installation state. Issue #380 amends the original prohibition on package-manager
+integration: explicitly selected builtins own command syntax, named options, broad
+OS compatibility, and default elevation, and execute through the same hook engine.
+They accept native or typed lists without implicitly collecting metadata. Builtins
+are available in every lifecycle event; only install events require `--install`.
+Keep participant deduplication for diamond dependencies, but execute
 identical commands in distinct participating overlays independently.
 
 ## Consequences
 
-Users own command selection, manager flags, idempotency, and prompt policies.
+Users own command or builtin selection, options, idempotency, and prompt policies.
 Repeated/no-change applies with `--install` rerun hooks. Hooks do not inherit;
 formerly inherited install configuration must move to root hooks or explicitly
 composed overlays. Overlay scripts requiring pre-deployment installation must

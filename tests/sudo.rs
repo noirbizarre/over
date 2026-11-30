@@ -122,6 +122,70 @@ impl Fixture {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[rstest::rstest]
+#[case("apt", "apt-get")]
+#[case("pacman", "pacman")]
+#[case("dnf", "dnf")]
+#[case("apk", "apk")]
+fn system_builtins_share_target_elevation_and_preserve_quoted_operands(
+    #[case] builtin: &str,
+    #[case] program: &str,
+) {
+    let fixture = Fixture::new();
+    let output = fixture.temp.path().join("arguments");
+    let executable = fixture.bin.join(program);
+    fs::write(
+        &executable,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$BUILTIN_TRACE\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", fixture.bin.display());
+    let operands = [
+        "space value",
+        "quote'value",
+        "$(touch sentinel)",
+        "semi;colon",
+    ];
+    fixture.config(json!({"sudo":true,"hooks":{"install":[
+        {"builtin":builtin,"packages":operands,"env":{"PATH":path,"BUILTIN_TRACE":output}},
+        {"builtin":builtin,"packages":["second"],"env":{"PATH":path,"BUILTIN_TRACE":output}}
+    ]}}));
+    fs::write(fixture.source.join("overlay/file"), "deployed").unwrap();
+    fixture
+        .command("apply")
+        .args(["--install", "--no-prompt"])
+        .assert()
+        .success();
+    assert_eq!(fixture.starts(), 1);
+    let args = fs::read_to_string(output).unwrap();
+    assert!(args.contains(&format!("{}\n", operands.join("\n"))));
+    assert!(args.ends_with("second\n"));
+    assert!(!fixture.source.join("overlay/sentinel").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_false_and_empty_builtin_plans_never_acquire_sudo() {
+    let fixture = Fixture::new();
+    fixture.forbid_sudo();
+    let executable = fixture.bin.join("apt-get");
+    fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+    fixture.config(json!({"hooks":{"install":[
+        {"builtin":"apt","packages":["git"],"sudo":false},
+        {"builtin":"apt","packages":[],"cwd":"{{ missing }}"},
+        {"builtin":"pacman","when":"false","packages":"{{ missing }}"}
+    ]}}));
+    fixture
+        .command("apply")
+        .args(["--install", "--no-prompt"])
+        .assert()
+        .success();
+    assert_eq!(fixture.starts(), 0);
+}
+
 #[rstest::rstest]
 #[case("status")]
 #[case("show")]

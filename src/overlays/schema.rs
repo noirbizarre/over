@@ -38,6 +38,12 @@ pub(super) const EVENTS: &[&str] = &[
     "post-apply",
 ];
 pub(super) const HOOK_FIELDS: &[&str] = &["command", "env", "cwd", "when", "sudo"];
+pub(super) const BUILTIN_HOOK_FIELDS: &[&str] = &[
+    "builtin", "packages", "options", "env", "cwd", "when", "sudo",
+];
+pub(super) const HOMEBREW_HOOK_FIELDS: &[&str] = &[
+    "builtin", "packages", "taps", "casks", "options", "env", "cwd", "when", "sudo",
+];
 pub(super) const SYNC_FIELDS: &[&str] = &["default_to_host", "pull", "push"];
 pub(super) const APPLY_FIELDS: &[&str] = &["default_to_host"];
 pub(super) const SECRETS_FIELDS: &[&str] = &["commit_messages"];
@@ -200,14 +206,42 @@ pub(crate) fn normalize(values: &mut Map<String, Value>, file: &Path) -> Vec<War
                     for (event, hooks) in events {
                         entries(hooks, |hook, index| {
                             if let ValueKind::Table(table) = &mut hook.kind {
-                                fields(
-                                    table,
-                                    HOOK_FIELDS,
-                                    &format!("hooks.{event}[{}]", index + 1),
-                                    true,
-                                    file,
-                                    &mut warnings,
-                                );
+                                let builtin = table.get("builtin").and_then(|value| {
+                                    if let ValueKind::String(name) = &value.kind {
+                                        Some(name.clone())
+                                    } else {
+                                        None
+                                    }
+                                });
+                                let mut recognized = match builtin.as_deref() {
+                                    Some("homebrew") => HOMEBREW_HOOK_FIELDS.to_vec(),
+                                    _ if table.contains_key("builtin") => {
+                                        BUILTIN_HOOK_FIELDS.to_vec()
+                                    }
+                                    _ => HOOK_FIELDS.to_vec(),
+                                };
+                                // Preserve both discriminators so malformed objects cannot become valid commands.
+                                if table.contains_key("builtin") {
+                                    recognized.push("command");
+                                }
+                                let location = format!("hooks.{event}[{}]", index + 1);
+                                fields(table, &recognized, &location, true, file, &mut warnings);
+                                if let Some(Value {
+                                    kind: ValueKind::Table(options),
+                                    ..
+                                }) = table.get_mut("options")
+                                {
+                                    fields(
+                                        options,
+                                        crate::hooks::builtin::Builtin::option_fields(
+                                            builtin.as_deref().unwrap_or_default(),
+                                        ),
+                                        &format!("{location}.options"),
+                                        true,
+                                        file,
+                                        &mut warnings,
+                                    );
+                                }
                             }
                         });
                     }

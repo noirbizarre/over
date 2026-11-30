@@ -239,6 +239,75 @@ mod tests {
     }
 
     #[test]
+    fn builtin_schema_properties_match_each_managers_runtime_fields() {
+        let root = &DOCUMENTS["config.json"];
+        let variants = root["definitions"]["BuiltinHookDefinition"]["oneOf"]
+            .as_array()
+            .unwrap();
+        assert_eq!(variants.len(), 8);
+        for variant in variants {
+            let name = variant["properties"]["builtin"]["const"].as_str().unwrap();
+            let expected = if name == "homebrew" {
+                schema::HOMEBREW_HOOK_FIELDS
+            } else {
+                schema::BUILTIN_HOOK_FIELDS
+            };
+            assert_eq!(properties(variant), expected.iter().copied().collect());
+            assert_eq!(variant["additionalProperties"], false);
+            let authored_options = &variant["properties"]["options"];
+            let options = authored_options
+                .get("$ref")
+                .or_else(|| authored_options.pointer("/allOf/0/$ref"))
+                .and_then(Value::as_str)
+                .map(|reference| root.pointer(reference.strip_prefix('#').unwrap()).unwrap())
+                .unwrap_or(authored_options);
+            assert_eq!(
+                properties(options),
+                crate::hooks::builtin::Builtin::option_fields(name)
+                    .iter()
+                    .copied()
+                    .collect()
+            );
+            assert_eq!(options["additionalProperties"], false);
+        }
+    }
+
+    #[test]
+    fn schemas_accept_builtins_in_every_event_and_reject_ambiguous_or_malformed_shapes() {
+        for validator in VALIDATORS.values() {
+            for &event in schema::EVENTS {
+                for name in [
+                    "apt", "homebrew", "pacman", "paru", "yay", "dnf", "apk", "winget",
+                ] {
+                    for packages in [json!(["git"]), json!("{{ data.packages }}")] {
+                        let value = json!({"hooks":{event:[{"builtin":name,"packages":packages,"sudo":false}]}});
+                        assert!(
+                            validator.is_valid(&value),
+                            "{value}: {:?}",
+                            validator.iter_errors(&value).collect::<Vec<_>>()
+                        );
+                    }
+                }
+            }
+            for entry in [
+                json!({"builtin":"unknown"}),
+                json!({"builtin":"apt","command":"true"}),
+                json!({"builtin":"apt","packages":null}),
+                json!({"builtin":"apt","packages":[42]}),
+                json!({"builtin":"apt","packages":[""]}),
+                json!({"builtin":"apt","packages":["  "]}),
+                json!({"builtin":"apt","packages":["--option"]}),
+                json!({"builtin":"apt","packages":["nul\0value"]}),
+                json!({"builtin":"apt","sudo":null}),
+                json!({"builtin":"apt","options":{"skip_review":true}}),
+                json!({"builtin":"apt","casks":[]}),
+            ] {
+                assert!(!validator.is_valid(&json!({"hooks":{"install":[entry]}})));
+            }
+        }
+    }
+
+    #[test]
     fn documented_properties_match_runtime_recognized_keys_at_every_closed_location() {
         let root = &DOCUMENTS["config.json"];
         let child = &DOCUMENTS["overlay.json"];

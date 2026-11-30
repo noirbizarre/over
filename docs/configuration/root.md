@@ -268,7 +268,7 @@ patterns.
 
 ## Lifecycle hooks
 
-Hooks run repository-provided shell commands. Only initialize or apply
+Hooks run repository-provided shell commands or package-manager builtins. Only initialize or apply
 repositories you trust. Hook-enabled operations require exactly one valid,
 plaintext root descriptor, even when overlay content is encrypted.
 
@@ -301,13 +301,21 @@ hooks:
         DEPLOYMENT_LABEL: "{{ data.deployment.label }}"
 ```
 
+Alternatively, use a `builtin` object with `packages` and manager-specific
+`options`, plus the same `when`, `env`, `cwd`, and explicit `sudo` override.
+Builtins are available in every event and retain that event's dispatch rules;
+placing one in `post-apply` does not require `--install`. Managers have separate
+OS compatibility and elevation defaults, and are never selected automatically.
+See [package-manager builtins](../install-config.md#package-manager-builtins)
+for all eight managers, options, typed package lists, and Homebrew taps/casks.
+
 The TOML equivalent uses a `[hooks]` table with event names mapped to arrays
 of strings or inline tables. Missing hooks and empty lists do nothing. Unknown
 events and object fields warn and are ignored; unknown events never execute.
 Warnings omit unknown hook names and values to avoid exposing secrets. Ignoring
 a misspelled optional field leaves the default behavior in effect: for example,
 a misspelling of `when` does not set a condition, so the hook runs unconditionally.
-Invalid recognized field types, missing commands, empty commands, and NUL bytes
+Invalid recognized field types, missing command/builtin discriminators, empty commands, and NUL bytes
 remain errors. Environment names must be nonempty and contain neither `=` nor NUL.
 
 ### Templates and conditions
@@ -443,6 +451,10 @@ are still evaluated as the invoking user. Working directories, redirected input
 and output, and interactive standard streams are preserved. Overlay/rule sudo
 does not elevate an unmarked hook. `--no-prompt` controls sudo authentication;
 the command may still request its own input.
+
+Package-manager builtins use that same session when their manager default or an
+explicit `sudo` override requests elevation; overlay/rule sudo does not change
+their manager-specific defaults.
 
 | Variable | Availability and meaning |
 | --- | --- |

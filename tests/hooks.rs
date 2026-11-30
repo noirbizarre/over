@@ -20,6 +20,23 @@ struct Fixture {
 }
 
 impl Fixture {
+    fn manager(&self, name: &str, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = self.source.join("fake-bin");
+        fs::create_dir_all(&bin).unwrap();
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    fn manager_path(&self) -> std::ffi::OsString {
+        std::env::join_paths(std::iter::once(self.source.join("fake-bin")).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .unwrap()
+    }
+
     fn add_secret(&self, name: &str, value: &[u8]) {
         self.command()
             .env("OVER_SECRET", "hook-passphrase-sentinel")
@@ -60,7 +77,7 @@ impl Fixture {
     }
 
     fn command_at(&self, home: &Path) -> Command {
-        let mut command = Command::cargo_bin("over").unwrap();
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
         command
             .env_remove("OVER_HOME")
             .env_remove("OVER_HOOK_ACTIVE")
@@ -101,6 +118,203 @@ impl Fixture {
         drop(tree);
         repository
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn explicit_managers_share_linux_and_preserve_custom_hook_and_homebrew_phase_order() {
+    let fixture = Fixture::new();
+    for name in ["apt-get", "brew", "paru"] {
+        fixture.manager(name, "printf '%s' \"${0##*/}\" >> \"$HOOK_TRACE\"; printf ' <%s>' \"$@\" >> \"$HOOK_TRACE\"; printf '\\n' >> \"$HOOK_TRACE\"");
+    }
+    fixture.config("over.yaml", json!({"hooks":{"install":[
+        "echo before >> \"$HOOK_TRACE\"",
+        {"builtin":"paru","packages":"{{ _.data.collect('archlinux') | unique(case_sensitive=true) | list }}","options":{"skip_review":true,"pgp_fetch":true}},
+        {"builtin":"apt","sudo":false,"packages":["wl-clipboard"],"options":{"assume_yes":true}},
+        {"builtin":"homebrew","taps":["sst/tap"],"packages":["sst/tap/opencode"],"casks":["cursor-cli"]},
+        "echo after >> \"$HOOK_TRACE\""
+    ]}}));
+    fixture.config(
+        "selected/over.yaml",
+        json!({"uses":["dependency"],"data":{"archlinux":["git","neovim"]}}),
+    );
+    fixture.config(
+        "dependency/over.yaml",
+        json!({"data":{"archlinux":["git"]}}),
+    );
+    let expected = "before\nparu <-S> <--needed> <--skipreview> <--pgpfetch> <--> <git> <neovim>\napt-get <install> <--assume-yes> <--> <wl-clipboard>\nbrew <tap> <--> <sst/tap>\nbrew <install> <--formula> <--> <sst/tap/opencode>\nbrew <install> <--cask> <--> <cursor-cli>\nafter\n";
+    for _ in 0..2 {
+        fixture
+            .apply("selected")
+            .arg("--install")
+            .env("PATH", fixture.manager_path())
+            .assert()
+            .success();
+    }
+    assert_eq!(fixture.trace(), expected.repeat(2));
+}
+
+#[test]
+fn skipped_or_empty_builtins_never_resolve_execution_only_fields() {
+    let fixture = Fixture::new();
+    fixture.config("over.yaml", json!({"hooks":{"post-apply":[
+        {"builtin":"homebrew","when":"false","packages":"{{ missing }}","env":{"TOKEN":"{{ missing }}"}},
+        {"builtin":"homebrew","packages":"{{ [] }}","cwd":"{{ missing }}","env":{"TOKEN":"{{ missing }}"},"sudo":true},
+        {"builtin":"winget","when":"machine.os != 'windows'","packages":"{{ missing }}","cwd":"{{ missing }}"},
+        "echo finished >> \"$HOOK_TRACE\""
+    ]}}));
+    fixture.config("selected/over.yaml", json!({}));
+    fixture.apply("selected").assert().success();
+    assert_eq!(fixture.trace(), "finished\n");
+}
+
+#[test]
+fn builtin_commands_receive_literal_arguments_cwd_and_lifecycle_environment_without_install() {
+    let fixture = Fixture::new();
+    // macOS exposes temporary paths through /var while the shell may report their /private/var identity.
+    fixture.manager("brew", "test \"$OVER_HOOK_ACTIVE:$OVER_HOOK_EVENT:$TOKEN\" = '1:post-apply:rendered' || exit 41; test \"$(pwd -P)\" = \"$(cd \"$TEST_TARGET\" && pwd -P)\" || exit 42; printf '%s\\n' \"$@\" >> \"$HOOK_TRACE\"");
+    let operands = [
+        "a b",
+        "a'b",
+        "$(touch sentinel)",
+        "semi;colon",
+        "`command`",
+        "{{ missing }}",
+    ];
+    fixture.config("over.yaml", json!({"hooks":{"post-apply":[{"builtin":"homebrew","packages":operands,"cwd":fixture.target,"env":{"TOKEN":"{{ 'rendered' }}"}}]}}));
+    fixture.config("selected/over.yaml", json!({}));
+    fixture
+        .apply("selected")
+        .env("PATH", fixture.manager_path())
+        .assert()
+        .success();
+    assert_eq!(
+        fixture.trace(),
+        format!("install\n--formula\n--\n{}\n", operands.join("\n"))
+    );
+    assert!(!fixture.target.join("sentinel").exists());
+}
+
+#[test]
+fn failure_inside_a_builtin_stops_later_commands_and_preserves_its_hook_index() {
+    let fixture = Fixture::new();
+    fixture.manager(
+        "brew",
+        "printf '%s\\n' \"$1\" >> \"$HOOK_TRACE\"; if [ \"$1\" = install ]; then exit 23; fi",
+    );
+    fixture.config("over.yaml", json!({"hooks":{"install":[
+        "echo first >> \"$HOOK_TRACE\"",
+        {"builtin":"homebrew","taps":["sst/tap"],"packages":["sst/tap/opencode"],"casks":["cursor"]},
+        "echo unreachable >> \"$HOOK_TRACE\""
+    ]}}));
+    fixture.config("selected/over.yaml", json!({}));
+    fixture.write("selected/file", "not deployed");
+    fixture
+        .apply("selected")
+        .arg("--install")
+        .env("PATH", fixture.manager_path())
+        .assert()
+        .code(23)
+        .stderr(contains("install hook #2"));
+    assert_eq!(fixture.trace(), "first\ntap\ninstall\n");
+    assert!(!fixture.target.join("file").exists());
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn builtins_do_not_execute_when_install_is_inactive_or_dry_run(#[case] dry_run: bool) {
+    let fixture = Fixture::new();
+    fixture.manager("brew", "echo unexpected >> \"$HOOK_TRACE\"; exit 1");
+    fixture.config(
+        "over.yaml",
+        json!({"hooks":{"install":[{"builtin":"homebrew","packages":["git"]}]}}),
+    );
+    fixture.config("selected/over.yaml", json!({}));
+    let mut command = fixture.apply("selected");
+    command.env("PATH", fixture.manager_path());
+    if dry_run {
+        command.args(["--install", "--dry-run"]);
+    }
+    command.assert().success();
+    assert_eq!(fixture.trace(), "");
+}
+
+#[rstest]
+#[case(
+    "yaml",
+    "hooks:\n  post-apply:\n    - builtin: homebrew\n      packages: [git]\n"
+)]
+#[case(
+    "yml",
+    "hooks:\n  post-apply:\n    - builtin: homebrew\n      packages: [git]\n"
+)]
+#[case(
+    "toml",
+    "[[hooks.post-apply]]\nbuiltin = 'homebrew'\npackages = ['git']\n"
+)]
+fn builtin_fields_survive_descriptor_inspection_in_every_format(
+    #[case] extension: &str,
+    #[case] content: &str,
+) {
+    let fixture = Fixture::new();
+    fixture.manager("brew", "echo builtin >> \"$HOOK_TRACE\"");
+    fixture.write(&format!("over.{extension}"), content);
+    fixture.config("selected/over.yaml", json!({}));
+    fixture
+        .apply("selected")
+        .env("PATH", fixture.manager_path())
+        .assert()
+        .success();
+    assert_eq!(fixture.trace(), "builtin\n");
+}
+
+#[test]
+fn builtin_option_warnings_are_redacted_and_conflicting_discriminators_cannot_execute() {
+    let fixture = Fixture::new();
+    fixture.manager("brew", "echo builtin >> \"$HOOK_TRACE\"");
+    fixture.config("selected/over.yaml", json!({}));
+    fixture.config("over.yaml", json!({"hooks":{"post-apply":[{"builtin":"homebrew","packages":["git"],"options":{"private-sentinel":true}}]}}));
+    fixture
+        .apply("selected")
+        .env("PATH", fixture.manager_path())
+        .assert()
+        .success()
+        .stderr(contains("hooks.post-apply[1].options").and(contains("private-sentinel").not()));
+    assert_eq!(fixture.trace(), "builtin\n");
+    fixture.config("over.yaml", json!({"hooks":{"post-apply":[{"builtin":"homebrew","command":"private-sentinel","packages":["git"]}]}}));
+    fixture
+        .apply("selected")
+        .env("PATH", fixture.manager_path())
+        .assert()
+        .failure()
+        .stderr(
+            contains("must not combine command and builtin")
+                .and(contains("private-sentinel").not()),
+        );
+    assert_eq!(fixture.trace(), "builtin\n");
+}
+
+#[test]
+fn a_missing_builtin_executable_reports_its_scope_without_disclosing_operands() {
+    let fixture = Fixture::new();
+    let empty = fixture.source.join("empty-bin");
+    fs::create_dir_all(&empty).unwrap();
+    fixture.config(
+        "over.yaml",
+        json!({"hooks":{"post-apply":[{"builtin":"homebrew","packages":["private-sentinel"]}]}}),
+    );
+    fixture.config("selected/over.yaml", json!({}));
+    fixture
+        .apply("selected")
+        .env("PATH", empty)
+        .assert()
+        .failure()
+        .stderr(
+            contains("post-apply hook #1")
+                .and(contains("package manager"))
+                .and(contains("private-sentinel").not()),
+        );
 }
 
 #[test]
@@ -1242,7 +1456,7 @@ fn clone_then_init_hooks_see_canonical_origin_without_reading_encrypted_child_de
     )
     .unwrap();
     let init = || {
-        let mut command = Command::cargo_bin("over").unwrap();
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
         command
             .env_remove("OVER_HOOK_ACTIVE")
             .env("PATH", &path)
@@ -1257,7 +1471,7 @@ fn clone_then_init_hooks_see_canonical_origin_without_reading_encrypted_child_de
     assert_eq!(fixture.trace(), "clone\ninit\n");
     init().assert().success();
     assert_eq!(fixture.trace(), "clone\ninit\ninit\n");
-    let mut apply = Command::cargo_bin("over").unwrap();
+    let mut apply = Command::new(assert_cmd::cargo::cargo_bin!("over"));
     apply
         .env_remove("OVER_HOOK_ACTIVE")
         .arg("--home")
