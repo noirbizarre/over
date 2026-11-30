@@ -161,11 +161,16 @@ Each row has four tab-separated columns and ends with a newline:
 XY<TAB>JSON(worktree)<TAB>JSON(path)<TAB>JSON(target-or-null)
 ```
 
-- `X` compares HEAD to index (staged); `Y` compares index to working content
-  (unstaged). Working content is the materialized target for a virtual checkout.
+- For ordinary paths, `X` compares HEAD to index (staged); `Y` compares index to
+  working content (unstaged). Working content is the materialized target for a
+  virtual checkout. Generated destinations instead compare physical content to
+  the recorded generated snapshot, not template text in the source index;
+  their reconciliation conflicts override the normal XY comparison with `UU`.
 - Each column is one character: ASCII space means unchanged; `A`, `M`, `D`, `T`
-  mean added, modified, deleted, and type-changed. `UU` means unresolved index
-  conflict. Renames are represented as deletion plus addition.
+  mean added, modified, deleted, and type-changed. `UU` means an unresolved Git
+  index conflict or a generated-checkout reconciliation conflict. The latter can
+  occur with a clean source index and does not imply Git conflict stages or
+  conflict markers in the destination. Renames are represented as deletion plus addition.
 - Worktree and virtual target are absolute paths without home abbreviation.
   The worktree identity follows Git's resolved source location, including directory
   aliases. The file path is repository-relative and uses `/` separators on every
@@ -186,6 +191,14 @@ XY<TAB>JSON(worktree)<TAB>JSON(path)<TAB>JSON(target-or-null)
 For example, `MM` identifies a file modified in the index and edited again in the
 working content; `A` followed by a space identifies a staged addition with no
 further edits.
+
+For generated reconciliation conflicts, [sync](sync.md#generated-checkouts)
+preserves the local file and records the conflict. To accept the recorded
+generated desired version and clear it, use
+[`over restore PATH`](restore.md#generated-checkout-files), previewing with
+`--dry-run` first. Alternatively, edit the source template and sync a compatible
+result. Resolve actual Git index conflicts in the backing source repository;
+generated restore is not an index-conflict resolver.
 
 These representative rows show all four columns (`\t` represents a tab):
 
