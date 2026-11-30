@@ -785,7 +785,12 @@ impl fmt::Display for Plan {
         let repair = self
             .steps
             .iter()
-            .filter(|s| matches!(s.operation, Operation::Repair { .. }))
+            .filter(|s| {
+                matches!(
+                    s.operation,
+                    Operation::Repair { .. } | Operation::RepairMetadata { .. }
+                )
+            })
             .count();
         let locked = self
             .steps
@@ -1257,6 +1262,29 @@ mod tests {
     #[rstest]
     #[case(vec![], "")]
     #[case(vec![Operation::Noop], "Plan: 1 unchanged")]
+    #[case::metadata_only(
+        vec![Operation::RepairMetadata {
+            current: Default::default(),
+            desired: Default::default(),
+        }],
+        "Plan: 1 to repair"
+    )]
+    #[case::mixed_repairs(
+        vec![
+            Operation::Create,
+            Operation::Noop,
+            Operation::Repair {
+                current: crate::overlays::FileMode::from_bits(0o644),
+                desired: crate::overlays::FileMode::from_bits(0o600),
+            },
+            Operation::RepairMetadata {
+                current: Default::default(),
+                desired: Default::default(),
+            },
+            Operation::Deferred,
+        ],
+        "Plan: 1 to create, 1 unchanged, 2 to repair, 1 deferred"
+    )]
     #[case(
         vec![Operation::NeedsUnlock, Operation::Noop, Operation::Create,
             Operation::Conflict { current: crate::plan::ActualState::File },
