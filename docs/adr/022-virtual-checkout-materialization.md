@@ -15,6 +15,13 @@ Diff views are amended by
 base/index and index/target comparisons use private snapshots and Git's
 configured presentation, independently of aggregate checkout status.
 
+The obsolete declared-checkout sync implementation described in ADR-014 has been
+removed, including its `actions::git::sync` helpers and `sync::state` history.
+Virtual-checkout reconciliation remains available through `sync::sync_local`;
+its persisted associations remain required operational metadata. Source remote
+sync and declared-repository provisioning are separate current capabilities.
+The signature-helper and sync-history references below record the original design.
+
 ## Context
 
 Issue #141 asks for a second, distinct materialization mode: an overlay's

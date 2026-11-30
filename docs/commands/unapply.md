@@ -24,8 +24,10 @@ Options:
 ```
 
 When `NAME` is omitted, [infer active context](../usage/selection.md).
-Missing or ambiguous context requires an explicit name; the configured
-`host_overlay` is not a fallback, even with `apply.default_to_host` enabled.
+Missing context or equally strong overlay candidates can offer interactive selection
+with terminal stdin and stderr, unless `--no-prompt` is set; otherwise name the
+overlay explicitly. Ownership conflicts and ambiguous source mappings remain errors.
+The configured `host_overlay` is not a fallback, even with `apply.default_to_host` enabled.
 
 An explicit `NAME` retains the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data) for path rendering.

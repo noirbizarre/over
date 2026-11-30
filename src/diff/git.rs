@@ -444,6 +444,7 @@ fn source_virtual_comparisons(
         generated_destinations.extend(generated.sources.keys().cloned());
     }
     let base = vc::base_tree(&repo, Some(&record.base_oid))?;
+    let head = vc::base_tree(&repo, None)?;
     let mut base_entries = vc::tracked_entries(&base)?;
     let owns = |path: &Path| -> bool {
         path.strip_prefix(&managed).is_ok_and(|relative| {
@@ -537,7 +538,17 @@ fn source_virtual_comparisons(
                         &path,
                         &content,
                         mode,
-                        &[index_entries.get(&path).copied()],
+                        &[
+                            // Keep index mode precedence while recognizing materializer-written
+                            // base/HEAD blobs that a non-idempotent filter would corrupt.
+                            index_entries.get(&path).copied(),
+                            base_entries.get(&path).copied(),
+                            head.get_path(&path)
+                                .ok()
+                                // A directory replaced by a file cannot supply its fallback mode.
+                                .filter(|entry| entry.kind() == Some(git2::ObjectType::Blob))
+                                .map(|entry| (entry.id(), entry.filemode())),
+                        ],
                     )?;
                     right_entries.insert(path, canonical);
                 }

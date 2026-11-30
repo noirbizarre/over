@@ -13,7 +13,6 @@ use std::path::Path;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 
-use crate::actions::fs::SetPermissions;
 use crate::actions::partial::{BlockState, EnsurePartialBlock, canonical_content, find_block};
 use crate::desired::{DesiredEntry, MaterializationIntent};
 use crate::exec::{Action, Ctx};
@@ -117,6 +116,20 @@ impl Materializer for PartialFileMaterializer {
             unreachable!("MaterializerRegistry only calls materialize() after handles() passed")
         };
         crate::actions::partial::validate_block(marker, content)?;
+        if matches!(step.operation, Operation::Repair { .. }) {
+            if ctx.dry_run {
+                return Ok(());
+            }
+            let step = step.clone();
+            return tokio::task::spawn_blocking(move || {
+                let guard = crate::target_fs::MetadataGuard::capture(
+                    &step.entry.access.fs,
+                    &step.entry.target,
+                )?;
+                repair_permissions(&step, &guard)
+            })
+            .await?;
+        }
         if step.entry.access.fs.is_privileged() {
             if ctx.dry_run {
                 return Ok(());
@@ -126,8 +139,10 @@ impl Materializer for PartialFileMaterializer {
             let content = content.clone();
             return tokio::task::spawn_blocking(move || -> Result<()> {
                 let fs = &entry.access.fs;
-                if matches!(step_operation(&entry)?, Operation::Repair { .. }) {
-                    return fs.set_metadata(&entry.target, &entry.access.permissions);
+                let operation = step_operation(&entry)?;
+                if matches!(operation, Operation::Repair { .. }) {
+                    let guard = crate::target_fs::MetadataGuard::capture(fs, &entry.target)?;
+                    return repair_permissions(&PlanStep { entry, operation }, &guard);
                 }
                 let current = match actual::inspect_with(&entry.target, fs)? {
                     ActualState::Missing => String::new(),
@@ -167,19 +182,43 @@ impl Materializer for PartialFileMaterializer {
             })
             .await?;
         }
-        // Content already matches (#65) — only the permission mode needs
-        // fixing, so skip `EnsurePartialBlock` entirely (it would otherwise
-        // rewrite an already-correct block for no reason).
-        if let Operation::Repair { desired, .. } = &step.operation {
-            return SetPermissions::new(step.entry.target.clone(), *desired)
-                .execute(ctx)
-                .await;
-        }
         EnsurePartialBlock::new(step.entry.target.clone(), marker.clone(), content.clone())
             .with_permissions(step.entry.permissions)
             .execute(ctx)
             .await
     }
+}
+
+pub(crate) fn repair_permissions(
+    step: &PlanStep,
+    guard: &crate::target_fs::MetadataGuard,
+) -> Result<()> {
+    let MaterializationIntent::PartialFile { content, marker } = &step.entry.intent else {
+        unreachable!("partial permission repair requires a partial file")
+    };
+    let Operation::Repair { desired, .. } = step.operation else {
+        unreachable!("partial permission repair requires a repair operation")
+    };
+    crate::actions::partial::validate_block(marker, content)?;
+    guard.verify()?;
+    let fs = &step.entry.access.fs;
+    anyhow::ensure!(
+        matches!(
+            actual::inspect_with(&step.entry.target, fs)?,
+            ActualState::File
+        ),
+        "partial repair target is not a regular file"
+    );
+    let current = fs.read_to_string(&step.entry.target)?;
+    // Permission authority comes from the unchanged managed block, never from --force.
+    anyhow::ensure!(
+        matches!(find_block(&current, marker), BlockState::Found(existing) if existing == canonical_content(content)),
+        "partial target ownership changed since planning; rerun to re-evaluate"
+    );
+    let mut permissions = step.entry.access.permissions.clone();
+    permissions.mode = Some(desired);
+    // The metadata backend verifies the same identity again at the actual mutation boundary.
+    guard.apply(&permissions)
 }
 
 fn step_operation(entry: &DesiredEntry) -> Result<Operation> {

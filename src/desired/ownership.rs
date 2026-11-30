@@ -141,6 +141,12 @@ pub(crate) fn validate_directory_ancestors(path: &Path) -> anyhow::Result<()> {
 
 pub(crate) fn check(tree: &DesiredTree) -> Vec<OwnershipIssue> {
     let mut diagnostics = Vec::new();
+    if let Err(error) = directory_metadata(tree) {
+        diagnostics.push(OwnershipIssue {
+            key: None,
+            message: format!("{error:#}"),
+        });
+    }
     // Resolve parent aliases once per entry, retaining managed symlink leaves as
     // deployment locations rather than accidentally claiming their referents.
     let locations: Vec<_> = tree
@@ -242,6 +248,101 @@ pub(crate) fn check(tree: &DesiredTree) -> Vec<OwnershipIssue> {
         }
     }
     diagnostics
+}
+
+/// Resolve identities before comparing: a login name and its numeric ID agree.
+pub(crate) fn merge_directory_permissions(
+    a: &crate::overlays::Permissions,
+    b: &crate::overlays::Permissions,
+) -> anyhow::Result<crate::overlays::Permissions> {
+    use crate::overlays::{Identity, Permissions};
+    fn identity(
+        a: &Option<Identity>,
+        b: &Option<Identity>,
+        group: bool,
+    ) -> anyhow::Result<Option<Identity>> {
+        let resolve = |value: &Option<Identity>| {
+            value
+                .as_ref()
+                .map(|value| crate::target_fs::resolve_identity(value, group))
+                .transpose()
+        };
+        let (a, b) = (resolve(a)?, resolve(b)?);
+        anyhow::ensure!(
+            a.is_none() || b.is_none() || a == b,
+            "incompatible directory-wide {} requirements ({a:?} versus {b:?})",
+            if group { "group" } else { "ownership" }
+        );
+        Ok(a.or(b).map(Identity::Id))
+    }
+    anyhow::ensure!(
+        a.mode.is_none() || b.mode.is_none() || a.mode == b.mode,
+        "incompatible directory-wide mode requirements ({:?} versus {:?})",
+        a.mode,
+        b.mode
+    );
+    Ok(Permissions {
+        mode: a.mode.or(b.mode),
+        owner: identity(&a.owner, &b.owner, false)?,
+        group: identity(&a.group, &b.group, true)?,
+    })
+}
+
+pub(crate) fn directory_metadata(
+    tree: &DesiredTree,
+) -> anyhow::Result<std::collections::BTreeMap<PathBuf, crate::overlays::Permissions>> {
+    use anyhow::Context as _;
+    let mut directories =
+        std::collections::BTreeMap::<PathBuf, (crate::target_fs::Access, String)>::new();
+    for entry in tree.entries() {
+        let assignments = if entry.intent.is_virtual_checkout() {
+            crate::materialize::virtual_checkout::metadata::directory_assignments(entry)?
+        } else if matches!(entry.intent, MaterializationIntent::Directory) {
+            vec![(entry.target.clone(), entry.access.clone())]
+        } else {
+            continue;
+        };
+        let (overlay, source) = owner(entry);
+        for (path, mut access) in assignments {
+            // A scaffold replacement severs the old alias; compare the prospective
+            // location instead of imposing metadata on its former referent.
+            let location = match tree.blocking_scaffold(&path)? {
+                Some(parent) => access
+                    .fs
+                    .location(&parent)?
+                    .join(path.strip_prefix(parent)?),
+                None => access.fs.location(&path)?,
+            };
+            let participant = format!("{overlay}: {source} -> {}", path.display());
+            if let Some((previous, participants)) = directories.get_mut(&location) {
+                let context = || {
+                    format!(
+                        "conflicting directory metadata at '{}': {} conflicts with {}; use compatible directory policies or remap the target",
+                        location.display(),
+                        participants,
+                        participant
+                    )
+                };
+                anyhow::ensure!(
+                    previous.fs.is_privileged() == access.fs.is_privileged(),
+                    "{} (incompatible sudo policy)",
+                    context()
+                );
+                previous.permissions =
+                    merge_directory_permissions(&previous.permissions, &access.permissions)
+                        .with_context(context)?;
+                participants.push_str(&format!(", {participant}"));
+            } else {
+                access.permissions =
+                    merge_directory_permissions(&Default::default(), &access.permissions)?;
+                directories.insert(location, (access, participant));
+            }
+        }
+    }
+    Ok(directories
+        .into_iter()
+        .map(|(path, (access, _))| (path, access.permissions))
+        .collect())
 }
 
 pub(crate) fn conflict(
@@ -373,6 +474,28 @@ mod tests {
     use crate::exec::Context;
     use crate::lint::{LintResult, lint_overlay_with_context, lint_repository_with_context};
     use crate::overlays::Repository;
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_directory_identity_names_and_numeric_ids_describe_the_same_requirement() {
+        use crate::overlays::{Identity, Permissions};
+        let name = Identity::Name("root".into());
+        let id = crate::target_fs::resolve_identity(&name, false).unwrap();
+        let named = Permissions {
+            owner: Some(name),
+            ..Default::default()
+        };
+        let numeric = Permissions {
+            owner: Some(Identity::Id(id)),
+            ..Default::default()
+        };
+        for (first, second) in [(&named, &numeric), (&numeric, &named)] {
+            assert_eq!(
+                super::merge_directory_permissions(first, second).unwrap(),
+                numeric
+            );
+        }
+    }
 
     #[test]
     fn shared_directory_ownership_conflicts_are_rejected_before_reconciliation() {

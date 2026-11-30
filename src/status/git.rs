@@ -9,13 +9,12 @@
 //! only ever *reads* whatever `actions::git::clone_repositories` (called
 //! directly by `Overlay::apply`, before the `Plan`/`Materializer` pipeline
 //! runs) already put on disk. Manage declared repositories with ordinary Git:
-//! the `over sync` CLI excludes them, while [`crate::sync::sync`] retains
-//! separate library synchronization support.
+//! [`crate::sync::sync_local`] excludes them.
 //!
 //! **Root vs. declared entries (#140, ADR-021):** [`Provenance::Git`]'s
 //! `repo_key` distinguishes the overlay's own root checkout (`repo_key ==
 //! `[`ROOT_PATH`](crate::actions::git::config::ROOT_PATH)`, inspected as a
-//! content repository and supported by the broader library sync API) from
+//! content repository) from
 //! any other declared repository
 //! (an opaque, provisioned-only resource — e.g. a plugin-manager clone at a
 //! subpath). [`inspect`] branches on that key: the root entry keeps the
@@ -34,7 +33,7 @@
 //!
 //! Reconciliation reports use `inspect_reporting` for every declared repository,
 //! including root entries: only provisioning and declared revisions matter there.
-//! Content and operation state remain relevant to synchronization and removal safety.
+//! Content and operation state remain relevant to removal safety.
 
 use std::path::Path;
 

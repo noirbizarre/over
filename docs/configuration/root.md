@@ -186,18 +186,20 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 
 | Commands | Without an explicit name |
 | --- | --- |
-| `apply` | Infer active context, then use the host only if `apply.default_to_host` is true; otherwise require an explicit overlay |
-| `sync` | Infer active context, then use the host only if `sync.default_to_host` is true; otherwise require an explicit overlay or `--all` |
+| `apply` | Infer active context, then use the host only if `apply.default_to_host` is true; otherwise interactive selection or an explicit overlay |
+| `sync` | Infer active context, then use the host only if `sync.default_to_host` is true; otherwise interactive selection, an explicit overlay or `--all` |
 | `data` | Infer active context, then use the host, otherwise require an explicit overlay |
 | `status`, `diff` | Infer active context, then use the host, otherwise all overlays; `--all` overrides selection |
-| `add`, `git add`, `git mount`, `unapply`, `commit`, `restore` | Infer active context, otherwise require an explicit overlay |
+| `add`, `git add`, `git mount`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
 | `log` | Infer context, otherwise source-repository history; no default selection |
 | `lint` | Check the repository; the host does not narrow it |
 | `doctor` | Check all runtime overlays unless named; static lint and global checks remain repository-wide |
 
 See [contextual overlay selection](../usage/selection.md) for ranked evidence,
-Git associations, sibling files, and ambiguity errors. Ambiguity does not fall
-through to the host.
+Git associations, sibling files, and eligible interactive choices. Selection requires
+terminal stdin and stderr and honors `--no-prompt` where available. Conflicting
+operand ownership and ambiguous source mappings remain errors. Ambiguity does not
+fall through to the host.
 
 The host overlay's own `host` mapping supplies machine-specific overrides to each
 overlay's local `host` defaults. Its `data`, ancestors, and dependency graph do not
@@ -229,7 +231,8 @@ literal booleans; strings and numbers are rejected.
 The removed `default_overlay` key is ignored with a migration warning. Rename it
 to `host_overlay`; enable `apply.default_to_host` separately only if you want
 the host deployed by bare apply. Enable `sync.default_to_host` separately for
-bare sync. Other mutations require active or explicit selection; use
+bare sync. Other mutations infer active context or offer eligible interactive selection;
+name an overlay explicitly when prompting is unavailable. Use
 `over sync --all` to select every overlay.
 
 ## Overlay discovery

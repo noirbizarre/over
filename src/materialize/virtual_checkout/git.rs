@@ -1,7 +1,7 @@
 //! Git plumbing for virtual checkout materialization (#141).
 //!
-//! Deliberately separate from `actions::git::sync` (fetch/merge/push
-//! against a remote, ADR-014): a virtual checkout's "source" is the
+//! Deliberately separate from source-repository remote synchronization:
+//! a virtual checkout's "source" is the
 //! overlay's own repository, already on disk — reconciling it with the
 //! materialized target never involves network I/O, only local git objects.
 //! See ADR-022 for the full design.
@@ -139,6 +139,15 @@ pub(crate) fn scoped_entries_with_index(
         );
     }
     Ok(entries)
+}
+
+/// Encode a filesystem path for a raw Git index entry.
+pub(crate) fn encode_index_path(path: &Path) -> Result<Vec<u8>> {
+    let path = path.to_str().context("source path is not UTF-8")?;
+    // Backslashes are filename bytes on Unix, but native separators on Windows.
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
+    Ok(path.as_bytes().to_vec())
 }
 
 /// Reject invalid names only after narrowing to the selected Git namespace.
@@ -1309,12 +1318,7 @@ pub(crate) fn commit_selected_prepared(
                 id: repo.blob(bytes)?,
                 flags: 0,
                 flags_extended: 0,
-                path: path
-                    .to_str()
-                    .context("source path is not UTF-8")?
-                    // Raw index entries need Git separators even on Windows.
-                    .replace('\\', "/")
-                    .into_bytes(),
+                path: encode_index_path(path)?,
             };
             index.add(&entry)?;
         } else if index.get_path(path, 0).is_some() {
@@ -2102,7 +2106,7 @@ pub(crate) fn commit_changes(
         .create_updated(repo, &head_tree)
         .with_context(|| format!("failed to build updated tree for '{}'", target.display()))?;
     let tree = repo.find_tree(tree_id)?;
-    let sig = crate::actions::git::sync::signature(repo)?;
+    let sig = repo.signature()?;
     repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&head_commit])
         .with_context(|| "failed to create commit".to_string())
 }

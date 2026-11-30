@@ -70,8 +70,9 @@ report it as applied, and reading the target prints `Hello from Over!`.
 selects the **target** directory, just like `--target`, changing what `~` means
 in destinations. Explicit flags take precedence over these environment variables.
 Without these overrides, the defaults are `~/.dotfiles` and your home directory.
-Explicit `apps/hello` selection avoids contextual inference and missing-selection
-errors; overlay selection does not open an interactive chooser.
+Explicit `apps/hello` selection bypasses contextual inference and interactive
+selection. Without a name, eligible commands can offer an overlay picker in a
+terminal; see [contextual selection](usage/selection.md) for fallbacks and errors.
 
 To reverse this example, run:
 

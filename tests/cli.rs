@@ -1377,42 +1377,36 @@ fn doctor_fix_never_touches_a_merely_modified_block() -> TestResult {
 }
 
 #[test]
-fn doctor_reports_a_stale_xdg_sync_record() -> TestResult {
-    use over::sync::state::{CheckoutRecord, SyncState};
-
-    #[derive(serde::Serialize)]
-    struct Envelope<T> {
-        version: u32,
-        state: T,
-    }
-
+fn doctor_reports_a_stale_virtual_checkout_record() -> TestResult {
     let tmp = TempDir::new()?;
     let root = tmp.path().join("root");
     fs::create_dir_all(&root)?;
     let missing_target = root.join("nonexistent");
 
-    let mut checkouts = std::collections::HashMap::new();
-    checkouts.insert(
-        missing_target.to_string_lossy().to_string(),
-        CheckoutRecord {
-            overlay: "dotfiles".to_string(),
-            repo_key: ".".to_string(),
-            worktree: None,
-            last_synced_oid: None,
-            last_synced_at: None,
-            last_outcome: None,
-        },
-    );
-    let envelope = Envelope {
-        version: 1,
-        state: SyncState { checkouts },
+    // Use the on-disk contract: virtual-checkout bookkeeping is intentionally private.
+    let envelope = toml::toml! {
+        version = 4
+        [state.checkouts]
     };
+    let mut envelope = toml::Value::Table(envelope);
+    envelope["state"]["checkouts"]
+        .as_table_mut()
+        .unwrap()
+        .insert(
+            missing_target.to_string_lossy().to_string(),
+            toml::Value::Table(toml::toml! {
+                overlay = "dotfiles"
+                managed_path = ""
+                base_oid = "deadbeef"
+                created_at = 0
+            }),
+        );
 
     let xdg_state_home = TempDir::new()?;
     let over_state_dir = xdg_state_home.path().join("over");
     fs::create_dir_all(&over_state_dir)?;
     fs::write(
-        over_state_dir.join("sync.toml"),
+        over_state_dir.join("virtual_checkout.toml"),
         toml::to_string(&envelope)?,
     )?;
 
@@ -1424,7 +1418,64 @@ fn doctor_reports_a_stale_xdg_sync_record() -> TestResult {
         .env("XDG_STATE_HOME", xdg_state_home.path())
         .assert()
         .success()
-        .stdout(contains("stale sync record"));
+        .stdout(contains("stale virtual checkout record"));
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case("version = 999999\n[state]\n")]
+#[case("not valid TOML [")]
+#[case(
+    "version = 1\n[state.checkouts.\"/nonexistent/target\"]\noverlay = 'gone'\nrepo_key = '.'\n"
+)]
+fn doctor_ignores_obsolete_sync_history_without_changing_it(#[case] content: &str) -> TestResult {
+    let repo = setup_overlay_repo();
+    let root = TempDir::new()?;
+    let xdg = TempDir::new()?;
+    let state_dir = xdg.path().join("over");
+    fs::create_dir_all(&state_dir)?;
+    let history = state_dir.join("sync.toml");
+    fs::write(&history, content)?;
+
+    Command::cargo_bin("over")?
+        .arg("--home")
+        .arg(repo.path())
+        .args(["doctor", "--target"])
+        .arg(root.path())
+        .env("XDG_STATE_HOME", xdg.path())
+        .assert()
+        .success()
+        .stdout(contains("sync state").not())
+        .stdout(contains("stale sync record").not());
+    assert_eq!(fs::read_to_string(history)?, content);
+    assert!(!state_dir.join("sync.toml.lock").exists());
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case("version = 999999\n[state]\n")]
+#[case("not valid TOML [")]
+fn doctor_reports_corrupt_virtual_checkout_state_without_changing_it(
+    #[case] content: &str,
+) -> TestResult {
+    let repo = setup_overlay_repo();
+    let root = TempDir::new()?;
+    let xdg = TempDir::new()?;
+    let state_dir = xdg.path().join("over");
+    fs::create_dir_all(&state_dir)?;
+    let state = state_dir.join("virtual_checkout.toml");
+    fs::write(&state, content)?;
+
+    Command::cargo_bin("over")?
+        .arg("--home")
+        .arg(repo.path())
+        .args(["doctor", "--target"])
+        .arg(root.path())
+        .env("XDG_STATE_HOME", xdg.path())
+        .assert()
+        .failure()
+        .stdout(contains("failed to read virtual checkout state"));
+    assert_eq!(fs::read_to_string(state)?, content);
     Ok(())
 }
 

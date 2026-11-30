@@ -11,7 +11,6 @@ use anyhow::{Context as _, Result};
 
 use crate::materialize::virtual_checkout::state::{self as vc_state, VirtualCheckoutState};
 use crate::overlays::Repository;
-use crate::sync::state::{self as sync_state, SyncState};
 use crate::xdg::XdgDirs;
 use crate::xdg::state::StateFile;
 
@@ -69,19 +68,19 @@ fn probe_writable(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Stale `sync.toml`/`virtual_checkout.toml` records (turned up during
+/// Stale `virtual_checkout.toml` records (turned up during
 /// #149's exploration as a natural doctor check): a record whose target no
 /// longer exists on disk, or whose overlay no longer resolves in `repo`.
 pub async fn xdg_state_findings(repo: &Repository) -> Result<Vec<Finding>> {
-    xdg_state_findings_in(repo, &sync_state::state_file()?, &vc_state::state_file()?).await
+    xdg_state_findings_in(repo, &vc_state::state_file()?).await
 }
 
 /// Test-support variant of [`xdg_state_findings`] taking isolated
-/// `StateFile`s — mirrors `sync::state`/`virtual_checkout::state`'s own
+/// `StateFile` — mirrors `virtual_checkout::state`'s own
 /// `_in`-suffixed functions, so tests never touch the real
 /// `$XDG_STATE_HOME`.
 ///
-/// Sync history is informational, but virtual-checkout associations preserve
+/// Virtual-checkout associations preserve
 /// the historical base and ownership scope used by safety checks. Losing an
 /// association leaves target files intact but requires a matching backup to
 /// recover its previous base. Stale records are warnings because unavailable
@@ -90,27 +89,11 @@ pub async fn xdg_state_findings(repo: &Repository) -> Result<Vec<Finding>> {
 /// touching that state cannot proceed.
 async fn xdg_state_findings_in(
     repo: &Repository,
-    sync_file: &StateFile<SyncState>,
     vc_file: &StateFile<VirtualCheckoutState>,
 ) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
 
     // Atomic snapshot reads avoid creating lock files during diagnostics.
-    match sync_file.inspect().await {
-        Ok(state) => {
-            for (target, record) in &state.checkouts {
-                findings.extend(stale_record_findings(
-                    "sync",
-                    repo,
-                    target,
-                    &record.overlay,
-                    true,
-                ));
-            }
-        }
-        Err(e) => findings.push(Finding::error(format!("failed to read sync state: {e}"))),
-    }
-
     match vc_file.inspect().await {
         Ok(state) => {
             for (target, record) in &state.checkouts {
@@ -175,7 +158,6 @@ fn stale_record_findings(
 mod tests {
     use super::*;
     use crate::materialize::virtual_checkout::state::VirtualCheckoutRecord;
-    use crate::sync::state::CheckoutRecord;
     use tempfile::TempDir;
 
     #[test]
@@ -235,11 +217,8 @@ mod tests {
         Repository::new(tmp.path().to_path_buf())
     }
 
-    fn empty_state_files(tmp: &TempDir) -> (StateFile<SyncState>, StateFile<VirtualCheckoutState>) {
-        (
-            StateFile::new(tmp.path().join("sync.toml")),
-            StateFile::new(tmp.path().join("virtual_checkout.toml")),
-        )
+    fn empty_state_file(tmp: &TempDir) -> StateFile<VirtualCheckoutState> {
+        StateFile::new(tmp.path().join("virtual_checkout.toml"))
     }
 
     #[tokio::test]
@@ -247,10 +226,9 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let repo = repo_with_overlay(&tmp, "dotfiles");
         let state_dir = tmp.path().join("missing/state");
-        let sync_file = StateFile::new(state_dir.join("sync.toml"));
         let vc_file = StateFile::new(state_dir.join("virtual_checkout.toml"));
         assert!(
-            xdg_state_findings_in(&repo, &sync_file, &vc_file)
+            xdg_state_findings_in(&repo, &vc_file)
                 .await
                 .unwrap()
                 .is_empty()
@@ -262,19 +240,18 @@ mod tests {
     async fn xdg_state_findings_flags_a_target_that_no_longer_exists() {
         let tmp = TempDir::new().unwrap();
         let repo = repo_with_overlay(&tmp, "dotfiles");
-        let (sync_file, vc_file) = empty_state_files(&tmp);
+        let vc_file = empty_state_file(&tmp);
+        let source = tmp.path().to_path_buf();
 
-        sync_file
-            .update(|s| {
+        vc_file
+            .update(move |s| {
                 s.checkouts.insert(
                     "/nonexistent/target".to_string(),
-                    CheckoutRecord {
+                    VirtualCheckoutRecord {
                         overlay: "dotfiles".to_string(),
-                        repo_key: ".".to_string(),
-                        worktree: None,
-                        last_synced_oid: None,
-                        last_synced_at: None,
-                        last_outcome: None,
+                        source_repository: Some(source),
+                        managed_path: "dotfiles".into(),
+                        ..Default::default()
                     },
                 );
                 Ok(())
@@ -282,9 +259,7 @@ mod tests {
             .await
             .unwrap();
 
-        let findings = xdg_state_findings_in(&repo, &sync_file, &vc_file)
-            .await
-            .unwrap();
+        let findings = xdg_state_findings_in(&repo, &vc_file).await.unwrap();
         assert_eq!(findings.len(), 1);
         assert!(findings[0].line.contains("no longer exists"));
     }
@@ -293,22 +268,21 @@ mod tests {
     async fn xdg_state_findings_flags_an_overlay_that_no_longer_resolves() {
         let tmp = TempDir::new().unwrap();
         let repo = Repository::new(tmp.path().to_path_buf());
-        let (sync_file, vc_file) = empty_state_files(&tmp);
+        let vc_file = empty_state_file(&tmp);
         // The record's target does exist, but its overlay doesn't.
         let target = tmp.path().join("target");
         fs::create_dir_all(&target).unwrap();
+        let source = tmp.path().to_path_buf();
 
-        sync_file
+        vc_file
             .update(move |s| {
                 s.checkouts.insert(
                     target.to_string_lossy().to_string(),
-                    CheckoutRecord {
+                    VirtualCheckoutRecord {
                         overlay: "gone".to_string(),
-                        repo_key: ".".to_string(),
-                        worktree: None,
-                        last_synced_oid: None,
-                        last_synced_at: None,
-                        last_outcome: None,
+                        source_repository: Some(source),
+                        managed_path: "gone".into(),
+                        ..Default::default()
                     },
                 );
                 Ok(())
@@ -316,9 +290,7 @@ mod tests {
             .await
             .unwrap();
 
-        let findings = xdg_state_findings_in(&repo, &sync_file, &vc_file)
-            .await
-            .unwrap();
+        let findings = xdg_state_findings_in(&repo, &vc_file).await.unwrap();
         assert_eq!(findings.len(), 1);
         assert!(findings[0].line.contains("no longer found"));
     }
@@ -327,21 +299,20 @@ mod tests {
     async fn xdg_state_findings_is_empty_for_a_healthy_record() {
         let tmp = TempDir::new().unwrap();
         let repo = repo_with_overlay(&tmp, "dotfiles");
-        let (sync_file, vc_file) = empty_state_files(&tmp);
+        let vc_file = empty_state_file(&tmp);
         let target = tmp.path().join("target");
         fs::create_dir_all(&target).unwrap();
+        let source = tmp.path().to_path_buf();
 
-        sync_file
+        vc_file
             .update(move |s| {
                 s.checkouts.insert(
                     target.to_string_lossy().to_string(),
-                    CheckoutRecord {
+                    VirtualCheckoutRecord {
                         overlay: "dotfiles".to_string(),
-                        repo_key: ".".to_string(),
-                        worktree: None,
-                        last_synced_oid: None,
-                        last_synced_at: None,
-                        last_outcome: None,
+                        source_repository: Some(source),
+                        managed_path: "dotfiles".into(),
+                        ..Default::default()
                     },
                 );
                 Ok(())
@@ -349,9 +320,7 @@ mod tests {
             .await
             .unwrap();
 
-        let findings = xdg_state_findings_in(&repo, &sync_file, &vc_file)
-            .await
-            .unwrap();
+        let findings = xdg_state_findings_in(&repo, &vc_file).await.unwrap();
         assert!(findings.is_empty());
     }
 
@@ -360,7 +329,7 @@ mod tests {
         let current = TempDir::new().unwrap();
         let foreign = TempDir::new().unwrap();
         let repo = repo_with_overlay(&current, "shared");
-        let (sync_file, vc_file) = empty_state_files(&current);
+        let vc_file = empty_state_file(&current);
         let target = foreign.path().join("target");
         fs::create_dir(&target).unwrap();
         let foreign_root = foreign.path().to_path_buf();
@@ -381,17 +350,15 @@ mod tests {
             })
             .await
             .unwrap();
-        let findings = xdg_state_findings_in(&repo, &sync_file, &vc_file)
-            .await
-            .unwrap();
+        let findings = xdg_state_findings_in(&repo, &vc_file).await.unwrap();
         assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[tokio::test]
-    async fn xdg_state_findings_covers_virtual_checkout_records_too() {
+    async fn records_without_source_identity_still_report_missing_targets() {
         let tmp = TempDir::new().unwrap();
         let repo = Repository::new(tmp.path().to_path_buf());
-        let (sync_file, vc_file) = empty_state_files(&tmp);
+        let vc_file = empty_state_file(&tmp);
 
         vc_file
             .update(|s| {
@@ -411,9 +378,7 @@ mod tests {
             .await
             .unwrap();
 
-        let findings = xdg_state_findings_in(&repo, &sync_file, &vc_file)
-            .await
-            .unwrap();
+        let findings = xdg_state_findings_in(&repo, &vc_file).await.unwrap();
         // Legacy state lacks source identity, so only the missing target is certain.
         assert_eq!(findings.len(), 1);
         assert!(findings[0].line.contains("no longer exists"));
@@ -428,7 +393,7 @@ mod tests {
     ) {
         let tmp = TempDir::new().unwrap();
         let repo = Repository::new(tmp.path().into());
-        let (sync_file, vc_file) = empty_state_files(&tmp);
+        let vc_file = empty_state_file(&tmp);
         let source = (!legacy).then(|| tmp.path().to_path_buf());
         let target = tmp.path().join("target");
         fs::create_dir(&target).unwrap();
@@ -447,27 +412,26 @@ mod tests {
             })
             .await
             .unwrap();
-        let findings = xdg_state_findings_in(&repo, &sync_file, &vc_file)
-            .await
-            .unwrap();
+        let findings = xdg_state_findings_in(&repo, &vc_file).await.unwrap();
         assert_eq!(findings.len(), usize::from(!legacy));
         if !legacy {
             assert!(findings[0].line.contains("no longer found"));
         }
     }
 
+    #[rstest::rstest]
+    #[case("version = 999999\n[state]\n")]
+    #[case("not valid TOML [")]
     #[tokio::test]
-    async fn xdg_state_findings_reports_an_error_for_a_corrupt_state_file() {
+    async fn xdg_state_findings_reports_an_error_for_a_corrupt_state_file(#[case] content: &str) {
         let tmp = TempDir::new().unwrap();
         let repo = Repository::new(tmp.path().to_path_buf());
-        let (sync_file, vc_file) = empty_state_files(&tmp);
+        let vc_file = empty_state_file(&tmp);
 
-        // A schema version this crate doesn't know how to migrate.
-        fs::write(tmp.path().join("sync.toml"), "version = 999999\n[state]\n").unwrap();
+        // Both malformed data and unknown future versions must block state consumers.
+        fs::write(tmp.path().join("virtual_checkout.toml"), content).unwrap();
 
-        let findings = xdg_state_findings_in(&repo, &sync_file, &vc_file)
-            .await
-            .unwrap();
+        let findings = xdg_state_findings_in(&repo, &vc_file).await.unwrap();
         assert_eq!(findings.len(), 1);
         assert!(matches!(
             findings[0].severity,

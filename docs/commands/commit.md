@@ -29,11 +29,14 @@ Options:
 
 When `--overlay` is omitted, infer the overlay from the named paths' recorded
 checkout ownership, or from the current source descriptor, Git association, or
-recorded checkout context. Named paths must identify a single overlay; ambiguous
-paths or paths belonging to different overlays require explicit selection.
+recorded checkout context. Named paths must identify a single overlay; compatible
+ambiguous operands can offer an interactive choice, while paths belonging to
+different overlays remain an error.
 The configured `host_overlay` is not a
 fallback, even with `apply.default_to_host` enabled. Missing or ambiguous
-selection requires `--overlay NAME`.
+selection offers a picker with terminal stdin and stderr, unless `--no-prompt`
+is set; otherwise use `--overlay NAME`. Selection does not resolve ambiguous
+source mappings or bypass ownership validation. See [selection](../usage/selection.md).
 Commit does not discover every overlay to infer ownership.
 
 An explicit `--overlay NAME` retains the configured host's

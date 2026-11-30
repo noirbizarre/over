@@ -529,9 +529,11 @@ impl Overlay {
                 }
             }
         }
+        // Freeze the compatible graph-wide union before any participant publishes;
+        // metadata-only and Noop participants still contribute independent fields.
+        let mut directory_metadata = crate::plan::DirectoryMetadata::prepare(&desired)?;
         crate::materialize::encrypted::prepare(&desired, ctx).await?;
         let mut applied = Vec::new();
-        let mut directory_metadata = crate::plan::DirectoryMetadata::default();
         let publication = async {
             for overlay in &participants {
                 let overlay_ctx = ctx.with_overlay(overlay.clone());

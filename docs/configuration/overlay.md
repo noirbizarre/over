@@ -136,9 +136,11 @@ template limitations.
 
 Textual templates render strings, including when the entire template is a single
 `{{ expression }}`. They keep that behavior. Typed templating is a separate,
-opt-in library API for configuration fields whose schema expects native values.
-**No existing configuration field opts in yet**; this API prepares support for
-future consumers such as package-list hook fields.
+opt-in API for configuration fields whose schema expects native values.
+Package-manager builtin hooks currently use it for `packages`, and Homebrew also
+uses it for `taps` and `casks`. These fields accept literal string lists or complete
+typed expressions; see the [builtin list-expression rules](../install-config.md#package-manager-builtins)
+for defaults, operand validation, and empty-list behavior.
 
 For an opted-in field, a single complete `{{ expression }}` yields a native
 MiniJinja value, validated against the destination type. Surrounding whitespace

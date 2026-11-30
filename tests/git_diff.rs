@@ -525,6 +525,75 @@ fn target_clean_filters_use_source_attributes_without_creating_false_changes() {
 
 #[cfg(unix)]
 #[rstest]
+fn known_canonical_targets_are_not_cleaned_again_when_the_index_is_independently_staged(
+    #[values(false, true)] target_is_head: bool,
+    #[values(false, true)] filter_unavailable: bool,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new(true);
+    fixture.over("unapply", &[]);
+    fixture.git(&["config", "filter.prefix.clean", "sed 's/^/clean:/'"]);
+    fixture.git(&["config", "filter.prefix.required", "true"]);
+    fixture.git(&["config", "core.filemode", "false"]);
+    fs::write(
+        fixture.source.join(".gitattributes"),
+        "ov/file filter=prefix\n",
+    )
+    .unwrap();
+    // Force a fresh clean instead of relying on Git invalidating its cached stat.
+    fs::write(fixture.source.join("ov/file"), "original\n").unwrap();
+    fixture.commit();
+    fixture.over("apply", &["--no-prompt"]);
+    let base = String::from_utf8(fixture.git(&["rev-parse", "HEAD"]).stdout).unwrap();
+    assert_eq!(
+        fs::read(fixture.target.join("file")).unwrap(),
+        b"clean:original\n"
+    );
+
+    fs::write(fixture.source.join("ov/file"), "head\n").unwrap();
+    fixture.commit();
+    fs::write(fixture.source.join("ov/file"), "staged independently\n").unwrap();
+    fixture.git(&["add", "ov/file"]);
+    let target_revision = if target_is_head { "HEAD" } else { base.trim() };
+    let canonical = fixture.git(&["show", &format!("{target_revision}:ov/file")]);
+    fs::write(fixture.target.join("file"), canonical.stdout).unwrap();
+    // Recognition must still normalize modes when Git ignores executable bits.
+    fs::set_permissions(
+        fixture.target.join("file"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    // Build the Git oracle before inventorying inputs: write-tree may create objects.
+    let index_tree = String::from_utf8(fixture.git(&["write-tree"]).stdout).unwrap();
+    let expected_unstaged =
+        fixture.git(&["diff", index_tree.trim(), target_revision, "--", "ov/file"]);
+    let expected_staged = fixture.git(&["diff", base.trim(), index_tree.trim(), "--", "ov/file"]);
+    if filter_unavailable {
+        fixture.git(&["config", "filter.prefix.clean", "exit 1"]);
+    }
+    let before_source = inventory(&fixture.source);
+    let before_target = inventory(&fixture.target);
+    let before_state = inventory(&fixture.temp.path().join("state"));
+
+    let status = fixture.over("status", &["--short"]);
+    assert!(
+        String::from_utf8_lossy(&status.stdout).starts_with("MM\t"),
+        "{status:?}"
+    );
+    let unstaged = fixture.over("diff", &[]);
+    assert_eq!(unstaged.stdout, expected_unstaged.stdout);
+    assert_eq!(
+        fixture.over("diff", &["--staged"]).stdout,
+        expected_staged.stdout
+    );
+    assert_eq!(inventory(&fixture.source), before_source);
+    assert_eq!(inventory(&fixture.target), before_target);
+    assert_eq!(inventory(&fixture.temp.path().join("state")), before_state);
+}
+
+#[cfg(unix)]
+#[rstest]
 #[case(false)]
 #[case(true)]
 fn textconv_uses_git_configuration_without_persisting_cache_refs(#[case] checkout: bool) {
@@ -897,6 +966,8 @@ fn virtual_file_directory_replacements_show_deleted_and_added_content(
     #[case] directory_replaces_file: bool,
 ) {
     let fixture = Fixture::new(true);
+    // Windows ignores executable bits; a replaced directory must never supply a file mode.
+    fixture.git(&["config", "core.filemode", "false"]);
     if !directory_replaces_file {
         fixture.over("unapply", &[]);
         fs::remove_file(fixture.source.join("ov/file")).unwrap();

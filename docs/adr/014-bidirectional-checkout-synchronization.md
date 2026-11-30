@@ -2,23 +2,28 @@
 
 **Status:** accepted
 
-## Command scope superseded by #231
+## Synchronization scope superseded by #231
 
 `over sync` now reconciles virtual checkouts locally, with opt-in pull/rebase and
 push for the Over source repository only. All overlay-declared Git repositories,
 including root checkouts and their worktrees, have user-managed Git lifecycles.
-The declared-checkout implementation below remains a separate library capability;
-its merge/abort workflow is no longer exposed through this command. See the
-[current sync contract](../commands/sync.md). The following records the original decision.
+The obsolete declared-checkout implementation and library entry point `sync::sync`
+have been removed, together with `sync::state`, `SyncOptions::abort`, and
+`SyncOutcome::{Merged, Pushed, Aborted}`. The CLI rejects `--continue` and `--abort`;
+recover source rebases with native Git. Existing `sync.toml` history is ignored,
+not migrated or deleted. `sync::sync_local`, source-repository remote sync, and
+declared-repository provisioning remain supported. See the
+[current sync contract](../commands/sync.md). The following records the historical decision.
 
 ## Safety amendment (#195)
 
-The [current safety contract](../usage/safety.md) clarifies that `--abort`
+The historical declared-checkout implementation clarified that `--abort`
 hard-resets tracked/index changes only for an in-progress merge; it is not
 equivalent to Git's protective merge abort. Other operation states refuse.
 Abort previews do not reset, and all sync previews avoid Git-object/state writes.
 Fast-forward checkout refuses ignored obstructions before advancing the local
-branch. Virtual refresh retains existing access permissions.
+branch. That implementation has since been removed. Virtual refresh still
+retains existing access permissions; see the [current safety contract](../usage/safety.md).
 
 ## Context
 

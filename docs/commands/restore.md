@@ -104,8 +104,12 @@ are not expanded; quote names containing shell metacharacters.
 
 `--overlay NAME` takes priority, followed by [contextual inference](../usage/selection.md)
 from all selected paths, including mapped destinations outside the base target.
-With no contextual candidates, require `--overlay NAME`; `host_overlay` is not a fallback. Ambiguous
-selection requires an explicit `--overlay`, even with a default. `--target` sets
+Missing context or equally strong overlay candidates can offer an interactive
+chooser when stdin and stderr are terminals; otherwise supply `--overlay NAME`.
+`host_overlay` is not a fallback. Conflicting operand ownership and ambiguous
+mappings within one overlay remain errors. Choosing an overlay does not approve
+discarding changes: the separate confirmation above still applies (`--yes`
+approves the operation, not overlay selection). `--target` sets
 the destination meaning of `~`; it does not change how relative file arguments
 are resolved.
 

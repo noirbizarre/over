@@ -113,6 +113,169 @@ fn commit_all(repo: &git2::Repository) {
     .unwrap();
 }
 
+#[cfg(unix)]
+#[rstest::rstest]
+#[case("mode", false, false)]
+#[case("mode", true, false)]
+#[case("mode", false, true)]
+#[case("mode", true, true)]
+#[case("owner", false, false)]
+#[case("group", true, false)]
+fn disjoint_projections_reject_conflicting_directory_metadata_before_any_publication(
+    #[case] field: &str,
+    #[case] reversed: bool,
+    #[case] alias: bool,
+) {
+    use serde_json::json;
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = Fixture::new();
+    let actual = fs::metadata(&fixture.source).unwrap();
+    let id = if field == "owner" {
+        actual.uid()
+    } else {
+        actual.gid()
+    };
+    let other = if id == 0 { 1 } else { 0 };
+    for (app, value) in [("git", id), ("ssh", other)] {
+        let permissions = if field == "mode" {
+            json!(if app == "git" { "0700" } else { "0750" })
+        } else {
+            json!({(field): value})
+        };
+        let mut policy =
+            json!({"rules": [{"path": ".config/systemd", "permissions": permissions}]});
+        if alias {
+            // Different root spellings still reach the same prospective nested directory.
+            policy["target"] = json!(if app == "git" {
+                "~/real/nested"
+            } else {
+                "~/alias/nested"
+            });
+        }
+        fs::write(
+            fixture.source.join(format!("apps/{app}/over.yaml")),
+            policy.to_string(),
+        )
+        .unwrap();
+    }
+    if reversed {
+        fs::write(
+            fixture.source.join("hosts/laptop/over.yaml"),
+            "uses: [apps/ssh, apps/git]\n",
+        )
+        .unwrap();
+    }
+    if alias {
+        fs::create_dir_all(fixture.home.join("real")).unwrap();
+        std::os::unix::fs::symlink(fixture.home.join("real"), fixture.home.join("alias")).unwrap();
+    }
+    commit_all(&fixture.repo());
+    let index = fs::read(fixture.repo().path().join("index")).unwrap();
+    fixture
+        .command("apply")
+        .args(["hosts/laptop", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .failure()
+        .stderr(contains("conflicting directory metadata"))
+        .stderr(contains("apps/git"))
+        .stderr(contains("apps/ssh"))
+        .stderr(contains(".config/systemd"));
+    assert!(!fixture.home.join(".gitrc").exists());
+    assert!(!fixture.home.join(".sshrc").exists());
+    assert!(!fixture.home.join("real/nested").exists());
+    assert!(
+        !fixture
+            .temp
+            .path()
+            .join("state/over/virtual_checkout.toml")
+            .exists()
+    );
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
+    );
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+#[case(false, false)]
+#[case(true, false)]
+#[case(false, true)]
+#[case(true, true)]
+fn complementary_directory_requirements_merge_independently_of_participant_order(
+    #[case] reversed: bool,
+    #[case] alias: bool,
+) {
+    use serde_json::json;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let fixture = Fixture::new();
+    let actual = fs::metadata(&fixture.source).unwrap();
+    for (app, permissions) in [
+        ("git", json!({"mode": "2500", "owner": actual.uid()})),
+        // A numeric string exercises identity normalization without needing sudo.
+        (
+            "ssh",
+            json!({"owner": actual.uid().to_string(), "group": actual.gid()}),
+        ),
+    ] {
+        let mut policy = json!({"rules": [
+            {"path": ".config/systemd", "permissions": permissions},
+            {"path": ".config/systemd/user", "permissions": "0550"}
+        ]});
+        if alias {
+            policy["target"] = json!(if app == "git" {
+                "~/real/nested"
+            } else {
+                "~/alias/nested"
+            });
+        }
+        fs::write(
+            fixture.source.join(format!("apps/{app}/over.yaml")),
+            policy.to_string(),
+        )
+        .unwrap();
+    }
+    if reversed {
+        fs::write(
+            fixture.source.join("hosts/laptop/over.yaml"),
+            "uses: [apps/ssh, apps/git]\n",
+        )
+        .unwrap();
+    }
+    if alias {
+        fs::create_dir_all(fixture.home.join("real")).unwrap();
+        std::os::unix::fs::symlink(fixture.home.join("real"), fixture.home.join("alias")).unwrap();
+    }
+    commit_all(&fixture.repo());
+    fixture.apply();
+    let root = if alias {
+        fixture.home.join("real/nested")
+    } else {
+        fixture.home.clone()
+    };
+    let parent = root.join(".config/systemd");
+    let metadata = fs::metadata(&parent).unwrap();
+    // Reopen parents before assertions so a failure cannot strand fixture contents.
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+    let child = fs::metadata(parent.join("user")).unwrap();
+    fs::set_permissions(parent.join("user"), fs::Permissions::from_mode(0o700)).unwrap();
+    // Applying ownership separately after this mode would trip the set-id guard;
+    // a single fieldwise-merged finalization applies ownership before the mode.
+    assert_eq!(metadata.permissions().mode() & 0o7777, 0o2500);
+    assert_eq!(metadata.uid(), actual.uid());
+    assert_eq!(metadata.gid(), actual.gid());
+    assert_eq!(child.permissions().mode() & 0o777, 0o550);
+    for app in ["git", "ssh"] {
+        assert_eq!(
+            fs::read_to_string(parent.join("user").join(app)).unwrap(),
+            format!("{app}\n")
+        );
+    }
+}
+
 #[rstest::rstest]
 #[case(".dotfiles")]
 #[case(".dotfiles/untracked")]

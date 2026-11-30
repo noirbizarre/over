@@ -16,9 +16,19 @@ type MetadataRepair = (
 
 /// Operation-wide finalization keeps restrictive parents writable until all children exist.
 #[derive(Default)]
-pub(crate) struct DirectoryMetadata(Vec<MetadataRepair>);
+pub(crate) struct DirectoryMetadata(
+    Vec<MetadataRepair>,
+    std::collections::BTreeMap<std::path::PathBuf, crate::overlays::Permissions>,
+);
 
 impl DirectoryMetadata {
+    pub(crate) fn prepare(desired: &DesiredTree) -> Result<Self> {
+        Ok(Self(
+            Vec::new(),
+            crate::desired::ownership::directory_metadata(desired)?,
+        ))
+    }
+
     pub(crate) async fn finish(self, result: Result<()>) -> Result<()> {
         // Published children remain after failure, so their parents still need the declared policy.
         match (result, self.finalize().await) {
@@ -31,20 +41,41 @@ impl DirectoryMetadata {
     }
 
     pub(crate) async fn finalize(mut self) -> Result<()> {
-        // Participant order does not imply depth order when roots share scaffolds.
-        self.0.sort_by(|(a, _), (b, _)| {
-            b.path()
-                .components()
-                .count()
-                .cmp(&a.path().components().count())
-                .then_with(|| a.path().cmp(b.path()))
-        });
         tokio::task::spawn_blocking(move || {
             // Check every captured identity before any restrictive parent can hide a stale child.
+            // Deduplicating first would discard evidence of a replacement between participants.
             for (guard, _) in &self.0 {
                 guard.verify()?;
             }
-            for (guard, permissions) in self.0 {
+            let mut merged = std::collections::BTreeMap::<_, MetadataRepair>::new();
+            for (guard, mut permissions) in self.0.drain(..) {
+                let location = guard.location()?;
+                if let Some(policy) = self.1.get(&location) {
+                    // A Noop participant enqueues no repair, but its declared fields
+                    // must survive another participant's ownership or mode repair.
+                    permissions = crate::desired::ownership::merge_directory_permissions(
+                        &permissions,
+                        policy,
+                    )?;
+                }
+                if let Some((_, previous)) = merged.get_mut(&location) {
+                    *previous = crate::desired::ownership::merge_directory_permissions(
+                        previous,
+                        &permissions,
+                    )?;
+                } else {
+                    merged.insert(location, (guard, permissions));
+                }
+            }
+            let mut repairs: Vec<_> = merged.into_iter().collect();
+            // Physical depth, unlike alias spelling or participant order, keeps parents last.
+            repairs.sort_by(|(a, _), (b, _)| {
+                b.components()
+                    .count()
+                    .cmp(&a.components().count())
+                    .then_with(|| a.cmp(b))
+            });
+            for (_, (guard, permissions)) in repairs {
                 guard.apply(&permissions)?;
             }
             anyhow::Ok(())
@@ -197,6 +228,7 @@ fn metadata_drift(
 pub struct Plan {
     steps: Vec<PlanStep>,
     guards: Vec<Option<crate::materialize::disposal::PathGuard>>,
+    partial_repair_guards: Vec<Option<crate::target_fs::MetadataGuard>>,
     metadata_repairs: Vec<Vec<MetadataRepair>>,
     // Children behind a replaceable scaffold have no inspectable actual state yet.
     blocked_by: Vec<Option<std::path::PathBuf>>,
@@ -262,6 +294,24 @@ impl Plan {
                 }
             })
             .collect::<Result<_>>()?;
+        // Path guards cover ancestors, but chmod also needs the planned regular file's identity.
+        let partial_repair_guards = steps
+            .iter()
+            .map(|step| {
+                if !reporting
+                    && matches!(step.operation, Operation::Repair { .. })
+                    && matches!(step.entry.intent, MaterializationIntent::PartialFile { .. })
+                {
+                    crate::target_fs::MetadataGuard::capture(
+                        &step.entry.access.fs,
+                        &step.entry.target,
+                    )
+                    .map(Some)
+                } else {
+                    Ok(None)
+                }
+            })
+            .collect::<Result<_>>()?;
         let metadata_repairs = steps
             .iter()
             .map(|step| {
@@ -275,6 +325,7 @@ impl Plan {
         Ok(Self {
             steps,
             guards,
+            partial_repair_guards,
             metadata_repairs,
             blocked_by,
             desired: desired.clone(),
@@ -335,6 +386,7 @@ impl Plan {
                 // only the parent authorization must happen before provisioning.
                 scaffolds.steps.push(step.clone());
                 scaffolds.guards.push(self.guards[index].clone());
+                scaffolds.partial_repair_guards.push(None);
                 scaffolds
                     .metadata_repairs
                     .push(self.metadata_repairs[index].clone());
@@ -352,7 +404,7 @@ impl Plan {
     /// blocked `Migrate` fails preflight: silently skipping it could let
     /// descendants write through an unresolved parent and run success hooks.
     pub async fn execute(&self, ctx: Ctx) -> Result<()> {
-        let mut metadata = DirectoryMetadata::default();
+        let mut metadata = DirectoryMetadata::prepare(&self.desired)?;
         let result = self.execute_deferred(ctx, &mut metadata).await;
         metadata.finish(result).await
     }
@@ -447,6 +499,27 @@ impl Plan {
                 }
             }
             progress.set_message(format!("{step}"));
+
+            if matches!(step.operation, Operation::Repair { .. })
+                && matches!(step.entry.intent, MaterializationIntent::PartialFile { .. })
+            {
+                if !ctx.dry_run {
+                    // A blocked child has no build-time identity; its freshly classified file does.
+                    let guard = match &self.partial_repair_guards[index] {
+                        Some(guard) => guard.clone(),
+                        None => crate::target_fs::MetadataGuard::capture(
+                            &step.entry.access.fs,
+                            &step.entry.target,
+                        )?,
+                    };
+                    let step = step.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::materialize::partial::repair_permissions(&step, &guard)
+                    })
+                    .await??;
+                }
+                continue;
+            }
 
             if let Operation::RepairMetadata { .. } = &step.operation {
                 if !ctx.dry_run {
@@ -712,7 +785,12 @@ impl fmt::Display for Plan {
         let repair = self
             .steps
             .iter()
-            .filter(|s| matches!(s.operation, Operation::Repair { .. }))
+            .filter(|s| {
+                matches!(
+                    s.operation,
+                    Operation::Repair { .. } | Operation::RepairMetadata { .. }
+                )
+            })
             .count();
         let locked = self
             .steps
@@ -904,7 +982,10 @@ mod tests {
             &path,
         )
         .unwrap();
-        let metadata = DirectoryMetadata(vec![(guard, crate::overlays::Permissions::default())]);
+        let metadata = DirectoryMetadata(
+            vec![(guard, crate::overlays::Permissions::default())],
+            Default::default(),
+        );
         fs::rename(&path, temp.path().join("old")).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(metadata.finalize().await.is_err());
@@ -988,7 +1069,7 @@ mod tests {
             mode: Some(crate::overlays::FileMode::from_bits(0o700)),
             ..Default::default()
         };
-        let error = DirectoryMetadata(vec![(guard, permissions)])
+        let error = DirectoryMetadata(vec![(guard, permissions)], Default::default())
             .finish(Err(anyhow::anyhow!("later participant failed")))
             .await
             .unwrap_err();
@@ -1010,7 +1091,7 @@ mod tests {
         )
         .unwrap();
         fs::remove_dir(&path).unwrap();
-        let error = DirectoryMetadata(vec![(guard, Default::default())])
+        let error = DirectoryMetadata(vec![(guard, Default::default())], Default::default())
             .finish(Err(anyhow::anyhow!("publication failed")))
             .await
             .unwrap_err();
@@ -1110,9 +1191,100 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[rstest]
+    #[case("replaced", false)]
+    #[case("edited", false)]
+    #[case("missing", false)]
+    #[case("malformed", false)]
+    #[case("unchanged", false)]
+    #[case("edited", true)]
+    #[case("unchanged", true)]
+    #[tokio::test]
+    async fn partial_permission_repairs_require_the_planned_file_and_managed_block(
+        #[case] change: &str,
+        #[case] dry_run: bool,
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let target = temp.path().join("target");
+        let original =
+            crate::actions::partial::append_block("foreign prefix\n", "managed", "owned");
+        fs::write(&target, &original).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        let desired = DesiredTree::from_entries(vec![DesiredEntry {
+            access: Default::default(),
+            target: target.clone(),
+            provenance: Provenance::PartialSidecar {
+                overlay: "ov".into(),
+                config: temp.path().join("partial.toml"),
+            },
+            intent: MaterializationIntent::PartialFile {
+                content: "owned".into(),
+                marker: "managed".into(),
+            },
+            permissions: Some(crate::overlays::FileMode::from_bits(0o600)),
+        }]);
+        let plan = Plan::build(&desired).unwrap();
+        assert!(matches!(
+            plan.steps()[0].operation,
+            Operation::Repair { .. }
+        ));
+        let expected = match change {
+            "replaced" => {
+                // Preserve the old inode and identical content to isolate file identity from ownership.
+                fs::rename(&target, temp.path().join("old")).unwrap();
+                original.clone()
+            }
+            "edited" => original.replace("owned", "edited"),
+            "missing" => "foreign prefix\n".into(),
+            "malformed" => "# >>> over: managed >>>\nowned\n".into(),
+            _ => original,
+        };
+        fs::write(&target, &expected).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        let result = plan
+            .execute(Context::builder().force(true).dry_run(dry_run).build())
+            .await;
+        assert_eq!(result.is_ok(), change == "unchanged" || dry_run);
+        assert_eq!(fs::read_to_string(&target).unwrap(), expected);
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o7777,
+            if change == "unchanged" && !dry_run {
+                0o600
+            } else {
+                0o644
+            }
+        );
+    }
+
     #[rstest]
     #[case(vec![], "")]
     #[case(vec![Operation::Noop], "Plan: 1 unchanged")]
+    #[case::metadata_only(
+        vec![Operation::RepairMetadata {
+            current: Default::default(),
+            desired: Default::default(),
+        }],
+        "Plan: 1 to repair"
+    )]
+    #[case::mixed_repairs(
+        vec![
+            Operation::Create,
+            Operation::Noop,
+            Operation::Repair {
+                current: crate::overlays::FileMode::from_bits(0o644),
+                desired: crate::overlays::FileMode::from_bits(0o600),
+            },
+            Operation::RepairMetadata {
+                current: Default::default(),
+                desired: Default::default(),
+            },
+            Operation::Deferred,
+        ],
+        "Plan: 1 to create, 1 unchanged, 2 to repair, 1 deferred"
+    )]
     #[case(
         vec![Operation::NeedsUnlock, Operation::Noop, Operation::Create,
             Operation::Conflict { current: crate::plan::ActualState::File },
@@ -1646,6 +1818,7 @@ mod tests {
         };
         let plan = Plan {
             guards: Vec::new(),
+            partial_repair_guards: vec![None],
             metadata_repairs: vec![Vec::new()],
             blocked_by: vec![None],
             desired: DesiredTree::default(),

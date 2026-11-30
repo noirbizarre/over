@@ -255,12 +255,6 @@ fn run_with(
             if let Some((oid, mode)) = update {
                 let blob = prepared.scratch.repo.find_blob(oid)?;
                 let oid = prepared.repo.blob(blob.content())?;
-                let bytes = path
-                    .to_str()
-                    .context("source path is not UTF-8")?
-                    .replace('\\', "/")
-                    .as_bytes()
-                    .to_vec();
                 let entry = git2::IndexEntry {
                     ctime: git2::IndexTime::new(0, 0),
                     mtime: git2::IndexTime::new(0, 0),
@@ -273,7 +267,7 @@ fn run_with(
                     id: oid,
                     flags: 0,
                     flags_extended: 0,
-                    path: bytes,
+                    path: git::encode_index_path(&path)?,
                 };
                 index.add(&entry)?;
             } else {

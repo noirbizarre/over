@@ -446,11 +446,7 @@ fn stage_entries_with(
                         id: oid,
                         flags: 0,
                         flags_extended: 0,
-                        path: source_path
-                            .to_str()
-                            .context("source path is not UTF-8")?
-                            .replace('\\', "/")
-                            .into_bytes(),
+                        path: git::encode_index_path(&source_path)?,
                     };
                     if !dry_run {
                         // The snapshot is already clean-filtered. Filtering it

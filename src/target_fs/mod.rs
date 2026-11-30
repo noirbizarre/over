@@ -171,6 +171,10 @@ pub(crate) struct MetadataGuard {
 }
 
 impl MetadataGuard {
+    pub(crate) fn location(&self) -> Result<PathBuf> {
+        self.fs.location(self.path())
+    }
+
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }

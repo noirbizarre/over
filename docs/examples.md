@@ -45,8 +45,10 @@ over status .
 ```
 
 `.` explicitly selects the repository-root overlay. A bare `over apply` tries
-contextual inference, then an opted-in host fallback, otherwise requires an explicit
-selection with an actionable error. It never opens an overlay chooser. Existing
+contextual inference, then an opted-in host fallback, otherwise offers interactive
+selection. The picker requires terminal stdin and stderr and is disabled by
+`--no-prompt`; without prompting, name the overlay explicitly. Ownership conflicts
+and ambiguous source mappings remain errors; see [selection](usage/selection.md). Existing
 target files may conflict; inspect the preview before choosing how to handle
 them. Editing an applied symlink edits its source in `~/.dotfiles`.
 
