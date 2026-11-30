@@ -75,7 +75,7 @@ data:
     packages: [openssh]
 hooks:
   install:
-    - command: "pacman -S --needed {{ data.archlinux.packages | join(' ') }}"
+    - command: "pacman -S --needed -- {{ _.shell.args(data.archlinux.packages) }}"
       sudo: true
       when: machine.distro_id == "arch"
 ```
@@ -97,6 +97,28 @@ hooks:
   post-install:
     - ./scripts/finalize-install
 ```
+
+For a package list shared across actual participants, store a list directly in
+each overlay's `data.archlinux` and collect it explicitly in a root hook:
+
+```yaml
+# apps/ssh/over.yaml
+data:
+  archlinux: [openssh]
+```
+
+```yaml
+# Repository-root over.yaml
+hooks:
+  install:
+    - command: "paru -S --needed -- {{ _.shell.args(_.data.collect('archlinux') | unique) }}"
+      when: "machine.distro_id == 'arch' and (_.data.collect('archlinux') | length > 0)"
+```
+
+Collection preserves application order and duplicates; `unique` explicitly
+deduplicates. Missing/null contributions are skipped, and other non-list values
+are errors. Shell helpers preserve each package as one argument. See
+[template utilities](configuration/overlay.md#template-utilities) for details.
 
 For host provisioning, select the host overlay whose `uses` lists all desired
 overlays. A provisioning script can collect local packages from that host and

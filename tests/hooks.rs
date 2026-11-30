@@ -271,14 +271,17 @@ fn root_install_phases_share_the_ordered_operational_overlay_objects(
     #[case] expected: &str,
 ) {
     let fixture = Fixture::new();
-    let summarize = "printf '%s:' \"$OVER_HOOK_EVENT\" >> \"$HOOK_TRACE\"; printf '%s\\n' '{% for item in allowOverlays %}{{ item.name }},{% endfor %}' >> \"$HOOK_TRACE\"; test '{% for item in allowOverlays %}{{ item.data.nested.value }},{% endfor %}' = '{% for item in allowOverlays %}{{ item.name }},{% endfor %}'";
+    let summarize = "printf '%s:' \"$OVER_HOOK_EVENT\" >> \"$HOOK_TRACE\"; printf '%s\\n' '{% for item in allowOverlays %}{{ item.name }},{% endfor %}' >> \"$HOOK_TRACE\"; test '{{ _.data.collect('names') | join(',') }},' = '{% for item in allowOverlays %}{{ item.name }},{% endfor %}'; test '{% for item in allowOverlays %}{{ item.data.nested.value }},{% endfor %}' = '{% for item in allowOverlays %}{{ item.name }},{% endfor %}'";
     fixture.config(
         "over.yaml",
         json!({"target": "~", "host_overlay": "host", "hooks": {
             "install": [summarize], "post-install": [summarize]
         }}),
     );
-    fixture.config("host/over.yaml", json!({"data": {"unrelated": true}}));
+    fixture.config(
+        "host/over.yaml",
+        json!({"data": {"unrelated": true, "names": ["unrelated"]}}),
+    );
     for (name, uses) in [
         ("leaf", vec![]),
         ("shared", vec!["leaf"]),
@@ -286,7 +289,7 @@ fn root_install_phases_share_the_ordered_operational_overlay_objects(
         ("right", vec!["shared"]),
     ] {
         fixture.config(&format!("{name}/over.yaml"), json!({
-            "uses": uses, "data": {"nested": {"value": name}},
+            "uses": uses, "data": {"nested": {"value": name}, "names": [name]},
             "hooks": {"install": [format!("test -f \"$TEST_TARGET/left\" && test -f \"$TEST_TARGET/right\" && echo {name} >> \"$HOOK_TRACE\"")]}
         }));
         fixture.write(&format!("{name}/{name}"), name);
@@ -306,6 +309,39 @@ fn root_install_phases_share_the_ordered_operational_overlay_objects(
         format!("install:{expected}\n{participants}post-install:{expected}\n")
     );
     assert_eq!(fixture.target.join("shared").exists(), !no_uses);
+}
+
+#[test]
+fn collected_shell_arguments_reach_hooks_without_shell_interpretation() {
+    let fixture = Fixture::new();
+    let arguments = [
+        "",
+        "two words",
+        "it's quoted",
+        "$(exit 31)",
+        "`exit 32`",
+        "; exit 33",
+        "*",
+        "line\nbreak",
+        "é",
+    ];
+    fixture.config("over.yaml", json!({"hooks": {"install": [{
+        "command": "printf '%s\\0' {{ _.shell.args(_.data.collect('arguments')) }} > \"$HOOK_TRACE\""
+    }]}}));
+    fixture.config(
+        "selected/over.yaml",
+        json!({"data": {"arguments": arguments}}),
+    );
+    fixture
+        .apply("selected")
+        .arg("--install")
+        .assert()
+        .success();
+    let expected: Vec<u8> = arguments
+        .iter()
+        .flat_map(|argument| argument.bytes().chain([0]))
+        .collect();
+    assert_eq!(fs::read(&fixture.trace).unwrap(), expected);
 }
 
 #[rstest]

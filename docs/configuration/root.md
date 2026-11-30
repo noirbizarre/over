@@ -332,6 +332,8 @@ before root install hooks run and remains available through root post-install.
 Order is dependency-first, following selected-root and authored `uses` order;
 overlapping dependencies appear once. With `--no-uses`, the sequence contains only
 selected overlays, even though `overlays` retains metadata-only dependencies.
+The [template utility](overlay.md#template-utilities) `_.data.collect(key)`
+collects list-valued local data from exactly this participant sequence.
 
 Init hooks have machine/environment/repository context but no selected overlay
 and empty `data`, `host`, and `overlays`: bootstrap never discovers children before unlock hooks run.

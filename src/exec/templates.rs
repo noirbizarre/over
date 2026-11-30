@@ -5,6 +5,8 @@ use minijinja::Environment;
 use minijinja::value::Serde;
 use serde::Serialize;
 
+mod helpers;
+
 /// Shared namespaces without rediscovering overlays during path rendering or bootstrap.
 #[derive(Serialize)]
 pub(crate) struct TemplateContext<'a> {
@@ -70,6 +72,7 @@ pub fn create_env<'a>() -> Environment<'a> {
     env.set_debug(false);
     // An unavailable input must never become an unrelated empty destination.
     env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
+    helpers::register(&mut env);
     env.add_filter(
         "yesno",
         |state: &minijinja::State,

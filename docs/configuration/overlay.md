@@ -148,6 +148,57 @@ such as `"false"`, `"no"`, and `"0"` are truthy and produce `yes`.
 Undefined values still fail template evaluation. Provide an explicit default
 for optional inputs: `{{ data.enabled | default(false) | yesno }}`.
 
+The `flatten` filter removes exactly one level of nested sequences:
+
+```jinja
+{{ [[1, [2]], [], [3]] | flatten }} {# [1, [2], 3] #}
+```
+
+Empty inner sequences contribute no items. Order and duplicates are preserved;
+strings, mappings, and null items remain intact. The input must be a sequence
+(including ranges or sequence iterators), not a string, mapping, or null.
+Undefined inputs or items fail evaluation. To flatten another level, apply the
+filter again explicitly.
+
+### Template utilities
+
+The global `_` namespace provides utilities in every supported template scope,
+including paths, file contents, and lifecycle hook fields.
+
+`_.data.collect(key)` concatenates list-valued `data` contributions from the
+same ordered overlay objects exposed by `allowOverlays`. It includes actual
+selected participants and their dependencies once each, respecting `--no-uses`;
+it does not implicitly include unrelated overlays or host defaults. Contexts
+with an empty participant list produce an empty result.
+
+The string key names a literal top-level data field: `"a.b"` looks up a key
+named `a.b`, not a nested field. Missing or null contributions are skipped;
+other non-list contributions fail evaluation. Lists are concatenated by one
+level, preserving order, duplicates, nested lists, and null list items. Use
+`unique` explicitly to deduplicate:
+
+```jinja
+{{ _.data.collect("archlinux") | unique | list }}
+```
+
+`_.shell.quote(value)` quotes one string as a POSIX `sh` argument.
+`_.shell.args(values)` quotes each string in a sequence and joins the results
+with spaces. Use them directly in shell commands without additional quotes:
+
+```jinja
+paru -S --needed -- {{ _.shell.args(_.data.collect("archlinux") | unique) }}
+```
+
+Empty strings remain empty arguments; an empty argument sequence produces an
+empty string. Spaces, single quotes, newlines, Unicode, and shell-special
+characters are preserved literally. Only strings are accepted as arguments;
+convert other scalar types explicitly when appropriate. Null, nested
+collections, undefined values, and strings containing NUL are rejected.
+The outer input to `args` must be a sequence, not a string or mapping.
+These helpers target POSIX shells, not PowerShell or Windows command prompts.
+Quoting preserves argument boundaries; use `--` where supported to prevent
+argument values from being interpreted as command options.
+
 ### File templates
 
 Enable MiniJinja rendering through the existing ordered rules:
