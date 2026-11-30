@@ -170,8 +170,11 @@ XY<TAB>JSON(worktree)<TAB>JSON(path)<TAB>JSON(target-or-null)
   The worktree identity follows Git's resolved source location, including directory
   aliases. The file path is repository-relative and uses `/` separators on every
   platform. The fourth column is JSON `null` for
-  native worktrees, or a JSON string identifying the virtual checkout root. This
-  distinguishes multiple targets backed by the same source path.
+  native worktrees. For an ordinary virtual-checkout association, it is a JSON
+  string identifying the checkout root. For an association containing recorded
+  generated state, it instead identifies each file's physical destination,
+  including ordinary siblings in that association. This distinguishes multiple
+  targets backed by the same source path.
 - Paths are JSON-quoted strings, so tabs, newlines, quotes and backslashes are
   escaped. Selected non-UTF-8 Git paths fail inspection rather than being rendered
   lossily. There are no ANSI codes, headings, summaries, or blank separator lines.
@@ -183,6 +186,21 @@ XY<TAB>JSON(worktree)<TAB>JSON(path)<TAB>JSON(target-or-null)
 For example, `MM` identifies a file modified in the index and edited again in the
 working content; `A` followed by a space identifies a staged addition with no
 further edits.
+
+These representative rows show all four columns (`\t` represents a tab):
+
+```text
+M \t"/home/alice/dotfiles"\t"over.toml"\tnull
+ M\t"/home/alice/dotfiles"\t"apps/editor/config.toml"\t"/home/alice/.config/editor"
+ M\t"/home/alice/dotfiles"\t"apps/shell/config.toml.jinja"\t"/home/alice/.config/shell/config.toml"
+ M\t"/home/alice/dotfiles"\t"apps/shell/aliases"\t"/home/alice/.config/shell/aliases"
+```
+
+The first row is a native source change; the second belongs to an ordinary
+checkout association. The last two share an association containing generated
+state: one maps a template source to its rendered destination, and the other
+is an ordinary sibling with a per-file target as well. In this display, `\t`
+stands for one literal tab in actual output.
 
 ### Inspection scope
 
