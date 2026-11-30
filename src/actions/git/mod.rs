@@ -619,15 +619,16 @@ fn create_worktree(
 }
 
 /// Apply arbitrary git config entries to a repository.
-fn apply_git_config(
+fn apply_git_config<V: Clone + Into<config::ConfigValue>>(
     repo: &Repository,
-    entries: &HashMap<String, String>,
+    entries: &HashMap<String, V>,
     verbose: bool,
 ) -> Result<()> {
-    let mut git_cfg = repo.config()?;
+    // A repository config handle includes global files; only edit the shared local file.
+    let mut git_cfg = git2::Config::open(&repo.commondir().join("config"))?;
     for (key, value) in entries {
         let safe_key = display_key(key);
-        git_cfg.set_str(key, value).map_err(|error| {
+        write_config_value(&mut git_cfg, key, &value.clone().into()).map_err(|error| {
             operation_error(&format!("failed to set git config {safe_key}"), error)
         })?;
         if verbose {
@@ -643,16 +644,16 @@ fn apply_git_config(
 /// entry.  This is used for both the bare repository's own
 /// `.git/config.worktree` and for per-worktree files under
 /// `.git/worktrees/<name>/config.worktree`.
-fn apply_config_to_file(
+fn apply_config_to_file<V: Clone + Into<config::ConfigValue>>(
     path: &Path,
-    entries: &HashMap<String, String>,
+    entries: &HashMap<String, V>,
     verbose: bool,
 ) -> Result<()> {
     let mut cfg = git2::Config::open(path)
         .with_context(|| format!("failed to open config at {}", path.display()))?;
     for (key, value) in entries {
         let safe_key = display_key(key);
-        cfg.set_str(key, value).map_err(|error| {
+        write_config_value(&mut cfg, key, &value.clone().into()).map_err(|error| {
             operation_error(
                 &format!("failed to set {safe_key} in {}", path.display()),
                 error,
@@ -661,6 +662,33 @@ fn apply_config_to_file(
         if verbose {
             ui::info(format!("  Set {} {safe_key}", path.display())).ok();
         }
+    }
+    Ok(())
+}
+
+/// Replace lists rather than matching existing values, preserving duplicate order on reapply.
+pub(crate) fn write_config_value(
+    config: &mut git2::Config,
+    key: &str,
+    value: &config::ConfigValue,
+) -> std::result::Result<(), git2::Error> {
+    // Programmatic callers can construct an empty enum variant despite deserialization guards.
+    if value.values().is_empty() {
+        return Err(git2::Error::from_str(
+            "Git config value lists must not be empty",
+        ));
+    }
+    match config.remove_multivar(key, ".*") {
+        Ok(()) => {}
+        Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    if let config::ConfigValue::Scalar(value) = value {
+        return config.set_str(key, value);
+    }
+    for value in value.values() {
+        // This expression cannot match a real value, so every call appends, including duplicates.
+        config.set_multivar(key, "a^", value)?;
     }
     Ok(())
 }
@@ -1554,7 +1582,7 @@ mod tests {
             .unwrap();
 
         let mut wt_entries = HashMap::new();
-        wt_entries.insert("core.sparseCheckout".to_string(), "true".to_string());
+        wt_entries.insert("core.sparseCheckout".to_string(), "true".into());
 
         let config = GitRepoConfig {
             url: String::new(),
@@ -1619,7 +1647,7 @@ mod tests {
             .unwrap();
 
         let mut wt_entries = HashMap::new();
-        wt_entries.insert("user.email".to_string(), "dev@example.com".to_string());
+        wt_entries.insert("user.email".to_string(), "dev@example.com".into());
 
         let mut worktrees = HashMap::new();
         worktrees.insert(

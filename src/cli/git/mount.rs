@@ -335,8 +335,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             let mut url = String::new();
             let mut branch: Option<String> = None;
             let mut remotes: HashMap<String, RemoteConfig> = HashMap::new();
-            let mut config_entries: HashMap<String, String> = HashMap::new();
-            let mut worktree_config_entries: HashMap<String, String> = HashMap::new();
+            let mut config_entries = HashMap::new();
+            let mut worktree_config_entries = HashMap::new();
             let mut worktree = false;
             let mut per_worktree_config = false;
             let mut worktrees: Option<HashMap<String, WorktreeEntry>> = None;
@@ -367,10 +367,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                         remotes.insert(name.clone(), config.clone());
                     }
                     ExportKey::Config { key, value } => {
-                        config_entries.insert(key.clone(), value.clone());
+                        config_entries.insert(key.clone(), value.clone().into());
                     }
                     ExportKey::WorktreeConfig { key, value } => {
-                        worktree_config_entries.insert(key.clone(), value.clone());
+                        worktree_config_entries.insert(key.clone(), value.clone().into());
                     }
                     ExportKey::Worktree => worktree = true,
                     ExportKey::PerWorktreeConfig => per_worktree_config = true,
@@ -510,7 +510,10 @@ fn build_git_entry(config: &GitRepoConfig) -> serde_yml::Mapping {
                 if let Some(ref wt_config) = wt_entry.config {
                     let mut config_map = serde_yml::Mapping::new();
                     for (key, value) in &wt_config.entries {
-                        config_map.insert(key.clone(), serde_yml::Value::String(value.clone()));
+                        config_map.insert(
+                            key.clone(),
+                            serde_yml::to_value(value).expect("config values serialize"),
+                        );
                     }
                     wt_detail.insert("config", serde_yml::Value::Mapping(config_map));
                 }
@@ -549,14 +552,20 @@ fn build_git_entry(config: &GitRepoConfig) -> serde_yml::Mapping {
     if let Some(ref git_config) = config.config {
         let mut config_map = serde_yml::Mapping::new();
         for (key, value) in &git_config.entries {
-            config_map.insert(key.clone(), serde_yml::Value::String(value.clone()));
+            config_map.insert(
+                key.clone(),
+                serde_yml::to_value(value).expect("config values serialize"),
+            );
         }
         entry.insert("config", serde_yml::Value::Mapping(config_map));
     }
     if let Some(ref wt_config) = config.worktree_config {
         let mut config_map = serde_yml::Mapping::new();
         for (key, value) in &wt_config.entries {
-            config_map.insert(key.clone(), serde_yml::Value::String(value.clone()));
+            config_map.insert(
+                key.clone(),
+                serde_yml::to_value(value).expect("config values serialize"),
+            );
         }
         entry.insert("worktree_config", serde_yml::Value::Mapping(config_map));
     }
@@ -613,7 +622,18 @@ fn update_descriptor_toml(
 
     // Convert serde_yml::Mapping → toml::Value::Table
     let yaml_entry = build_git_entry(config);
-    let toml_entry = yaml_mapping_to_toml(&yaml_entry)?;
+    let mut toml_entry = yaml_mapping_to_toml(&yaml_entry)?;
+    // Import policy is source-scoped, so replacing exported properties must retain it verbatim.
+    if let Some(ignore) = git_table
+        .get(rel_path)
+        .and_then(|entry| entry.get("config_ignore"))
+        .cloned()
+    {
+        toml_entry
+            .as_table_mut()
+            .expect("entry is a table")
+            .insert("config_ignore".into(), ignore);
+    }
     git_table.insert(rel_path.to_string(), toml_entry);
 
     let output = toml::to_string_pretty(&doc)
@@ -654,7 +674,14 @@ fn update_descriptor_yaml(
         .and_then(|v| v.as_mapping_mut())
         .ok_or_else(|| anyhow!("git section is not a mapping"))?;
 
-    let entry = build_git_entry(config);
+    let mut entry = build_git_entry(config);
+    if let Some(ignore) = git_map
+        .get(rel_path)
+        .and_then(|entry| entry.get("config_ignore"))
+        .cloned()
+    {
+        entry.insert("config_ignore", ignore);
+    }
     git_map.insert(rel_path.to_string(), serde_yml::Value::Mapping(entry));
 
     let output = serde_yml::to_string(&doc)
@@ -686,6 +713,12 @@ fn yaml_value_to_toml(v: &serde_yml::Value) -> Result<toml::Value> {
             }
         }
         serde_yml::Value::Mapping(m) => yaml_mapping_to_toml(m),
+        serde_yml::Value::Sequence(values) => Ok(toml::Value::Array(
+            values
+                .iter()
+                .map(yaml_value_to_toml)
+                .collect::<Result<_>>()?,
+        )),
         _ => Err(anyhow!("unsupported value type in git entry")),
     }
 }
@@ -715,7 +748,7 @@ fn read_worktree_config(repo: &git2::Repository, name: &str) -> Option<GitConfig
         "core.sparseCheckoutCone",
     ] {
         if let Ok(value) = snap.get_str(key) {
-            entries.insert(key.to_string(), value.to_string());
+            entries.insert(key.to_string(), value.to_string().into());
         }
     }
     if entries.is_empty() {
@@ -1037,9 +1070,12 @@ mod tests {
     }
 
     #[test]
-    fn yaml_sequence_value_errors_converting_to_toml() {
+    fn yaml_sequences_preserve_order_when_converted_to_toml() {
         let v = serde_yml::Value::Sequence(vec![serde_yml::Value::String("a".into())]);
-        assert!(yaml_value_to_toml(&v).is_err());
+        assert_eq!(
+            yaml_value_to_toml(&v).unwrap(),
+            toml::Value::Array(vec![toml::Value::String("a".into())])
+        );
     }
 
     #[test]
@@ -1320,7 +1356,7 @@ mod tests {
     #[test]
     fn build_git_entry_includes_worktree_branch_and_config_in_detailed_form() {
         let mut wt_entries = HashMap::new();
-        wt_entries.insert("user.email".to_string(), "dev@test.com".to_string());
+        wt_entries.insert("user.email".to_string(), "dev@test.com".into());
         let mut worktrees = HashMap::new();
         worktrees.insert(
             "feat".to_string(),
@@ -1478,7 +1514,7 @@ mod tests {
     #[test]
     fn build_git_entry_includes_worktree_config_entries() {
         let mut entries = HashMap::new();
-        entries.insert("core.sparseCheckout".to_string(), "true".to_string());
+        entries.insert("core.sparseCheckout".to_string(), "true".into());
         let config = GitRepoConfig {
             url: "https://example.com/repo.git".into(),
             branch: None,

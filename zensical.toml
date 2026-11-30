@@ -83,6 +83,7 @@ nav = [
     { "Git" = [
       { "Overview" = "commands/git.md" },
       { "over git mount" = "commands/over-git-mount.md" },
+      { "over git config" = "commands/over-git-config.md" },
       { "over git add" = "commands/over-git-add.md" },
       { "over git status" = "commands/over-git-status.md" },
     ] },

@@ -354,7 +354,9 @@ Additional options are written directly in the remote object; there is no
 Repository `config`, repository `worktree_config`, and named-worktree `config`
 all accept arbitrary Git option names in **Both** descriptor scopes. Mix dotted
 keys with nested sections, up to three key levels deep. Leaf values must be
-strings; quote booleans and numbers. There is no `entries` wrapper.
+strings or nonempty ordered lists of strings; quote booleans and numbers.
+Lists replace all occurrences of the key and preserve duplicate values and order.
+Scalar expectations retain Git's last-value semantics. There is no `entries` wrapper.
 
 ```yaml
 git:
@@ -367,6 +369,16 @@ git:
       origin:
         prune: "true"
 ```
+
+### Git configuration selection policy
+
+`git_config.ignore` is an overlay-wide list of Git key globs. Each detailed
+repository entry also accepts `config_ignore`, a list scoped to that repository.
+Both are valid in root and overlay descriptors, default to empty lists, and
+accumulate through inheritance. These rules omit unmanaged settings from
+[`over git config add` and `diff`](../commands/over-git-config.md); they do not
+affect `apply` or hide managed settings. CLI `--no-ignore` bypasses persistent
+exclusions, while repeatable `--exclude PATTERN` adds invocation-local exclusions.
 
 ## Lifecycle hooks (`hooks`)
 

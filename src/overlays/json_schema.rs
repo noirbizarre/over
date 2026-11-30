@@ -60,6 +60,8 @@ struct OverlayDescriptor {
     exclude: Option<StringOrList>,
     /// Clone one repository or map destination paths to repository declarations.
     git: Option<AllGitForms>,
+    /// Git configuration import/diff exclusions, additive through inheritance.
+    git_config: Option<crate::git_config::Policy>,
     /// Default materialization strategy for this scope.
     #[schemars(
         default,
@@ -151,11 +153,14 @@ pub(crate) fn permissions(generator: &mut SchemaGenerator) -> Schema {
 }
 
 pub(crate) fn git_config(_: &mut SchemaGenerator) -> Schema {
-    let mut value = serde_json::json!({"type": "string"});
+    let leaf = serde_json::json!({"anyOf": [
+        {"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1}
+    ]});
+    let mut value = leaf.clone();
     // The custom loader flattens up to three levels; deeper objects would fail at runtime.
     for _ in 0..2 {
         value = serde_json::json!({"anyOf": [
-            {"type": "string"}, {"type": "object", "additionalProperties": value}
+            leaf, {"type": "object", "additionalProperties": value}
         ]});
     }
     json_schema!({"type": "object", "additionalProperties": value})
@@ -316,6 +321,7 @@ mod tests {
     #[case(json!({"rules":[{"path":"config", "template":false}]}))]
     #[case(json!({"rules":[{"path":"config", "strip_extension":false}]}))]
     #[case(json!({"git":"git@example.com:repo.git"}))]
+    #[case(json!({"git_config":{"ignore":["worktrunk.*"]}, "git":{"url":"../source", "config_ignore":["marker.*"], "config":{"wipe.command":["one", "one", "two"]}}}))]
     #[case(json!({"git":{"url":"../source", "branch":"main"}}))]
     #[case(json!({"git":{"vendor":"../source", "other":{"url":"https://example.com/r.git"}}}))]
     #[case(json!({"git":{"url":"../source", "worktrees":{"dev":"main", "test":{"branch":"test", "config":{"user.email":"me@example.com"}}}}}))]
@@ -357,6 +363,11 @@ mod tests {
     #[case(json!({"root":"/injected"}))]
     #[case(json!({"scopes":[]}))]
     #[case(json!({"unknown":"~"}))]
+    #[case(json!({"git_config":{"ignore":"worktrunk.*"}}))]
+    #[case(json!({"git_config":{"unknown":[]}}))]
+    #[case(json!({"git":{"url":"../source", "config_ignore":"marker.*"}}))]
+    #[case(json!({"git":{"url":"../source", "config":{"wipe.command":[]}}}))]
+    #[case(json!({"git":{"url":"../source", "config":{"wipe.command":[true]}}}))]
     #[case(json!({"default_overlay":"old"}))]
     #[case(json!({"host_overlay": ["host"]}))]
     #[case(json!({"apply":true}))]

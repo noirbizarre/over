@@ -60,6 +60,7 @@ other's files; overlapping ownership is a conflict.
 | `data` | Consumer-owned metadata mapping | Local only; never inherited |
 | `host` | Local host defaults | Never inherited; configured host overrides local defaults |
 | `git` | Repositories/worktrees to provision | Tables merge by key; nearer conflicting values replace |
+| `git_config.ignore` | Unmanaged Git settings excluded from import/diff | All ancestor scopes contribute |
 | `hooks` | Overlay-local install and post-apply commands | Never inherited |
 
 Root-only preferences are documented in [Root configuration](root.md). Runtime
@@ -556,6 +557,7 @@ routing. A detailed entry requires `url` and supports:
 | `worktrees` | Map names to branch strings or `{branch, config}` objects |
 | `remotes` | Extra named remotes with required `url`, optional `fetch`, `push`, `tagopt`, and extra string settings |
 | `config` | Repository Git configuration; dotted keys or nested sections |
+| `config_ignore` | Key globs excluded from unmanaged config import/diff candidates |
 | `worktree_config` | Bare repository's worktree-level configuration |
 
 For worktree mode, the default branch worktree is created automatically.
@@ -578,6 +580,26 @@ Apply provisions repositories and their configuration. Manage all declared
 repositories, including root `"."` entries and worktrees, with ordinary Git.
 [`over sync`](../commands/sync.md) reconciles virtual checkouts and optionally
 synchronizes the Over source repository instead.
+
+Git configuration leaves accept strings or nonempty ordered lists of strings.
+Lists preserve repeated values (including duplicates) and are applied as the
+complete value sequence:
+
+```yaml
+git_config:
+  ignore: ["worktrunk.*"]
+git:
+  url: https://example.org/project.git
+  config_ignore: ["marker.*"]
+  config:
+    wipe.command: ["first command", "second command"]
+```
+
+Overlay-wide `git_config.ignore` and per-repository `config_ignore` accumulate
+through ancestor descriptors. They affect unmanaged import/diff candidates only,
+not application or already-managed settings. Use
+[`over git config`](../commands/over-git-config.md) to import live settings,
+compare them, or edit both sides together.
 
 ## Install configuration
 

@@ -10,9 +10,10 @@ repository is distinct from the source overlay repository selected by `--home`.
 | [`over git mount`](over-git-mount.md) | Associate the current repository with an overlay and export selected Git properties |
 | [`over git add`](over-git-add.md) | Add host-repository files to that overlay |
 | [`over git status`](over-git-status.md) | Inspect the associated overlay from the host repository |
+| [`over git config`](over-git-config.md) | Import, compare, set, or remove repository Git settings |
 
 Mount records the selected overlay in the host's Git config as `over.overlay`.
-Mount and add accept `--overlay` to override this association, then use
+Mount, add, and config accept `--overlay` to override this association, then use
 [contextual inference](../usage/selection.md) when omitted. Missing or ambiguous selection
 requires an explicit overlay. Status requires an existing association and reports
 an error if none is configured. These commands do not use `host_overlay` as

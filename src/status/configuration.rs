@@ -120,7 +120,7 @@ enum Expected {
     Contains(String),
 }
 
-fn normalized_key(key: &str) -> String {
+pub(crate) fn normalized_key(key: &str) -> String {
     // Git folds section/variable case, but subsection (e.g. remote name) is significant.
     let Some((section, rest)) = key.split_once('.') else {
         return key.to_ascii_lowercase();
@@ -260,7 +260,7 @@ pub fn inspect_repository(
         }
     }
     for (key, value) in config.config.iter().flat_map(|config| &config.entries) {
-        expected.insert(normalized_key(key), Expected::Value(value.clone()));
+        expected.insert(normalized_key(key), expected_value(value));
     }
     let named_private_config = config
         .worktrees
@@ -296,7 +296,7 @@ pub fn inspect_repository(
             .iter()
             .flat_map(|config| &config.entries)
         {
-            expected.insert(normalized_key(key), Expected::Value(value.clone()));
+            expected.insert(normalized_key(key), expected_value(value));
         }
         let private = Issue {
             worktree: Some(target.canonicalize()?),
@@ -336,12 +336,14 @@ pub fn inspect_repository(
                 .iter()
                 .find_map(|(key, value)| (normalized_key(key) == "over.overlay").then_some(value))
             {
-                expected_association = value;
+                expected_association = value
+                    .scalar()
+                    .ok_or_else(|| anyhow::anyhow!("over.overlay must be a scalar string"))?;
             }
             let expected = settings
                 .entries
                 .iter()
-                .map(|(key, value)| (normalized_key(key), Expected::Value(value.clone())))
+                .map(|(key, value)| (normalized_key(key), expected_value(value)))
                 .collect();
             compare(&private_config, expected, &private, &mut issues)?;
         }
@@ -351,6 +353,15 @@ pub fn inspect_repository(
         }
     }
     Ok(issues)
+}
+
+fn expected_value(value: &crate::actions::git::config::ConfigValue) -> Expected {
+    match value {
+        crate::actions::git::config::ConfigValue::Scalar(value) => Expected::Value(value.clone()),
+        crate::actions::git::config::ConfigValue::Multiple(values) => {
+            Expected::Exact(values.clone())
+        }
+    }
 }
 
 fn check_association(repo: &Repository, overlay: &str, base: &Issue, issues: &mut Vec<Issue>) {
@@ -619,6 +630,35 @@ mod tests {
         }
         assert!(!output.contains("secret"));
         assert!(!output.contains("remote.extra"));
+    }
+
+    #[test]
+    fn declared_lists_require_exact_order_while_scalars_accept_the_last_value() {
+        let temp = TempDir::new().unwrap();
+        let repo = Repository::init(temp.path()).unwrap();
+        repo.remote("origin", "https://example.com/repo.git")
+            .unwrap();
+        let mut live = repo.config().unwrap();
+        live.set_str("over.overlay", "owner").unwrap();
+        for value in ["first", "last"] {
+            live.set_multivar("wipe.command", "a^", value).unwrap();
+        }
+        let exact = configuration("[config]\n'wipe.command' = ['first', 'last']");
+        assert!(
+            inspect_repository(temp.path(), "owner", &exact)
+                .unwrap()
+                .is_empty()
+        );
+        let reordered = configuration("[config]\n'wipe.command' = ['last', 'first']");
+        let issues = inspect_repository(temp.path(), "owner", &reordered).unwrap();
+        assert_eq!(issues.len(), 1);
+        assert!(issues[0].message.contains("wipe.command"));
+        let scalar = configuration("[config]\n'wipe.command' = 'last'");
+        assert!(
+            inspect_repository(temp.path(), "owner", &scalar)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
