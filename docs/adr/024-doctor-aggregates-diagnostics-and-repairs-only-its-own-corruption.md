@@ -2,6 +2,17 @@
 
 **Status:** accepted
 
+## Amendment: remove obsolete sync history inspection
+
+Declared-checkout synchronization and its informational `sync.toml` history
+support have been removed. Doctor ignores existing history files without
+migrating or deleting them, even when malformed or stale. The history checks
+described below are historical. Current XDG diagnostics inspect
+`virtual_checkout.toml`: stale associations remain warnings, and malformed or
+unsupported state remains an error. These associations preserve the recorded base
+and ownership scope; losing them is not equivalent to losing informational sync
+history. Doctor does not prune or repair them.
+
 ## Context
 
 \#142's own "Status and diagnostics" section floats an `over doctor` as a

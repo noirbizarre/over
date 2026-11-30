@@ -83,20 +83,6 @@ pub struct Params {
     )]
     push_only: bool,
 
-    // Native Git owns recovery state; this legacy flag is only a rerun alias.
-    #[clap(
-        long = "continue",
-        conflicts_with = "abort",
-        help = "Re-attempt a sync after resolving conflicts manually (alias for a plain re-run)"
-    )]
-    continue_: bool,
-
-    #[clap(
-        long,
-        help = "Report no abortable virtual-checkout operation; resolve source rebases with Git"
-    )]
-    abort: bool,
-
     #[clap(long, short = 'n', help = "Report what would happen without syncing")]
     dry_run: bool,
 
@@ -120,7 +106,6 @@ impl Params {
         SyncOptions {
             pull: !self.push_only,
             push: !self.pull_only,
-            abort: self.abort,
             dry_run: self.dry_run,
             no_prompt: self.no_prompt,
         }
@@ -130,13 +115,6 @@ impl Params {
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     if cli.debug {
         tracing::debug!(?cli, ?args, "CLI args");
-    }
-
-    // This retained flag must not trigger unrelated configured remote mutations.
-    if args.abort {
-        bail!(
-            "no abortable sync operation; resolve source rebases with `git rebase --abort` (or `git rebase --continue`), then rerun `over sync`"
-        );
     }
 
     let home = cli.resolve_home()?;
@@ -348,30 +326,24 @@ async fn sync_overlay(
 }
 
 /// One-line digest of every outcome for an overlay, e.g. "1 up to date, 1
-/// pushed, 1 conflict(s)". Only non-zero counts are listed.
+/// committed, 1 conflict(s)". Only non-zero counts are listed.
 fn summarize(outcomes: &[SyncOutcome]) -> String {
     let mut counts: Vec<(&str, usize)> = vec![
         ("up to date", 0),
         ("fast-forwarded", 0),
-        ("merged", 0),
-        ("pushed", 0),
         ("committed", 0),
         ("conflict(s)", 0),
         ("blocked", 0),
-        ("aborted", 0),
         ("preview(s)", 0),
     ];
     for outcome in outcomes {
         let idx = match outcome {
             SyncOutcome::UpToDate { .. } => 0,
             SyncOutcome::FastForwarded { .. } => 1,
-            SyncOutcome::Merged { .. } => 2,
-            SyncOutcome::Pushed { .. } => 3,
-            SyncOutcome::Committed { .. } => 4,
-            SyncOutcome::Conflict { .. } => 5,
-            SyncOutcome::Blocked { .. } => 6,
-            SyncOutcome::Aborted { .. } => 7,
-            SyncOutcome::Preview { .. } => 8,
+            SyncOutcome::Committed { .. } => 2,
+            SyncOutcome::Conflict { .. } => 3,
+            SyncOutcome::Blocked { .. } => 4,
+            SyncOutcome::Preview { .. } => 5,
         };
         counts[idx].1 += 1;
     }
@@ -408,8 +380,6 @@ mod tests {
             no_push: false,
             pull_only: false,
             push_only: false,
-            continue_: false,
-            abort: false,
             dry_run: false,
             no_prompt: false,
         }
@@ -592,7 +562,6 @@ mod tests {
         let opts = p.options();
         assert!(opts.pull);
         assert!(opts.push);
-        assert!(!opts.abort);
         assert!(!opts.dry_run);
     }
 
@@ -627,6 +596,8 @@ mod tests {
     #[case(&["--push", "--no-push"])]
     #[case(&["--fetch"])]
     #[case(&["--no-fetch"])]
+    #[case(&["--abort"])]
+    #[case(&["--continue"])]
     fn contradictory_or_unsupported_remote_flags_are_rejected(#[case] flags: &[&str]) {
         assert!(
             CLI::try_parse_from(["over", "sync"].into_iter().chain(flags.iter().copied())).is_err()
@@ -660,12 +631,13 @@ mod tests {
             SyncOutcome::UpToDate {
                 path: PathBuf::from("/b"),
             },
-            SyncOutcome::Pushed {
+            SyncOutcome::Committed {
                 path: PathBuf::from("/c"),
+                files: 1,
             },
         ];
         let summary = summarize(&outcomes);
-        assert_eq!(summary, "2 up to date, 1 pushed");
+        assert_eq!(summary, "2 up to date, 1 committed");
     }
 
     #[test]

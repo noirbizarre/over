@@ -23,19 +23,21 @@ Options:
       --no-push          Disable source-repository push for this invocation
       --pull-only        Only refresh virtual checkouts from the local source
       --push-only        Only record virtual-checkout changes in the local source
-      --continue         Re-attempt a sync after resolving conflicts manually (alias for a plain re-run)
-      --abort            Report no abortable virtual-checkout operation; resolve source rebases with Git
   -n, --dry-run          Report what would happen without syncing
-      --no-prompt        Never prompt to commit a virtual checkout's local changes; report them as blocked instead
+      --no-prompt        Never prompt for overlay selection or to commit local changes; report local changes as blocked instead
   -h, --help             Print help
 ```
 
 When `NAME` is omitted, [infer active context](../usage/selection.md), then use
 the configured `host_overlay` only if root `sync.default_to_host` is true.
 This option defaults to false and is independent of `apply.default_to_host`.
-With neither context nor an enabled host fallback, require an explicit name or
-`--all`. Ambiguous context errors instead of falling back. Explicit names always
-win, and `--all` explicitly syncs every overlay regardless of context.
+Missing context without an enabled host fallback, or equally strong overlay
+candidates, can offer an interactive chooser before any remote operations.
+The chooser requires terminal stdin and stderr and is disabled by `--no-prompt`;
+otherwise supply an explicit name or `--all`. Conflicting ownership and ambiguous
+mappings within one overlay remain errors. Ambiguity never selects the host
+automatically. Explicit names always win, and `--all` explicitly syncs every
+overlay regardless of context.
 Explicit `NAME` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data).
 `--no-uses` skips dependency operations, not their data.
@@ -65,12 +67,14 @@ There is no fetch-only flag: run ordinary `git fetch` in the source repository.
 
 The order is:
 
-1. Validate explicit, active, or opted-in host selection (or explicit `--all`) before remote changes.
+1. Resolve and validate selection, including any eligible interactive choice,
+   before remote changes. Explicit `--all` bypasses single-overlay selection.
 2. Pull once for the Git worktree containing `--home` / `OVER_HOME`: fetch its
    current branch's configured upstream and rebase local commits onto it.
 3. Reload root configuration and overlay discovery. Resolve selection, metadata,
    contexts and desired state from the updated source. A removed explicit overlay
-   or changed inferred/host identity requires correction and a rerun.
+   or changed inferred/host identity requires correction and a rerun. A deliberate
+   chooser selection survives the pull and is reloaded by name.
 4. Reconcile all selected virtual checkouts locally.
 5. Push existing source commits to the configured upstream, without force, only
    after every local operation succeeds. An empty selection is also successful.
@@ -92,9 +96,8 @@ git rebase --continue  # after resolving and staging conflicts
 git rebase --abort    # to abandon the rebase instead
 ```
 
-Then rerun `over sync`. The legacy `--continue` flag is only a rerun alias;
-`--abort` does not abort source rebases or manage declared repositories.
-It fails before any configured remote operations. Invalid descriptors in an
+Then rerun `over sync`. The removed `over sync --continue` and `over sync --abort`
+flags are rejected; use native Git recovery commands instead. Invalid descriptors in an
 all-overlay selection also fail the command and prevent push, rather than being skipped.
 
 Push failure is reported even though local reconciliation has completed. It does
@@ -108,6 +111,10 @@ All repositories declared by an overlay's `git` map, including root entries and
 worktrees, have independent Git lifecycles. `over apply` provisions them; manage
 their fetch, merge, rebase, push, and conflict recovery with ordinary Git.
 `over sync` does not perform Git lifecycle operations on them.
+The obsolete declared-checkout synchronization library API and its `sync.toml`
+history support have been removed. Existing history files are ignored, including
+by `over doctor`; they are neither migrated nor deleted. Current virtual-checkout
+associations in `virtual_checkout.toml` remain operational state.
 
 ## Virtual checkouts (`mode = "checkout"`) {#virtual-checkouts-mode-checkout}
 

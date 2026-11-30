@@ -1,66 +1,35 @@
-//! Local virtual-checkout reconciliation and separate declared-checkout synchronization.
+//! Local virtual-checkout reconciliation.
 //!
-//! The CLI uses [`sync_local`] exclusively: overlay-declared Git repositories
-//! have independent, user-managed lifecycles (#231). The broader [`sync`] library
-//! entry point retains the original #110 behavior described below.
-//!
-//! Scope, matching the roadmap (#112): only an overlay's **root** `git`
-//! entry (`overlay.git["."]`, keyed by
-//! [`ROOT_PATH`](crate::actions::git::config::ROOT_PATH)) is a
-//! bidirectional sync surface — "the overlay itself materialized as a
-//! checkout". Any subpath entry (a plugin-manager repo, etc.) is a
-//! "git repository declared inside an overlay": `over` ensures it's
-//! present/configured (`crate::materialize::CheckoutMaterializer`,
-//! `actions::git::clone_repositories`) but never fetches/merges/pushes its
-//! content here.
-//!
-//! Mutating primitives (fetch/merge/push/abort) live in
-//! `actions::git::sync`; this module only orchestrates: finds every root
-//! checkout entry in a [`DesiredTree`], expands a bare+worktrees config
-//! into one independent unit per worktree directory that actually exists
-//! on disk, and drives each unit through those primitives, persisting an
-//! informational checkpoint (`state`) along the way.
-
-pub mod state;
+//! Overlay-declared Git repositories have independent, user-managed lifecycles
+//! (#231). Provisioning remains in [`crate::materialize::CheckoutMaterializer`];
+//! source-repository remote synchronization is orchestrated separately by the CLI.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
-use git2::{Repository, RepositoryState};
 
-use crate::actions::git::config::ROOT_PATH;
-use crate::actions::git::sync as git_sync;
 use crate::commit::{self, CommitOptions, CommitOutcome};
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
 use crate::materialize::virtual_checkout::git as vc_git;
 use crate::materialize::virtual_checkout::state as vc_state;
-use crate::status::git as status_git;
 use crate::status::{self, Status};
 use crate::ui::prompt::Prompts;
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
-use crate::xdg::state::StateFile;
-
-use state::{CheckoutRecord, SyncState};
 
 /// Local reconciliation directions and options for checkout synchronization.
 #[derive(Debug, Clone, Copy)]
 pub struct SyncOptions {
+    /// Refresh targets from their local source repository.
     pub pull: bool,
+    /// Offer to commit staged-only target changes into the local source repository.
     pub push: bool,
-    /// Abort an in-progress merge instead of syncing. Mutually exclusive
-    /// with `pull`/`push` in practice (the CLI never sets both), but kept
-    /// as a plain flag rather than a separate enum so `SyncOptions` stays
-    /// one small, uniform struct.
-    pub abort: bool,
-    /// Never perform network I/O or mutate anything — mirrors
-    /// `EnsureGitRepository`'s own `!ctx.dry_run` gate on cloning.
+    /// Preview local reconciliation without writes or commit prompts.
     pub dry_run: bool,
     /// Never prompt interactively (#141): a virtual checkout with local
     /// changes is reported as `Blocked` instead of asking whether to
-    /// commit them. Has no effect on root `Checkout` entries, which never
-    /// prompt in the first place (ADR-014).
+    /// commit them.
     pub no_prompt: bool,
 }
 
@@ -69,45 +38,29 @@ impl Default for SyncOptions {
         Self {
             pull: true,
             push: true,
-            abort: false,
             dry_run: false,
             no_prompt: false,
         }
     }
 }
 
-/// What happened to a single checkout/worktree during `over sync`.
+/// What happened to a single virtual checkout during local reconciliation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncOutcome {
     /// Prospective action based on local state; no network or writes occurred.
     Preview { path: PathBuf, action: String },
-    /// Already level with (or ahead of) its upstream; nothing to pull.
+    /// No changes were needed in the requested reconciliation directions.
     UpToDate { path: PathBuf },
-    /// Local branch had no divergent commits; its ref was moved forward.
+    /// Refreshed the target from its source or generated desired state.
     FastForwarded { path: PathBuf },
-    /// A three-way merge was performed and committed cleanly.
-    Merged { path: PathBuf },
-    /// Local commits (from a prior state, or just created by a pull's
-    /// merge/fast-forward) were pushed to `origin`.
-    Pushed { path: PathBuf },
     /// A virtual checkout's local file changes were committed into its
     /// source repository after the user confirmed an interactive prompt
-    /// (#141) — the virtual-checkout equivalent of `Pushed`, kept as its
-    /// own variant since "pushed to origin" would be a misleading label
-    /// for "committed locally in the overlay's own source repository".
+    /// (#141).
     Committed { path: PathBuf, files: usize },
-    /// A merge produced real conflict markers. For the legacy repository-sync
-    /// API, resolve with ordinary Git or retry that API with `SyncOptions::abort`.
-    /// Current CLI source-rebase recovery uses `git rebase --continue` or
-    /// `git rebase --abort`; `over sync --abort` does not perform recovery.
+    /// Source and target contain incompatible changes requiring manual resolution.
     Conflict { path: PathBuf },
-    /// Refused to act — dirty working tree, no sync in progress for
-    /// `SyncOptions::abort`, or an unresolved non-conflicted merge state.
+    /// Refused to act — local changes need consent, or the association needs repair.
     Blocked { path: PathBuf, reason: String },
-    /// The legacy library operation's `SyncOptions::abort` cleared an
-    /// in-progress merge by hard-resetting tracked working-tree and index state
-    /// to HEAD. Uncommitted tracked/index edits are discarded, not restored.
-    Aborted { path: PathBuf },
 }
 
 impl SyncOutcome {
@@ -125,29 +78,10 @@ impl SyncOutcome {
         match self {
             SyncOutcome::UpToDate { path }
             | SyncOutcome::FastForwarded { path }
-            | SyncOutcome::Merged { path }
-            | SyncOutcome::Pushed { path }
             | SyncOutcome::Committed { path, .. }
             | SyncOutcome::Conflict { path }
-            | SyncOutcome::Blocked { path, .. }
-            | SyncOutcome::Aborted { path } => path,
+            | SyncOutcome::Blocked { path, .. } => path,
             SyncOutcome::Preview { path, .. } => path,
-        }
-    }
-
-    /// Short, stable label used for both display and the informational
-    /// `state::CheckoutRecord::last_outcome` field.
-    fn label(&self) -> &'static str {
-        match self {
-            SyncOutcome::UpToDate { .. } => "up to date",
-            SyncOutcome::FastForwarded { .. } => "fast-forwarded",
-            SyncOutcome::Merged { .. } => "merged",
-            SyncOutcome::Pushed { .. } => "pushed",
-            SyncOutcome::Committed { .. } => "committed",
-            SyncOutcome::Conflict { .. } => "conflict",
-            SyncOutcome::Blocked { .. } => "blocked",
-            SyncOutcome::Aborted { .. } => "aborted",
-            SyncOutcome::Preview { .. } => "preview",
         }
     }
 }
@@ -173,24 +107,6 @@ impl fmt::Display for SyncOutcome {
                 style::white("fast-forwarded:"),
                 target
             ),
-            SyncOutcome::Merged { .. } => {
-                write!(
-                    f,
-                    "{} {} {}",
-                    emojis::checkmark(),
-                    style::white("merged:"),
-                    target
-                )
-            }
-            SyncOutcome::Pushed { .. } => {
-                write!(
-                    f,
-                    "{} {} {}",
-                    emojis::SPARKLE,
-                    style::white("pushed:"),
-                    target
-                )
-            }
             SyncOutcome::Committed { files, .. } => write!(
                 f,
                 "{} {} {} ({} file{} committed)",
@@ -216,50 +132,13 @@ impl fmt::Display for SyncOutcome {
                 target,
                 reason,
             ),
-            SyncOutcome::Aborted { .. } => {
-                write!(
-                    f,
-                    "{} {} {}",
-                    emojis::crossmark(),
-                    style::white("aborted:"),
-                    target
-                )
-            }
         }
     }
 }
 
-/// One independently-syncable checkout: either the whole (non-bare)
-/// checkout, or one worktree of a bare+worktrees repository.
-struct SyncUnit {
-    path: PathBuf,
-    overlay: String,
-    repo_key: String,
-    worktree: Option<String>,
-}
-
-/// Find every root (`ROOT_PATH`) [`MaterializationIntent::Checkout`] entry
-/// in `desired`, expand each into its sync units, and drive every unit
-/// through [`SyncOptions`]. Never touches subpath `git` entries — those
-/// stay opaque resources, per this module's scope (see module doc).
-pub async fn sync(desired: &DesiredTree, opts: &SyncOptions) -> Result<Vec<SyncOutcome>> {
-    sync_entries(desired, opts, true).await
-}
-
 /// Reconcile local working copies without managing overlay-declared Git repositories.
 pub async fn sync_local(desired: &DesiredTree, opts: &SyncOptions) -> Result<Vec<SyncOutcome>> {
-    sync_entries(desired, opts, false).await
-}
-
-async fn sync_entries(
-    desired: &DesiredTree,
-    opts: &SyncOptions,
-    declared_checkouts: bool,
-) -> Result<Vec<SyncOutcome>> {
-    let state_file: StateFile<SyncState> = state::state_file()?;
-
     let maintain_exclusions = opts.pull
-        && !opts.abort
         && !opts.dry_run
         && desired
             .entries()
@@ -273,30 +152,6 @@ async fn sync_entries(
     let mut outcomes = Vec::new();
     for entry in desired.entries() {
         match &entry.intent {
-            MaterializationIntent::Checkout if declared_checkouts => {
-                let Provenance::Git { repo_key, .. } = &entry.provenance else {
-                    unreachable!(
-                        "Checkout entries only ever carry Provenance::Git \
-                         (see desired::tree::collect_own_entries)"
-                    );
-                };
-                if repo_key != ROOT_PATH {
-                    continue;
-                }
-
-                for unit in sync_units(entry)? {
-                    let outcome = sync_unit(&unit, opts)?;
-                    if !opts.dry_run {
-                        persist_checkpoint(&state_file, &unit, &outcome).await?;
-                    }
-                    outcomes.push(outcome);
-                }
-            }
-            // #141: a virtual checkout is always its own single sync
-            // unit — no worktree expansion (that concept is specific to
-            // `overlay.git`'s bare+worktrees form), and reconciliation is
-            // entirely local (no network I/O), unlike the root `Checkout`
-            // case above.
             MaterializationIntent::VirtualCheckout
             | MaterializationIntent::ScopedVirtualCheckout(_) => {
                 outcomes.push(sync_virtual_checkout(entry, opts).await?);
@@ -313,265 +168,14 @@ async fn sync_entries(
     Ok(outcomes)
 }
 
-/// Expand a root `Checkout` entry into its independent sync units: one for
-/// a plain checkout, or one per worktree directory that actually exists on
-/// disk for a bare+worktrees repository — mirrors
-/// `status::git::inspect`'s own worktree aggregation, except each worktree
-/// is synced on its own rather than reduced to a single severity-ranked
-/// status.
-fn sync_units(entry: &DesiredEntry) -> Result<Vec<SyncUnit>> {
-    let Provenance::Git {
-        overlay,
-        repo_key,
-        config,
-    } = &entry.provenance
-    else {
-        unreachable!(
-            "Checkout entries only ever carry Provenance::Git \
-             (see desired::tree::collect_own_entries)"
-        );
-    };
-
-    let is_bare = config.worktree || config.worktrees.is_some();
-    if !is_bare {
-        return Ok(vec![SyncUnit {
-            path: entry.target.clone(),
-            overlay: overlay.clone(),
-            repo_key: repo_key.clone(),
-            worktree: None,
-        }]);
-    }
-
-    let bare_path = entry.target.join(".git");
-    if !bare_path.exists() {
-        // Not cloned yet — `over apply`/`CheckoutMaterializer` handles
-        // that; nothing to sync until it exists.
-        return Ok(Vec::new());
-    }
-    let repo = Repository::open_bare(&bare_path)
-        .with_context(|| format!("failed to open bare repository at {}", bare_path.display()))?;
-
-    let mut units = Vec::new();
-    for name in repo.worktrees()?.iter().flatten().flatten() {
-        let wt_path = entry.target.join(name);
-        if wt_path.exists() {
-            units.push(SyncUnit {
-                path: wt_path,
-                overlay: overlay.clone(),
-                repo_key: repo_key.clone(),
-                worktree: Some(name.to_string()),
-            });
-        }
-    }
-    Ok(units)
-}
-
-/// Drive a single [`SyncUnit`] through pull/push, blocking pulls with a dirty
-/// working tree and blocking unresolved operations unless explicitly aborting
-/// a merge. That abort hard-resets tracked working-tree/index state to HEAD.
-fn sync_unit(unit: &SyncUnit, opts: &SyncOptions) -> Result<SyncOutcome> {
-    let path = unit.path.clone();
-    let repo = Repository::open(&path)
-        .with_context(|| format!("failed to open git repository at {}", path.display()))?;
-
-    if repo.state() != RepositoryState::Clean {
-        return handle_unresolved_state(&repo, &path, opts);
-    }
-
-    if opts.abort {
-        return Ok(SyncOutcome::Blocked {
-            path,
-            reason: "no sync in progress".to_string(),
-        });
-    }
-
-    if opts.pull && status_git::is_dirty(&repo)? {
-        // Never touch a dirty working tree, implicitly or otherwise.
-        return Ok(SyncOutcome::Blocked {
-            path,
-            reason: "uncommitted changes; commit or stash before syncing".to_string(),
-        });
-    }
-
-    if opts.dry_run {
-        // No network I/O under dry-run (mirrors `EnsureGitRepository`'s own
-        // `!ctx.dry_run` gate on cloning): report using whichever
-        // remote-tracking state is already on disk from the last real
-        // fetch/clone, without contacting the network.
-        let (ahead, behind) = status_git::ahead_behind(&repo)?.unwrap_or((0, 0));
-        let action = if opts.pull && behind > 0 && ahead > 0 {
-            "merge (cached upstream; fetch may change affected paths)"
-        } else if opts.pull && behind > 0 {
-            "fast-forward (cached upstream; fetch may change affected paths)"
-        } else if opts.push && ahead > 0 {
-            "push (cached upstream)"
-        } else {
-            "leave unchanged (cached upstream)"
-        };
-        if opts.pull && behind > 0 {
-            for message in pull_preview(&repo, &path, ahead > 0)? {
-                crate::ui::info(message)?;
-            }
-        }
-        return Ok(SyncOutcome::Preview {
-            path,
-            action: action.into(),
-        });
-    }
-
-    let mut outcome = SyncOutcome::UpToDate { path: path.clone() };
-
-    if opts.pull {
-        outcome = match git_sync::pull(&repo)? {
-            git_sync::PullOutcome::NoUpstream | git_sync::PullOutcome::UpToDate => {
-                SyncOutcome::UpToDate { path: path.clone() }
-            }
-            git_sync::PullOutcome::FastForwarded => {
-                SyncOutcome::FastForwarded { path: path.clone() }
-            }
-            git_sync::PullOutcome::Merged => SyncOutcome::Merged { path: path.clone() },
-            // Never push on top of an unresolved conflict.
-            git_sync::PullOutcome::Conflict => {
-                return Ok(SyncOutcome::Conflict { path: path.clone() });
-            }
-        };
-    }
-
-    if opts.push {
-        let ahead = status_git::ahead_behind(&repo)?.map_or(0, |(ahead, _)| ahead);
-        if ahead > 0 {
-            let branch = current_branch_name(&repo)?;
-            git_sync::push_branch(&repo, &branch)?;
-            outcome = SyncOutcome::Pushed { path: path.clone() };
-        }
-    }
-
-    Ok(outcome)
-}
-
-fn pull_preview(repo: &Repository, path: &Path, divergent: bool) -> Result<Vec<String>> {
-    let head = repo.head()?.peel_to_commit()?;
-    let branch = git2::Branch::wrap(repo.head()?);
-    let upstream = branch.upstream()?.get().peel_to_commit()?;
-    // HEAD-to-upstream would mislabel local-only additions as incoming deletions.
-    // Reading the merge base avoids simulating a merge (and writing objects).
-    let base = if divergent {
-        repo.find_commit(repo.merge_base(head.id(), upstream.id())?)?
-    } else {
-        head
-    };
-    let diff = repo.diff_tree_to_tree(Some(&base.tree()?), Some(&upstream.tree()?), None)?;
-    let mut messages = Vec::new();
-    for delta in diff.deltas() {
-        if let Some(relative) = delta.new_file().path().or(delta.old_file().path()) {
-            messages.push(format!(
-                "{} {:?}: {}",
-                if divergent {
-                    "incoming candidate (merge-base to cached upstream; merge may conflict)"
-                } else {
-                    "would reconcile"
-                },
-                delta.status(),
-                path.join(relative).display()
-            ));
-        }
-    }
-    Ok(messages)
-}
-
-fn abort_preview(repo: &Repository, path: &Path) -> Result<Vec<String>> {
-    let head = repo.head()?.peel_to_tree()?;
-    let mut restored_paths = Vec::new();
-    head.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
-        if entry.kind() != Some(git2::ObjectType::Tree) {
-            let Ok(name) = entry.name() else {
-                return git2::TreeWalkResult::Abort;
-            };
-            restored_paths.push(Path::new(root).join(name));
-        }
-        git2::TreeWalkResult::Ok
-    })?;
-    let mut options = git2::StatusOptions::new();
-    options
-        .include_untracked(true)
-        .include_ignored(true)
-        .recurse_untracked_dirs(true)
-        .recurse_ignored_dirs(true)
-        .update_index(false);
-    let mut messages = Vec::new();
-    for entry in repo.statuses(Some(&mut options))?.iter() {
-        let relative = Path::new(entry.path()?);
-        let status = entry.status();
-        // Untracked/ignored entries alone are not tracked changes being discarded.
-        let tracked = !(status - (git2::Status::WT_NEW | git2::Status::IGNORED)).is_empty();
-        if tracked {
-            messages.push(format!(
-                "would discard tracked/index merge changes: {}",
-                path.join(relative).display()
-            ));
-        }
-        // A path removed from the index can still obstruct restoring HEAD, as can
-        // a file/directory replacement at an ancestor or descendant of that path.
-        if status.intersects(git2::Status::WT_NEW | git2::Status::IGNORED)
-            && restored_paths
-                .iter()
-                .any(|restored| restored.starts_with(relative) || relative.starts_with(restored))
-        {
-            messages.push(format!(
-                "untracked/ignored obstruction may be overwritten when restoring HEAD: {}",
-                path.join(relative).display()
-            ));
-        }
-    }
-    Ok(messages)
-}
-
-/// Handle a repository already mid-merge (or some other non-`Clean`
-/// libgit2 state) when `over sync` starts.
-fn handle_unresolved_state(
-    repo: &Repository,
-    path: &Path,
-    opts: &SyncOptions,
-) -> Result<SyncOutcome> {
-    if opts.abort {
-        if repo.state() != RepositoryState::Merge {
-            return Ok(SyncOutcome::Blocked { path: path.to_path_buf(), reason: "only an in-progress merge can be aborted; resolve other Git operations manually".into() });
-        }
-        if opts.dry_run {
-            for message in abort_preview(repo, path)? {
-                crate::ui::info(message)?;
-            }
-            return Ok(SyncOutcome::Preview {
-                path: path.to_path_buf(),
-                action: "abort merge and discard uncommitted tracked/index changes".into(),
-            });
-        }
-        git_sync::abort_merge(repo)?;
-        return Ok(SyncOutcome::Aborted {
-            path: path.to_path_buf(),
-        });
-    }
-    if repo.index()?.has_conflicts() {
-        return Ok(SyncOutcome::Conflict {
-            path: path.to_path_buf(),
-        });
-    }
-    Ok(SyncOutcome::Blocked {
-        path: path.to_path_buf(),
-        reason: "finish resolving and commit, or abort the merge with Git".to_string(),
-    })
-}
-
 /// Reconcile a single virtual checkout entry (#141). Entirely local — the
 /// "source" is the overlay's own repository, already on disk, so there's
-/// never any fetch/push against a remote here, unlike [`sync_unit`]'s root
-/// `Checkout` handling above. Deterministic per [`Status`]:
+/// never any fetch/push against a remote here. Deterministic per [`Status`]:
 ///
 /// - `Applied` -> [`SyncOutcome::UpToDate`].
 /// - `Behind` (source-only changes, nothing local to lose) -> re-checkout
 ///   the drifted content and advance the recorded `base_oid` ->
-///   [`SyncOutcome::FastForwarded`]. Gated on `opts.pull` (mirrors "pull"
-///   for a root checkout: bringing new upstream content in).
+///   [`SyncOutcome::FastForwarded`]. Gated on `opts.pull`.
 /// - `Modified` (local-only changes) -> gated on `opts.push` (mirrors
 ///   "push": sending local content back to the source); if allowed and
 ///   not `opts.no_prompt`, asks for confirmation (and a message) before
@@ -585,14 +189,6 @@ fn handle_unresolved_state(
 ///   `over apply` materializes it).
 async fn sync_virtual_checkout(entry: &DesiredEntry, opts: &SyncOptions) -> Result<SyncOutcome> {
     let path = entry.target.clone();
-    // Virtual reconciliation has no pending merge to undo. Dispatch before
-    // inspection so abort cannot refresh files or reach the commit prompt.
-    if opts.abort {
-        return Ok(SyncOutcome::Blocked {
-            path,
-            reason: "virtual checkout has no abortable operation".into(),
-        });
-    }
     // Reconcile also initializes during apply; sync must not acquire deployment authority that way.
     let actual = crate::plan::actual::inspect_with(&entry.target, &entry.access.fs)?;
     let record = vc_state::record_for_entry(entry)?;
@@ -1030,66 +626,19 @@ async fn reconcile_virtual_checkout(entry: &DesiredEntry, dry_run: bool) -> Resu
     Ok(())
 }
 
-fn current_branch_name(repo: &Repository) -> Result<String> {
-    repo.head()?
-        .shorthand()
-        .map(str::to_string)
-        .context("current branch name is not valid UTF-8")
-}
-
-/// Best-effort, purely informational: never read back to decide sync
-/// correctness (see module doc and `state`'s own doc comment).
-async fn persist_checkpoint(
-    state_file: &StateFile<SyncState>,
-    unit: &SyncUnit,
-    outcome: &SyncOutcome,
-) -> Result<()> {
-    let key = unit.path.to_string_lossy().to_string();
-    let oid = Repository::open(&unit.path).ok().and_then(|repo| {
-        repo.head()
-            .ok()
-            .and_then(|head| head.peel_to_commit().ok())
-            .map(|commit| commit.id().to_string())
-    });
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-
-    let record = CheckoutRecord {
-        overlay: unit.overlay.clone(),
-        repo_key: unit.repo_key.clone(),
-        worktree: unit.worktree.clone(),
-        last_synced_oid: oid,
-        last_synced_at: Some(now),
-        last_outcome: Some(outcome.label().to_string()),
-    };
-    state_file
-        .update(move |s| {
-            s.checkouts.insert(key, record);
-            Ok(())
-        })
-        .await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::actions::git::config::GitRepoConfig;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use git2::Signature;
+    use git2::{Repository, Signature};
     use std::fs;
 
     /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime. `sync()` persists a
-    /// checkpoint (`SyncState`) and, for `VirtualCheckout` entries, reads/
-    /// writes `VirtualCheckoutState` via the real, non-injectable
-    /// `XdgDirs::new()` — every test here that calls `sync`/
-    /// `fast_forward_virtual_checkout` must isolate this or it silently
-    /// pollutes the real `$XDG_STATE_HOME/over/{sync,virtual_checkout}.toml`
-    /// with throwaway records that outlive the test (observed directly,
-    /// not just theoretical — see #149's `over doctor` follow-up).
+    /// duration of the returned guard's lifetime. Virtual-checkout reconciliation
+    /// reads/writes associations via `XdgDirs::new()`; isolation prevents
+    /// throwaway records from polluting the user's real state directory.
     ///
     /// # Safety
     /// `env::set_var` is only unsound when other threads read/write the
@@ -1152,17 +701,6 @@ mod tests {
             .unwrap();
     }
 
-    fn clone_with_tracking(source: &std::path::Path, dest: &std::path::Path) -> Repository {
-        let repo = git2::build::RepoBuilder::new()
-            .clone(source.to_str().unwrap(), dest)
-            .unwrap();
-        {
-            let mut branch = repo.find_branch("main", git2::BranchType::Local).unwrap();
-            branch.set_upstream(Some("origin/main")).unwrap();
-        }
-        repo
-    }
-
     fn checkout_snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
         fn collect(
             root: &Path,
@@ -1189,295 +727,25 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(false)]
-    #[case(true)]
-    fn pull_preview_only_lists_incoming_additions_without_mutating_the_checkout(
-        #[case] divergent: bool,
-    ) {
-        let source_td = TempDir::new().unwrap();
-        let source = init_committed_repo_ret(source_td.path());
-        let dest_td = TempDir::new().unwrap();
-        let path = dest_td.path().join("checkout");
-        let repo = clone_with_tracking(source_td.path(), &path);
-        if divergent {
-            fs::write(path.join("local.txt"), "local").unwrap();
-            commit_all(&repo, "local addition");
-        }
-        fs::write(source_td.path().join("upstream.txt"), "upstream").unwrap();
-        commit_all(&source, "upstream addition");
-        git_sync::fetch_origin(&repo).unwrap();
-        let before = checkout_snapshot(&path);
-
-        let messages = pull_preview(&repo, &path, divergent).unwrap();
-        let prefix = if divergent {
-            "incoming candidate (merge-base to cached upstream; merge may conflict)"
-        } else {
-            "would reconcile"
-        };
-        assert_eq!(
-            messages,
-            vec![format!(
-                "{prefix} Added: {}",
-                path.join("upstream.txt").display()
-            )]
-        );
-        let unit = SyncUnit {
-            path: path.clone(),
-            overlay: "ov".into(),
-            repo_key: ROOT_PATH.into(),
-            worktree: None,
-        };
-        let outcome = sync_unit(
-            &unit,
-            &SyncOptions {
-                dry_run: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert!(matches!(outcome, SyncOutcome::Preview { .. }));
-        assert_eq!(checkout_snapshot(&path), before);
-    }
-
-    #[rstest::rstest]
-    #[case(false)]
-    #[case(true)]
-    fn abort_preview_separates_restoration_obstructions_from_unrelated_untracked_files(
-        #[case] ignored: bool,
-    ) {
-        let source_td = TempDir::new().unwrap();
-        let source = init_committed_repo_ret(source_td.path());
-        fs::write(source_td.path().join("restore.txt"), "committed").unwrap();
-        fs::create_dir(source_td.path().join("blocked")).unwrap();
-        fs::write(source_td.path().join("blocked/child.txt"), "committed").unwrap();
-        commit_all(&source, "restoration paths");
-        let dest_td = TempDir::new().unwrap();
-        let path = dest_td.path().join("checkout");
-        let repo = clone_with_tracking(source_td.path(), &path);
-        fs::write(path.join("README.md"), "local").unwrap();
-        commit_all(&repo, "local edit");
-        fs::write(source_td.path().join("README.md"), "upstream").unwrap();
-        commit_all(&source, "upstream edit");
-        assert_eq!(
-            git_sync::pull(&repo).unwrap(),
-            git_sync::PullOutcome::Conflict
-        );
-        fs::write(path.join("staged.txt"), "staged addition").unwrap();
-        let mut index = repo.index().unwrap();
-        index.add_path(Path::new("staged.txt")).unwrap();
-        index.remove_path(Path::new("restore.txt")).unwrap();
-        index.remove_path(Path::new("blocked/child.txt")).unwrap();
-        index.write().unwrap();
-        fs::write(path.join("restore.txt"), "untracked replacement").unwrap();
-        fs::remove_dir_all(path.join("blocked")).unwrap();
-        fs::write(path.join("blocked"), "ancestor obstruction").unwrap();
-        fs::write(path.join("unrelated.txt"), "keep me").unwrap();
-        if ignored {
-            fs::write(
-                repo.path().join("info/exclude"),
-                "restore.txt\nblocked\nunrelated.txt\n",
-            )
-            .unwrap();
-        }
-        let before = checkout_snapshot(&path);
-
-        let messages = abort_preview(&repo, &path).unwrap();
-        for relative in ["README.md", "staged.txt"] {
-            assert!(messages.contains(&format!(
-                "would discard tracked/index merge changes: {}",
-                path.join(relative).display()
-            )));
-        }
-        for relative in ["restore.txt", "blocked"] {
-            assert!(messages.contains(&format!(
-                "untracked/ignored obstruction may be overwritten when restoring HEAD: {}",
-                path.join(relative).display()
-            )));
-        }
+    #[case(".")]
+    #[case(".config/nvim")]
+    #[tokio::test]
+    async fn local_sync_ignores_declared_repositories_without_opening_them(#[case] key: &str) {
+        let xdg = isolate_xdg_state();
+        let td = TempDir::new().unwrap();
+        let desired = DesiredTree::from_entries(vec![checkout_entry(
+            td.path().join("not-even-a-repository"),
+            key,
+            git_config(false),
+        )]);
         assert!(
-            !messages
-                .iter()
-                .any(|message| message.contains("unrelated.txt"))
-        );
-        assert!(matches!(
-            handle_unresolved_state(
-                &repo,
-                &path,
-                &SyncOptions {
-                    abort: true,
-                    dry_run: true,
-                    ..Default::default()
-                }
-            )
-            .unwrap(),
-            SyncOutcome::Preview { .. }
-        ));
-        assert_eq!(repo.state(), RepositoryState::Merge);
-        assert_eq!(checkout_snapshot(&path), before);
-    }
-
-    #[test]
-    fn sync_units_non_bare_is_a_single_unit_at_target() {
-        let td = TempDir::new().unwrap();
-        let entry = checkout_entry(td.path().to_path_buf(), ".", git_config(false));
-        let units = sync_units(&entry).unwrap();
-        assert_eq!(units.len(), 1);
-        assert_eq!(units[0].path, td.path());
-        assert_eq!(units[0].worktree, None);
-    }
-
-    #[test]
-    fn sync_units_subpath_entry_is_still_expanded_but_never_synced_by_the_caller() {
-        // `sync_units` itself doesn't filter by repo_key (that's `sync`'s
-        // job) — verify it still just expands based on bare-ness.
-        let td = TempDir::new().unwrap();
-        let entry = checkout_entry(td.path().to_path_buf(), ".config/nvim", git_config(false));
-        let units = sync_units(&entry).unwrap();
-        assert_eq!(units.len(), 1);
-        assert_eq!(units[0].repo_key, ".config/nvim");
-    }
-
-    #[test]
-    fn sync_units_bare_without_clone_yet_is_empty() {
-        let td = TempDir::new().unwrap();
-        let entry = checkout_entry(td.path().join("missing"), ".", git_config(true));
-        let units = sync_units(&entry).unwrap();
-        assert!(units.is_empty());
-    }
-
-    #[test]
-    fn sync_ignores_subpath_git_entries() {
-        let _xdg = isolate_xdg_state();
-        let source_td = TempDir::new().unwrap();
-        init_committed_repo(source_td.path());
-        let dest_td = TempDir::new().unwrap();
-        let checkout_path = dest_td.path().join("checkout");
-        clone_with_tracking(source_td.path(), &checkout_path);
-
-        let entry = checkout_entry(checkout_path, ".config/nvim", git_config(false));
-        let desired = DesiredTree::from_entries(vec![entry]);
-
-        let outcomes = tokio_test_block_on(sync(&desired, &SyncOptions::default()));
-        assert!(outcomes.unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn sync_root_entry_up_to_date_reports_up_to_date() {
-        let _xdg = isolate_xdg_state();
-        let source_td = TempDir::new().unwrap();
-        init_committed_repo(source_td.path());
-        let dest_td = TempDir::new().unwrap();
-        let checkout_path = dest_td.path().join("checkout");
-        clone_with_tracking(source_td.path(), &checkout_path);
-
-        let entry = checkout_entry(checkout_path.clone(), ".", git_config(false));
-        let desired = DesiredTree::from_entries(vec![entry]);
-
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
-        assert_eq!(outcomes.len(), 1);
-        assert_eq!(
-            outcomes[0],
-            SyncOutcome::UpToDate {
-                path: checkout_path
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn sync_blocks_on_dirty_working_tree_without_touching_it() {
-        let _xdg = isolate_xdg_state();
-        let source_td = TempDir::new().unwrap();
-        init_committed_repo(source_td.path());
-        let dest_td = TempDir::new().unwrap();
-        let checkout_path = dest_td.path().join("checkout");
-        clone_with_tracking(source_td.path(), &checkout_path);
-        fs::write(checkout_path.join("README.md"), "dirty").unwrap();
-
-        let entry = checkout_entry(checkout_path.clone(), ".", git_config(false));
-        let desired = DesiredTree::from_entries(vec![entry]);
-
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
-        assert_eq!(outcomes.len(), 1);
-        assert!(matches!(outcomes[0], SyncOutcome::Blocked { .. }));
-        // Untouched: still reports the dirty content, not reverted/merged.
-        assert_eq!(
-            fs::read_to_string(checkout_path.join("README.md")).unwrap(),
-            "dirty"
-        );
-    }
-
-    #[tokio::test]
-    async fn dry_run_performs_no_mutation() {
-        let _xdg = isolate_xdg_state();
-        let source_td = TempDir::new().unwrap();
-        let source_repo = init_committed_repo_ret(source_td.path());
-        let dest_td = TempDir::new().unwrap();
-        let checkout_path = dest_td.path().join("checkout");
-        let checkout_repo = clone_with_tracking(source_td.path(), &checkout_path);
-
-        fs::write(source_td.path().join("new.txt"), "new").unwrap();
-        commit_all(&source_repo, "advance");
-        // A real (non-dry-run) fetch beforehand, so the checkout's
-        // remote-tracking ref already knows about the upstream advance —
-        // dry-run itself never performs network I/O (mirrors
-        // `EnsureGitRepository`'s own `!ctx.dry_run` gate), so without this
-        // it would have no way to know a pull is even available.
-        git_sync::fetch_origin(&checkout_repo).unwrap();
-
-        let entry = checkout_entry(checkout_path.clone(), ".", git_config(false));
-        let desired = DesiredTree::from_entries(vec![entry]);
-
-        let opts = SyncOptions {
-            dry_run: true,
-            ..SyncOptions::default()
-        };
-        let outcomes = sync(&desired, &opts).await.unwrap();
-        assert_eq!(outcomes.len(), 1);
-        // Reports what *would* happen (behind its now-fetched upstream)...
-        assert!(matches!(outcomes[0], SyncOutcome::Preview { .. }));
-        // ...without actually updating the checkout's working tree.
-        assert!(!checkout_path.join("new.txt").exists());
-    }
-
-    #[tokio::test]
-    async fn bare_worktrees_are_synced_independently() {
-        let _xdg = isolate_xdg_state();
-        let source_td = TempDir::new().unwrap();
-        init_committed_repo(source_td.path());
-        let dest_td = TempDir::new().unwrap();
-        let base = dest_td.path().join("checkout");
-        fs::create_dir_all(&base).unwrap();
-        let bare_path = base.join(".git");
-        let bare_repo = git2::build::RepoBuilder::new()
-            .bare(true)
-            .clone(source_td.path().to_str().unwrap(), &bare_path)
-            .unwrap();
-
-        let main_wt = base.join("main");
-        {
-            let branch_ref = bare_repo
-                .find_branch("main", git2::BranchType::Local)
+            sync_local(&desired, &SyncOptions::default())
+                .await
                 .unwrap()
-                .into_reference();
-            let mut opts = git2::WorktreeAddOptions::new();
-            opts.reference(Some(&branch_ref));
-            bare_repo.worktree("main", &main_wt, Some(&opts)).unwrap();
-        }
-        {
-            let wt_repo = Repository::open(&main_wt).unwrap();
-            wt_repo
-                .find_branch("main", git2::BranchType::Local)
-                .unwrap()
-                .set_upstream(Some("origin/main"))
-                .unwrap();
-        }
-
-        let entry = checkout_entry(base, ".", git_config(true));
-        let desired = DesiredTree::from_entries(vec![entry]);
-
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
-        assert_eq!(outcomes.len(), 1);
-        assert_eq!(outcomes[0], SyncOutcome::UpToDate { path: main_wt });
+                .is_empty()
+        );
+        assert_eq!(fs::read_dir(td.path()).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(xdg.path()).unwrap().count(), 0);
     }
 
     // ── #141: virtual checkout sync tests ──────────────────────────────
@@ -1493,28 +761,6 @@ mod tests {
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,
         }
-    }
-
-    #[tokio::test]
-    async fn abort_does_not_inspect_or_prompt_for_a_virtual_checkout() {
-        let xdg = isolate_xdg_state();
-        let td = TempDir::new().unwrap();
-        let entry =
-            virtual_checkout_entry(td.path().join("target"), td.path().join("missing-source"));
-        let outcome = sync_virtual_checkout(
-            &entry,
-            &SyncOptions {
-                abort: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        assert!(
-            matches!(outcome, SyncOutcome::Blocked { reason, .. } if reason.contains("no abortable operation"))
-        );
-        assert_eq!(fs::read_dir(xdg.path()).unwrap().count(), 0);
-        assert_eq!(fs::read_dir(td.path()).unwrap().count(), 0);
     }
 
     async fn materialize_virtual_checkout(source_root: &std::path::Path, target: &std::path::Path) {
@@ -1709,7 +955,7 @@ mod tests {
             source_td.path().to_path_buf(),
         );
         let desired = DesiredTree::from_entries(vec![entry]);
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
+        let outcomes = sync_local(&desired, &SyncOptions::default()).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(
             outcomes[0],
@@ -1780,65 +1026,6 @@ mod tests {
                 .mode()
                 & 0o777,
             if conflict { local_mode } else { source_mode }
-        );
-    }
-
-    #[rstest::rstest]
-    #[case(false)]
-    #[case(true)]
-    #[tokio::test]
-    async fn abort_skips_virtual_refresh_in_a_composition_with_a_real_merge(#[case] dry_run: bool) {
-        let xdg = isolate_xdg_state();
-        let source_td = TempDir::new().unwrap();
-        let source = init_committed_repo_ret(source_td.path());
-        let target_td = TempDir::new().unwrap();
-        materialize_virtual_checkout(source_td.path(), target_td.path()).await;
-        let checkout_td = TempDir::new().unwrap();
-        let checkout = clone_with_tracking(source_td.path(), checkout_td.path());
-        fs::write(checkout_td.path().join("README.md"), "local").unwrap();
-        commit_all(&checkout, "local edit");
-        fs::write(source_td.path().join("README.md"), "upstream").unwrap();
-        commit_all(&source, "upstream edit");
-        assert_eq!(
-            git_sync::pull(&checkout).unwrap(),
-            git_sync::PullOutcome::Conflict
-        );
-        let desired = DesiredTree::from_entries(vec![
-            virtual_checkout_entry(target_td.path().into(), source_td.path().into()),
-            checkout_entry(checkout_td.path().into(), ROOT_PATH, git_config(false)),
-        ]);
-        let target_before = checkout_snapshot(target_td.path());
-        let source_before = checkout_snapshot(source_td.path());
-        let state_before = fs::read(xdg.path().join("over/virtual_checkout.toml")).unwrap();
-        let outcomes = sync(
-            &desired,
-            &SyncOptions {
-                abort: true,
-                dry_run,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        assert!(outcomes.iter().any(|outcome| matches!(outcome, SyncOutcome::Blocked { path, reason } if path == target_td.path() && reason.contains("no abortable operation"))));
-        assert!(outcomes.iter().any(|outcome| if dry_run {
-            matches!(outcome, SyncOutcome::Preview { .. })
-        } else {
-            matches!(outcome, SyncOutcome::Aborted { .. })
-        }));
-        assert_eq!(checkout_snapshot(target_td.path()), target_before);
-        assert_eq!(checkout_snapshot(source_td.path()), source_before);
-        assert_eq!(
-            fs::read(xdg.path().join("over/virtual_checkout.toml")).unwrap(),
-            state_before
-        );
-        assert_eq!(
-            checkout.state(),
-            if dry_run {
-                RepositoryState::Merge
-            } else {
-                RepositoryState::Clean
-            }
         );
     }
 
@@ -1923,7 +1110,7 @@ mod tests {
         let result = if obstruction == "clean" {
             // Exercise public dispatch too: shape-only upstream changes must be
             // classified as pullable rather than reaching a commit prompt.
-            sync(
+            sync_local(
                 &DesiredTree::from_entries(vec![entry.clone()]),
                 &SyncOptions {
                     dry_run,
@@ -1991,7 +1178,7 @@ mod tests {
             source_td.path().to_path_buf(),
         );
         let desired = DesiredTree::from_entries(vec![entry]);
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
+        let outcomes = sync_local(&desired, &SyncOptions::default()).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(
             outcomes[0],
@@ -2026,7 +1213,7 @@ mod tests {
             dry_run: true,
             ..SyncOptions::default()
         };
-        let outcomes = sync(&desired, &opts).await.unwrap();
+        let outcomes = sync_local(&desired, &opts).await.unwrap();
         assert_eq!(
             outcomes[0],
             SyncOutcome::Preview {
@@ -2061,7 +1248,7 @@ mod tests {
             no_prompt: true,
             ..SyncOptions::default()
         };
-        let outcomes = sync(&desired, &opts).await.unwrap();
+        let outcomes = sync_local(&desired, &opts).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert!(matches!(outcomes[0], SyncOutcome::Blocked { .. }));
         assert!(outcomes[0].needs_attention());
@@ -2102,7 +1289,7 @@ mod tests {
             push: false,
             ..SyncOptions::default()
         };
-        let outcomes = sync(&desired, &opts).await.unwrap();
+        let outcomes = sync_local(&desired, &opts).await.unwrap();
         assert!(matches!(outcomes[0], SyncOutcome::Blocked { .. }));
     }
 
@@ -2124,7 +1311,7 @@ mod tests {
             source_td.path().to_path_buf(),
         );
         let desired = DesiredTree::from_entries(vec![entry]);
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
+        let outcomes = sync_local(&desired, &SyncOptions::default()).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert!(matches!(outcomes[0], SyncOutcome::Conflict { .. }));
         assert!(outcomes[0].needs_attention());
@@ -2146,7 +1333,7 @@ mod tests {
 
         let entry = virtual_checkout_entry(missing_target, source_td.path().to_path_buf());
         let desired = DesiredTree::from_entries(vec![entry]);
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
+        let outcomes = sync_local(&desired, &SyncOptions::default()).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert!(matches!(outcomes[0], SyncOutcome::Blocked { .. }));
     }
@@ -2180,7 +1367,7 @@ mod tests {
             source_td.path().to_path_buf(),
         );
         let desired = DesiredTree::from_entries(vec![entry]);
-        let result = sync(&desired, &SyncOptions::default()).await;
+        let result = sync_local(&desired, &SyncOptions::default()).await;
         // `inspect` propagates the malformed-oid error rather than
         // silently misreporting status.
         assert!(result.is_err());
@@ -2202,7 +1389,7 @@ mod tests {
 
         let entry = virtual_checkout_entry(target, source_td.path().to_path_buf());
         let desired = DesiredTree::from_entries(vec![entry]);
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
+        let outcomes = sync_local(&desired, &SyncOptions::default()).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert!(matches!(outcomes[0], SyncOutcome::Blocked { .. }));
     }
@@ -2228,7 +1415,7 @@ mod tests {
             pull: false,
             ..SyncOptions::default()
         };
-        let outcomes = sync(&desired, &opts).await.unwrap();
+        let outcomes = sync_local(&desired, &opts).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(
             outcomes[0],
@@ -2264,7 +1451,7 @@ mod tests {
             dry_run: true,
             ..SyncOptions::default()
         };
-        let outcomes = sync(&desired, &opts).await.unwrap();
+        let outcomes = sync_local(&desired, &opts).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert!(matches!(outcomes[0], SyncOutcome::Blocked { .. }));
         // Never mutated, and no interactive prompt was ever reached.
@@ -2294,7 +1481,7 @@ mod tests {
             source_td.path().to_path_buf(),
         );
         let desired = DesiredTree::from_entries(vec![entry]);
-        let outcomes = sync(&desired, &SyncOptions::default()).await.unwrap();
+        let outcomes = sync_local(&desired, &SyncOptions::default()).await.unwrap();
         assert_eq!(outcomes.len(), 1);
         assert!(matches!(outcomes[0], SyncOutcome::Blocked { .. }));
         assert_eq!(
@@ -2343,7 +1530,6 @@ mod tests {
                 pull: direction != "push",
                 push: direction != "pull",
                 dry_run: direction == "preview",
-                ..Default::default()
             },
         )
         .await
@@ -2406,9 +1592,6 @@ mod tests {
         assert!(result.is_err());
     }
 
-    // ── test-only helpers duplicated from `actions::git::sync`'s test
-    // module (kept local rather than shared across `#[cfg(test)]` boundaries) ──
-
     fn init_committed_repo_ret(path: &std::path::Path) -> Repository {
         init_committed_repo(path);
         Repository::open(path).unwrap()
@@ -2426,12 +1609,5 @@ mod tests {
         let parent = repo.head().unwrap().peel_to_commit().unwrap();
         repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&parent])
             .unwrap();
-    }
-
-    fn tokio_test_block_on<F: std::future::Future>(f: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(f)
     }
 }

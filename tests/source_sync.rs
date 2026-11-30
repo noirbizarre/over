@@ -885,17 +885,20 @@ fn malformed_overlay_discovery_blocks_push() {
     assert_eq!(f.remote_head(), remote);
 }
 
-#[test]
-fn legacy_abort_never_runs_configured_remote_phases() {
+#[rstest::rstest]
+#[case("--abort")]
+#[case("--continue")]
+fn removed_sync_flags_are_rejected_before_configured_remote_phases(#[case] flag: &str) {
     let f = Fixture::new();
     fs::write(f.source.join("over.toml"), "[sync]\npull=true\npush=true\n").unwrap();
     commit(&f.source);
     let before = snapshot(f.temp.path());
     f.command("sync")
-        .arg("--abort")
+        .arg(flag)
         .assert()
         .failure()
-        .stderr(contains("no abortable sync operation"));
+        .code(2)
+        .stderr(contains(format!("unexpected argument '{flag}'")));
     assert_eq!(snapshot(f.temp.path()), before);
 }
 

@@ -580,14 +580,10 @@ fn sync_preserves_merge_state_and_user_edits_in_declared_repositories(
     fs::write(fixture.target().join("unrelated"), "keep this too").unwrap();
     let before = snapshot(fixture.temp.path());
     let mut command = fixture.command("sync");
-    command.arg("--abort");
     if dry_run {
         command.arg("--dry-run");
     }
-    command
-        .assert()
-        .failure()
-        .stderr(contains("no abortable sync operation"));
+    command.assert().success();
     assert_eq!(snapshot(fixture.temp.path()), before);
     assert_eq!(repo.state(), git2::RepositoryState::Merge);
 }
@@ -602,12 +598,7 @@ fn sync_preserves_cherry_pick_state_in_declared_repositories() {
     )
     .unwrap();
     let before = snapshot(&fixture.home);
-    fixture
-        .command("sync")
-        .arg("--abort")
-        .assert()
-        .failure()
-        .stderr(contains("no abortable sync operation"));
+    fixture.command("sync").assert().success();
     assert_eq!(snapshot(&fixture.home), before);
 }
 

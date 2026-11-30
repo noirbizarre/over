@@ -8,7 +8,6 @@ pub mod init;
 pub(crate) mod patch;
 pub(crate) mod restore;
 pub(crate) mod source_sync;
-pub(crate) mod sync;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -755,7 +754,7 @@ static CLONE_PROGRESS_STYLE: LazyLock<ProgressStyle> = LazyLock::new(|| {
 });
 
 /// Credential-enabled `RemoteCallbacks` shared by every git2 network
-/// operation (clone, and — via `sync.rs` — fetch/push): a fresh
+/// operation (clone and source-repository fetch/push): a fresh
 /// `git2::Config::open_default()` per call so the system/global credential
 /// helpers are always read from their current on-disk state.
 pub(crate) fn remote_callbacks<'cb>() -> Result<git2::RemoteCallbacks<'cb>> {
