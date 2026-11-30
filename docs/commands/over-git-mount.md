@@ -16,8 +16,11 @@ Options:
 ```
 
 Without `--overlay`, [infer from repository context](../usage/selection.md), preferring
-its existing explicit `over.overlay` association. Missing or ambiguous selection
-requires an explicit overlay; mount does not fall back to `host_overlay`.
+its existing explicit `over.overlay` association. Missing context or equally strong
+overlay candidates can offer interactive selection with terminal stdin and stderr;
+otherwise select an overlay explicitly. Conflicting associations and ambiguous
+source mappings still require correction or an explicit override where applicable.
+Mount does not fall back to `host_overlay`.
 
 ## Example
 

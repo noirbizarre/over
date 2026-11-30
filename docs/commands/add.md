@@ -22,8 +22,11 @@ Options:
 ```
 
 Without `--overlay`, [infer from the input paths](../usage/selection.md). Managed siblings
-can identify an overlay for a new symlink-managed file. Ambiguous or missing context requires an
-explicit overlay; `host_overlay` does not select an ingestion destination.
+can identify an overlay for a new symlink-managed file. Missing context or equally
+strong overlay candidates can offer interactive selection with terminal stdin and
+stderr; otherwise select an overlay explicitly. Conflicting operand ownership and
+ambiguous mappings within an overlay remain errors. `host_overlay` does not select
+an ingestion destination.
 
 For symlink materialization, files are moved into the overlay and replaced
 in place by a symlink pointing back at the overlay copy — the same

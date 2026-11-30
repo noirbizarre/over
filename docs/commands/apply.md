@@ -29,8 +29,10 @@ Options:
 
 - When `NAME` is omitted, [infer active context](../usage/selection.md), then use
   `host_overlay` only if root `apply.default_to_host` is true. The option defaults
-  to false: configuring a host alone does not select it for deployment. Missing or
-  ambiguous selection requires an explicit name. An explicit name always wins,
+  to false: configuring a host alone does not select it for deployment. Missing context
+  or equally strong overlay candidates can offer interactive selection with terminal
+  stdin and stderr, unless `--no-prompt` is set; otherwise name the overlay explicitly.
+  Conflicting ownership and ambiguous source mappings remain errors. An explicit name always wins,
   including `over apply hosts/laptop` with the option disabled.
 - Multiple explicit names compose as an ordered `uses` list, with dependencies
   before parents and shared participants included once. Each retains its target;
