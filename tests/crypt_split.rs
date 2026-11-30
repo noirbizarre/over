@@ -1126,6 +1126,116 @@ fn native_filter_errors_identify_the_operation_and_logical_path_without_diff_adv
     assert!(!error.contains("do-not-display-this-value"));
 }
 
+#[rstest::rstest]
+#[case(true, true)]
+#[case(false, true)]
+#[case(true, false)]
+#[case(false, false)]
+fn native_git_filters_accept_absolute_worktree_paths(
+    #[case] process: bool,
+    #[case] clean: bool,
+    #[values(false, true)] linked: bool,
+) {
+    let mut fixture = Fixture::new();
+    success(fixture.secret("TOKEN", b"synthetic secret\0\xff", false));
+    if linked {
+        let root = fixture.temp.path().join("linked");
+        fixture.git(&["worktree", "add", "-qb", "linked", root.to_str().unwrap()]);
+        fixture.root = root;
+    }
+    if !process {
+        fixture.git(&["config", "--unset", "filter.over.process"]);
+    }
+    let path = fixture.root.join(".over/secrets/TOKEN");
+    let ciphertext = fs::read(&path).unwrap();
+    let mut command = fixture.command(Path::new("git"));
+    if clean {
+        command
+            .args(["hash-object", "--stdin", "--path"])
+            .arg(&path);
+    } else {
+        command
+            .args(["cat-file", "--filters", "--path"])
+            .arg(&path)
+            .arg("HEAD:.over/secrets/TOKEN");
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if clean {
+        child.stdin.take().unwrap().write_all(&ciphertext).unwrap();
+    }
+    drop(child.stdin.take());
+    let output = success(child.wait_with_output().unwrap());
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expected = if clean {
+        fixture.git(&["rev-parse", "HEAD:.over/secrets/TOKEN"])
+    } else {
+        ciphertext
+    };
+    assert_eq!(output.stdout, expected);
+}
+
+#[rstest::rstest]
+#[case(false)]
+#[case(true)]
+fn adding_a_secret_with_an_absolute_home_emits_no_filter_errors(#[case] outside: bool) {
+    let fixture = Fixture::new();
+    let mut command = fixture.command(&cargo_bin("over"));
+    if outside {
+        command.current_dir(fixture.temp.path());
+    }
+    let mut child = command
+        .arg("--home")
+        .arg(&fixture.root)
+        .args(["secret", "add", "provisionning-key"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"synthetic secret")
+        .unwrap();
+    let output = success(child.wait_with_output().unwrap());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!error.contains("filter failed"), "{error}");
+    assert_eq!(fixture.value("provisionning-key"), b"synthetic secret");
+    assert_eq!(
+        fixture.git(&[
+            "ls-tree",
+            "--name-only",
+            "HEAD",
+            "--",
+            ".over/secrets/provisionning-key"
+        ]),
+        b".over/secrets/provisionning-key\n"
+    );
+    let status = success(
+        fixture
+            .command(Path::new("git"))
+            .args(["status", "--porcelain"])
+            .output()
+            .unwrap(),
+    );
+    assert!(status.stdout.is_empty());
+    assert!(
+        status.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+}
+
 #[test]
 fn revocation_authenticates_native_paths_from_any_invocation_directory() {
     let fixture = Fixture::new();
