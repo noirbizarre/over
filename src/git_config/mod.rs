@@ -434,8 +434,11 @@ impl Snapshot {
                     self.live_path.parent().context("config has no parent")?,
                 )?;
                 prepared.write_all(self.live_bytes.as_deref().unwrap_or_default())?;
+                // libgit2 replaces its input via a lockfile; Windows blocks that rename while
+                // NamedTempFile holds the destination open. Keep cleanup ownership, not the handle.
+                let prepared = prepared.into_temp_path();
                 {
-                    let mut config = git2::Config::open(prepared.path())?;
+                    let mut config = git2::Config::open(&prepared)?;
                     for (key, value) in edits {
                         // Remove all occurrences first: set replaces a multivar, rather than failing on it.
                         match config.remove_multivar(key, ".*") {
@@ -454,7 +457,7 @@ impl Snapshot {
                 files.push(FileEdit {
                     path: self.live_path.clone(),
                     before: self.live_bytes.clone(),
-                    after: fs::read(prepared.path())?,
+                    after: fs::read(&prepared)?,
                 });
             }
         }
