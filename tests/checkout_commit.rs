@@ -19,12 +19,21 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_paths(&[])
+    }
+
+    fn with_paths(paths: &[&str]) -> Self {
         let temp = TempDir::new().unwrap();
         let source = temp.path().join("source");
         let home = temp.path().join("home");
         let target = home.join("checkout");
         fs::create_dir_all(source.join("ov")).unwrap();
         fs::write(source.join("ov/file"), "original").unwrap();
+        for path in paths {
+            let path = source.join("ov").join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "original").unwrap();
+        }
         fs::write(source.join("sibling"), "sibling original").unwrap();
         fs::write(
             source.join("ov/over.yaml"),
@@ -131,6 +140,57 @@ fn install_hook(fixture: &Fixture, name: &str, body: &str) {
     let path = fixture.source.join(".git/hooks").join(name);
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[rstest]
+#[case("a\\b", "a/b")]
+#[case("a/b", "a\\b")]
+fn prepared_commits_keep_literal_backslashes_independent_of_nested_paths(
+    #[case] selected: &str,
+    #[case] unselected: &str,
+) {
+    let fixture = Fixture::with_paths(&[selected, unselected]);
+    fixture.apply();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    let other = PathBuf::from("ov").join(unselected);
+    let selected_path = PathBuf::from("ov").join(selected);
+    let mut index = repo.index().unwrap();
+    let entry = index.get_path(&other, 0).unwrap();
+    index
+        .add_frombuffer(&entry, b"independently staged")
+        .unwrap();
+    index.write().unwrap();
+    fs::write(fixture.target.join(selected), "selected change").unwrap();
+    fs::write(fixture.target.join(unselected), "unselected target").unwrap();
+    // An explicit operand prepares ordinary content directly, without over add.
+    fixture.commit_command().arg(selected).assert().success();
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    let blob = |path: &Path| {
+        repo.find_blob(tree.get_path(path).unwrap().id())
+            .unwrap()
+            .content()
+            .to_vec()
+    };
+    assert_eq!(blob(&selected_path), b"selected change");
+    assert_eq!(blob(&other), b"original");
+    index.read(true).unwrap();
+    assert_eq!(
+        repo.find_blob(index.get_path(&other, 0).unwrap().id)
+            .unwrap()
+            .content(),
+        b"independently staged"
+    );
+    assert_eq!(
+        repo.find_blob(index.get_path(&selected_path, 0).unwrap().id)
+            .unwrap()
+            .content(),
+        b"selected change"
+    );
+    assert_eq!(fs::read(fixture.source.join(other)).unwrap(), b"original");
+    assert_eq!(
+        fs::read(fixture.target.join(unselected)).unwrap(),
+        b"unselected target"
+    );
 }
 
 #[test]

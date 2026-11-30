@@ -36,6 +36,10 @@ impl Fixture {
     }
 
     fn with_worktree(linked: bool) -> Self {
+        Self::with_paths(linked, &[])
+    }
+
+    fn with_paths(linked: bool, paths: &[&str]) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("source");
         let target = directory.path().join("target");
@@ -48,6 +52,11 @@ impl Fixture {
                 .collect::<String>(),
         )
         .unwrap();
+        for path in paths {
+            let path = source.join("ov").join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "original\n").unwrap();
+        }
         let mut fixture = Self {
             directory,
             source,
@@ -126,6 +135,11 @@ impl Fixture {
 
     #[cfg(target_os = "linux")]
     fn interact(&self, keys: &str) {
+        self.interact_path(keys, "file");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn interact_path(&self, keys: &str, path: &str) {
         // A controlling PTY is necessary: choisir reads the terminal, not a
         // scripted stdin pipe. The deadline turns prompt regressions into failures.
         let driver = r#"
@@ -169,7 +183,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
                 .arg(&self.source)
                 .args(["add", "--patch", "--overlay", "ov", "--target"])
                 .arg(&self.target)
-                .arg(self.target.join("file"))
+                .arg(self.target.join(path))
                 .output()
                 .unwrap(),
         );
@@ -184,6 +198,53 @@ fn checked(output: Output) -> Output {
         String::from_utf8_lossy(&output.stderr)
     );
     output
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+#[case(false, "a\\b", "a/b")]
+#[case(false, "a/b", "a\\b")]
+#[cfg_attr(target_os = "linux", case(true, "a\\b", "a/b"))]
+#[cfg_attr(target_os = "linux", case(true, "a/b", "a\\b"))]
+fn staging_keeps_literal_backslashes_independent_of_nested_paths(
+    #[case] patch: bool,
+    #[case] selected: &str,
+    #[case] unselected: &str,
+) {
+    let fixture = Fixture::with_paths(false, &[selected, unselected]);
+    let other = format!("ov/{unselected}");
+    fs::write(fixture.source.join(&other), "independently staged\n").unwrap();
+    fixture.git(&["add", "--", &other]);
+    fs::write(fixture.source.join(&other), "original\n").unwrap();
+    fs::write(fixture.target.join(selected), "selected change\n").unwrap();
+    // A distinct target snapshot catches accidentally staging the unselected path.
+    fs::write(fixture.target.join(unselected), "unselected target\n").unwrap();
+    if patch {
+        #[cfg(target_os = "linux")]
+        fixture.interact_path("a", selected);
+    } else {
+        checked(
+            fixture
+                .command()
+                .args(["add", "--overlay", "ov", "--target"])
+                .arg(&fixture.target)
+                .arg(fixture.target.join(selected))
+                .output()
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        fixture.git(&["show", &format!(":ov/{selected}")]).stdout,
+        b"selected change\n"
+    );
+    assert_eq!(
+        fixture.git(&["show", &format!(":{other}")]).stdout,
+        b"independently staged\n"
+    );
+    assert_eq!(
+        fs::read(fixture.target.join(unselected)).unwrap(),
+        b"unselected target\n"
+    );
 }
 
 #[test]

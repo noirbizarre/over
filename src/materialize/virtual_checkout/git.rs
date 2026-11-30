@@ -141,6 +141,15 @@ pub(crate) fn scoped_entries_with_index(
     Ok(entries)
 }
 
+/// Encode a filesystem path for a raw Git index entry.
+pub(crate) fn encode_index_path(path: &Path) -> Result<Vec<u8>> {
+    let path = path.to_str().context("source path is not UTF-8")?;
+    // Backslashes are filename bytes on Unix, but native separators on Windows.
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
+    Ok(path.as_bytes().to_vec())
+}
+
 /// Reject invalid names only after narrowing to the selected Git namespace.
 pub(crate) fn relative_index_path(bytes: &[u8], managed: &Path) -> Result<Option<PathBuf>> {
     let prefix = managed
@@ -1309,12 +1318,7 @@ pub(crate) fn commit_selected_prepared(
                 id: repo.blob(bytes)?,
                 flags: 0,
                 flags_extended: 0,
-                path: path
-                    .to_str()
-                    .context("source path is not UTF-8")?
-                    // Raw index entries need Git separators even on Windows.
-                    .replace('\\', "/")
-                    .into_bytes(),
+                path: encode_index_path(path)?,
             };
             index.add(&entry)?;
         } else if index.get_path(path, 0).is_some() {
