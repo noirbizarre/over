@@ -966,6 +966,8 @@ fn virtual_file_directory_replacements_show_deleted_and_added_content(
     #[case] directory_replaces_file: bool,
 ) {
     let fixture = Fixture::new(true);
+    // Windows ignores executable bits; a replaced directory must never supply a file mode.
+    fixture.git(&["config", "core.filemode", "false"]);
     if !directory_replaces_file {
         fixture.over("unapply", &[]);
         fs::remove_file(fixture.source.join("ov/file")).unwrap();

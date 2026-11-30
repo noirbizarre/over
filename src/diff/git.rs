@@ -545,6 +545,8 @@ fn source_virtual_comparisons(
                             base_entries.get(&path).copied(),
                             head.get_path(&path)
                                 .ok()
+                                // A directory replaced by a file cannot supply its fallback mode.
+                                .filter(|entry| entry.kind() == Some(git2::ObjectType::Blob))
                                 .map(|entry| (entry.id(), entry.filemode())),
                         ],
                     )?;
