@@ -168,6 +168,32 @@ struct Fixture {
 #[rstest]
 #[case(false)]
 #[case(true)]
+fn shared_utilities_render_file_contents_and_destination_paths(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    fs::write(
+        fixture
+            .source
+            .join("app/{{ [['utility'], []] | flatten | first }}.jinja"),
+        "{{ _.shell.args(_.data.collect('arguments')) }} / {{ [[1, [2]], [], [3]] | flatten }}",
+    )
+    .unwrap();
+    let descriptor = fixture.source.join("app/over.yaml");
+    let configuration = fs::read_to_string(&descriptor).unwrap().replace(
+        "data: {hostname: first}",
+        "data: {hostname: first, arguments: ['a b', '']}",
+    );
+    fs::write(descriptor, configuration).unwrap();
+    commit_all(&fixture.repo());
+    fixture.apply();
+    assert_eq!(
+        fs::read_to_string(fixture.target.join("utility")).unwrap(),
+        "'a b' '' / [1, [2], 3]"
+    );
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
 fn generated_conflicts_require_attention_in_preview_without_changing_files_or_git_state(
     #[case] protected: bool,
 ) {
