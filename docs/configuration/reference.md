@@ -46,7 +46,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 | `data` | Both | Mapping | Empty mapping | Local-only consumer metadata for templates and external tools. |
 | `host` | Both | Mapping | Empty mapping | Local host defaults, overridden by the configured host overlay's own mapping. |
 | `git` | Both | URL string, repository object, or placement mapping | No repositories | [Git repositories and worktrees](#git-repositories-git) to provision. |
-| `hooks` | Both | [Hooks object](#lifecycle-hooks-hooks) | No commands | Local lifecycle commands; never inherited. |
+| `hooks` | Both | [Hooks object](#lifecycle-hooks-hooks) | No hooks | Local lifecycle commands and package-manager builtins; never inherited. |
 
 ### Root preferences
 
@@ -383,7 +383,8 @@ exclusions, while repeatable `--exclude PATTERN` adds invocation-local exclusion
 
 ## Lifecycle hooks (`hooks`)
 
-Every event contains a **list** of command strings or hook objects. Omitted
+Every event contains a **list** of command strings, command objects, or builtin
+objects. Builtins are accepted in every event, following the same dispatch rules. Omitted
 events and empty lists do nothing. Availability below describes execution:
 child `post-clone`, `post-init`, and `post-install` declarations are accepted but ignored.
 
@@ -406,13 +407,18 @@ post-clone hooks need explicit recovery on an existing checkout. See
 
 ### Hook attributes
 
-String entries are shorthand for an object with only `command`. Object fields
-are available in both descriptor scopes, subject to their event's scope.
+String entries are shorthand for an object with only `command`. Each object must
+select exactly one variant: `command` or `builtin`; combining them is an error.
+Object fields are available in both descriptor scopes, subject to their event's scope.
 
 | Attribute | Scope | Type | Default / requirement | Purpose |
 | --- | --- | --- | --- | --- |
-| `command` | Both | String | Required | Nonempty shell command; templated before execution through `sh -c`. |
-| `sudo` | Both | Boolean | `false` | Execute this command through the invocation's shared sudo helper. |
+| `command` | Both | String | Required for command hooks; forbidden with `builtin` | Nonempty shell command; templated before execution through `sh -c`. |
+| `builtin` | Both | Builtin name below | Required for builtin hooks; forbidden with `command` | Explicitly select a package manager; no automatic manager selection. |
+| `packages` | Both | String list or complete typed expression | `[]`; builtins only | Package operands; each string is one argument. |
+| `taps`, `casks` | Both | String list or complete typed expression | `[]`; Homebrew only | Additional tap and cask operands. |
+| `options` | Both | Manager-specific boolean object | Manager defaults below; builtins only | Named native flags; not free-form arguments. |
+| `sudo` | Both | Boolean | Command hooks: `false`; builtins: manager default below | Override hook elevation through the invocation's shared sudo helper. |
 | `env` | Both | Mapping of names to strings | No overrides | Additional process environment; values are templated, names are literal. |
 | `cwd` | Both | String | Repository source root for root hooks; owning overlay source root for child hooks | Templated working directory; explicit relative paths are repository-root-relative. |
 | `when` | Both | String | Always run | Bare MiniJinja condition expression, without `{{ }}`. |
@@ -420,6 +426,11 @@ are available in both descriptor scopes, subject to their event's scope.
 ```yaml
 hooks:
   install:
+    - builtin: apt
+      packages: "{{ data.debian }}"
+      options:
+        assume_yes: true
+      when: machine.distro_id in ["debian", "ubuntu"]
     - command: ./scripts/install-tools
       when: machine.os == "linux"
   post-apply:
@@ -429,7 +440,34 @@ hooks:
         DEPLOYMENT_HOST: "{{ machine.hostname }}"
 ```
 
-Commands must not be whitespace-only. Commands, environment values, `cwd`, and
+Builtin lists accept literal string arrays or a single complete typed expression
+that produces a string list. Strings within literal arrays are not templated.
+Order and duplicates are preserved; strings are never split or interpreted as shell
+code. Omitted lists are empty; null is invalid. Empty/whitespace-only operands,
+NUL bytes, and leading hyphens are rejected. An empty plan starts no process,
+renders no `env`/`cwd`, and requests no sudo authorization. See
+[typed templates](overlay.md#typed-template-values) and
+[builtin list rules and Homebrew phases](../install-config.md#package-manager-builtins).
+
+| Builtin | Compatible OS | Default sudo | Boolean `options` |
+| --- | --- | --- | --- |
+| `apt` | Linux | `true` | `assume_yes`, `no_install_recommends` |
+| `homebrew` | Linux, macOS | `false` | `force` |
+| `pacman` | Linux | `true` | `needed`, `no_confirm` |
+| `paru` | Linux | `false` | `needed`, `skip_review`, `pgp_fetch`, `no_confirm` |
+| `yay` | Linux | `false` | `needed`, `no_confirm` |
+| `dnf` | Linux | `true` | `assume_yes` |
+| `apk` | Linux | `true` | `no_cache` |
+| `winget` | Windows | `false` | `silent`, `accept_package_agreements`, `accept_source_agreements` |
+
+`needed` defaults to true; every other option defaults to false. False omits the
+native flag, leaving manager configuration in effect. Homebrew `force` affects
+installs, not taps. Managers must already be on PATH. After `when`, incompatible
+builtins are skipped before resolving lists or execution fields. Linux compatibility
+does not select a distribution; use `when` for distro policy. Over's force and
+`--no-prompt` flags do not enable manager confirmation suppression or agreement acceptance.
+
+Command-hook commands must not be whitespace-only. Commands, environment values, `cwd`, and
 `when` must contain no NUL bytes. Optional `cwd` and `when` must be strings when
 present, not nulls. Rendered `cwd` must name an enterable directory; no shell or
 tilde expansion occurs. Environment names must be nonempty and contain neither
@@ -451,9 +489,12 @@ not render execution fields.
 Hooks never inherit. Root apply hooks run first, then participating overlays
 dependency-first in `uses` order; shared dependencies run once. Metadata-only
 participation, dry runs, and read-only commands do not execute hooks. Each
-command runs in a separate shell; template substitution is not shell escaping.
+command hook runs in a separate shell; template substitution is not shell escaping.
+Builtins construct native argument lists, preserving package boundaries.
 Failures stop later hooks without undoing completed effects.
-Hook elevation is explicit: overlay/rule `sudo` does not elevate unmarked hooks.
+Overlay/rule `sudo` does not affect hooks. Command hooks default to unprivileged;
+builtins use their manager defaults above. Explicit hook `sudo` overrides either
+default. Elevation requires Unix and does not request Windows administrator access.
 Elevated commands use sudo's environment, HOME, and PATH, plus explicit hook
 `env` and authoritative lifecycle variables. Rendering and condition evaluation
 remain unprivileged. Working directories and interactive standard streams are
