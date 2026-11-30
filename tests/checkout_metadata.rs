@@ -213,3 +213,78 @@ fn refusing_an_unassociated_checkout_conflict_preserves_existing_metadata_and_st
     assert!(!fixture.temp.path().join("cache").exists());
     assert!(!fixture.temp.path().join("config").exists());
 }
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn generated_participants_preflight_directory_modes_and_access_policy_before_publication(
+    #[case] incompatible_access: bool,
+) {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = Fixture::new(true, false);
+    for (overlay, name) in [("ov", "settings"), ("dependency", "other")] {
+        let directory = fixture.source.join(overlay).join("checkout/parent/child");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join(format!("{name}.tmpl")), name).unwrap();
+        let mut policy = json!({"rules": [
+            {"path": "checkout", "mode": "checkout"},
+            {"path": "checkout/parent", "permissions": "0500"},
+            {"path": "checkout/parent/child/*.tmpl", "template": true, "strip_extension": true}
+        ]});
+        if overlay == "ov" {
+            policy["uses"] = json!(["dependency"]);
+        } else if incompatible_access {
+            policy["rules"][1]["sudo"] = json!(true);
+        } else {
+            policy["rules"][1]["permissions"] = json!("0750");
+        }
+        fs::write(
+            fixture.source.join(overlay).join("over.yaml"),
+            policy.to_string(),
+        )
+        .unwrap();
+    }
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    let mut index = repo.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").unwrap();
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.commit(
+        Some("HEAD"),
+        &signature,
+        &signature,
+        "composition",
+        &tree,
+        &[&parent],
+    )
+    .unwrap();
+    let before = fs::metadata(fixture.target.join("checkout/parent")).unwrap();
+    fixture
+        .apply()
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("conflicting directory metadata"))
+        .stderr(predicates::str::contains(if incompatible_access {
+            "sudo policy"
+        } else {
+            "mode requirements"
+        }));
+    let after = fs::metadata(fixture.target.join("checkout/parent")).unwrap();
+    assert_eq!(
+        (after.mode(), after.ctime(), after.ctime_nsec()),
+        (before.mode(), before.ctime(), before.ctime_nsec())
+    );
+    assert!(!fixture.target.join("checkout/parent/child").exists());
+    assert!(
+        !fixture
+            .temp
+            .path()
+            .join("state/over/virtual_checkout.toml")
+            .exists()
+    );
+}

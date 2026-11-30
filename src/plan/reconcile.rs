@@ -16,9 +16,19 @@ type MetadataRepair = (
 
 /// Operation-wide finalization keeps restrictive parents writable until all children exist.
 #[derive(Default)]
-pub(crate) struct DirectoryMetadata(Vec<MetadataRepair>);
+pub(crate) struct DirectoryMetadata(
+    Vec<MetadataRepair>,
+    std::collections::BTreeMap<std::path::PathBuf, crate::overlays::Permissions>,
+);
 
 impl DirectoryMetadata {
+    pub(crate) fn prepare(desired: &DesiredTree) -> Result<Self> {
+        Ok(Self(
+            Vec::new(),
+            crate::desired::ownership::directory_metadata(desired)?,
+        ))
+    }
+
     pub(crate) async fn finish(self, result: Result<()>) -> Result<()> {
         // Published children remain after failure, so their parents still need the declared policy.
         match (result, self.finalize().await) {
@@ -31,20 +41,41 @@ impl DirectoryMetadata {
     }
 
     pub(crate) async fn finalize(mut self) -> Result<()> {
-        // Participant order does not imply depth order when roots share scaffolds.
-        self.0.sort_by(|(a, _), (b, _)| {
-            b.path()
-                .components()
-                .count()
-                .cmp(&a.path().components().count())
-                .then_with(|| a.path().cmp(b.path()))
-        });
         tokio::task::spawn_blocking(move || {
             // Check every captured identity before any restrictive parent can hide a stale child.
+            // Deduplicating first would discard evidence of a replacement between participants.
             for (guard, _) in &self.0 {
                 guard.verify()?;
             }
-            for (guard, permissions) in self.0 {
+            let mut merged = std::collections::BTreeMap::<_, MetadataRepair>::new();
+            for (guard, mut permissions) in self.0.drain(..) {
+                let location = guard.location()?;
+                if let Some(policy) = self.1.get(&location) {
+                    // A Noop participant enqueues no repair, but its declared fields
+                    // must survive another participant's ownership or mode repair.
+                    permissions = crate::desired::ownership::merge_directory_permissions(
+                        &permissions,
+                        policy,
+                    )?;
+                }
+                if let Some((_, previous)) = merged.get_mut(&location) {
+                    *previous = crate::desired::ownership::merge_directory_permissions(
+                        previous,
+                        &permissions,
+                    )?;
+                } else {
+                    merged.insert(location, (guard, permissions));
+                }
+            }
+            let mut repairs: Vec<_> = merged.into_iter().collect();
+            // Physical depth, unlike alias spelling or participant order, keeps parents last.
+            repairs.sort_by(|(a, _), (b, _)| {
+                b.components()
+                    .count()
+                    .cmp(&a.components().count())
+                    .then_with(|| a.cmp(b))
+            });
+            for (_, (guard, permissions)) in repairs {
                 guard.apply(&permissions)?;
             }
             anyhow::Ok(())
@@ -352,7 +383,7 @@ impl Plan {
     /// blocked `Migrate` fails preflight: silently skipping it could let
     /// descendants write through an unresolved parent and run success hooks.
     pub async fn execute(&self, ctx: Ctx) -> Result<()> {
-        let mut metadata = DirectoryMetadata::default();
+        let mut metadata = DirectoryMetadata::prepare(&self.desired)?;
         let result = self.execute_deferred(ctx, &mut metadata).await;
         metadata.finish(result).await
     }
@@ -904,7 +935,10 @@ mod tests {
             &path,
         )
         .unwrap();
-        let metadata = DirectoryMetadata(vec![(guard, crate::overlays::Permissions::default())]);
+        let metadata = DirectoryMetadata(
+            vec![(guard, crate::overlays::Permissions::default())],
+            Default::default(),
+        );
         fs::rename(&path, temp.path().join("old")).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(metadata.finalize().await.is_err());
@@ -988,7 +1022,7 @@ mod tests {
             mode: Some(crate::overlays::FileMode::from_bits(0o700)),
             ..Default::default()
         };
-        let error = DirectoryMetadata(vec![(guard, permissions)])
+        let error = DirectoryMetadata(vec![(guard, permissions)], Default::default())
             .finish(Err(anyhow::anyhow!("later participant failed")))
             .await
             .unwrap_err();
@@ -1010,7 +1044,7 @@ mod tests {
         )
         .unwrap();
         fs::remove_dir(&path).unwrap();
-        let error = DirectoryMetadata(vec![(guard, Default::default())])
+        let error = DirectoryMetadata(vec![(guard, Default::default())], Default::default())
             .finish(Err(anyhow::anyhow!("publication failed")))
             .await
             .unwrap_err();
