@@ -3,6 +3,7 @@
 //! Age envelope internals are library-owned and outside this buffer guarantee.
 
 use std::io::{Read, Write};
+use std::path::{Component, Path};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use zeroize::Zeroizing;
@@ -38,13 +39,49 @@ fn transform_for_git(
             None => super::bootstrap::initial_checkout_registry(repo)?,
         }
     };
-    transform_with_registry(repo, clean, input, registry.as_ref(), path).with_context(|| {
+    let result = (|| {
+        let logical = path.map(|path| git_logical_path(repo, path)).transpose()?;
+        transform_with_registry(repo, clean, input, registry.as_ref(), logical)
+    })();
+    result.with_context(|| {
         let operation = if clean { "clean" } else { "smudge" };
         match path {
             Some(path) => format!("Git {operation} filter failed for {}", path.display()),
             None => format!("Git {operation} filter failed without a logical pathname"),
         }
     })
+}
+
+fn git_logical_path<'a>(repo: &git2::Repository, path: &'a Path) -> Result<&'a Path> {
+    ensure!(
+        !path.components().any(|part| part == Component::ParentDir),
+        "Git filter pathname must not contain parent traversal"
+    );
+    if !path.is_absolute() {
+        return Ok(path);
+    }
+    // Git can pass absolute --path values; native authentication binds to the worktree-relative name.
+    // Strip lexically so filtering deleted/unmaterialized files does not require filesystem access.
+    let root = repo
+        .workdir()
+        .context("Git filter requires a worktree for an absolute pathname")?;
+    if let Ok(relative) = path.strip_prefix(root) {
+        return Ok(relative);
+    }
+    // macOS /var and /private/var (and symlinked checkout parents) can name the same worktree.
+    let canonical_root = root.canonicalize().context("resolve Git filter worktree")?;
+    // Resolve only through the worktree root: the logical suffix may not exist and must retain its spelling.
+    for ancestor in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        let resolved = match ancestor.canonicalize() {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error).context("resolve Git filter pathname ancestor"),
+        };
+        if resolved == canonical_root {
+            return Ok(path.strip_prefix(ancestor)?);
+        }
+    }
+    bail!("Git filter pathname is outside the repository worktree")
 }
 
 fn transform_with_registry(
@@ -406,6 +443,97 @@ mod tests {
             bytes.extend_from_slice(b"0000");
         }
         bytes
+    }
+
+    #[rstest::rstest]
+    fn native_git_filters_preserve_name_binding_for_absolute_paths(
+        #[values(false, true)] clean: bool,
+        #[values(false, true)] process: bool,
+    ) {
+        let (_directory, repo, key) = repository(true);
+        let ciphertext = key
+            .encrypt_secret(b"never expose this value", "Token")
+            .unwrap();
+        let root = repo.workdir().unwrap();
+        for (path, accepted) in [
+            (root.join(".over/secrets/Token"), true),
+            (Path::new(".over/secrets/Token").to_path_buf(), true),
+            (root.parent().unwrap().join(".over/secrets/Token"), false),
+            (root.join("../.over/secrets/Token"), false),
+            (root.join(".over/secrets/../secrets/Token"), false),
+            (root.join(".over/secrets/token"), false),
+            (root.join(".over/secrets/Other"), false),
+            (root.join(".over/secrets/Token/child"), false),
+        ] {
+            if !process {
+                let result = transform_for_git(&repo, clean, &ciphertext, Some(&path));
+                assert_eq!(result.is_ok(), accepted, "{}", path.display());
+                if let Ok(output) = result {
+                    assert_eq!(*output, ciphertext);
+                }
+                continue;
+            }
+            let mut input = handshake();
+            let command = if clean {
+                b"command=clean".as_slice()
+            } else {
+                b"command=smudge"
+            };
+            write_packet(&mut input, command).unwrap();
+            write_packet(
+                &mut input,
+                format!("pathname={}", path.display()).as_bytes(),
+            )
+            .unwrap();
+            input.extend_from_slice(b"0000");
+            write_packet(&mut input, &ciphertext).unwrap();
+            input.extend_from_slice(b"0000");
+            let mut output = Vec::new();
+            process_io(&repo, &mut input.as_slice(), &mut output).unwrap();
+            let mut output = output.as_slice();
+            // Discard the greeting and capabilities before checking the request response.
+            section(&mut output, 4096).unwrap();
+            section(&mut output, 4096).unwrap();
+            let status = section(&mut output, 4096).unwrap();
+            if accepted {
+                assert_eq!(&*status, b"status=success\n");
+                assert_eq!(*section(&mut output, 4096).unwrap(), ciphertext);
+                assert!(section(&mut output, 4096).unwrap().is_empty());
+            } else {
+                assert_eq!(&*status, b"status=error\n");
+            }
+            // Failed requests must not emit plaintext (or any content) after their status.
+            assert!(output.is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktree_aliases_preserve_logical_names_without_requiring_the_secret_to_exist() {
+        let (_directory, repo, key) = repository(true);
+        let aliases = tempfile::tempdir().unwrap();
+        let alias = aliases.path().join("alias");
+        std::os::unix::fs::symlink(repo.workdir().unwrap(), &alias).unwrap();
+        let ciphertext = key.encrypt_secret(b"synthetic value", "Token").unwrap();
+        for clean in [false, true] {
+            let output = transform_for_git(
+                &repo,
+                clean,
+                &ciphertext,
+                Some(&alias.join(".over/secrets/Token")),
+            )
+            .unwrap();
+            assert_eq!(*output, ciphertext);
+            assert!(
+                transform_for_git(
+                    &repo,
+                    clean,
+                    &ciphertext,
+                    Some(&alias.join(".over/secrets/Other")),
+                )
+                .is_err()
+            );
+        }
     }
 
     #[rstest::rstest]
