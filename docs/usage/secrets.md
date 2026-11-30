@@ -44,8 +44,9 @@ Each mutation automatically commits only its entry and required initial encrypti
 metadata, preserving unrelated staged work. Entries remain encrypted in unlocked
 working trees. New entries encrypt the value bytes directly, without a JSON or
 Base64 wrapper. The ciphertext header carries the format version; separate
-authenticated context binds the exact secret name to the value. Renaming or
-swapping ciphertext between names fails authentication. Secret commands and the
+authenticated context binds the exact secret name to the value. Moving or
+swapping raw ciphertext between names fails authentication; `over secret rename`
+authenticates and re-encrypts the value under its new name. Secret commands and the
 path-aware Git diff driver decrypt in memory. Independent secret
 changes touch independent Git paths and can merge without an aggregate-file conflict.
 Writers serialize locally and publish through a recoverable isolated commit.
@@ -70,7 +71,7 @@ on a user/key mutation; secret changes do not force an access-format migration.
 Read-only commands do not migrate or commit. Resolve competing stores before
 continuing; Over does not silently merge them.
 Secret mutations validate all migration destination names before publication.
-Aggregates with case-colliding names (or mutations introducing a case variant)
+Aggregates with case-colliding destination names (or mutations introducing a collision)
 are rejected; the failed secret mutation leaves the original store, index, and
 HEAD unchanged.
 
@@ -126,9 +127,36 @@ authorization and does not cause another confirmation prompt. Failed encryption
 leaves the previous ciphertext intact. Only ciphertext enters the atomic store
 publication files.
 
+### Rename a secret
+
+```sh
+over secret rename github-token forge-token
+```
+
+Rename requires the shared unlock state and exact source spelling. It preserves
+all value bytes and commits the old-path deletion and new encrypted entry together,
+leaving unrelated staging intact. An existing destination is an error, including
+a case-colliding name belonging to another entry. Case-only changes such as
+`github-token` to `GITHUB-TOKEN` are supported on case-insensitive filesystems too.
+Using the identical name authenticates the source without rewriting, migrating,
+or committing. Renaming prints no value and needs no confirmation.
+
+References are not rewritten: update hook templates such as `secret('github-token')`
+to use the new name. The old name no longer resolves. After an ordinary rename,
+a fallback chain can proceed to its next candidate; after a case-only rename,
+filesystem-backed resolution rejects the former spelling instead of falling back.
+Previous names and encrypted values remain in Git history.
+Renaming is not credential rotation.
+
+Configured legacy stores migrate during a real rename in the same commit.
+Standalone historical Age stores instead retain their ciphertext and recipients,
+require the original credential, and do not automatically commit. They restore
+the source on publication failure but do not provide native journal-based crash
+recovery.
+
 ### List, retrieve, or remove
 
-`list` prints sorted names only. Adding, listing, and removing require the shared
+`list` prints sorted names only. Adding, listing, removing, and renaming require the shared
 unlock state. Listing validates filenames without reading every
 value. Getting one native entry does not authenticate unrelated entries, so a
 corrupt value does not prevent retrieving another secret. Reading a missing

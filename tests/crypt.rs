@@ -944,6 +944,47 @@ fn legacy_secret_repository() -> (tempfile::TempDir, tempfile::TempDir) {
     (root, identities)
 }
 
+#[test]
+fn renaming_a_legacy_age_entry_preserves_its_value_and_migrates_in_one_commit() {
+    let (root, _) = legacy_secret_repository();
+    let head = git(root.path(), &["rev-parse", "HEAD"]).stdout;
+    let output = Command::new(cargo_bin("over"))
+        .current_dir(root.path())
+        .env_remove("OVER_HOME")
+        .env("OVER_SECRET", "migration credential")
+        .args([
+            "--home",
+            root.path().to_str().unwrap(),
+            "secret",
+            "rename",
+            "TOKEN",
+            "token",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    assert_eq!(git(root.path(), &["rev-parse", "HEAD^"]).stdout, head);
+    assert!(root.path().join(".over/secrets/token").is_file());
+    assert!(!root.path().join(".over/secrets/TOKEN.age").exists());
+    let value = over(
+        root.path(),
+        &[
+            "--home",
+            root.path().to_str().unwrap(),
+            "secret",
+            "get",
+            "token",
+        ],
+    );
+    assert!(value.status.success());
+    assert_eq!(value.stdout, b"original\0\xff");
+}
+
 fn mutate_legacy_secret(root: &Path) -> Output {
     use std::io::Write;
     let mut child = Command::new(cargo_bin("over"))

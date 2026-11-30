@@ -12,6 +12,244 @@ struct Fixture {
     root: PathBuf,
 }
 
+#[rstest::rstest]
+#[case("token", "renamed", false)]
+#[case("token", "Token", false)]
+#[case("Token", "token", false)]
+#[case("token", "Token", true)]
+#[case("Token", "token", true)]
+fn renaming_a_secret_preserves_its_value_in_one_isolated_commit(
+    #[case] old: &str,
+    #[case] new: &str,
+    #[case] ignore_case: bool,
+) {
+    let fixture = Fixture::new();
+    fixture.git(&[
+        "config",
+        "core.ignorecase",
+        if ignore_case { "true" } else { "false" },
+    ]);
+    let value = b"rename-value\0\xff\n";
+    success(fixture.secret(old, value, false));
+    success(fixture.secret("unrelated", b"untouched", false));
+    let unrelated = fs::read(fixture.root.join(".over/secrets/unrelated")).unwrap();
+    fs::write(fixture.root.join("staged"), b"unrelated staged work").unwrap();
+    fixture.git(&["add", "staged"]);
+    let before_count = fixture.git(&["rev-list", "--count", "HEAD"]);
+    let output = success(fixture.over(&["secret", "rename", old, new]));
+    assert!(output.stdout.is_empty());
+    assert_eq!(fixture.value(new), value);
+    assert!(!fixture.over(&["secret", "get", old]).status.success());
+    assert_eq!(
+        fs::read(fixture.root.join(".over/secrets/unrelated")).unwrap(),
+        unrelated
+    );
+    let names = fs::read_dir(fixture.root.join(".over/secrets"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name == new));
+    assert!(!names.iter().any(|name| name == old));
+    assert_eq!(
+        fixture.git(&["diff", "--cached", "--name-only"]),
+        b"staged\n"
+    );
+    assert_eq!(fixture.git(&["rev-list", "--count", "HEAD^"]), before_count);
+    let repo = git2::Repository::open(&fixture.root).unwrap();
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    let old_path = format!(".over/secrets/{old}");
+    let new_path = format!(".over/secrets/{new}");
+    assert!(tree.get_path(Path::new(&old_path)).is_err());
+    assert!(tree.get_path(Path::new(&new_path)).is_ok());
+    assert!(
+        !repo
+            .index()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.path == old_path.as_bytes())
+    );
+    assert!(
+        repo.index()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.path == new_path.as_bytes())
+    );
+    assert_eq!(
+        fixture.git(&["log", "-1", "--format=%s"]),
+        format!("chore(secrets): renamed {old} to {new}\n").as_bytes()
+    );
+}
+
+#[test]
+fn rename_no_ops_authenticate_and_collisions_leave_the_store_unchanged() {
+    let fixture = Fixture::new();
+    success(fixture.secret("token", b"original", false));
+    success(fixture.secret("occupied", b"destination", false));
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let index = fs::read(fixture.root.join(".git/index")).unwrap();
+    let path = fixture.root.join(".over/secrets/token");
+    let original = fs::read(&path).unwrap();
+    success(fixture.over(&["secret", "rename", "token", "token"]));
+    for (old, new) in [
+        ("token", "occupied"),
+        ("token", "Occupied"),
+        ("missing", "other"),
+        ("TOKEN", "other"),
+        ("token", "../invalid"),
+    ] {
+        assert!(
+            !fixture
+                .over(&["secret", "rename", old, new])
+                .status
+                .success()
+        );
+    }
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(fixture.root.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    fs::write(&path, b"corrupt").unwrap();
+    assert!(
+        !fixture
+            .over(&["secret", "rename", "token", "token"])
+            .status
+            .success()
+    );
+    fs::write(&path, original).unwrap();
+    success(fixture.over(&["lock"]));
+    assert!(
+        !fixture
+            .over(&["secret", "rename", "token", "token"])
+            .status
+            .success()
+    );
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+#[case("token", "Token")]
+#[case("Token", "token")]
+#[case("token", "renamed")]
+fn rejected_rename_publication_restores_the_original_spelling_and_index(
+    #[case] old: &str,
+    #[case] new: &str,
+) {
+    let fixture = Fixture::new();
+    success(fixture.secret(old, b"original", false));
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let index = fs::read(fixture.root.join(".git/index")).unwrap();
+    let original = fs::read(fixture.root.join(".over/secrets").join(old)).unwrap();
+    hook(
+        &fixture,
+        "reference-transaction",
+        "if [ \"$1\" = prepared ]; then exit 1; fi",
+    );
+    assert!(
+        !fixture
+            .over(&["secret", "rename", old, new])
+            .status
+            .success()
+    );
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(fixture.root.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read(fixture.root.join(".over/secrets").join(old)).unwrap(),
+        original
+    );
+    assert_eq!(
+        fs::read_dir(fixture.root.join(".over/secrets"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>(),
+        vec![std::ffi::OsString::from(old)]
+    );
+    assert!(!fixture.root.join(".git/over-crypt/mutation.json").exists());
+    assert_eq!(fixture.value(old), b"original");
+}
+
+#[rstest::rstest]
+#[case(".over/secrets")]
+#[case(".over/secrets.yaml")]
+fn renaming_an_aggregate_entry_migrates_in_the_same_commit(
+    #[case] path: &str,
+    #[values(b"legacy".as_slice(), b"".as_slice())] value: &[u8],
+) {
+    let fixture = Fixture::new();
+    let repo = git2::Repository::open(&fixture.root).unwrap();
+    let key = over::crypt::access::local_key(&repo).unwrap();
+    let values = std::collections::BTreeMap::from([("token", value.to_vec())]);
+    let original = key
+        .encrypt(&serde_json::to_vec(&(values, 1u32)).unwrap(), 1)
+        .unwrap();
+    fs::write(fixture.root.join(path), &original).unwrap();
+    fixture.git(&["add", path]);
+    fixture.git(&["commit", "-qm", "historical aggregate"]);
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    success(fixture.over(&["secret", "rename", "token", "token"]));
+    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), original);
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    success(fixture.over(&["secret", "rename", "token", "Token"]));
+    assert_eq!(fixture.git(&["rev-parse", "HEAD^"]), head);
+    assert_eq!(fixture.value("Token"), value);
+    assert!(!fixture.over(&["secret", "get", "token"]).status.success());
+    success(fixture.over(&["secret", "rename", "Token", "renamed"]));
+    assert_eq!(fixture.value("renamed"), value);
+}
+
+#[test]
+fn rename_messages_are_configurable_without_rewriting_secret_references() {
+    let fixture = Fixture::new();
+    let descriptor = "[data]\nreference = \"{{ secret('token') }}\"\n[secrets.commit_messages]\nrename = 'chore: {{ old_name }} -> {{ new_name }}'\n";
+    fs::write(fixture.root.join("over.toml"), descriptor).unwrap();
+    fixture.git(&["add", "over.toml"]);
+    fixture.git(&["commit", "-qm", "configure rename"]);
+    success(fixture.secret("token", b"original", false));
+    success(fixture.over(&["secret", "rename", "token", "renamed"]));
+    assert_eq!(
+        fixture.git(&["log", "-1", "--format=%s"]),
+        b"chore: token -> renamed\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("over.toml")).unwrap(),
+        descriptor
+    );
+    assert_eq!(
+        fixture.changed(),
+        b".over/secrets/renamed\n.over/secrets/token\n"
+    );
+}
+
+#[rstest::rstest]
+#[case(false)]
+#[case(true)]
+fn dirty_secret_sources_cannot_be_folded_into_a_rename(#[case] staged: bool) {
+    let fixture = Fixture::new();
+    success(fixture.secret("token", b"original", false));
+    let path = fixture.root.join(".over/secrets/token");
+    let original = fs::read(&path).unwrap();
+    // A separately created valid ciphertext keeps authentication from being the
+    // reason this fails: the publisher must reject the pending source edit.
+    success(fixture.secret("token", b"pending", true));
+    let pending = fs::read(&path).unwrap();
+    fixture.git(&["reset", "--hard", "HEAD^"]);
+    fs::write(&path, &pending).unwrap();
+    if staged {
+        fixture.git(&["add", ".over/secrets/token"]);
+    }
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let index = fs::read(fixture.root.join(".git/index")).unwrap();
+    assert!(
+        !fixture
+            .over(&["secret", "rename", "token", "Token"])
+            .status
+            .success()
+    );
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(fixture.root.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(path).unwrap(), pending);
+    assert_ne!(pending, original);
+}
+
 impl Fixture {
     fn new() -> Self {
         let fixture = Self::empty();

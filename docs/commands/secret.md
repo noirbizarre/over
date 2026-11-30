@@ -7,6 +7,7 @@ over secret add <NAME> [--replace]
 over secret list
 over secret get <NAME> [--identity <PATH>]... [--user <USER>] [--key <KEY>]
 over secret remove <NAME> [--yes]
+over secret rename <OLD_NAME> <NEW_NAME>
 ```
 
 Accepts [global options](index.md#shared-options-and-selection). Unlike crypt/access
@@ -15,15 +16,15 @@ commands, these always select the existing Over home through `--home`, then
 Storage requires the source Git repository root. There are no overlay,
 target or JSON options. Credential options apply only to `get`.
 
-Adding, listing, and removing require an existing [`over unlock`](unlock.md).
+Adding, listing, removing, and renaming require an existing [`over unlock`](unlock.md).
 Getting a native secret uses a matching local key when available; otherwise it
 acquires a key for this invocation only. Each value is ciphertext in `.over/secrets/<name>` even
-while unlocked. Names are public filenames in Git history. Each add, replacement, or removal
+while unlocked. Names are public filenames in Git history. Each add, replacement, removal, or rename
 automatically commits the encrypted update, preserving unrelated staged changes.
 Replacing a value with identical bytes creates no commit. Reads create no commit.
 Commits honor Git identity, hooks, and signing configuration; failures prevent
 publication. Recursive secret mutations from Git commit hooks are rejected.
-Customize the default `chore(secrets): added/replaced/removed NAME` messages in
+Customize the default operation-specific `chore(secrets): ...` messages in
 [root configuration](../configuration/root.md#secret-commit-messages).
 
 Existing `.over/secrets` / `.over/secrets.yaml` aggregate files and legacy Age
@@ -105,11 +106,28 @@ attribute for [readable Git value diffs](../usage/secrets.md#named-secrets).
 | `list` | Print sorted names, one per line, on stdout |
 | `get NAME` | Write exact decrypted bytes on stdout, without adding a newline |
 | `remove NAME` | Confirm removal of an existing entry; prior Git history is retained |
+| `rename OLD_NAME NEW_NAME` | Preserve the value under a new name without printing it or updating references |
 
 Removal confirmation defaults to No and requires terminal stdin and stderr.
 Use `secret remove NAME --yes` for explicit approval in scripts. Refusal leaves
 the store unchanged, including pending legacy migrations; approval does not
 bypass unlock or authentication requirements.
+
+Renaming requires the exact stored source spelling and rejects an existing
+destination, including case-colliding entries. Case-only changes such as
+`token` to `TOKEN` are supported. The value is authenticated and re-encrypted
+under the new name in one commit. An identical-name request still authenticates
+the source, but creates no commit and performs no migration. No confirmation is
+required because renaming never replaces a destination value.
+After an interrupted native mutation, use `over crypt recover` to complete
+recovery before attempting another mutation.
+
+Update references such as `secret("OLD_NAME")` yourself; the old name stops
+resolving after a rename. Old names and encrypted values remain in Git history.
+Standalone historical Age stores preserve their existing ciphertext and access
+recipients, require their original credential, and do not automatically commit
+or migrate. Their rename restores the source on publication failure but does
+not use native journal-based crash recovery.
 
 Empty/no supplied input falls back to hidden input and requires a terminal.
 Missing names, invalid input, lock state, and authentication/storage errors fail
@@ -123,7 +141,8 @@ cannot be platform-reserved device aliases such as `CON`.
 credential-provider | over --home ~/.dotfiles secret add github-token
 over --home ~/.dotfiles secret list
 over --home ~/.dotfiles secret get github-token | consuming-program
-over --home ~/.dotfiles secret remove github-token
+over --home ~/.dotfiles secret rename github-token forge-token
+over --home ~/.dotfiles secret remove forge-token
 ```
 
 ## Resolution

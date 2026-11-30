@@ -385,6 +385,103 @@ impl SecretStore {
         Ok(names)
     }
 
+    pub fn rename(&self, old: &SecretName, new: &SecretName) -> Result<()> {
+        if let Some(repo) = self.unified()? {
+            let _mutation = super::commit::mutation_guard(&repo)?;
+            let guard = crate::crypt::access::guard(&repo, true)?;
+            if let super::layout::Layout::Entries(names) = super::layout::inspect(&self.repository)?
+            {
+                let value = self
+                    .read_entry(&repo, old, &names)?
+                    .context("secret does not exist")?;
+                if old.as_str() == new.as_str() {
+                    return Ok(());
+                }
+                Self::check_rename_destination(old, new, names.iter().map(String::as_str))?;
+                let key = crate::crypt::access::local_key(&repo)?;
+                let path = PathBuf::from(super::layout::PATH);
+                let mutation = super::commit::Mutation::prepare(
+                    &repo,
+                    [
+                        (path.join(old.as_str()), None),
+                        (
+                            path.join(new.as_str()),
+                            Some(super::entry::encode(&key, new, value.expose())?),
+                        ),
+                    ]
+                    .into(),
+                    self.rename_message(old, new)?,
+                    &[],
+                )?;
+                drop(guard);
+                return mutation.commit(&repo);
+            }
+            let mut map = self.read_map_with_prompt(&repo, true)?;
+            ensure!(map.0.contains_key(old.as_str()), "secret does not exist");
+            if old.as_str() == new.as_str() {
+                return Ok(());
+            }
+            Self::check_rename_destination(old, new, map.0.keys().map(String::as_str))?;
+            let value = map.0.remove(old.as_str()).context("secret disappeared")?;
+            map.0.insert(new.as_str().to_owned(), value);
+            let mutation =
+                self.prepare_map_with_message(&repo, &map, self.rename_message(old, new)?)?;
+            drop(guard);
+            return mutation.commit(&repo);
+        }
+
+        let source = self.path(old)?;
+        // Authenticate even no-ops, without changing recipients on historical Age entries.
+        let _value = self.get(old, true)?;
+        if old.as_str() == new.as_str() {
+            return Ok(());
+        }
+        let names = self.list()?;
+        Self::check_rename_destination(old, new, names.iter().map(String::as_str))?;
+        let destination = self.root.join(format!("{}.age", new.as_str()));
+        let temporary = tempfile::Builder::new()
+            .prefix(".rename-")
+            .tempfile_in(&self.root)?;
+        // Retain the recovery copy if restoration itself fails; TempPath's
+        // destructor must never delete the only remaining encrypted value.
+        let temporary = temporary.into_temp_path().keep()?;
+        // The intermediate name forces case-only spelling changes. Hard links
+        // publish without replacing a destination created by another writer.
+        if let Err(error) = fs::rename(&source, &temporary) {
+            fs::remove_file(&temporary).context("could not remove secret rename temporary file")?;
+            return Err(error).context("could not prepare encrypted secret rename");
+        }
+        if let Err(error) = fs::hard_link(&temporary, &destination) {
+            fs::hard_link(&temporary, &source)
+                .with_context(|| format!("could not restore secret after failed rename; encrypted recovery copy retained at {}", temporary.display()))?;
+            fs::remove_file(&temporary).context("could not remove secret rename temporary file")?;
+            return Err(error).context("could not rename encrypted secret");
+        }
+        fs::remove_file(&temporary).context("could not remove secret rename temporary file")?;
+        Ok(())
+    }
+
+    fn check_rename_destination<'a>(
+        old: &SecretName,
+        new: &SecretName,
+        names: impl Iterator<Item = &'a str>,
+    ) -> Result<()> {
+        ensure!(
+            !names
+                .into_iter()
+                .any(|name| name != old.as_str() && name.eq_ignore_ascii_case(new.as_str())),
+            "secret already exists with the destination name"
+        );
+        Ok(())
+    }
+
+    fn rename_message(&self, old: &SecretName, new: &SecretName) -> Result<String> {
+        crate::overlays::Repository::new(self.repository.clone())
+            .secrets_config()?
+            .commit_messages
+            .render_rename(old, new)
+    }
+
     pub fn remove(&self, name: &SecretName) -> Result<()> {
         if let Some(repo) = self.unified()? {
             let _mutation = super::commit::mutation_guard(&repo)?;
@@ -474,6 +571,12 @@ impl SecretStore {
         ensure!(
             self.repository.canonicalize()? == crate::crypt::access::root(&repo)?.canonicalize()?,
             "select the source Git repository root with --home for repository-key secrets"
+        );
+        // An interrupted case-only rename can leave an intermediate filename
+        // that is deliberately outside the valid secret namespace.
+        ensure!(
+            !crate::crypt::mutation::pending(&repo)?,
+            "interrupted crypt transaction; run over crypt recover before continuing"
         );
         super::layout::inspect(&self.repository)?;
         Ok(Some(repo))
