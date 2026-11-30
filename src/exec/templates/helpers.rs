@@ -77,8 +77,13 @@ fn quote(value: Value) -> Result<String, Error> {
             "shell arguments cannot contain NUL",
         ));
     }
+    Ok(shell_quote(text))
+}
+
+/// Callers validate NUL before constructing a process or an elevated script.
+pub(crate) fn shell_quote(text: &str) -> String {
     // Closing the single-quoted segment is the only way to include a literal single quote in sh.
-    Ok(format!("'{}'", text.replace('\'', "'\\''")))
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 fn args(values: Value) -> Result<String, Error> {

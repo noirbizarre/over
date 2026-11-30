@@ -9,6 +9,9 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::process::Command;
 
+pub mod builtin;
+use builtin::{Builtin, BuiltinHookDefinition, NativeCommand};
+
 /// Preserve the shorthand on serialization without exposing executable values in Debug.
 #[derive(Clone, Serialize)]
 #[serde(untagged)]
@@ -20,6 +23,7 @@ pub enum Hook {
     )]
     Command(String),
     Structured(HookDefinition),
+    Builtin(BuiltinHookDefinition),
 }
 
 #[derive(Clone, Serialize)]
@@ -79,10 +83,19 @@ impl Hook {
         let serde_json::Value::Object(mut fields) = value else {
             bail!("hook entry must be a string or an object");
         };
-        let Some(serde_json::Value::String(command)) = fields.remove("command") else {
-            bail!("hook object requires a command string");
+        if fields.contains_key("command") && fields.contains_key("builtin") {
+            bail!("hook object must not combine command and builtin");
+        }
+        let is_builtin = fields.contains_key("builtin");
+        let command = if is_builtin {
+            None
+        } else {
+            let Some(serde_json::Value::String(command)) = fields.remove("command") else {
+                bail!("hook object requires a command string or builtin");
+            };
+            valid_command(&command)?;
+            Some(command)
         };
-        valid_command(&command)?;
         let mut optional_string = |key| -> Result<Option<String>> {
             match fields.remove(key) {
                 None => Ok(None),
@@ -93,8 +106,8 @@ impl Hook {
         let cwd = optional_string("cwd")?;
         let when = optional_string("when")?;
         let sudo = match fields.remove("sudo") {
-            None => false,
-            Some(serde_json::Value::Bool(value)) => value,
+            None => None,
+            Some(serde_json::Value::Bool(value)) => Some(value),
             _ => bail!("hook sudo must be a boolean"),
         };
         let mut env = BTreeMap::new();
@@ -119,10 +132,22 @@ impl Hook {
                 env.insert(key, value);
             }
         }
+        if is_builtin {
+            // Serde errors can quote authored values, including secrets in malformed lists.
+            let backend = serde_json::from_value::<Builtin>(fields.into())
+                .map_err(|_| anyhow::anyhow!("invalid builtin name, package lists or options"))?;
+            return Ok(Self::Builtin(BuiltinHookDefinition {
+                backend,
+                sudo,
+                env,
+                cwd,
+                when,
+            }));
+        }
         // Descriptor inspection reports extras with source context before deserialization.
         Ok(Self::Structured(HookDefinition {
-            sudo,
-            command,
+            sudo: sudo.unwrap_or(false),
+            command: command.expect("custom hook command was validated"),
             env,
             cwd,
             when,
@@ -276,9 +301,14 @@ pub fn nested() -> bool {
 // Rendered fields may contain secrets and must never acquire a value-bearing Debug.
 struct PreparedHook {
     sudo: bool,
-    script: String,
+    commands: Vec<PreparedCommand>,
     cwd: PathBuf,
     overrides: BTreeMap<String, String>,
+}
+
+enum PreparedCommand {
+    Shell(String),
+    Native(NativeCommand),
 }
 
 fn template_failure_reason(error: &minijinja::Error) -> String {
@@ -346,11 +376,22 @@ fn prepare(
         .read_only(context.templates.source_read_only),
     ));
     crate::exec::templates::register_secrets(&mut environment, resolver);
-    let definition = match hook {
-        Hook::Command(_) => None,
-        Hook::Structured(definition) => Some(definition),
+    let (when, env, directory, sudo) = match hook {
+        Hook::Command(_) => (None, None, None, false),
+        Hook::Structured(definition) => (
+            definition.when.as_deref(),
+            Some(&definition.env),
+            definition.cwd.as_deref(),
+            definition.sudo,
+        ),
+        Hook::Builtin(definition) => (
+            definition.when.as_deref(),
+            Some(&definition.env),
+            definition.cwd.as_deref(),
+            definition.sudo.unwrap_or_else(|| definition.backend.sudo()),
+        ),
     };
-    if let Some(expression) = definition.and_then(|value| value.when.as_deref()) {
+    if let Some(expression) = when {
         let value = environment
             .compile_expression(expression)
             .and_then(|expression| expression.eval(minijinja::value::Serde(&state)))
@@ -374,25 +415,44 @@ fn prepare(
         }
         Ok(value)
     };
-    let source = match hook {
-        Hook::Command(command) => command,
-        Hook::Structured(definition) => &definition.command,
+    let commands = match hook {
+        Hook::Builtin(definition) => {
+            if !definition.backend.supports(std::env::consts::OS) {
+                return Ok(None);
+            }
+            let commands = definition
+                .backend
+                .plan(&environment, &state)
+                // The planner and typed resolver expose only trusted field labels and value-free reasons.
+                .map_err(|error| failure("builtin", &error.to_string()))?;
+            if commands.is_empty() {
+                return Ok(None);
+            }
+            if sudo && !cfg!(unix) {
+                return Err(failure("sudo", "elevated hooks require Unix"));
+            }
+            commands.into_iter().map(PreparedCommand::Native).collect()
+        }
+        Hook::Command(command) | Hook::Structured(HookDefinition { command, .. }) => {
+            let script = render(command, "command")?;
+            valid_command(&script)
+                .map_err(|_| failure("command", "rendered command must be nonempty"))?;
+            vec![PreparedCommand::Shell(script)]
+        }
     };
-    let script = render(source, "command")?;
-    valid_command(&script).map_err(|_| failure("command", "rendered command must be nonempty"))?;
     let mut cwd = absolute(context.cwd)?;
     let mut overrides = BTreeMap::new();
-    if let Some(definition) = definition {
-        for (key, value) in &definition.env {
+    if let Some(env) = env {
+        for (key, value) in env {
             overrides.insert(key.clone(), render(value, "env")?);
         }
-        if let Some(source) = &definition.cwd {
+        if let Some(source) = directory {
             let rendered = render(source, "cwd")?;
             if rendered.is_empty() {
                 return Err(failure("cwd", "rendered directory must be nonempty"));
             }
             cwd = absolute(context.repository)?.join(rendered);
-            if !definition.sudo {
+            if !sudo {
                 let metadata = std::fs::metadata(&cwd).map_err(|error| {
                     failure(
                         "cwd",
@@ -406,8 +466,8 @@ fn prepare(
         }
     }
     Ok(Some(PreparedHook {
-        sudo: definition.is_some_and(|definition| definition.sudo),
-        script,
+        sudo,
+        commands,
         cwd,
         overrides,
     }))
@@ -446,7 +506,7 @@ pub async fn run(hooks: &Hooks, event: Event, context: HookContext<'_>) -> Resul
         .map_err(|_| hook_failure(event, index, context.scope, "preparation", "task failed"))??;
         let Some(PreparedHook {
             sudo,
-            script,
+            commands,
             cwd,
             overrides,
         }) = prepared
@@ -455,52 +515,68 @@ pub async fn run(hooks: &Hooks, event: Event, context: HookContext<'_>) -> Resul
         };
         let failure =
             |field: &str, reason: &str| hook_failure(event, index, context.scope, field, reason);
-        let mut command = Command::new("sh");
-        // Initial-checkout metadata is scoped to Git smudge, never bootstrap shell commands.
-        command.env_remove(crate::crypt::bootstrap::ENV);
-        command
-            .arg("-c")
-            .arg(&script)
-            .current_dir(&cwd)
-            .envs(overrides)
-            .env("OVER_HOOK_ACTIVE", "1")
-            .env("OVER_HOOK_EVENT", event.to_string())
-            .env("OVER_REPOSITORY_ROOT", absolute(context.repository)?);
-        // Remove inherited context before supplying this lifecycle's own values.
-        for key in [
-            "OVER_TARGET_ROOT",
-            "OVER_OVERLAY_NAME",
-            "OVER_OVERLAY_ROOT",
-            "OVER_OVERLAY_TARGET",
-        ] {
-            command.env_remove(key);
-        }
-        if let Some(root) = context.target_root {
-            command.env("OVER_TARGET_ROOT", absolute(root)?);
-        }
-        if let Some((name, root, target)) = context.overlay {
-            command
-                .env("OVER_OVERLAY_NAME", name)
-                .env("OVER_OVERLAY_ROOT", absolute(root)?)
-                .env("OVER_OVERLAY_TARGET", absolute(target)?);
-        }
-        // Inherit stdio for interactive tools; never reproduce their output in errors.
-        let status = if sudo {
-            let mut env = Vec::new();
-            let mut remove_env = Vec::new();
-            for (name, value) in command.as_std().get_envs() {
-                if let Some(value) = value {
-                    env.push((name.to_owned(), value.to_owned()));
-                } else {
-                    remove_env.push(name.to_owned());
+        for prepared in commands {
+            let (mut command, script, native) = match prepared {
+                PreparedCommand::Shell(script) => {
+                    let mut command = Command::new("sh");
+                    command.arg("-c").arg(&script);
+                    (command, script, false)
                 }
+                PreparedCommand::Native(specification) => {
+                    let script = if sudo {
+                        specification.script()
+                    } else {
+                        String::new()
+                    };
+                    let mut command = Command::new(specification.program);
+                    command.args(specification.args);
+                    (command, script, true)
+                }
+            };
+            // Initial-checkout metadata is scoped to Git smudge, never bootstrap shell commands.
+            command.env_remove(crate::crypt::bootstrap::ENV);
+            command
+                .current_dir(&cwd)
+                .envs(&overrides)
+                .env("OVER_HOOK_ACTIVE", "1")
+                .env("OVER_HOOK_EVENT", event.to_string())
+                .env("OVER_REPOSITORY_ROOT", absolute(context.repository)?);
+            // Remove inherited context before supplying this lifecycle's own values.
+            for key in [
+                "OVER_TARGET_ROOT",
+                "OVER_OVERLAY_NAME",
+                "OVER_OVERLAY_ROOT",
+                "OVER_OVERLAY_TARGET",
+            ] {
+                command.env_remove(key);
             }
-            let target = context.templates.target_fs.target(
-                true,
-                context.templates.no_prompt,
-                context.templates.dry_run || context.templates.read_only,
-            );
-            tokio::task::spawn_blocking(move || target.run_hook(script, cwd, env, remove_env))
+            if let Some(root) = context.target_root {
+                command.env("OVER_TARGET_ROOT", absolute(root)?);
+            }
+            if let Some((name, root, target)) = context.overlay {
+                command
+                    .env("OVER_OVERLAY_NAME", name)
+                    .env("OVER_OVERLAY_ROOT", absolute(root)?)
+                    .env("OVER_OVERLAY_TARGET", absolute(target)?);
+            }
+            // Inherit stdio for interactive tools; never reproduce their output in errors.
+            let status = if sudo {
+                let mut env = Vec::new();
+                let mut remove_env = Vec::new();
+                for (name, value) in command.as_std().get_envs() {
+                    if let Some(value) = value {
+                        env.push((name.to_owned(), value.to_owned()));
+                    } else {
+                        remove_env.push(name.to_owned());
+                    }
+                }
+                let target = context.templates.target_fs.target(
+                    true,
+                    context.templates.no_prompt,
+                    context.templates.dry_run || context.templates.read_only,
+                );
+                let cwd = cwd.clone();
+                tokio::task::spawn_blocking(move || target.run_hook(script, cwd, env, remove_env))
                 .await
                 .map_err(|_| failure("process", "elevated hook task failed"))?
                 // Preserve sanitized hook errors: transport context must not expose prepared values.
@@ -510,19 +586,21 @@ pub async fn run(hooks: &Hooks, event: Event, context: HookContext<'_>) -> Resul
                         "could not execute elevated hook; check sudo authorization, shell and cwd",
                     )
                 })?
-        } else {
-            command.status().await.map_err(|error|
-                failure("process", &format!("could not start hook ({:?}); ensure sh is available on PATH and cwd can be entered", error.kind()))
-            )?
-        };
-        if !status.success() {
-            return Err(HookFailure {
-                event,
-                scope: context.scope.to_owned(),
-                index: index + 1,
-                status,
+            } else {
+                command.status().await.map_err(|error| {
+                let executable = if native { "the package manager" } else { "sh" };
+                failure("process", &format!("could not start hook ({:?}); ensure {executable} is available on PATH and cwd can be entered", error.kind()))
+            })?
+            };
+            if !status.success() {
+                return Err(HookFailure {
+                    event,
+                    scope: context.scope.to_owned(),
+                    index: index + 1,
+                    status,
+                }
+                .into());
             }
-            .into());
         }
     }
     Ok(())
@@ -533,6 +611,39 @@ mod tests {
     use super::*;
     use rstest::rstest;
     use serde_json::json;
+
+    #[rstest]
+    #[case(json!({"builtin":"private-sentinel"}))]
+    #[case(json!({"builtin":"apt","command":"private-sentinel"}))]
+    #[case(json!({"builtin":"apt","packages":null}))]
+    #[case(json!({"builtin":"apt","packages":["git",42]}))]
+    #[case(json!({"builtin":"apt","options":{"assume_yes":"private-sentinel"}}))]
+    #[case(json!({"builtin":"apt","sudo":null}))]
+    fn malformed_builtins_fail_without_disclosing_values(#[case] entry: serde_json::Value) {
+        let error = Hooks::from_value(json!({"install":[entry]}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("install hook #1"));
+        assert!(!error.contains("private-sentinel"));
+    }
+
+    #[test]
+    fn builtin_forms_round_trip_in_every_lifecycle_event() {
+        for event in [
+            "install",
+            "post-install",
+            "post-clone",
+            "post-init",
+            "post-apply",
+        ] {
+            let hooks = Hooks::from_value(json!({event:[{"builtin":"paru","packages":"{{ data.packages }}","sudo":false,"env":{"TOKEN":"private-sentinel"}}]})).unwrap();
+            let value = serde_json::to_value(&hooks).unwrap();
+            assert_eq!(value[event][0]["builtin"], "paru");
+            assert_eq!(value[event][0]["sudo"], false);
+            assert!(!format!("{hooks:?}").contains("private-sentinel"));
+            Hooks::from_value(value).unwrap();
+        }
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn secret_conditions_leave_the_runtime_responsive_and_share_one_unlock() {

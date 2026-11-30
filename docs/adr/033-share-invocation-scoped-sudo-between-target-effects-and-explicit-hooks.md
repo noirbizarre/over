@@ -49,6 +49,13 @@ foreground ownership when the hook shares the caller's terminal session. Each co
 and environment; neither leaks into subsequent requests. Signals are forwarded
 to the command's process group and actual exit status is returned.
 
+Issue #380 adds package-manager builtins to the same service. APT, pacman, DNF,
+and APK default to sudo; other builtins default to the invoking account. An
+explicit hook `sudo` overrides those defaults. Conditions, OS compatibility,
+and empty command plans are resolved before acquiring elevation. Unprivileged
+builtins execute native argv directly; elevated ones use a quoted `exec` command
+through the existing helper without introducing a second authentication path.
+
 ## Consequences
 
 - Symlink owner/group changes affect the destination link, not source referents.
@@ -60,7 +67,7 @@ to the command's process group and actual exit status is returned.
   independently configurable.
 - Child policy incompatible with an atomic directory link is rejected.
 - Git provisioning and arbitrary source-side processing are never elevated by
-  overlay sudo. A hook explicitly authorized for sudo is an elevated shell
+  overlay sudo. A hook authorized for sudo, explicitly or by its builtin default, is an elevated shell
   program, not a filesystem-only operation.
 - The helper is an invocation service for an authorized sudo user, not a
   restricted sudoers sandbox. Unix descriptor/account APIs are an intentional,

@@ -1,14 +1,16 @@
 # Install hooks
 
-Describe installation steps as ordinary lifecycle hooks, in the repository-root
+Describe installation steps as lifecycle hooks, in the repository-root
 descriptor or an overlay's own descriptor:
 
 ```yaml
 hooks:
   install:
-    - command: paru -S --needed neovim
+    - builtin: paru
+      packages: [neovim]
       when: machine.os == "linux" and machine.distro_id == "arch"
-    - command: brew install neovim
+    - builtin: homebrew
+      packages: [neovim]
       when: machine.os == "macos"
     - command: mise install
       cwd: "{{ paths.home }}"
@@ -24,6 +26,86 @@ over apply hosts/laptop --install
 
 Ordinary `over apply` never runs or prepares install commands. `-i` is an alias
 for `--install`; dry runs execute no hooks, even with the flag.
+
+## Package-manager builtins
+
+Use `builtin` instead of `command` to let Over construct package-manager commands.
+Custom shell commands remain available in the same ordered list. Managers must
+already be installed and available on PATH; Over does not bootstrap them.
+
+| Builtin | Executable and operation | Compatible OS | Default sudo | Named options |
+| --- | --- | --- | --- | --- |
+| `apt` | `apt-get install` | Linux | true | `assume_yes`, `no_install_recommends` |
+| `homebrew` | `brew tap`, `brew install` | Linux, macOS | false | `force` |
+| `pacman` | `pacman -S` | Linux | true | `needed`, `no_confirm` |
+| `paru` | `paru -S` | Linux | false | `needed`, `skip_review`, `pgp_fetch`, `no_confirm` |
+| `yay` | `yay -S` | Linux | false | `needed`, `no_confirm` |
+| `dnf` | `dnf install` | Linux | true | `assume_yes` |
+| `apk` | `apk add` | Linux | true | `no_cache` |
+| `winget` | `winget install --id ID --exact`, once per ID | Windows | false | `silent`, `accept_package_agreements`, `accept_source_agreements` |
+
+Options are literal booleans under `options`. `needed` defaults to true; all
+other options default to false. Enabled options add the corresponding native
+flag: for example, Paru's `skip_review` and `pgp_fetch` add `--skipreview` and
+`--pgpfetch`. False omits the flag and leaves the package manager's own
+configuration in effect. Homebrew's `force` applies to installs, not taps.
+Over's `--no-prompt` and force flags do not enable confirmation suppression,
+silent installers, or agreement acceptance.
+
+All builtins accept `packages`, `when`, `cwd`, `env`, and `sudo`. Explicit
+`sudo: false` or `sudo: true` overrides the manager default. Elevation uses the
+same invocation-scoped sudo session as protected-target operations. It requires
+Unix; `sudo: true` does not request Windows administrator elevation.
+
+Compatibility is a broad OS constraint, **not package-manager selection**.
+After evaluating `when`, Over skips incompatible builtins without resolving
+their lists or execution fields. Linux builtins are not restricted by distro;
+use `when` to select the distributions you intend. APT and Homebrew can both run
+on Linux in declaration order:
+
+```yaml
+hooks:
+  install:
+    - builtin: apt
+      packages: [wl-clipboard]
+      options:
+        assume_yes: true
+      when: machine.distro_id in ["debian", "ubuntu"]
+    - builtin: homebrew
+      packages: [neovim]
+      when: machine.os == "linux"
+```
+
+Lists accept either literal string arrays or complete typed expressions such as
+`packages: "{{ data.debian }}"`. An expression must produce a list of strings;
+individual strings inside literal arrays are not templated. Over preserves
+ordering and duplicates, passes each string as one argument, and never interprets
+package names as shell code. Empty/whitespace-only operands, NUL bytes, and
+leading-hyphen operands are invalid. Omitted lists default to empty; explicit
+null is invalid. An empty hook plan starts no process, renders no `env`/`cwd`,
+and requests no sudo authorization.
+
+Homebrew also accepts `taps` and `casks` with the same list/expression forms:
+
+```yaml
+hooks:
+  install:
+    - builtin: homebrew
+      taps: [sst/tap]
+      packages: [sst/tap/opencode, jq]
+      casks: [cursor]
+      when: machine.os == "macos"
+```
+
+Each tap runs first, followed by one formula installation and one cask
+installation, omitting empty phases. Tap-only and cask-only hooks are valid.
+Qualified package identifiers are preserved without inferring additional tap
+commands. An explicitly requested cask list on Linux is passed to Homebrew;
+Over does not silently discard it.
+
+Builtins are accepted in **every lifecycle event** and follow that event's
+dispatch rules. For example, a builtin in `post-apply` runs on ordinary apply
+without `--install`. Use `install` for opt-in installation.
 
 ## Lifecycle and context
 
@@ -111,13 +193,18 @@ data:
 # Repository-root over.yaml
 hooks:
   install:
-    - command: "paru -S --needed -- {{ _.shell.args(_.data.collect('archlinux') | unique) }}"
-      when: "machine.distro_id == 'arch' and (_.data.collect('archlinux') | length > 0)"
+    - builtin: paru
+      packages: "{{ _.data.collect('archlinux') | unique(case_sensitive=true) | list }}"
+      options:
+        skip_review: true
+        pgp_fetch: true
+      when: machine.distro_id == "arch"
 ```
 
 Collection preserves application order and duplicates; `unique` explicitly
 deduplicates. Missing/null contributions are skipped, and other non-list values
-are errors. Shell helpers preserve each package as one argument. See
+are errors. Builtins preserve argument boundaries directly; custom commands can
+use shell helpers for the same purpose. See
 [template utilities](configuration/overlay.md#template-utilities) for details.
 
 For host provisioning, select the host overlay whose `uses` lists all desired
@@ -154,8 +241,9 @@ Nested Over commands suppress further lifecycle dispatch.
 
 Repeated `over apply --install`, including no-change applies and retries, may
 execute every install command again. Over maintains no package identities,
-package deduplication, or persistent installation state. Commands and scripts are
-responsible for their own idempotency and prompt policies. Over's force/no-prompt
+implicit package deduplication, or persistent installation state. Builtins use
+their documented options; package managers, commands, and scripts own actual
+installation state and idempotency. Over's force/no-prompt
 flags do not control child prompts, and child output is not redacted.
 
 **Install hooks are arbitrary executable commands. Applying an untrusted
@@ -167,14 +255,16 @@ and scripts before running them. See [Safety and recovery](usage/safety.md).
 The top-level `install` key and its package-manager/platform tables are removed.
 Descriptors using them warn with migration guidance and ignore those declarations,
 including inherited ancestor descriptors. Replace them with explicit
-`hooks.install` commands or scripts:
+`hooks.install` builtins, commands, or scripts:
 
 ```yaml
-# Replace an old install.apt package list with an explicit command.
+# Replace an old install.apt package list with an explicit builtin.
 hooks:
   install:
-    - command: apt-get install -y neovim
-      sudo: true
+    - builtin: apt
+      packages: [neovim]
+      options:
+        assume_yes: true
       when: machine.os == "linux" and machine.distro_id == "ubuntu"
 ```
 
