@@ -16,6 +16,7 @@ pub(crate) const OVERLAY_KEYS: &[&str] = &[
     "exclude",
     "format",
     "git",
+    "git_config",
     "hooks",
     "host",
     "mode",
@@ -72,6 +73,7 @@ pub(super) const REPO_FIELDS: &[&str] = &[
     "worktrees",
     "remotes",
     "config",
+    "config_ignore",
     "worktree_config",
 ];
 

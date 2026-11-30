@@ -1019,7 +1019,7 @@ mod tests {
         // not actually exercise a missing-entry mismatch).
         entries.insert(
             "over-test.declared-config-marker".to_string(),
-            "expected-value".to_string(),
+            "expected-value".into(),
         );
         let mut config = git_config(false, None);
         config.config = Some(crate::actions::git::config::GitConfig { entries });

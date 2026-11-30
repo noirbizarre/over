@@ -135,6 +135,7 @@ impl From<AllGitRepoForms> for GitRepoConfig {
                 remotes,
                 config,
                 worktree_config,
+                _config_ignore: _,
             } => {
                 let is_worktree = worktree.unwrap_or_else(|| worktrees.is_some());
                 Self {
@@ -146,7 +147,7 @@ impl From<AllGitRepoForms> for GitRepoConfig {
                     worktree: is_worktree,
                     per_worktree_config: per_worktree_config.unwrap_or(is_worktree),
                     worktrees,
-                    remotes,
+                    remotes: remotes.map(|remotes| *remotes),
                     config: config.map(|c| *c),
                     worktree_config: worktree_config.map(|c| *c),
                 }
@@ -173,9 +174,16 @@ enum AllGitRepoForms {
         worktree: Option<bool>,
         per_worktree_config: Option<bool>,
         worktrees: Option<HashMap<String, WorktreeEntry>>,
-        remotes: Option<HashMap<String, RemoteConfig>>,
+        #[expect(
+            clippy::box_collection,
+            reason = "Keep the transient untagged enum small while deserializing"
+        )]
+        remotes: Option<Box<HashMap<String, RemoteConfig>>>,
         config: Option<Box<GitConfig>>,
         worktree_config: Option<Box<GitConfig>>,
+        // Import policy is source-scoped, not provisioned; retain it in source documents only.
+        #[serde(rename = "config_ignore")]
+        _config_ignore: Option<Vec<String>>,
     },
 }
 
@@ -262,6 +270,8 @@ pub struct RemoteConfig {
 /// - **Flat dotted keys**: `"user.email" = "me@example.com"`
 /// - **Nested sections**: `{ user: { email: "me@example.com" } }`
 ///
+/// Leaf values may also be nonempty ordered string lists for repeated Git settings.
+///
 /// Internally flattened to dotted key → value pairs.
 #[derive(Debug, Serialize, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -270,7 +280,77 @@ pub struct RemoteConfig {
     schemars(schema_with = "crate::overlays::json_schema::git_config")
 )]
 pub struct GitConfig {
-    pub entries: HashMap<String, String>,
+    pub entries: HashMap<String, ConfigValue>,
+}
+
+/// Scalars retain Git's last-value semantics; lists own the complete ordered multivar.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(untagged, try_from = "ConfigValueInput")]
+pub enum ConfigValue {
+    Scalar(String),
+    Multiple(Vec<String>),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ConfigValueInput {
+    Scalar(String),
+    Multiple(Vec<String>),
+}
+
+impl TryFrom<ConfigValueInput> for ConfigValue {
+    type Error = &'static str;
+
+    fn try_from(input: ConfigValueInput) -> Result<Self, Self::Error> {
+        match input {
+            ConfigValueInput::Scalar(value) => Ok(Self::Scalar(value)),
+            ConfigValueInput::Multiple(values) if !values.is_empty() => Ok(Self::Multiple(values)),
+            ConfigValueInput::Multiple(_) => Err("git config value lists must not be empty"),
+        }
+    }
+}
+
+impl ConfigValue {
+    pub fn values(&self) -> &[String] {
+        match self {
+            Self::Scalar(value) => std::slice::from_ref(value),
+            Self::Multiple(values) => values,
+        }
+    }
+
+    pub fn scalar(&self) -> Option<&str> {
+        match self {
+            Self::Scalar(value) => Some(value),
+            Self::Multiple(_) => None,
+        }
+    }
+}
+
+impl From<String> for ConfigValue {
+    fn from(value: String) -> Self {
+        Self::Scalar(value)
+    }
+}
+
+impl From<&str> for ConfigValue {
+    fn from(value: &str) -> Self {
+        Self::Scalar(value.to_owned())
+    }
+}
+
+impl PartialEq<str> for ConfigValue {
+    fn eq(&self, other: &str) -> bool {
+        self.scalar() == Some(other)
+    }
+}
+
+impl std::fmt::Display for ConfigValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Scalar(value) => value.fmt(f),
+            Self::Multiple(values) => write!(f, "{values:?}"),
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for GitConfig {
@@ -303,19 +383,19 @@ impl<'de> Visitor<'de> for GitConfigVisitor {
         while let Some(key) = access.next_key::<String>()? {
             let value: GitConfigValue = access.next_value()?;
             match value {
-                GitConfigValue::Scalar(v) => {
+                GitConfigValue::Leaf(v) => {
                     entries.insert(key, v);
                 }
                 GitConfigValue::Section(map) => {
                     for (sub_key, sub_value) in map {
                         match sub_value {
-                            GitConfigValue::Scalar(v) => {
+                            GitConfigValue::Leaf(v) => {
                                 entries.insert(format!("{key}.{sub_key}"), v);
                             }
                             GitConfigValue::Section(inner) => {
                                 for (inner_key, inner_value) in inner {
                                     match inner_value {
-                                        GitConfigValue::Scalar(v) => {
+                                        GitConfigValue::Leaf(v) => {
                                             entries
                                                 .insert(format!("{key}.{sub_key}.{inner_key}"), v);
                                         }
@@ -333,15 +413,20 @@ impl<'de> Visitor<'de> for GitConfigVisitor {
             }
         }
 
+        if entries.iter().any(|(key, value)| {
+            key.eq_ignore_ascii_case("over.overlay") && value.scalar().is_none()
+        }) {
+            return Err(de::Error::custom("over.overlay must be a scalar string"));
+        }
         Ok(GitConfig { entries })
     }
 }
 
-/// A git config value: either a scalar string or a nested section map.
+/// A Git config node: a scalar/list leaf or a nested section map.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum GitConfigValue {
-    Scalar(String),
+    Leaf(ConfigValue),
     Section(HashMap<String, GitConfigValue>),
 }
 

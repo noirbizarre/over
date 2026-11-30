@@ -32,4 +32,6 @@ The repository path is reverse-routed through configured rule targets
 before being recorded in the overlay's logical namespace. Its destination can
 be outside the base target. Mount offers to export selected Git properties and
 stores `over.overlay` for later commands. See the [Git group overview](git.md)
-and [`over git add`](over-git-add.md).
+and [`over git add`](over-git-add.md). After mounting, use
+[`over git config add`](over-git-config.md) to import additional Git settings,
+or `over git config diff` to compare declared and live settings.

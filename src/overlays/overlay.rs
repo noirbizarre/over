@@ -193,6 +193,13 @@ impl Overlay {
             repository
                 .warnings
                 .report(super::schema::normalize(&mut values, &descriptor));
+            if let Some(value) = values.get("git_config") {
+                let policy: crate::git_config::Policy =
+                    value.clone().try_deserialize().with_context(|| {
+                        format!("invalid git_config policy in {}", descriptor.display())
+                    })?;
+                crate::git_config::patterns(&policy.ignore)?;
+            }
             if let Some(value) = values.get("permissions") {
                 anyhow::ensure!(
                     !matches!(value.kind, config::ValueKind::Array(_)),

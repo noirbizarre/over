@@ -8,6 +8,7 @@ use crate::cli::crypt::FilterCommand;
 use crate::overlays::{Overlay, Repository};
 
 mod add;
+mod config;
 mod mount;
 mod status;
 
@@ -32,6 +33,12 @@ pub enum Commands {
 
     #[clap(about = "Show overlay status for the current git repository")]
     Status,
+
+    #[clap(
+        subcommand,
+        about = "Round-trip repository Git settings with an overlay"
+    )]
+    Config(config::Commands),
 }
 
 /// Dispatch a `over git <subcommand>` invocation.
@@ -48,6 +55,7 @@ pub async fn execute(cli: &CLI, cmd: &Commands) -> Result<()> {
         Commands::Mount(opt) => mount::execute(cli, opt).await,
         Commands::Add(opt) => add::execute(cli, opt).await,
         Commands::Status => status::execute(cli).await,
+        Commands::Config(command) => config::execute(cli, command).await,
     }
 }
 

@@ -1,7 +1,7 @@
 # Commands
 
 `over` is the standalone CLI. Its `git` subcommand group (`over git
-mount`/`add`/`status`) integrates the same overlay model with git
+mount`/`add`/`status`/`config`) integrates the same overlay model with git
 workflows.
 
 ## Set up and select overlays
@@ -45,6 +45,7 @@ See the [Git group overview](git.md) for host-repository discovery and associati
 | [`over git mount`](over-git-mount.md) | Mount the current git repository to an overlay |
 | [`over git add`](over-git-add.md) | Add files from the current git repository to an overlay |
 | [`over git status`](over-git-status.md) | Show overlay status for the current git repository |
+| [`over git config`](over-git-config.md) | Round-trip repository Git settings with the overlay |
 
 ## Encryption, access, and secrets
 
