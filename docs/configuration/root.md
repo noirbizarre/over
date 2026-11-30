@@ -35,10 +35,12 @@ in the repository-root descriptor (the following shows the defaults):
 add = "chore(secrets): added {{ name }}"
 replace = "chore(secrets): replaced {{ name }}"
 remove = "chore(secrets): removed {{ name }}"
+rename = "chore(secrets): renamed {{ old_name }} to {{ new_name }}"
 ```
 
-Only `name` is available to these strict templates; secret values and secret
-lookup functions are unavailable. Missing settings retain their defaults.
+The `add`, `replace`, and `remove` templates receive only `name`; `rename`
+receives only `old_name` and `new_name`. Secret values and secret lookup functions
+are unavailable to these strict templates. Missing settings retain their defaults.
 Empty messages, NULs, and undefined template variables are errors.
 
 The defaults expose **secret names in Git history**, even though the values

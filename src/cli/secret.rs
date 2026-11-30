@@ -28,6 +28,8 @@ pub enum Commands {
         #[arg(long, help = "Approve removal without prompting")]
         yes: bool,
     },
+    /// Rename a secret without updating references
+    Rename { old_name: String, new_name: String },
 }
 
 pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
@@ -64,6 +66,12 @@ pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
                 for name in store.list()? {
                     println!("{name}");
                 }
+            }
+            Commands::Rename { old_name, new_name } => {
+                store.rename(
+                    &SecretName::parse(&old_name)?,
+                    &SecretName::parse(&new_name)?,
+                )?;
             }
             Commands::Get { name, credentials } => {
                 let value = store.get_one_shot(&SecretName::parse(&name)?, |repo, registry| {

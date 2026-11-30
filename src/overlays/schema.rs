@@ -41,7 +41,7 @@ pub(super) const HOOK_FIELDS: &[&str] = &["command", "env", "cwd", "when", "sudo
 pub(super) const SYNC_FIELDS: &[&str] = &["default_to_host", "pull", "push"];
 pub(super) const APPLY_FIELDS: &[&str] = &["default_to_host"];
 pub(super) const SECRETS_FIELDS: &[&str] = &["commit_messages"];
-pub(super) const COMMIT_MESSAGE_FIELDS: &[&str] = &["add", "replace", "remove"];
+pub(super) const COMMIT_MESSAGE_FIELDS: &[&str] = &["add", "replace", "remove", "rename"];
 pub(super) const CRYPT_MESSAGE_FIELDS: &[&str] = &[
     "user_add",
     "user_delete",

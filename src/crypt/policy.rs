@@ -882,6 +882,8 @@ pub(crate) fn stage_blob(
         "crypt only supports regular files"
     );
     entry.id = repo.blob(bytes)?;
+    // A case-insensitive lookup may return an entry with the previous spelling.
+    entry.path = serialized.as_bytes().to_vec();
     // Ciphertext length is not the unlocked worktree length. A nonzero blob
     // size makes Git report size-only dirtiness without invoking clean.
     entry.file_size = 0;

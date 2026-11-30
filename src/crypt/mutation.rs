@@ -53,6 +53,121 @@ struct Before {
     parent: PathBuf,
 }
 
+/// Case aliases describe one file on some filesystems, so they cannot be
+/// published or recovered as independent deletion/addition records.
+#[derive(Deserialize, Serialize)]
+struct CaseRename {
+    source: PathBuf,
+    destination: PathBuf,
+    temporary: PathBuf,
+    before: Vec<u8>,
+    after: Vec<u8>,
+    parent: PathBuf,
+    mode: Option<u32>,
+}
+
+fn exact_exists(path: &Path) -> Result<bool> {
+    let parent = path.parent().context("rename path has no parent")?;
+    for entry in fs::read_dir(parent)? {
+        if entry?.file_name() == path.file_name().context("rename path has no name")? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+impl CaseRename {
+    fn validate(&self) -> Result<PathBuf> {
+        ensure!(
+            crate::overlays::mapping::location(
+                self.source.parent().context("rename has no parent")?
+            )? == self.parent,
+            "rename ancestry changed before recovery"
+        );
+        let mut occupied = Vec::new();
+        for path in [&self.source, &self.temporary, &self.destination] {
+            // exists() follows case aliases and would count the same entry twice.
+            if exact_exists(path)? {
+                let bytes = optional(path)?.context("rename entry disappeared")?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    ensure!(
+                        self.mode == Some(fs::metadata(path)?.permissions().mode() & 0o7777),
+                        "rename permissions changed; preserve edits before recovery"
+                    );
+                }
+                ensure!(
+                    bytes == self.before || (path != &self.source && bytes == self.after),
+                    "rename path changed; preserve edits before recovery"
+                );
+                occupied.push(path.clone());
+            }
+        }
+        if occupied == [self.temporary.clone(), self.destination.clone()] {
+            // No-clobber publication briefly has two links to the same file.
+            // Independent entries must never be mistaken for that crash state.
+            ensure!(
+                transaction::file_identity(&self.temporary)?
+                    == transaction::file_identity(&self.destination)?,
+                "rename destination became occupied; preserve edits before recovery"
+            );
+        } else {
+            ensure!(
+                occupied.len() == 1,
+                "rename namespace changed; preserve edits before recovery"
+            );
+        }
+        Ok(occupied.remove(0))
+    }
+
+    fn publish(&self) -> Result<()> {
+        ensure!(
+            self.validate()? == self.source,
+            "rename source spelling changed"
+        );
+        // The intermediate spelling forces a real rename on case-folding filesystems
+        // and keeps the original file's ACLs and other access metadata intact.
+        fs::rename(&self.source, &self.temporary)?;
+        sync_parent(&self.source)?;
+        transaction::worktree_write(&self.temporary, &self.after, None)?;
+        // A newly occupied destination must fail rather than overwrite another
+        // writer's value between validation and publication.
+        fs::hard_link(&self.temporary, &self.destination)?;
+        sync_parent(&self.source)?;
+        fs::remove_file(&self.temporary)?;
+        sync_parent(&self.source)
+    }
+
+    fn restore(&self) -> Result<()> {
+        let current = self.validate()?;
+        if current != self.source {
+            if current == self.temporary && exact_exists(&self.destination)? {
+                fs::remove_file(&self.destination)?;
+                sync_parent(&self.source)?;
+            }
+            if current != self.temporary {
+                fs::rename(current, &self.temporary)?;
+                sync_parent(&self.source)?;
+            }
+            if optional(&self.temporary)?.as_ref() != Some(&self.before) {
+                transaction::worktree_write(&self.temporary, &self.before, None)?;
+            }
+            fs::rename(&self.temporary, &self.source)?;
+            sync_parent(&self.source)?;
+        }
+        Ok(())
+    }
+}
+
+fn sync_parent(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(path.parent().context("path has no parent")?)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 #[derive(Deserialize, Serialize)]
 struct Shape {
     source: PathBuf,
@@ -100,6 +215,8 @@ impl Drop for SensitiveFiles {
 #[derive(Deserialize, Serialize)]
 struct Journal {
     version: u32,
+    #[serde(default)]
+    renames: Vec<CaseRename>,
     common: PathBuf,
     origin: PathBuf,
     head: Vec<u8>,
@@ -130,6 +247,7 @@ impl Drop for Journal {
 }
 
 pub(crate) struct Mutation {
+    renames: Vec<CaseRename>,
     updates: access_storage::Delta,
     observed: SensitiveFiles,
     metadata: access_storage::Files,
@@ -342,6 +460,77 @@ impl Mutation {
             !staged.has_conflicts(),
             "resolve index conflicts before changing encrypted state"
         );
+        let mut renames = Vec::new();
+        // Migration and rotation can update many entries; avoid comparing every
+        // deletion with every addition just to discover case-only pairs.
+        let additions: BTreeMap<_, _> = updates
+            .iter()
+            .filter_map(|(path, bytes)| {
+                bytes
+                    .as_ref()
+                    .map(|bytes| (path.to_string_lossy().to_ascii_lowercase(), (path, bytes)))
+            })
+            .collect();
+        for (source, before) in &updates {
+            if before.is_some() {
+                continue;
+            }
+            if let Some((destination, after)) =
+                additions.get(&source.to_string_lossy().to_ascii_lowercase())
+            {
+                let (destination, after) = (*destination, *after);
+                if source != destination
+                    && source.parent() == destination.parent()
+                    && source
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&destination.to_string_lossy())
+                {
+                    let source_path = root.join(source);
+                    let destination_path = root.join(destination);
+                    ensure!(
+                        exact_exists(&source_path)?,
+                        "secret does not exist with that spelling"
+                    );
+                    ensure!(!exact_exists(&destination_path)?, "secret already exists");
+                    ensure!(
+                        !fs::metadata(&source_path)?.permissions().readonly(),
+                        "rename source is read-only"
+                    );
+                    // Check the original index before deleting the source, since
+                    // case-insensitive index lookup can otherwise hide staged aliases.
+                    let source_git = source.to_string_lossy().replace('\\', "/");
+                    ensure!(
+                        !staged.iter().any(|entry| entry
+                            .path
+                            .eq_ignore_ascii_case(source_git.as_bytes())
+                            && entry.path != source_git.as_bytes()),
+                        "rename destination or source spelling has staged changes"
+                    );
+                    let temporary = tempfile::Builder::new()
+                        .prefix(".rename-")
+                        .tempfile_in(source_path.parent().context("rename has no parent")?)?;
+                    let temporary_path = temporary.path().to_path_buf();
+                    drop(temporary);
+                    renames.push(CaseRename {
+                        #[cfg(unix)]
+                        mode: {
+                            use std::os::unix::fs::PermissionsExt as _;
+                            Some(fs::metadata(&source_path)?.permissions().mode() & 0o7777)
+                        },
+                        #[cfg(not(unix))]
+                        mode: None,
+                        before: optional(&source_path)?.context("secret does not exist")?,
+                        after: after.clone(),
+                        parent: crate::overlays::mapping::location(
+                            source_path.parent().context("rename has no parent")?,
+                        )?,
+                        source: source_path,
+                        destination: destination_path,
+                        temporary: temporary_path,
+                    });
+                }
+            }
+        }
         let mut shapes = Vec::new();
         for relative in transitions {
             let source = root.join(relative);
@@ -507,6 +696,7 @@ impl Mutation {
             ancestry.push(parent_guard(input)?);
         }
         Ok(Self {
+            renames,
             updates,
             observed,
             metadata: access_storage::worktree(repo)?,
@@ -609,6 +799,12 @@ impl Mutation {
     }
 
     fn validate(&self, repo: &Repository) -> Result<()> {
+        for rename in &self.renames {
+            ensure!(
+                rename.validate()? == rename.source,
+                "rename source changed during preparation"
+            );
+        }
         for ancestry in &self.ancestry {
             ancestry.verify()?;
         }
@@ -707,7 +903,8 @@ impl Mutation {
         after.extend(std::mem::take(&mut self.extra.0));
         after.insert(index_path, Some(self.next_index));
         let mut journal = Journal {
-            version: 1,
+            version: if self.renames.is_empty() { 1 } else { 2 },
+            renames: self.renames,
             common: repo.commondir().canonicalize()?,
             origin: repo.path().canonicalize()?,
             head: self.head,
@@ -722,6 +919,11 @@ impl Mutation {
             new_key: next_key.map(|key| key.encode().to_vec()),
             locks: BTreeMap::new(),
         };
+        // Paired paths must never reach independent-path publication or rollback.
+        for rename in &journal.renames {
+            journal.after.remove(&rename.source);
+            journal.after.remove(&rename.destination);
+        }
         for (path, lock) in &mut locks {
             journal
                 .locks
@@ -769,6 +971,9 @@ impl Mutation {
             &key.encrypt(&super::buffer::to_json(&journal)?, 1)?,
         )?;
         let result = (|| -> Result<()> {
+            for rename in &journal.renames {
+                rename.publish()?;
+            }
             for shape in &journal.shapes {
                 fs::rename(&shape.source, &shape.backup)?;
                 #[cfg(unix)]
@@ -898,7 +1103,7 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
     let mut journal: Journal =
         serde_json::from_slice(&plaintext).context("invalid mutation journal")?;
     ensure!(
-        journal.version == 1 && journal.common == repo.commondir().canonicalize()?,
+        matches!(journal.version, 1 | 2) && journal.common == repo.commondir().canonicalize()?,
         "unsupported or foreign mutation journal"
     );
     let origin = Repository::open(&journal.origin)?;
@@ -974,6 +1179,9 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
             &directory.join(JOURNAL),
             &key.encrypt(&super::buffer::to_json(&journal)?, 1)?,
         )?;
+        for rename in &journal.renames {
+            rename.validate()?;
+        }
         for (path, old) in &journal.before {
             #[cfg(unix)]
             if let Ok(metadata) = fs::symlink_metadata(path) {
@@ -1097,6 +1305,9 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
             }
             fs::rename(&shape.backup, &shape.source)?;
         }
+        for rename in &journal.renames {
+            rename.restore()?;
+        }
         // Restore the index last, keeping cooperating writers out during rollback.
         let mut paths: Vec<_> = journal.before.keys().cloned().collect();
         paths.sort_by_key(|path| locks.contains_key(path));
@@ -1176,6 +1387,219 @@ fn parent_guard(path: &Path) -> Result<crate::materialize::disposal::PathGuard> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case("token", "Token")]
+    #[case("Token", "token")]
+    fn interrupted_case_renames_restore_exact_spelling_at_every_publication_boundary(
+        #[case] old: &str,
+        #[case] new: &str,
+        #[values(0, 1, 2, 3, 4, 5)] stage: usize,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join(old);
+        fs::write(&source, b"original ciphertext").unwrap();
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&source, fs::Permissions::from_mode(0o640)).unwrap();
+            Some(0o640)
+        };
+        #[cfg(not(unix))]
+        let mode = None;
+        let rename = CaseRename {
+            source,
+            destination: directory.path().join(new),
+            temporary: directory.path().join(".rename-intermediate"),
+            before: b"original ciphertext".to_vec(),
+            after: b"new ciphertext".to_vec(),
+            parent: crate::overlays::mapping::location(directory.path()).unwrap(),
+            mode,
+        };
+        if stage >= 1 {
+            fs::rename(&rename.source, &rename.temporary).unwrap();
+        }
+        if stage >= 2 {
+            transaction::worktree_write(&rename.temporary, &rename.after, None).unwrap();
+        }
+        if stage >= 3 {
+            fs::rename(&rename.temporary, &rename.destination).unwrap();
+        }
+        if stage >= 4 {
+            // An interrupted rollback must recognize the destination moved back
+            // to its temporary spelling before restoring the original bytes.
+            fs::rename(&rename.destination, &rename.temporary).unwrap();
+        }
+        if stage == 5 {
+            fs::hard_link(&rename.temporary, &rename.destination).unwrap();
+        }
+        rename.restore().unwrap();
+        rename.restore().unwrap();
+        assert_eq!(fs::read(&rename.source).unwrap(), rename.before);
+        assert!(exact_exists(&rename.source).unwrap());
+        assert!(!exact_exists(&rename.destination).unwrap());
+        assert!(!exact_exists(&rename.temporary).unwrap());
+    }
+
+    #[test]
+    fn case_rename_recovery_preserves_independent_edits() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("token");
+        fs::write(&source, b"before").unwrap();
+        let rename = CaseRename {
+            #[cfg(unix)]
+            mode: {
+                use std::os::unix::fs::PermissionsExt as _;
+                Some(fs::metadata(&source).unwrap().permissions().mode() & 0o7777)
+            },
+            #[cfg(not(unix))]
+            mode: None,
+            source,
+            destination: directory.path().join("Token"),
+            temporary: directory.path().join(".rename-intermediate"),
+            before: b"before".to_vec(),
+            after: b"after".to_vec(),
+            parent: crate::overlays::mapping::location(directory.path()).unwrap(),
+        };
+        rename.publish().unwrap();
+        fs::write(&rename.destination, b"independent edit").unwrap();
+        assert!(rename.restore().is_err());
+        assert_eq!(fs::read(&rename.destination).unwrap(), b"independent edit");
+        fs::rename(&rename.destination, &rename.temporary).unwrap();
+        transaction::worktree_write(&rename.temporary, &rename.after, None).unwrap();
+        // Equal ciphertext alone does not prove that two entries are the two
+        // hard links from our own interrupted no-clobber publication.
+        fs::write(&rename.destination, &rename.after).unwrap();
+        assert!(rename.restore().is_err());
+        assert_eq!(fs::read(&rename.destination).unwrap(), rename.after);
+        assert_eq!(fs::read(&rename.temporary).unwrap(), rename.after);
+    }
+
+    #[rstest::rstest]
+    fn case_rename_journals_recover_worktree_index_and_ref_publication(
+        #[values(0, 1, 2, 3, 4, 5, 6, 7)] stage: usize,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        let signature = git2::Signature::now("Rename test", "rename@example.invalid").unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let initial = repo
+            .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+            .unwrap();
+        let initial = repo.find_commit(initial).unwrap();
+        let next = repo
+            .commit(None, &signature, &signature, "renamed", &tree, &[&initial])
+            .unwrap();
+        let private = access::prepare_private(&repo).unwrap();
+        let key = RepositoryKey::generate().unwrap();
+        let source = directory.path().join("token");
+        fs::write(&source, b"before").unwrap();
+        let rename = CaseRename {
+            #[cfg(unix)]
+            mode: {
+                use std::os::unix::fs::PermissionsExt as _;
+                Some(fs::metadata(&source).unwrap().permissions().mode() & 0o7777)
+            },
+            #[cfg(not(unix))]
+            mode: None,
+            source,
+            destination: directory.path().join("Token"),
+            temporary: directory.path().join(".rename-intermediate"),
+            before: b"before".to_vec(),
+            after: b"after".to_vec(),
+            parent: crate::overlays::mapping::location(directory.path()).unwrap(),
+        };
+        let mut index = repo.index().unwrap();
+        index.read_tree(&tree).unwrap();
+        index.write().unwrap();
+        let index_path = repo.path().join("index");
+        let old_index = fs::read(&index_path).unwrap();
+        policy::stage_blob(&mut index, &repo, Path::new("Token"), b"after").unwrap();
+        let new_index = policy::index_bytes(&repo, &index).unwrap();
+        let journal = Journal {
+            version: 2,
+            common: repo.commondir().canonicalize().unwrap(),
+            origin: repo.path().canonicalize().unwrap(),
+            head: fs::read(repo.path().join("HEAD")).unwrap(),
+            parent: Some(initial.id().to_string()),
+            commit: next.to_string(),
+            before: [(
+                index_path.clone(),
+                Before {
+                    bytes: Some(old_index.clone()),
+                    #[cfg(unix)]
+                    mode: {
+                        use std::os::unix::fs::PermissionsExt as _;
+                        Some(fs::metadata(&index_path).unwrap().permissions().mode() & 0o7777)
+                    },
+                    #[cfg(not(unix))]
+                    mode: None,
+                    parent: crate::overlays::mapping::location(repo.path()).unwrap(),
+                },
+            )]
+            .into(),
+            after: [(index_path.clone(), Some(new_index.clone()))].into(),
+            renames: vec![rename],
+            shapes: Vec::new(),
+            directories: Vec::new(),
+            heads: BTreeMap::new(),
+            old_key: None,
+            new_key: None,
+            locks: BTreeMap::new(),
+        };
+        super::super::atomic_write(&private.join(RECOVERY_KEY), &key.encode()).unwrap();
+        super::super::atomic_write(
+            &private.join(JOURNAL),
+            &key.encrypt(&serde_json::to_vec(&journal).unwrap(), 1)
+                .unwrap(),
+        )
+        .unwrap();
+        let rename = &journal.renames[0];
+        if stage >= 1 {
+            fs::rename(&rename.source, &rename.temporary).unwrap();
+        }
+        if stage >= 2 {
+            transaction::worktree_write(&rename.temporary, &rename.after, None).unwrap();
+        }
+        if stage >= 3 {
+            fs::rename(&rename.temporary, &rename.destination).unwrap();
+        }
+        if stage >= 4 {
+            transaction::worktree_write(&index_path, &new_index, None).unwrap();
+        }
+        if stage == 5 {
+            repo.head()
+                .unwrap()
+                .set_target(next, "publish rename")
+                .unwrap();
+        }
+        if stage == 6 {
+            fs::rename(&rename.destination, &rename.temporary).unwrap();
+            transaction::worktree_write(&rename.temporary, &rename.before, None).unwrap();
+        }
+        if stage == 7 {
+            fs::rename(&rename.destination, &rename.temporary).unwrap();
+            fs::hard_link(&rename.temporary, &rename.destination).unwrap();
+        }
+        policy::recover(&repo).unwrap();
+        if stage == 5 {
+            assert!(exact_exists(&rename.destination).unwrap());
+            assert_eq!(fs::read(&rename.destination).unwrap(), rename.after);
+            assert_eq!(fs::read(&index_path).unwrap(), new_index);
+            assert_eq!(parent(&repo).unwrap(), Some(next));
+        } else {
+            assert!(exact_exists(&rename.source).unwrap());
+            assert!(!exact_exists(&rename.destination).unwrap());
+            assert_eq!(fs::read(&rename.source).unwrap(), rename.before);
+            assert_eq!(fs::read(&index_path).unwrap(), old_index);
+            assert_eq!(parent(&repo).unwrap(), Some(initial.id()));
+        }
+        assert!(!private.join(JOURNAL).exists());
+        assert!(!private.join(RECOVERY_KEY).exists());
+        assert!(!rename.temporary.exists());
+    }
 
     #[test]
     fn sibling_index_refreshes_are_accepted_before_and_after_registration() {

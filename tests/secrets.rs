@@ -9,6 +9,57 @@ const VALUE: &[u8] = b"secret-value-sentinel\0\n";
 const PASSPHRASE: &str = "secret-passphrase-sentinel";
 
 #[test]
+fn historical_secret_renames_preserve_ciphertext_and_reject_occupied_names() {
+    let home = TempDir::new().unwrap();
+    command(home.path())
+        .args(["add", "token"])
+        .write_stdin(VALUE)
+        .assert()
+        .success();
+    let original = fs::read(home.path().join(".over/secrets/token.age")).unwrap();
+    for (old, new) in [
+        ("token", "renamed"),
+        ("renamed", "Renamed"),
+        ("Renamed", "renamed"),
+        ("renamed", "renamed"),
+    ] {
+        command(home.path())
+            .args(["rename", old, new])
+            .assert()
+            .success()
+            .stdout("");
+        assert_eq!(
+            fs::read(home.path().join(format!(".over/secrets/{new}.age"))).unwrap(),
+            original
+        );
+        command(home.path())
+            .args(["get", new])
+            .assert()
+            .success()
+            .stdout(VALUE);
+    }
+    command(home.path())
+        .args(["add", "occupied"])
+        .write_stdin("other")
+        .assert()
+        .success();
+    command(home.path())
+        .args(["rename", "renamed", "occupied"])
+        .assert()
+        .failure();
+    command(home.path())
+        .args(["rename", "renamed", "elsewhere"])
+        .env("OVER_SECRET", "wrong")
+        .assert()
+        .failure()
+        .stdout("");
+    assert_eq!(
+        fs::read(home.path().join(".over/secrets/renamed.age")).unwrap(),
+        original
+    );
+}
+
+#[test]
 fn secret_plaintext_preserves_literal_home_paths_and_binary_bytes() {
     let repo = TempDir::new().unwrap();
     let path = dirs::home_dir()

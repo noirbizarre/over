@@ -17,6 +17,7 @@ pub struct CommitMessages {
     pub add: String,
     pub replace: String,
     pub remove: String,
+    pub rename: String,
 }
 
 impl Default for CommitMessages {
@@ -25,6 +26,7 @@ impl Default for CommitMessages {
             add: "chore(secrets): added {{ name }}".into(),
             replace: "chore(secrets): replaced {{ name }}".into(),
             remove: "chore(secrets): removed {{ name }}".into(),
+            rename: "chore(secrets): renamed {{ old_name }} to {{ new_name }}".into(),
         }
     }
 }
@@ -37,18 +39,30 @@ pub enum SecretOperation {
 }
 
 impl CommitMessages {
+    pub fn render_rename(
+        &self,
+        old: &super::SecretName,
+        new: &super::SecretName,
+    ) -> Result<String> {
+        Self::render_template(
+            &self.rename,
+            &serde_json::json!({ "old_name": old.as_str(), "new_name": new.as_str() }),
+        )
+    }
+
     pub fn render(&self, operation: SecretOperation, name: &super::SecretName) -> Result<String> {
         let template = match operation {
             SecretOperation::Add => &self.add,
             SecretOperation::Replace => &self.replace,
             SecretOperation::Remove => &self.remove,
         };
+        Self::render_template(template, &serde_json::json!({ "name": name.as_str() }))
+    }
+
+    fn render_template(template: &str, context: &serde_json::Value) -> Result<String> {
         // A minimal context prevents values or secret-resolution capabilities leaking into history.
-        let message = crate::exec::templates::render_string(
-            template,
-            &serde_json::json!({ "name": name.as_str() }),
-        )
-        .context("invalid secret commit-message template")?;
+        let message = crate::exec::templates::render_string(template, context)
+            .context("invalid secret commit-message template")?;
         ensure!(
             !message.trim().is_empty() && !message.contains('\0'),
             "secret commit message must be nonempty and contain no NUL"
@@ -61,11 +75,45 @@ impl CommitMessages {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rename_templates_receive_both_names_without_secret_resolution() {
+        let old = super::super::SecretName::parse("old").unwrap();
+        let new = super::super::SecretName::parse("new").unwrap();
+        assert_eq!(
+            CommitMessages::default().render_rename(&old, &new).unwrap(),
+            "chore(secrets): renamed old to new"
+        );
+        for template in [
+            "{{ name }}",
+            "{{ missing }}",
+            "{{ secret('old') }}",
+            " ",
+            "message\0",
+        ] {
+            let messages = CommitMessages {
+                rename: template.into(),
+                ..Default::default()
+            };
+            assert!(messages.render_rename(&old, &new).is_err());
+        }
+        let messages = CommitMessages {
+            rename: "chore: {{ new_name }} replaces {{ old_name }}".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            messages.render_rename(&old, &new).unwrap(),
+            "chore: new replaces old"
+        );
+    }
+
     #[rstest::rstest]
-    #[case("toml", "[secrets.commit_messages]\nadd = 'chore: saved {{ name }}'\n")]
+    #[case(
+        "toml",
+        "[secrets.commit_messages]\nadd = 'chore: saved {{ name }}'\nrename = 'chore: {{ old_name }} -> {{ new_name }}'\n"
+    )]
     #[case(
         "yaml",
-        "secrets:\n  commit_messages:\n    add: 'chore: saved {{ name }}'\n"
+        "secrets:\n  commit_messages:\n    add: 'chore: saved {{ name }}'\n    rename: 'chore: {{ old_name }} -> {{ new_name }}'\n"
     )]
     fn repository_templates_load_in_each_descriptor_format(
         #[case] extension: &str,
@@ -77,6 +125,10 @@ mod tests {
             .secrets_config()
             .unwrap();
         assert_eq!(config.commit_messages.add, "chore: saved {{ name }}");
+        assert_eq!(
+            config.commit_messages.rename,
+            "chore: {{ old_name }} -> {{ new_name }}"
+        );
         assert_eq!(
             config.commit_messages.remove,
             CommitMessages::default().remove
