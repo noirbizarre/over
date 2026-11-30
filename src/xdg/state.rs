@@ -1,17 +1,20 @@
 //! Versioned, atomic, locked persistence boundary for files under
 //! `$XDG_STATE_HOME/over`.
 //!
-//! This module only provides the generic mechanics — schema-less consumers
-//! (repository/worktree associations, sync checkpoints, status caches, …)
-//! are added by later features on top of [`StateFile`]. Rules enforced here,
+//! This module provides the generic mechanics for consumers such as
+//! repository/worktree associations, built on [`StateFile`]. Rules enforced here,
 //! per the XDG state contract:
 //!
 //! - every document is versioned, so a mismatched on-disk schema is either
 //!   migrated or rejected loudly, never silently misread;
 //! - writes are atomic (temp file + rename), so a crash mid-write can never
 //!   leave a half-written document behind;
-//! - reads and writes are serialized through an advisory file lock, so two
-//!   concurrent `over` invocations can't corrupt the same file.
+//! - [`StateFile::load`] and [`StateFile::load_blocking`] take a shared advisory
+//!   lock; saves and updates take an exclusive lock, with read-modify-write
+//!   updates holding it throughout to prevent lost concurrent updates;
+//! - [`StateFile::inspect`] and [`StateFile::inspect_blocking`] are lock-free,
+//!   read-only inspections of an atomic old-or-new snapshot. They create no
+//!   lock file or state directory and migrate older schemas only in memory.
 
 use std::fs::OpenOptions;
 use std::path::PathBuf;
