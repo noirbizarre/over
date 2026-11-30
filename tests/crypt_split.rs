@@ -1455,9 +1455,9 @@ fn adding_a_secret_with_an_absolute_home_emits_no_filter_errors(#[case] outside:
             "--name-only",
             "HEAD",
             "--",
-            ".over/secrets/provisionning-key"
+            ".over/secrets/provisioning-key"
         ]),
-        b".over/secrets/provisionning-key\n"
+        b".over/secrets/provisioning-key\n"
     );
     let status = success(
         fixture
