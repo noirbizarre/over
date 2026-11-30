@@ -4,6 +4,43 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/noirbizarre/over/compare/0.8.0..0.9.0) - 2026-11-30
+
+### 💫 Features
+
+- **git** Round-trip repository configuration with overlays ([#376](https://github.com/noirbizarre/over/issues/376)) - ([b5c5048](https://github.com/noirbizarre/over/commit/b5c50489009c4aab4acb269e911ccdb9323aae9d))
+- **hooks** Add package-manager builtins ([#387](https://github.com/noirbizarre/over/issues/387)) - ([e7d4516](https://github.com/noirbizarre/over/commit/e7d4516071c89491cfc3c3723fd58a2854600593))
+- **secrets** Add secret rename ([#385](https://github.com/noirbizarre/over/issues/385)) - ([6539f55](https://github.com/noirbizarre/over/commit/6539f55a6bffc037be26c5de0f8fd54b2a57c53d))
+- **templates** Support typed MiniJinja configuration values ([#386](https://github.com/noirbizarre/over/issues/386)) - ([f08bcf3](https://github.com/noirbizarre/over/commit/f08bcf3eaebd1068ea1e26154752a4324fce5df2))
+- **templates** Add utility namespace and flatten filter ([#383](https://github.com/noirbizarre/over/issues/383)) - ([a8e381d](https://github.com/noirbizarre/over/commit/a8e381d52390ffec81c241e3de495ce2136a3180))
+
+### 🐛 Bug Fixes
+
+- **crypt** Accept absolute worktree paths in Git filters ([#378](https://github.com/noirbizarre/over/issues/378)) - ([d8a237b](https://github.com/noirbizarre/over/commit/d8a237bcecf77ba68d242add35e9dad8205a0ec7))
+- **diff** Exclude directory entries from canonical file candidates - ([114ddf4](https://github.com/noirbizarre/over/commit/114ddf41157d6f1e810f2e26a0370c920b9f9358))
+- **diff** Avoid cleaning known canonical checkout blobs twice - ([0d60d13](https://github.com/noirbizarre/over/commit/0d60d132345fd6d4aa6a9c6b3321d07791ba697d))
+- **partial** Revalidate ownership before permission repair - ([191eccc](https://github.com/noirbizarre/over/commit/191ecccaa47090023a31a0ec85c911608f6e293a))
+- **plan** Include metadata repairs in summary counts - ([88235e8](https://github.com/noirbizarre/over/commit/88235e8846f046041afd4d3e9b57ce27e4f9f6f6))
+- **plan** Validate shared directory metadata before apply - ([0d4ec61](https://github.com/noirbizarre/over/commit/0d4ec61c3c6a2a4e68161eefafeaab042d8e0f59))
+- **stage** Preserve literal Unix backslashes in index paths - ([d60a7c6](https://github.com/noirbizarre/over/commit/d60a7c654c6cf72b3b7ec9009fe1200cdf3bdf49))
+-  🚨 **breaking** Harden checkout consistency and remove legacy sync ([#388](https://github.com/noirbizarre/over/issues/388)) - ([8086aab](https://github.com/noirbizarre/over/commit/8086aab8e5bb69e98badd703de1dd630b45fa11f))
+
+### 🔨 Refactor
+
+- **sync**  🚨 **breaking** Remove legacy declared-checkout synchronization - ([dfce581](https://github.com/noirbizarre/over/commit/dfce5816ffb52908698b07141ef292e6221715f6))
+
+### 📚 Documentation
+
+- **config** List current typed template consumers - ([619022a](https://github.com/noirbizarre/over/commit/619022aba1f9abe88e9fcc5bf73bd04de9cf7e6d))
+- **hooks** Include builtin variants in configuration reference - ([a6362d3](https://github.com/noirbizarre/over/commit/a6362d359f7e00bfad24636d7d2dcb091270bb19))
+- **secrets** Clarify bare repository command support - ([54378b2](https://github.com/noirbizarre/over/commit/54378b2d65b1576be09a6fdb603b88601a5abb67))
+- **selection** Clarify restore overlay chooser behavior - ([18de740](https://github.com/noirbizarre/over/commit/18de740496b13d517eaa4221bfc5261d7c406d09))
+- **selection** Describe interactive overlay fallback consistently - ([5b4769b](https://github.com/noirbizarre/over/commit/5b4769b4a29ad5b47626172f574b92d435485724))
+- **state** Qualify inspection locking guarantees - ([3db63a2](https://github.com/noirbizarre/over/commit/3db63a2afae58d33d1695b148321678184943be2))
+- **status** Describe materialization updates as modified - ([7cd3b9d](https://github.com/noirbizarre/over/commit/7cd3b9d3b82927aa890fc764eddfaf5cfd93cecf))
+- **status** Explain generated reconciliation conflict markers - ([7297040](https://github.com/noirbizarre/over/commit/72970407da43cf8039889f62f612d3e46b4232ad))
+- **status** Clarify generated short-format target paths - ([2071f28](https://github.com/noirbizarre/over/commit/2071f286ba0ad09596658caa696e29c7755f1024))
+
 ## [0.8.0](https://github.com/noirbizarre/over/compare/0.7.0..0.8.0) - 2026-11-29
 
 ### 💫 Features
