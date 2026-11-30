@@ -204,7 +204,10 @@ Retrieval creates no checkout, index, persistent key, or unlock state, and leave
 refs, configuration, and Git objects unchanged. The identity must be usable in
 the provisioning environment; an unencrypted software identity supports
 noninteractive reads. The existing one-shot credential and plugin restrictions
-apply. Bare repository support is limited to `secret get`.
+apply. Within the `secret` command group, bare repository support is limited to
+`secret get`. Public access-metadata inspection through `over user list`,
+`over user show`, and `over user key list` also supports bare repositories;
+see [user and key listings](../commands/user.md#inspect-and-remove-access).
 
 ## Use secrets in hooks
 
