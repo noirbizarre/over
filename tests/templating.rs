@@ -170,17 +170,18 @@ struct Fixture {
 #[case(true)]
 fn shared_utilities_render_file_contents_and_destination_paths(#[case] checkout: bool) {
     let fixture = Fixture::new(checkout);
+    // Filter pipes are invalid in Windows filenames, even before template rendering.
     fs::write(
         fixture
             .source
-            .join("app/{{ [['utility'], []] | flatten | first }}.jinja"),
+            .join("app/{{ _.data.collect('names')[0] }}.jinja"),
         "{{ _.shell.args(_.data.collect('arguments')) }} / {{ [[1, [2]], [], [3]] | flatten }}",
     )
     .unwrap();
     let descriptor = fixture.source.join("app/over.yaml");
     let configuration = fs::read_to_string(&descriptor).unwrap().replace(
         "data: {hostname: first}",
-        "data: {hostname: first, arguments: ['a b', '']}",
+        "data: {hostname: first, names: ['utility'], arguments: ['a b', '']}",
     );
     fs::write(descriptor, configuration).unwrap();
     commit_all(&fixture.repo());
