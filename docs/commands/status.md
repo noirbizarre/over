@@ -81,7 +81,7 @@ dimmed scope annotations. Tree connectors and repeated-branch labels are dimmed;
 overlay names retain their semantic color at every nesting level.
 Green, yellow and red are reserved for success, warning and
 error semantics. Nonzero reconciliation counts and entry
-labels share severity colors: applied is green, permission drift and missing entries
+labels share severity colors: applied is green, materialization updates and missing entries
 yellow, and broken entries or conflicts red. Only nonzero categories are shown;
 an empty reconciliation summary reads `no entries`.
 
@@ -235,10 +235,10 @@ desired-state selection but presents Git changes independently of health:
 |--------|---------|
 | `Applied` | Target matches desired intent — nothing to do. |
 | `Missing` | Target doesn't exist yet. |
-| `Modified` | A managed file's permissions need repair. Ordinary Git edits are listed under Changes. |
+| `Modified` | Managed metadata needs repair, a rendered artifact needs refreshing, or a generated checkout has desired-content updates. Ordinary Git edits are listed under Changes. |
 | `Broken` | A dangling soft symlink, or a checkout path that isn't a valid git repo. |
 | `Conflict` | Target exists and doesn't match desired intent, or a declared repository's pinned revision differs. |
-| `Behind` | A virtual checkout has source updates to apply. |
+| `Behind` | An ordinary virtual checkout has source updates to apply; associations containing generated state use `Modified`. |
 | `Locked` | Encrypted content requires unlocking before it can be verified. |
 
 Without `--verbose`, only entries other than `Applied` are printed; pass
@@ -278,7 +278,7 @@ checkout**: ordinary, directly editable files at the target, with no
 [ADR-022](../adr/022-virtual-checkout-materialization.md) for how this
 differs from a declared `git` repository above.
 
-Its status is computed against the checkout's recorded base revision —
+An ordinary checkout's status is computed against its recorded base revision —
 not by inspecting a real git working tree, since there isn't one at the
 target:
 
@@ -290,14 +290,22 @@ select target additions for the overlay; `over diff` can preview them.
 
 | Status | Meaning |
 |--------|---------|
-| `Applied` | No pending source content update; ordinary local/staged edits may still appear in Changes. A target already converged to source HEAD also needs no content reconciliation. |
-| `Behind` | Source updates still need synchronization. `over sync` advances non-conflicting source paths while preserving independent local/index edits. |
+| `Applied` | No pending content or managed-metadata reconciliation; ordinary local/staged edits may still appear in Changes. A target already converged to source HEAD also needs no content reconciliation. |
+| `Behind` | Ordinary checkout source updates still need synchronization. `over sync` advances non-conflicting source paths while preserving independent local/index edits. |
+| `Modified` | Managed metadata needs repair, or an association containing generated state has desired-content updates, including source, render-context, or generated permission changes. |
 | `Conflict` | The *same* file changed both locally and in the source repository, to different content — resolve manually, then re-run. |
 | `Missing` / `Broken` | Target or recorded association is missing. Apply can create a missing target; see lost-association guidance below for existing files. |
 
+Associations containing generated state compare the previous generated snapshot,
+physical local files, and current desired output. Their pending desired-content
+updates use `Modified`, including updates to ordinary siblings in that association,
+rather than ordinary checkouts' `Behind`. See
+[generated checkout synchronization](sync.md#generated-checkouts).
+
 Specific added/modified/deleted files appear in the final Changes section,
-independently of checkout health. Select edits with `over add`, then run
-`over commit`. Mapped checkout units are inspected
+independently of checkout health. Select ordinary edits with `over add`, then run
+`over commit`; generated destinations instead support
+[compatible rendered-file commits](commit.md#rendered-file-edits). Mapped checkout units are inspected
 independently, so changes confined to a mapped sibling do not make the
 residual checkout behind.
 
