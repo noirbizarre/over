@@ -62,11 +62,26 @@ fn git_logical_path<'a>(repo: &git2::Repository, path: &'a Path) -> Result<&'a P
     }
     // Git can pass absolute --path values; native authentication binds to the worktree-relative name.
     // Strip lexically so filtering deleted/unmaterialized files does not require filesystem access.
-    path.strip_prefix(
-        repo.workdir()
-            .context("Git filter requires a worktree for an absolute pathname")?,
-    )
-    .context("Git filter pathname is outside the repository worktree")
+    let root = repo
+        .workdir()
+        .context("Git filter requires a worktree for an absolute pathname")?;
+    if let Ok(relative) = path.strip_prefix(root) {
+        return Ok(relative);
+    }
+    // macOS /var and /private/var (and symlinked checkout parents) can name the same worktree.
+    let canonical_root = root.canonicalize().context("resolve Git filter worktree")?;
+    // Resolve only through the worktree root: the logical suffix may not exist and must retain its spelling.
+    for ancestor in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        let resolved = match ancestor.canonicalize() {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error).context("resolve Git filter pathname ancestor"),
+        };
+        if resolved == canonical_root {
+            return Ok(path.strip_prefix(ancestor)?);
+        }
+    }
+    bail!("Git filter pathname is outside the repository worktree")
 }
 
 fn transform_with_registry(
@@ -489,6 +504,35 @@ mod tests {
             }
             // Failed requests must not emit plaintext (or any content) after their status.
             assert!(output.is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktree_aliases_preserve_logical_names_without_requiring_the_secret_to_exist() {
+        let (_directory, repo, key) = repository(true);
+        let aliases = tempfile::tempdir().unwrap();
+        let alias = aliases.path().join("alias");
+        std::os::unix::fs::symlink(repo.workdir().unwrap(), &alias).unwrap();
+        let ciphertext = key.encrypt_secret(b"synthetic value", "Token").unwrap();
+        for clean in [false, true] {
+            let output = transform_for_git(
+                &repo,
+                clean,
+                &ciphertext,
+                Some(&alias.join(".over/secrets/Token")),
+            )
+            .unwrap();
+            assert_eq!(*output, ciphertext);
+            assert!(
+                transform_for_git(
+                    &repo,
+                    clean,
+                    &ciphertext,
+                    Some(&alias.join(".over/secrets/Other")),
+                )
+                .is_err()
+            );
         }
     }
 
