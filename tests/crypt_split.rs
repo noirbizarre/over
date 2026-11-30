@@ -1195,7 +1195,7 @@ fn adding_a_secret_with_an_absolute_home_emits_no_filter_errors(#[case] outside:
     let mut child = command
         .arg("--home")
         .arg(&fixture.root)
-        .args(["secret", "add", "provisionning-key"])
+        .args(["secret", "add", "provisioning-key"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1210,16 +1210,16 @@ fn adding_a_secret_with_an_absolute_home_emits_no_filter_errors(#[case] outside:
     let output = success(child.wait_with_output().unwrap());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!error.contains("filter failed"), "{error}");
-    assert_eq!(fixture.value("provisionning-key"), b"synthetic secret");
+    assert_eq!(fixture.value("provisioning-key"), b"synthetic secret");
     assert_eq!(
         fixture.git(&[
             "ls-tree",
             "--name-only",
             "HEAD",
             "--",
-            ".over/secrets/provisionning-key"
+            ".over/secrets/provisioning-key"
         ]),
-        b".over/secrets/provisionning-key\n"
+        b".over/secrets/provisioning-key\n"
     );
     let status = success(
         fixture
