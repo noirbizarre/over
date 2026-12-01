@@ -59,7 +59,8 @@ pub struct GitRepoConfig {
     pub tag: Option<String>,
     /// Checkout a specific revision (commit SHA) after cloning.
     pub rev: Option<String>,
-    /// Clone with `--recurse-submodules`.
+    /// Recursively initialize submodules when creating a fresh non-bare clone.
+    /// Does not update existing repositories or initialize worktree-mode submodules.
     pub recurse_submodules: bool,
     /// Enable worktree mode: clone as bare repo with worktrees.
     /// When `true`, the default branch worktree is created automatically.

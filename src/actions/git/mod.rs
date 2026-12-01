@@ -828,8 +828,23 @@ fn clone(
 }
 
 fn update_submodules(repo: &Repository) -> Result<()> {
-    for mut submodule in repo.submodules()? {
-        submodule.update(true, None)?;
+    for mut submodule in repo
+        .submodules()
+        .map_err(|error| operation_error("failed to list submodules", error))?
+    {
+        // Nested transports need the same credential helpers and prompt handling as the root clone.
+        let mut fetch = git2::FetchOptions::new();
+        fetch.remote_callbacks(remote_callbacks()?);
+        let mut options = git2::SubmoduleUpdateOptions::new();
+        options.fetch(fetch);
+        submodule
+            .update(true, Some(&mut options))
+            .map_err(|error| operation_error("failed to initialize submodule", error))?;
+        let child = submodule
+            .open()
+            .map_err(|error| operation_error("failed to open submodule", error))?;
+        // libgit2 updates only one level; descendants become discoverable after their parent checkout.
+        update_submodules(&child)?;
     }
     Ok(())
 }
@@ -2504,6 +2519,69 @@ mod tests {
         let repo = result.unwrap();
         let head = repo.head().unwrap();
         assert_eq!(head.shorthand().unwrap(), "develop");
+    }
+
+    fn add_local_submodule(repo: &Repository, source: &Path, path: &str) {
+        let mut submodule = repo
+            .submodule(source.to_str().unwrap(), Path::new(path), true)
+            .unwrap();
+        submodule.clone(None).unwrap();
+        submodule.add_finalize().unwrap();
+        let mut index = repo.index().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        let sig = git2::Signature::now("Test", "test@test.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "add submodule", &tree, &[&parent])
+            .unwrap();
+    }
+
+    #[rstest::rstest]
+    #[case::recursive_checkout(true, false)]
+    #[case::ordinary_checkout(false, false)]
+    #[case::bare_clone(true, true)]
+    fn clone_initializes_two_submodule_levels_only_when_requested_for_a_non_bare_repo(
+        #[case] recurse: bool,
+        #[case] bare: bool,
+    ) {
+        let (leaf_dir, leaf) = create_source_repo();
+        let (middle_dir, middle) = create_source_repo();
+        add_local_submodule(&middle, leaf_dir.path(), "nested");
+        let (source_dir, source) = create_source_repo();
+        add_local_submodule(&source, middle_dir.path(), "dependency");
+        let destination = TempDir::new().unwrap();
+        let path = destination.path().join("clone");
+        let (tx, rx) = mpsc::channel(32);
+        // Progress delivery must not block a synchronous clone without a UI consumer.
+        drop(rx);
+
+        let cloned = clone(
+            source_dir.path().to_str().unwrap(),
+            &path,
+            None,
+            bare,
+            recurse,
+            &tx,
+        )
+        .unwrap();
+
+        assert_eq!(cloned.is_bare(), bare);
+        if recurse && !bare {
+            for (relative, expected) in [("dependency", &middle), ("dependency/nested", &leaf)] {
+                // Opening the exact checkout prevents discovery of an ancestor repo hiding a missing submodule.
+                let checkout = Repository::open(path.join(relative)).unwrap();
+                assert_eq!(
+                    checkout.head().unwrap().target(),
+                    expected.head().unwrap().target()
+                );
+                assert_eq!(
+                    fs::read(path.join(relative).join("README.md")).unwrap(),
+                    b"# Test"
+                );
+            }
+        } else {
+            assert!(!path.join("dependency/README.md").exists());
+            assert!(!path.join("dependency/nested/README.md").exists());
+        }
     }
 
     // ── update_submodules (repo without submodules) ─────────────────────
