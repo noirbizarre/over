@@ -101,21 +101,38 @@ fn unavailable_repository_fails_without_stdout() -> Result<()> {
 
 #[cfg(unix)]
 #[test]
-fn navigation_rejects_paths_that_cannot_round_trip_through_shells() -> Result<()> {
+fn navigation_rejects_newlines_that_cannot_round_trip_through_shells() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let root = tmp.path().join("line\nbreak");
+    fs::create_dir(&root)?;
+    over()
+        .env("OVER_HOME", &root)
+        .arg("cd")
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(predicate::str::contains(
+            "directory path contains a newline",
+        ));
+    Ok(())
+}
+
+// macOS filesystems reject invalid UTF-8 before Over can inspect the directory name.
+#[cfg(target_os = "linux")]
+#[test]
+fn navigation_rejects_directory_names_that_are_not_utf8() -> Result<()> {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
     let tmp = TempDir::new()?;
-    for name in [OsStr::new("line\nbreak"), OsStr::from_bytes(b"invalid\xff")] {
-        let root = tmp.path().join(name);
-        fs::create_dir(&root)?;
-        over()
-            .env("OVER_HOME", &root)
-            .arg("cd")
-            .assert()
-            .failure()
-            .stdout("");
-    }
+    let root = tmp.path().join(OsStr::from_bytes(b"invalid\xff"));
+    fs::create_dir(&root)?;
+    over()
+        .env("OVER_HOME", &root)
+        .arg("cd")
+        .assert()
+        .failure()
+        .stdout("");
     Ok(())
 }
 
