@@ -207,9 +207,11 @@ mod unix {
             );
             assert!(!self.source.join(".over").exists());
             assert!(!self.state.exists());
+            let editor_directory = fs::read_to_string(self.trace.with_extension("cwd")).unwrap();
+            // macOS resolves /var through /private/var when the shell reports its cwd.
             assert_eq!(
-                fs::read_to_string(self.trace.with_extension("cwd")).unwrap(),
-                self.source.to_str().unwrap()
+                fs::canonicalize(editor_directory).unwrap(),
+                fs::canonicalize(&self.source).unwrap()
             );
         }
     }
