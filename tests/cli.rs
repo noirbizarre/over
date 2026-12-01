@@ -404,6 +404,21 @@ fn setup_overlay_repo() -> TempDir {
     tmp
 }
 
+fn isolated_command(source: &Path, sandbox: &Path) -> Result<Command, Box<dyn Error>> {
+    let target = sandbox.join("target");
+    fs::create_dir_all(&target)?;
+    let mut command = Command::cargo_bin("over")?;
+    // Even dry runs inspect deployment ownership, so neither the real target nor XDG state is safe.
+    command
+        .env("OVER_TARGET", target)
+        .env("XDG_CONFIG_HOME", sandbox.join("config"))
+        .env("XDG_STATE_HOME", sandbox.join("state"))
+        .env("XDG_CACHE_HOME", sandbox.join("cache"))
+        .arg("--home")
+        .arg(source);
+    Ok(command)
+}
+
 #[test]
 fn doctor_ownership_diagnostics_use_the_requested_target_root() -> TestResult {
     let temp = TempDir::new()?;
@@ -631,10 +646,9 @@ fn applying_the_host_without_context_requires_opt_in(
         repo.path().join("over.toml"),
         format!("host_overlay = 'dev'{option}"),
     )?;
-    let assertion = Command::cargo_bin("over")?
+    let sandbox = TempDir::new()?;
+    let assertion = isolated_command(repo.path(), sandbox.path())?
         .current_dir(repo.path().parent().unwrap())
-        .arg("--home")
-        .arg(repo.path())
         .args(["apply", "--dry-run"])
         .assert();
     if succeeds {
@@ -656,9 +670,8 @@ fn apply_explicit_name_overrides_host_overlay() -> TestResult {
     fs::create_dir_all(&other)?;
     fs::write(other.join("over.toml"), b"target = \"~\"")?;
 
-    Command::cargo_bin("over")?
-        .arg("--home")
-        .arg(repo.path())
+    let sandbox = TempDir::new()?;
+    isolated_command(repo.path(), sandbox.path())?
         .args(["apply", "other", "--dry-run"])
         .assert()
         .success()
@@ -2739,8 +2752,8 @@ fn captured_apply_keeps_dependency_completions_without_ephemeral_progress(
 #[test]
 fn apply_overlay_no_uses_dry_run() -> TestResult {
     let repo = setup_overlay_repo();
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.arg("--home").arg(repo.path());
+    let sandbox = TempDir::new()?;
+    let mut cmd = isolated_command(repo.path(), sandbox.path())?;
     cmd.args(["apply", "dev", "--dry-run", "--no-uses"]);
     cmd.assert().success();
     Ok(())
@@ -2759,9 +2772,8 @@ fn apply_overlay_no_uses_skips_composed_overlay() -> TestResult {
         b"target = \"~\"\nuses = [\"child\"]",
     )?;
 
-    Command::cargo_bin("over")?
-        .arg("--home")
-        .arg(tmp.path())
+    let sandbox = TempDir::new()?;
+    isolated_command(tmp.path(), sandbox.path())?
         .args(["apply", "parent", "--dry-run", "--no-uses"])
         .assert()
         .success();
@@ -2771,9 +2783,8 @@ fn apply_overlay_no_uses_skips_composed_overlay() -> TestResult {
 #[test]
 fn apply_overlay_debug_output() -> TestResult {
     let repo = setup_overlay_repo();
-    Command::cargo_bin("over")?
-        .arg("--home")
-        .arg(repo.path())
+    let sandbox = TempDir::new()?;
+    isolated_command(repo.path(), sandbox.path())?
         .arg("--debug")
         .args(["apply", "dev", "--dry-run"])
         .assert()
@@ -2797,9 +2808,8 @@ fn apply_overlay_with_uses_debug_output() -> TestResult {
         b"target = \"~\"\nuses = [\"child\"]",
     )?;
 
-    Command::cargo_bin("over")?
-        .arg("--home")
-        .arg(tmp.path())
+    let sandbox = TempDir::new()?;
+    isolated_command(tmp.path(), sandbox.path())?
         .arg("--debug")
         .args(["apply", "parent", "--dry-run"])
         .assert()
@@ -2811,8 +2821,8 @@ fn apply_overlay_with_uses_debug_output() -> TestResult {
 #[test]
 fn apply_overlay_no_prompt_dry_run() -> TestResult {
     let repo = setup_overlay_repo();
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.arg("--home").arg(repo.path());
+    let sandbox = TempDir::new()?;
+    let mut cmd = isolated_command(repo.path(), sandbox.path())?;
     cmd.args(["apply", "dev", "--dry-run", "--no-prompt"]);
     cmd.assert().success();
     Ok(())
@@ -2821,8 +2831,8 @@ fn apply_overlay_no_prompt_dry_run() -> TestResult {
 #[test]
 fn apply_overlay_with_force_dry_run() -> TestResult {
     let repo = setup_overlay_repo();
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.arg("--home").arg(repo.path());
+    let sandbox = TempDir::new()?;
+    let mut cmd = isolated_command(repo.path(), sandbox.path())?;
     cmd.args(["apply", "dev", "--dry-run", "--force"]);
     cmd.assert().success();
     Ok(())
@@ -2833,8 +2843,8 @@ fn apply_overlay_with_root_dry_run() -> TestResult {
     let repo = setup_overlay_repo();
     let target_root = repo.path().join("target_root");
     fs::create_dir_all(&target_root)?;
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.arg("--home").arg(repo.path());
+    let sandbox = TempDir::new()?;
+    let mut cmd = isolated_command(repo.path(), sandbox.path())?;
     cmd.args([
         "apply",
         "dev",
