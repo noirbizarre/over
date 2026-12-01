@@ -44,6 +44,9 @@ pub(super) const BUILTIN_HOOK_FIELDS: &[&str] = &[
 pub(super) const HOMEBREW_HOOK_FIELDS: &[&str] = &[
     "builtin", "packages", "taps", "casks", "options", "env", "cwd", "when", "sudo",
 ];
+pub(super) const FLATPAK_HOOK_FIELDS: &[&str] = &[
+    "builtin", "packages", "remotes", "scope", "env", "cwd", "when", "sudo",
+];
 pub(super) const SYNC_FIELDS: &[&str] = &["default_to_host", "pull", "push"];
 pub(super) const APPLY_FIELDS: &[&str] = &["default_to_host"];
 pub(super) const SECRETS_FIELDS: &[&str] = &["commit_messages"];
@@ -215,6 +218,7 @@ pub(crate) fn normalize(values: &mut Map<String, Value>, file: &Path) -> Vec<War
                                 });
                                 let mut recognized = match builtin.as_deref() {
                                     Some("homebrew") => HOMEBREW_HOOK_FIELDS.to_vec(),
+                                    Some("flatpak") => FLATPAK_HOOK_FIELDS.to_vec(),
                                     _ if table.contains_key("builtin") => {
                                         BUILTIN_HOOK_FIELDS.to_vec()
                                     }

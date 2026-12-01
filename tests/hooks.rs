@@ -19,6 +19,363 @@ struct Fixture {
     trace: PathBuf,
 }
 
+// Serve descriptors locally so URL tests exercise fetching without external repositories.
+struct ReferenceServer {
+    url: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ReferenceServer {
+    fn new(body: impl Into<String>) -> Self {
+        let body = body.into();
+        Self::serve(move |_| Some(body.as_bytes().to_vec()))
+    }
+
+    fn serve(handler: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static) -> Self {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!(
+            "http://{}/opaque?not-an-app-id=true",
+            listener.local_addr().unwrap()
+        );
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let worker = std::thread::spawn(move || {
+            while !stopping.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream
+                            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                            .unwrap();
+                        let mut request = [0; 8192];
+                        let count = stream.read(&mut request).unwrap_or_default();
+                        let request = String::from_utf8_lossy(&request[..count]);
+                        let path = request.split_whitespace().nth(1).unwrap_or("/");
+                        let body = handler(path);
+                        let status = if body.is_some() {
+                            "200 OK"
+                        } else {
+                            "404 Not Found"
+                        };
+                        let body = body.unwrap_or_default();
+                        let response = format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.write_all(&body);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(5))
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        });
+        Self {
+            url,
+            stop,
+            worker: Some(worker),
+        }
+    }
+}
+
+impl Drop for ReferenceServer {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.worker.take().unwrap().join().unwrap();
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires real Flatpak with build/export support; uses an isolated local installation"]
+fn real_flatpak_url_and_id_installs_converge_on_repeated_application() {
+    let fixture = Fixture::new();
+    fixture.config("over.yaml", json!({}));
+    let build = fixture.target.join("build");
+    let repo = fixture.target.join("repo");
+    fs::create_dir_all(build.join("usr/lib")).unwrap();
+    fs::create_dir_all(build.join("files")).unwrap();
+    fs::create_dir_all(build.join("var")).unwrap();
+    fs::write(build.join("usr/lib/marker"), "isolated smoke test").unwrap();
+    fs::write(
+        build.join("metadata"),
+        "[Runtime]\nname=org.example.OverTest\n",
+    )
+    .unwrap();
+    let installation = fixture.target.join("installation");
+    let real_flatpak = |args: &[&str]| {
+        let output = std::process::Command::new("flatpak")
+            .args(args)
+            .env("FLATPAK_USER_DIR", &installation)
+            .env("XDG_DATA_HOME", fixture.target.join("data"))
+            .env("XDG_CACHE_HOME", fixture.target.join("cache"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    real_flatpak(&[
+        "build-export",
+        "--runtime",
+        "--disable-fsync",
+        repo.to_str().unwrap(),
+        build.to_str().unwrap(),
+        "master",
+    ]);
+    let repository = ReferenceServer::serve(move |path| {
+        let path = path.split('?').next().unwrap().trim_start_matches('/');
+        if path.split('/').any(|part| part == "..") {
+            return None;
+        }
+        fs::read(repo.join(path)).ok()
+    });
+    let repository_url = repository.url.split("/opaque").next().unwrap();
+    // Preconfigure signature policy only in this test's isolated installation.
+    real_flatpak(&[
+        "remote-add",
+        "--user",
+        "--no-gpg-verify",
+        "custom",
+        repository_url,
+    ]);
+    let descriptor = ReferenceServer::new(format!(
+        "[Flatpak Ref]\nName=org.example.OverTest\nIsRuntime=true\nUrl={repository_url}\n"
+    ));
+    let executable = which::which("flatpak").unwrap();
+    let executable = executable.to_str().unwrap().replace('\'', "'\\''");
+    // Flatpak rejects interactive confirmations without a TTY. This test-only shim
+    // accepts this isolated fixture's transaction; every operation still uses real Flatpak.
+    fixture.manager("flatpak", &format!("if [ \"$1\" = install ]; then shift; exec '{executable}' install --assumeyes \"$@\"; fi\nexec '{executable}' \"$@\""));
+    fixture.config("selected/over.yaml", json!({"hooks":{"install":[{"builtin":"flatpak","packages":[descriptor.url,{"ref":"runtime/org.example.OverTest//master","remote":"custom"}]}]}}));
+    for _ in 0..2 {
+        fixture
+            .apply("selected")
+            .arg("--install")
+            .env("PATH", fixture.manager_path())
+            .env("FLATPAK_USER_DIR", &installation)
+            .env("XDG_DATA_HOME", fixture.target.join("data"))
+            .env("XDG_CACHE_HOME", fixture.target.join("cache"))
+            .assert()
+            .success();
+    }
+    let refs = real_flatpak(&["list", "--user", "--runtime", "--columns=ref"]);
+    assert_eq!(String::from_utf8(refs).unwrap().lines().count(), 1);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn flatpak_data_bindings_converge_across_scopes_and_url_refs_on_repeated_application() {
+    let server = ReferenceServer::new(
+        "[Flatpak Ref]\nName=org.example.App\nBranch=stable\nUrl=https://repo.example/\n",
+    );
+    let fixture = Fixture::new();
+    fixture.config("over.yaml", json!({}));
+    fixture.manager("flatpak", r#"
+operation=$1
+shift
+scope=$1
+case "$operation" in
+  --default-arch) printf 'x86_64\n'; exit 0 ;;
+  list)
+    if test -f "$FLATPAK_STATE/package$scope"; then printf 'org.example.App/x86_64/stable\tcustom\n'; fi
+    exit 0 ;;
+  remotes) printf 'custom\thttps://repo.example/\n'; exit 0 ;;
+  remote-add)
+    if ! test -f "$FLATPAK_STATE/remote$scope"; then
+      touch "$FLATPAK_STATE/remote$scope"
+      printf 'remote %s\n' "$scope" >> "$HOOK_TRACE"
+    fi ;;
+  install)
+    test -f "$FLATPAK_STATE/remote$scope" || exit 31
+    if ! test -f "$FLATPAK_STATE/package$scope"; then
+      if test "$2" = --from; then
+        test "$3" = -- || exit 32
+        grep -q '^Name=org.example.App$' "$4" || exit 33
+      fi
+      touch "$FLATPAK_STATE/package$scope"
+      printf 'install %s\n' "$scope" >> "$HOOK_TRACE"
+    elif test "$2" = --from; then
+      # Real Flatpak fails a repeated --from; Over must skip before invoking it.
+      exit 34
+    fi ;;
+  *) exit 35 ;;
+esac
+"#);
+    fixture.config("selected/over.yaml", json!({
+        "data":{"flatpak":{"scope":"user","remotes":[{"name":"custom","url":"https://repo.example/repo.flatpakrepo"}],
+            "packages":["org.example.App",{"ref":server.url,"scope":"system"}]}},
+        "hooks":{"install":[{"builtin":"flatpak","scope":"{{ data.flatpak.scope }}","remotes":"{{ data.flatpak.remotes }}","packages":"{{ data.flatpak.packages }}"}]}
+    }));
+    for _ in 0..2 {
+        fixture
+            .apply("selected")
+            .arg("--install")
+            .env("PATH", fixture.manager_path())
+            .env("FLATPAK_STATE", &fixture.target)
+            .assert()
+            .success();
+    }
+    assert_eq!(
+        fixture.trace(),
+        "remote --user\nremote --system\ninstall --user\ninstall --system\n"
+    );
+}
+
+#[rstest]
+#[case("yaml")]
+#[case("toml")]
+#[cfg(target_os = "linux")]
+fn flatpak_descriptor_formats_preserve_structured_entries_and_explicit_remote_selection(
+    #[case] format: &str,
+) {
+    let fixture = Fixture::new();
+    fixture.config("over.yaml", json!({}));
+    fixture.manager(
+        "flatpak",
+        "printf '%s ' \"$@\" >> \"$HOOK_TRACE\"; printf '\\n' >> \"$HOOK_TRACE\"",
+    );
+    let contents = if format == "yaml" {
+        "hooks:\n  install:\n    - builtin: flatpak\n      scope: system\n      packages:\n        - org.example.One\n        - ref: org.example.Two\n          remote: custom\n          scope: user\n"
+    } else {
+        "[[hooks.install]]\nbuiltin = 'flatpak'\nscope = 'system'\npackages = ['org.example.One', { ref = 'org.example.Two', remote = 'custom', scope = 'user' }]\n"
+    };
+    fixture.write(&format!("selected/over.{format}"), contents);
+    fixture
+        .apply("selected")
+        .arg("--install")
+        .env("PATH", fixture.manager_path())
+        .assert()
+        .success();
+    assert_eq!(
+        fixture.trace(),
+        "install --system -- org.example.One \ninstall --user -- custom org.example.Two \n"
+    );
+}
+
+#[rstest]
+#[case("malformed", "[Wrong]\nName=SECRET\n", false)]
+#[case(
+    "origin",
+    "[Flatpak Ref]\nName=org.example.App\nUrl=https://different.example/\n",
+    false
+)]
+#[case(
+    "query",
+    "[Flatpak Ref]\nName=org.example.App\nUrl=https://repo.example/\n",
+    true
+)]
+#[cfg(target_os = "linux")]
+fn flatpak_reference_failures_do_not_become_successful_skips(
+    #[case] _name: &str,
+    #[case] body: &'static str,
+    #[case] query_fails: bool,
+) {
+    let server = ReferenceServer::new(body);
+    let fixture = Fixture::new();
+    fixture.config("over.yaml", json!({}));
+    fixture.manager(
+        "flatpak",
+        r#"
+case "$1" in
+  --default-arch) printf 'x86_64\n' ;;
+  list) test "$QUERY_FAILS" = true && exit 17; printf 'org.example.App/x86_64/master\tcustom\n' ;;
+  remotes) printf 'custom\thttps://repo.example/\n' ;;
+  *) printf 'unexpected mutation\n' >> "$HOOK_TRACE"; exit 18 ;;
+esac
+"#,
+    );
+    fixture.config(
+        "selected/over.yaml",
+        json!({"hooks":{"install":[{"builtin":"flatpak","packages":[server.url]}]}}),
+    );
+    fixture
+        .apply("selected")
+        .arg("--install")
+        .env("PATH", fixture.manager_path())
+        .env("QUERY_FAILS", query_fails.to_string())
+        .assert()
+        .failure()
+        .stderr(contains("SECRET").not());
+    assert_eq!(fixture.trace(), "");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn invalid_flatpak_packages_are_rejected_before_declared_remotes_run() {
+    let fixture = Fixture::new();
+    fixture.config("over.yaml", json!({}));
+    fixture.manager("flatpak", "echo unexpected >> \"$HOOK_TRACE\"");
+    fixture.config(
+        "selected/over.yaml",
+        json!({"hooks":{"install":[{"builtin":"flatpak",
+        "remotes":[{"name":"custom","url":"https://repo.example/"}],
+        "packages":"{{ [{'ref':'org.example.App','scope':'SECRET'}] }}"}]}}),
+    );
+    fixture
+        .apply("selected")
+        .arg("--install")
+        .env("PATH", fixture.manager_path())
+        .assert()
+        .failure()
+        .stderr(contains("packages[0].scope").and(contains("SECRET").not()));
+    assert_eq!(fixture.trace(), "");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn elevated_flatpak_reference_queries_and_installs_share_the_same_account_and_session() {
+    let server =
+        ReferenceServer::new("[Flatpak Ref]\nName=org.example.App\nUrl=https://repo.example/\n");
+    let fixture = Fixture::new();
+    fixture.config("over.yaml", json!({}));
+    fixture.manager(
+        "sudo",
+        r#"
+printf 'authorize\n' >> "$HOOK_TRACE"
+while [ "$1" = -n ] || [ "$1" = -b ] || [ "$1" = -- ]; do shift; done
+env -i HOME=/sudo-home PATH=/usr/bin:/bin "$@" &
+exit 0
+"#,
+    );
+    fixture.manager("flatpak", r#"
+printf '%s %s\n' "$HOME" "$1" >> "$EXEC_TRACE"
+case "$1" in
+  --default-arch) printf 'x86_64\n' ;;
+  list)
+    if test -f "$FLATPAK_STATE/installed"; then printf 'org.example.App/x86_64/master\tcustom\n'; fi
+    exit 0 ;;
+  remotes) printf 'custom\thttps://repo.example/\n' ;;
+  install) test "$3" = --from || exit 21; test -f "$5" || exit 22; touch "$FLATPAK_STATE/installed" ;;
+  *) exit 23 ;;
+esac
+"#);
+    let executed = fixture.target.join("executed");
+    fixture.config("selected/over.yaml", json!({"hooks":{"install":[{
+        "builtin":"flatpak","sudo":true,"packages":[server.url,server.url],
+        "env":{"PATH":fixture.manager_path().to_str().unwrap(),"EXEC_TRACE":executed,"FLATPAK_STATE":fixture.target}
+    }]}}));
+    fixture
+        .apply("selected")
+        .arg("--install")
+        .env("PATH", fixture.manager_path())
+        .assert()
+        .success();
+    assert_eq!(fixture.trace(), "authorize\n");
+    assert_eq!(
+        fs::read_to_string(executed).unwrap(),
+        "/sudo-home --default-arch\n/sudo-home list\n/sudo-home install\n/sudo-home --default-arch\n/sudo-home list\n/sudo-home remotes\n"
+    );
+}
+
 impl Fixture {
     fn manager(&self, name: &str, script: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -159,6 +516,8 @@ fn skipped_or_empty_builtins_never_resolve_execution_only_fields() {
     let fixture = Fixture::new();
     fixture.config("over.yaml", json!({"hooks":{"post-apply":[
         {"builtin":"homebrew","when":"false","packages":"{{ missing }}","env":{"TOKEN":"{{ missing }}"}},
+        {"builtin":"flatpak","when":"false","packages":"{{ missing }}","remotes":"{{ missing }}","scope":"{{ missing }}"},
+        {"builtin":"flatpak","packages":[],"cwd":"{{ missing }}","env":{"TOKEN":"{{ missing }}"},"sudo":true},
         {"builtin":"homebrew","packages":"{{ [] }}","cwd":"{{ missing }}","env":{"TOKEN":"{{ missing }}"},"sudo":true},
         {"builtin":"winget","when":"machine.os != 'windows'","packages":"{{ missing }}","cwd":"{{ missing }}"},
         "echo finished >> \"$HOOK_TRACE\""

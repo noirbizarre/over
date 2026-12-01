@@ -117,11 +117,12 @@ fn expression_body(source: &str) -> Option<&str> {
     source.trim().strip_prefix("{{")?.strip_suffix("}}")
 }
 
-mod private {
+pub(crate) mod private {
     pub trait Sealed {}
 }
 
-/// Supported native destinations: integers, bool, String, Vec, Option, and string-key maps.
+/// Supported native destinations: integers, bool, String, Vec, Option, string-key maps,
+/// and explicitly implemented crate-owned configuration types.
 ///
 /// This trait is sealed so new destination kinds cannot silently introduce coercion.
 pub trait NativeValue: private::Sealed + Sized {

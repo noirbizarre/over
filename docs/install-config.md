@@ -37,6 +37,7 @@ already be installed and available on PATH; Over does not bootstrap them.
 | --- | --- | --- | --- | --- |
 | `apt` | `apt-get install` | Linux | true | `assume_yes`, `no_install_recommends` |
 | `homebrew` | `brew tap`, `brew install` | Linux, macOS | false | `force` |
+| `flatpak` | `flatpak remote-add`, `flatpak install` | Linux | false | None |
 | `pacman` | `pacman -S` | Linux | true | `needed`, `no_confirm` |
 | `paru` | `paru -S` | Linux | false | `needed`, `skip_review`, `pgp_fetch`, `no_confirm` |
 | `yay` | `yay -S` | Linux | false | `needed`, `no_confirm` |
@@ -76,7 +77,7 @@ hooks:
       when: machine.os == "linux"
 ```
 
-Lists accept either literal string arrays or complete typed expressions such as
+Most builtin lists accept either literal string arrays or complete typed expressions such as
 `packages: "{{ data.debian }}"`. An expression must produce a list of strings;
 individual strings inside literal arrays are not templated. Over preserves
 ordering and duplicates, passes each string as one argument, and never interprets
@@ -106,6 +107,92 @@ Over does not silently discard it.
 Builtins are accepted in **every lifecycle event** and follow that event's
 dispatch rules. For example, a builtin in `post-apply` runs on ordinary apply
 without `--install`. Use `install` for opt-in installation.
+
+## Flatpak
+
+Use a single `flatpak` builtin for user and system installations. Store declarations
+in `data.flatpak` and bind the hook fields explicitly, just as with Homebrew:
+
+```yaml
+data:
+  flatpak:
+    scope: user
+    remotes:
+      - name: flathub
+        url: https://dl.flathub.org/repo/flathub.flatpakrepo
+    packages:
+      - org.mozilla.firefox
+      - ref: org.gimp.GIMP
+        remote: flathub
+        scope: system
+      - https://dl.flathub.org/repo/appstream/org.gnome.Calculator.flatpakref
+
+hooks:
+  install:
+    - builtin: flatpak
+      scope: "{{ data.flatpak.scope }}"
+      remotes: "{{ data.flatpak.remotes }}"
+      packages: "{{ data.flatpak.packages }}"
+```
+
+The equivalent TOML supports the same mixed string/object array:
+
+```toml
+[data.flatpak]
+scope = "user"
+remotes = [
+  { name = "flathub", url = "https://dl.flathub.org/repo/flathub.flatpakrepo" },
+]
+packages = [
+  "org.mozilla.firefox",
+  { ref = "org.gimp.GIMP", remote = "flathub", scope = "system" },
+  "https://dl.flathub.org/repo/appstream/org.gnome.Calculator.flatpakref",
+]
+
+[[hooks.install]]
+builtin = "flatpak"
+scope = "{{ data.flatpak.scope }}"
+remotes = "{{ data.flatpak.remotes }}"
+packages = "{{ data.flatpak.packages }}"
+```
+
+Metadata alone does not execute installation. Hook fields also accept literal
+values; omit unused fields instead of binding a missing metadata key. Omitted
+`remotes` and `packages` are empty lists; omitted `scope` is `user`. Whole-field
+typed expressions must return the same native shapes as literals. Nested strings
+inside entries are literal, not additional templates.
+
+Each remote requires `name` and an HTTP(S) repository `url`. Flatpak recognizes
+`.flatpakrepo` descriptors, including URLs with query strings; ordinary repository
+URLs work too. Each package is either a string shorthand for `ref`, or an object
+with required `ref` and optional `remote` and `scope`. Package refs accept IDs,
+Flatpak refs such as `app/org.mozilla.firefox//stable`, and HTTP(S) reference-source
+URLs. A URL ref cannot also specify `remote`: its descriptor supplies the source.
+Unknown entry fields and invalid scope values are errors.
+
+The hook's scope defaults to `user`; a package can override it with `user` or
+`system`. Over configures declared remotes in the default scope and every scope
+used by packages, before installing any packages. Identical remote declarations
+are collapsed; conflicting URLs for the same remote name are rejected. An explicit
+package remote can also name an already-configured remote in the effective scope.
+Use separate declarations only when you want independent lifecycle conditions.
+
+Remote setup uses `--if-not-exists`; an existing remote name keeps its configured
+URL. Over does not replace existing origins, migrate packages between scopes,
+update installed packages, or reinstall them. Flatpak may still fetch remote
+descriptors on later runs. For URL packages, Over downloads the reference, checks
+its exact kind/name/architecture/branch and repository in the effective scope,
+then installs the downloaded descriptor only if missing. Descriptor downloads
+have a 30-second timeout and a 1 MiB limit. Already-installed refs from another
+repository are errors. An omitted descriptor branch uses Flatpak's `master`
+default. Ambiguous descriptors and escaped identity fields are rejected.
+
+Every remote/package operation explicitly selects `--user` or `--system`.
+System scope uses Flatpak's normal authorization and does not elevate the whole
+hook. As with other hooks, explicit `sudo: true` elevates all its operations;
+user scope then refers to the elevated account's user installation. Flatpak's
+normal confirmation prompts remain enabled, and a missing executable or failed
+authorization stops the hook through the usual execution errors.
 
 ## Lifecycle and context
 

@@ -415,9 +415,11 @@ Object fields are available in both descriptor scopes, subject to their event's 
 | --- | --- | --- | --- | --- |
 | `command` | Both | String | Required for command hooks; forbidden with `builtin` | Nonempty shell command; templated before execution through `sh -c`. |
 | `builtin` | Both | Builtin name below | Required for builtin hooks; forbidden with `command` | Explicitly select a package manager; no automatic manager selection. |
-| `packages` | Both | String list or complete typed expression | `[]`; builtins only | Package operands; each string is one argument. |
+| `packages` | Both | List or complete typed expression | `[]`; builtins only | String operands; Flatpak also accepts objects with `ref`, optional `remote` and `scope`. |
 | `taps`, `casks` | Both | String list or complete typed expression | `[]`; Homebrew only | Additional tap and cask operands. |
-| `options` | Both | Manager-specific boolean object | Manager defaults below; builtins only | Named native flags; not free-form arguments. |
+| `remotes` | Both | Object list or complete typed expression | `[]`; Flatpak only | Remote declarations with required `name` and HTTP(S) `url`. |
+| `scope` | Both | `user`, `system`, or complete typed expression | `user`; Flatpak only | Default installation scope; a package object's `scope` overrides it. |
+| `options` | Both | Manager-specific boolean object | Manager defaults below; builtins except Flatpak | Named native flags; not free-form arguments. |
 | `sudo` | Both | Boolean | Command hooks: `false`; builtins: manager default below | Override hook elevation through the invocation's shared sudo helper. |
 | `env` | Both | Mapping of names to strings | No overrides | Additional process environment; values are templated, names are literal. |
 | `cwd` | Both | String | Repository source root for root hooks; owning overlay source root for child hooks | Templated working directory; explicit relative paths are repository-root-relative. |
@@ -440,8 +442,9 @@ hooks:
         DEPLOYMENT_HOST: "{{ machine.hostname }}"
 ```
 
-Builtin lists accept literal string arrays or a single complete typed expression
-that produces a string list. Strings within literal arrays are not templated.
+Most builtin lists accept literal string arrays or a single complete typed expression
+that produces a string list. Flatpak's package list also accepts structured entries,
+and its remote list contains objects. Strings within literal arrays are not templated.
 Order and duplicates are preserved; strings are never split or interpreted as shell
 code. Omitted lists are empty; null is invalid. Empty/whitespace-only operands,
 NUL bytes, and leading hyphens are rejected. An empty plan starts no process,
@@ -453,6 +456,7 @@ renders no `env`/`cwd`, and requests no sudo authorization. See
 | --- | --- | --- | --- |
 | `apt` | Linux | `true` | `assume_yes`, `no_install_recommends` |
 | `homebrew` | Linux, macOS | `false` | `force` |
+| `flatpak` | Linux | `false` | None |
 | `pacman` | Linux | `true` | `needed`, `no_confirm` |
 | `paru` | Linux | `false` | `needed`, `skip_review`, `pgp_fetch`, `no_confirm` |
 | `yay` | Linux | `false` | `needed`, `no_confirm` |
@@ -466,6 +470,14 @@ installs, not taps. Managers must already be on PATH. After `when`, incompatible
 builtins are skipped before resolving lists or execution fields. Linux compatibility
 does not select a distribution; use `when` for distro policy. Over's force and
 `--no-prompt` flags do not enable manager confirmation suppression or agreement acceptance.
+
+Flatpak configures declared remotes in its default scope and every effective package
+scope before installing packages. String packages are shorthand for `{ref: ...}`;
+objects may additionally specify `remote` and `scope`. HTTP(S) ref URLs use their
+descriptor's source and cannot also select a remote. Existing installations are
+preserved without implicit updates or scope changes. System scope alone does not
+enable hook-wide sudo. See [Flatpak configuration and YAML/TOML examples](../install-config.md#flatpak)
+for explicit `data.flatpak` bindings, URL idempotence, and authorization behavior.
 
 Command-hook commands must not be whitespace-only. Commands, environment values, `cwd`, and
 `when` must contain no NUL bytes. Optional `cwd` and `when` must be strings when
