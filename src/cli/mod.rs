@@ -7,6 +7,7 @@ use crate::ui::style::clap_styles;
 
 mod add;
 mod apply;
+mod cd;
 mod commit;
 pub(crate) mod common;
 mod completion;
@@ -23,6 +24,7 @@ mod new;
 mod restore;
 mod secret;
 mod selection;
+mod setup;
 mod status;
 mod sync;
 mod unapply;
@@ -86,6 +88,15 @@ pub enum Commands {
 
     #[clap(name = "list", about = "List known overlays", alias = "ls")]
     List(list::Params),
+
+    #[clap(about = "Print the repository or explicit overlay directory")]
+    Cd(cd::Params),
+
+    #[clap(
+        hide = true,
+        about = "Generate completions and interactive shell helpers"
+    )]
+    Setup(setup::Params),
 
     #[clap(name = "data", about = "Export resolved overlay data as JSON")]
     Data(data::Params),
@@ -196,6 +207,8 @@ pub async fn main() -> Result<()> {
     let _progress = progress_message.map(crate::ui::progress::Command::start);
 
     match args.cmd {
+        Some(Commands::Cd(ref opt)) => cd::execute(&args, opt).await?,
+        Some(Commands::Setup(ref opt)) => setup::execute(opt)?,
         Some(Commands::Crypt(ref command)) => crypt::execute(&args, command)?,
         Some(Commands::User(ref command)) => crypt::user(&args, command)?,
         Some(Commands::Key(ref command)) => crypt::key(&args, command)?,

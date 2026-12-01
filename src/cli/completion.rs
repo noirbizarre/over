@@ -13,10 +13,14 @@ pub struct Params {
 }
 
 pub async fn execute(_cli: &CLI, args: &Params) -> Result<()> {
+    write(args.shell, &mut io::stdout());
+    Ok(())
+}
+
+pub(super) fn write(shell: Shell, output: &mut dyn io::Write) {
     use clap::CommandFactory;
     let mut cmd = CLI::command();
-    generate(args.shell, &mut cmd, "over", &mut io::stdout());
-    Ok(())
+    generate(shell, &mut cmd, "over", output);
 }
 
 #[cfg(test)]

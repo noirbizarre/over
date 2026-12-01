@@ -91,6 +91,31 @@ The Feature bundles its matching Over release; no custom Dockerfile is required.
 See the [Dev Containers guide](docs/devcontainer.md) for read-only consumption,
 persistent writable development, remote initialization, options and release pinning.
 
+### Optional shell integration
+
+Enable completions and current-shell helpers such as `over cd` by sourcing
+`over setup <SHELL>` from your shell startup file:
+
+```bash
+# Bash: ~/.bashrc
+eval "$(over setup bash)"
+```
+
+```zsh
+# Zsh: ~/.zshrc, after completion initialization
+autoload -Uz compinit && compinit
+source <(over setup zsh)
+```
+
+Bash, Zsh, Fish, PowerShell, and Elvish are supported. See
+[shell integration](docs/commands/completion.md#optional-shell-integration)
+for exact startup snippets for every shell. Integration is optional: without it,
+[`over cd`](docs/commands/cd.md) prints the resolved directory. A child process
+cannot change its parent shell's working directory.
+
+For completions alone, keep using `over completion <SHELL>` independently;
+see [completion-only installation](docs/commands/completion.md#completion-only-installation).
+
 ## Quickstart
 
 Follow [Getting started](https://noirbizarre.github.io/over/#getting-started)
