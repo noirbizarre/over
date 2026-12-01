@@ -11,6 +11,7 @@ workflows.
 | [`over init`](init.md) | Clone or validate an Over repository and configure its canonical origin |
 | [`over add`](add.md) | Add files or directories to an overlay |
 | [`over new`](new.md) | Create a new overlay |
+| [`over edit`](edit.md) | Edit the root or an explicit overlay descriptor |
 | [`over list`](list.md) (`ls`) | List known overlays |
 | [`over cd`](cd.md) | Print or navigate to the repository or an explicit overlay directory |
 | [`over data`](data.md) | Export resolved overlay data as JSON |
@@ -112,6 +113,10 @@ Lint and doctor retain their broader diagnostic scopes. See
 
 `over cd` always selects the repository root without an operand, or exactly the
 explicitly named overlay. Contextual and host/default selection do not apply.
+
+[`over edit`](edit.md) is an exception: without an operand it always opens the
+root descriptor; an explicit operand opens only that overlay's own descriptor.
+It never uses contextual selection or host fallback.
 
 For concepts and your first successful apply, start with
 [Getting started](../usage/index.md). For supported modes and the

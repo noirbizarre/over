@@ -193,7 +193,7 @@ over --help
 ```
 
 The [command reference](docs/commands/index.md) groups setup (`init`, `new`, `add`,
-`list`), inspection (`status`, `diff`, `data`, `lint`, `doctor`), application
+`edit`, `list`), inspection (`status`, `diff`, `data`, `lint`, `doctor`), application
 (`apply`, `unapply`), checkout recording/reconciliation (`commit`, `sync`, `log`),
 and shell `completion`. `ls` aliases `list`; `show` aliases `status`.
 

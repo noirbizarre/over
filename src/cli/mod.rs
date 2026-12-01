@@ -15,6 +15,7 @@ mod crypt;
 mod data;
 mod diff;
 mod doctor;
+mod edit;
 mod git;
 mod init;
 mod lint;
@@ -85,6 +86,9 @@ pub enum Commands {
 
     #[clap(name = "new", about = "Create a new overlay")]
     New(new::Params),
+
+    #[clap(about = "Edit the root or an explicit overlay descriptor")]
+    Edit(edit::Params),
 
     #[clap(name = "list", about = "List known overlays", alias = "ls")]
     List(list::Params),
@@ -224,6 +228,9 @@ pub async fn main() -> Result<()> {
 
         Some(Commands::New(ref opt)) => {
             new::execute(&args, opt).await?;
+        }
+        Some(Commands::Edit(ref opt)) => {
+            edit::execute(&args, opt).await?;
         }
 
         Some(Commands::List(ref opt)) => {

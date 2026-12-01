@@ -47,6 +47,7 @@ nav = [
     { "Setup" = [
       { "over init" = "commands/init.md" },
       { "over new" = "commands/new.md" },
+      { "over edit" = "commands/edit.md" },
       { "over list" = "commands/list.md" },
       { "over cd" = "commands/cd.md" },
     ] },
