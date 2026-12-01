@@ -33,11 +33,17 @@ async fn run() -> ExitCode {
     }
     if let Err(err) = result {
         over::ui::display_error(&err);
-        if let Some(failure) = err.downcast_ref::<over::hooks::HookFailure>() {
+        let status = err
+            .downcast_ref::<over::hooks::HookFailure>()
+            .map(|failure| failure.status)
+            .or_else(|| {
+                err.downcast_ref::<over::editor::EditorFailure>()
+                    .map(|failure| failure.status)
+            });
+        if let Some(status) = status {
             // ExitCode is byte-sized; signal termination has no portable numeric code.
             return ExitCode::from(
-                failure
-                    .status
+                status
                     .code()
                     .and_then(|code| u8::try_from(code).ok())
                     .unwrap_or(1),

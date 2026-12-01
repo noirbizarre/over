@@ -11,6 +11,7 @@ workflows.
 | [`over init`](init.md) | Clone or validate an Over repository and configure its canonical origin |
 | [`over add`](add.md) | Add files or directories to an overlay |
 | [`over new`](new.md) | Create a new overlay |
+| [`over edit`](edit.md) | Edit the root or an explicit overlay descriptor |
 | [`over list`](list.md) (`ls`) | List known overlays |
 | [`over data`](data.md) | Export resolved overlay data as JSON |
 | [`over completion`](completion.md) | Generate shell completion scripts |
@@ -108,6 +109,10 @@ Apply and sync can separately opt into host fallback; sync requires explicit
 `--all` to operate repository-wide.
 Lint and doctor retain their broader diagnostic scopes. See
 [host context](../configuration/root.md#host-overlay-context).
+
+[`over edit`](edit.md) is an exception: without an operand it always opens the
+root descriptor; an explicit operand opens only that overlay's own descriptor.
+It never uses contextual selection or host fallback.
 
 For concepts and your first successful apply, start with
 [Getting started](../usage/index.md). For supported modes and the
