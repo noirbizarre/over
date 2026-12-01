@@ -647,6 +647,7 @@ fn execute(
         }
         Request::Hook {
             script,
+            capture_stdout,
             cwd,
             env,
             remove_env,
@@ -656,6 +657,12 @@ fn execute(
             let stdin = descriptors.pop().context("missing hook stdin")?;
             let stdin = File::from(stdin);
             let terminal = stdin.try_clone()?;
+            // A file avoids pipe-buffer deadlocks while retaining disconnect/signal monitoring.
+            let mut captured = if capture_stdout {
+                Some(tempfile::tempfile()?)
+            } else {
+                None
+            };
             let mut command = Command::new("sh");
             let _signals = ForwardSignals::new()?;
             command.process_group(0);
@@ -671,6 +678,9 @@ fn execute(
                 .stderr(Stdio::from(stderr));
             for name in remove_env {
                 command.env_remove(name.path().into_os_string());
+            }
+            if let Some(file) = &captured {
+                command.stdout(Stdio::from(file.try_clone()?));
             }
             let mut child = command.spawn().map_err(|error| {
                 anyhow::anyhow!("could not start elevated hook ({:?})", error.kind())
@@ -734,6 +744,23 @@ fn execute(
                 }
             };
             HOOK_GROUP.store(0, std::sync::atomic::Ordering::SeqCst);
+            if let Some(file) = &mut captured {
+                use std::io::{Read, Seek};
+                file.rewind()?;
+                let mut stdout = Vec::new();
+                file.take(4 * 1024 * 1024 + 1).read_to_end(&mut stdout)?;
+                anyhow::ensure!(
+                    stdout.len() <= 4 * 1024 * 1024,
+                    "hook query output exceeds limit"
+                );
+                return Ok((
+                    Reply::HookOutput {
+                        status: status.into_raw(),
+                        stdout,
+                    },
+                    None,
+                ));
+            }
             return Ok((Reply::Exit(status.into_raw()), None));
         }
     }

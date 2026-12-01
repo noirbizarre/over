@@ -113,6 +113,7 @@ pub(crate) enum Request {
     },
     Hook {
         script: String,
+        capture_stdout: bool,
         cwd: WirePath,
         env: Vec<(WirePath, WirePath)>,
         remove_env: Vec<WirePath>,
@@ -245,7 +246,20 @@ impl Request {
             (Self::Read { .. }, Reply::Bytes(_))
             | (Self::Inspect { .. }, Reply::Descriptor)
             | (Self::ReadDir { .. }, Reply::Paths(_))
-            | (Self::Hook { .. }, Reply::Exit(_)) => true,
+            | (
+                Self::Hook {
+                    capture_stdout: false,
+                    ..
+                },
+                Reply::Exit(_),
+            )
+            | (
+                Self::Hook {
+                    capture_stdout: true,
+                    ..
+                },
+                Reply::HookOutput { .. },
+            ) => true,
             (
                 Self::ReadLink { .. } | Self::Location { .. } | Self::Physical { .. },
                 Reply::Paths(paths),
@@ -274,6 +288,10 @@ pub(crate) enum Reply {
     Paths(Vec<WirePath>),
     Descriptor,
     Exit(i32),
+    HookOutput {
+        status: i32,
+        stdout: Vec<u8>,
+    },
     Error {
         kind: Option<String>,
         message: String,
@@ -956,6 +974,29 @@ impl TargetFs {
         env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
         remove_env: Vec<std::ffi::OsString>,
     ) -> Result<std::process::ExitStatus> {
+        Ok(self
+            .run_hook_result(script, cwd, env, remove_env, false)?
+            .status)
+    }
+
+    pub(crate) fn run_hook_output(
+        &self,
+        script: String,
+        cwd: PathBuf,
+        env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+        remove_env: Vec<std::ffi::OsString>,
+    ) -> Result<std::process::Output> {
+        self.run_hook_result(script, cwd, env, remove_env, true)
+    }
+
+    fn run_hook_result(
+        &self,
+        script: String,
+        cwd: PathBuf,
+        env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+        remove_env: Vec<std::ffi::OsString>,
+        capture_stdout: bool,
+    ) -> Result<std::process::Output> {
         anyhow::ensure!(self.sudo, "elevated hooks require explicit sudo access");
         let env = env
             .iter()
@@ -972,6 +1013,7 @@ impl TargetFs {
             .collect();
         match self.request(Request::Hook {
             script,
+            capture_stdout,
             cwd: WirePath::new(&cwd),
             env,
             remove_env,
@@ -979,7 +1021,20 @@ impl TargetFs {
             #[cfg(unix)]
             Reply::Exit(status) => {
                 use std::os::unix::process::ExitStatusExt;
-                Ok(std::process::ExitStatus::from_raw(status))
+                Ok(std::process::Output {
+                    status: std::process::ExitStatus::from_raw(status),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+            #[cfg(unix)]
+            Reply::HookOutput { status, stdout } => {
+                use std::os::unix::process::ExitStatusExt;
+                Ok(std::process::Output {
+                    status: std::process::ExitStatus::from_raw(status),
+                    stdout,
+                    stderr: Vec::new(),
+                })
             }
             _ => bail!("unexpected privileged hook response"),
         }

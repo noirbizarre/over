@@ -102,6 +102,9 @@ strip = true
 # favour of the project if `git tpl update` ever touches it.
 
 [dependencies]
+# Flatpak reference URLs need bounded downloads and descriptor identity checks before installation.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+rust-ini = "0.21"
 aes-siv = { version = "0.8", default-features = false, features = ["alloc"] }
 # Enable wiping expanded AES schedules inside the SIV dependency as well as raw keys.
 aes = { version = "0.9", features = ["zeroize"] }

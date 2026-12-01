@@ -244,16 +244,19 @@ mod tests {
         let variants = root["definitions"]["BuiltinHookDefinition"]["oneOf"]
             .as_array()
             .unwrap();
-        assert_eq!(variants.len(), 8);
+        assert_eq!(variants.len(), 9);
         for variant in variants {
             let name = variant["properties"]["builtin"]["const"].as_str().unwrap();
-            let expected = if name == "homebrew" {
-                schema::HOMEBREW_HOOK_FIELDS
-            } else {
-                schema::BUILTIN_HOOK_FIELDS
+            let expected = match name {
+                "homebrew" => schema::HOMEBREW_HOOK_FIELDS,
+                "flatpak" => schema::FLATPAK_HOOK_FIELDS,
+                _ => schema::BUILTIN_HOOK_FIELDS,
             };
             assert_eq!(properties(variant), expected.iter().copied().collect());
             assert_eq!(variant["additionalProperties"], false);
+            if name == "flatpak" {
+                continue;
+            }
             let authored_options = &variant["properties"]["options"];
             let options = authored_options
                 .get("$ref")
@@ -277,7 +280,7 @@ mod tests {
         for validator in VALIDATORS.values() {
             for &event in schema::EVENTS {
                 for name in [
-                    "apt", "homebrew", "pacman", "paru", "yay", "dnf", "apk", "winget",
+                    "apt", "homebrew", "pacman", "paru", "yay", "dnf", "apk", "winget", "flatpak",
                 ] {
                     for packages in [json!(["git"]), json!("{{ data.packages }}")] {
                         let value = json!({"hooks":{event:[{"builtin":name,"packages":packages,"sudo":false}]}});
@@ -301,6 +304,34 @@ mod tests {
                 json!({"builtin":"apt","sudo":null}),
                 json!({"builtin":"apt","options":{"skip_review":true}}),
                 json!({"builtin":"apt","casks":[]}),
+            ] {
+                assert!(!validator.is_valid(&json!({"hooks":{"install":[entry]}})));
+            }
+        }
+    }
+
+    #[test]
+    fn flatpak_schemas_accept_package_unions_and_reject_invalid_nested_declarations() {
+        for validator in VALIDATORS.values() {
+            for entry in [
+                json!({"builtin":"flatpak","scope":"user","remotes":[{"name":"flathub","url":"https://dl.flathub.org/repo/flathub.flatpakrepo"}],"packages":["org.mozilla.firefox",{"ref":"org.gimp.GIMP","remote":"flathub","scope":"system"},"https://example.org/app.flatpakref"]}),
+                json!({"builtin":"flatpak","scope":"{{ data.flatpak.scope }}","remotes":"{{ data.flatpak.remotes }}","packages":"{{ data.flatpak.packages }}"}),
+            ] {
+                let value = json!({"hooks":{"install":[entry]}});
+                assert!(
+                    validator.is_valid(&value),
+                    "{:?}",
+                    validator.iter_errors(&value).collect::<Vec<_>>()
+                );
+            }
+            for entry in [
+                json!({"builtin":"flatpak","scope":"invalid"}),
+                json!({"builtin":"flatpak","packages":[{"remote":"flathub"}]}),
+                json!({"builtin":"flatpak","packages":[{"ref":"org.example.App","scope":"invalid"}]}),
+                json!({"builtin":"flatpak","packages":[{"ref":"org.example.App","unknown":true}]}),
+                json!({"builtin":"flatpak","packages":[""]}),
+                json!({"builtin":"flatpak","packages":["--option"]}),
+                json!({"builtin":"flatpak","remotes":[{"name":"flathub"}]}),
             ] {
                 assert!(!validator.is_valid(&json!({"hooks":{"install":[entry]}})));
             }

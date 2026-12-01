@@ -310,7 +310,8 @@ Builtins are available in every event and retain that event's dispatch rules;
 placing one in `post-apply` does not require `--install`. Managers have separate
 OS compatibility and elevation defaults, and are never selected automatically.
 See [package-manager builtins](../install-config.md#package-manager-builtins)
-for all eight managers, options, typed package lists, and Homebrew taps/casks.
+for all nine managers, options, typed package lists, Homebrew taps/casks, and
+[Flatpak remotes and installation scopes](../install-config.md#flatpak).
 
 The TOML equivalent uses a `[hooks]` table with event names mapped to arrays
 of strings or inline tables. Missing hooks and empty lists do nothing. Unknown

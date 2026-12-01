@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::exec::templates::typed::TypedValue;
 
+pub mod flatpak;
+use flatpak::{FlatpakPackage, FlatpakRemote, FlatpakScope};
+
 #[derive(Clone, Serialize)]
 pub struct BuiltinHookDefinition {
     #[serde(flatten)]
@@ -51,7 +54,12 @@ impl schemars::JsonSchema for BuiltinHookDefinition {
                 }
             }
             properties.insert("sudo".into(), serde_json::json!({"type":"boolean"}));
+            // Flatpak's string/object union must not be replaced by the string-only operand schema.
+            let flatpak = properties["builtin"]["const"] == "flatpak";
             for field in ["packages", "taps", "casks"] {
+                if flatpak {
+                    continue;
+                }
                 if let Some(list) = properties.get_mut(field) {
                     // Literal operands can be checked by editors; expression results are checked at execution.
                     let mut shape = TypedValue::<Vec<String>>::json_schema(generator).to_value();
@@ -120,6 +128,14 @@ options!(WingetOptions {
 #[serde(tag = "builtin", rename_all = "lowercase")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Builtin {
+    Flatpak {
+        #[serde(default = "flatpak::empty_remotes")]
+        remotes: TypedValue<Vec<FlatpakRemote>>,
+        #[serde(default = "flatpak::empty_packages")]
+        packages: TypedValue<Vec<FlatpakPackage>>,
+        #[serde(default = "flatpak::default_scope")]
+        scope: TypedValue<FlatpakScope>,
+    },
     Apt {
         #[serde(default = "empty_packages")]
         packages: TypedValue<Vec<String>>,
@@ -178,6 +194,7 @@ pub enum Builtin {
 pub(super) struct NativeCommand {
     pub program: &'static str,
     pub args: Vec<String>,
+    pub reference: Option<flatpak::ReferenceRequest>,
 }
 
 impl NativeCommand {
@@ -264,9 +281,20 @@ impl Builtin {
                 args.push("--".into());
             }
             args.extend(values);
-            commands.push(NativeCommand { program, args });
+            commands.push(NativeCommand {
+                program,
+                args,
+                reference: None,
+            });
         };
         match self {
+            Self::Flatpak {
+                remotes,
+                packages,
+                scope,
+            } => {
+                return flatpak::plan(remotes, packages, scope, environment, state);
+            }
             Self::Apt { packages, options } => add(
                 "apt-get",
                 &["install"],
@@ -391,6 +419,7 @@ mod tests {
     #[rstest]
     #[case("apt", "apt-get", vec!["install", "--", "git"], true)]
     #[case("homebrew", "brew", vec!["install", "--formula", "--", "git"], false)]
+    #[case("flatpak", "flatpak", vec!["install", "--user", "--", "git"], false)]
     #[case("pacman", "pacman", vec!["-S", "--needed", "--", "git"], true)]
     #[case("paru", "paru", vec!["-S", "--needed", "--", "git"], false)]
     #[case("yay", "yay", vec!["-S", "--needed", "--", "git"], false)]

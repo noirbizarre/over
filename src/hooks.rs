@@ -134,8 +134,14 @@ impl Hook {
         }
         if is_builtin {
             // Serde errors can quote authored values, including secrets in malformed lists.
-            let backend = serde_json::from_value::<Builtin>(fields.into())
-                .map_err(|_| anyhow::anyhow!("invalid builtin name, package lists or options"))?;
+            let backend =
+                if fields.get("builtin").and_then(serde_json::Value::as_str) == Some("flatpak") {
+                    builtin::flatpak::parse(&fields)?
+                } else {
+                    serde_json::from_value::<Builtin>(fields.into()).map_err(|_| {
+                        anyhow::anyhow!("invalid builtin name, package lists or options")
+                    })?
+                };
             return Ok(Self::Builtin(BuiltinHookDefinition {
                 backend,
                 sudo,
@@ -479,7 +485,6 @@ pub async fn run(hooks: &Hooks, event: Event, context: HookContext<'_>) -> Resul
     }
     // Preparation can unlock secrets, and children intentionally inherit the terminal.
     let _pause = crate::ui::progress::pause()?;
-    let absolute = |path: &Path| context.templates.absolute_path(path);
     for (index, hook) in hooks.commands(event).iter().enumerate() {
         let hook = hook.clone();
         let templates = context.templates.clone();
@@ -513,97 +518,261 @@ pub async fn run(hooks: &Hooks, event: Event, context: HookContext<'_>) -> Resul
         else {
             continue;
         };
-        let failure =
-            |field: &str, reason: &str| hook_failure(event, index, context.scope, field, reason);
+        let execution = HookExecution {
+            sudo,
+            cwd: &cwd,
+            overrides: &overrides,
+            event,
+            index,
+            context: &context,
+        };
         for prepared in commands {
-            let (mut command, script, native) = match prepared {
-                PreparedCommand::Shell(script) => {
-                    let mut command = Command::new("sh");
-                    command.arg("-c").arg(&script);
-                    (command, script, false)
+            let prepared = if let PreparedCommand::Native(mut specification) = prepared {
+                if let Some(request) = specification.reference.take() {
+                    execution.run_reference(request).await?;
+                    continue;
                 }
-                PreparedCommand::Native(specification) => {
-                    let script = if sudo {
-                        specification.script()
-                    } else {
-                        String::new()
-                    };
-                    let mut command = Command::new(specification.program);
-                    command.args(specification.args);
-                    (command, script, true)
-                }
-            };
-            // Initial-checkout metadata is scoped to Git smudge, never bootstrap shell commands.
-            command.env_remove(crate::crypt::bootstrap::ENV);
-            command
-                .current_dir(&cwd)
-                .envs(&overrides)
-                .env("OVER_HOOK_ACTIVE", "1")
-                .env("OVER_HOOK_EVENT", event.to_string())
-                .env("OVER_REPOSITORY_ROOT", absolute(context.repository)?);
-            // Remove inherited context before supplying this lifecycle's own values.
-            for key in [
-                "OVER_TARGET_ROOT",
-                "OVER_OVERLAY_NAME",
-                "OVER_OVERLAY_ROOT",
-                "OVER_OVERLAY_TARGET",
-            ] {
-                command.env_remove(key);
-            }
-            if let Some(root) = context.target_root {
-                command.env("OVER_TARGET_ROOT", absolute(root)?);
-            }
-            if let Some((name, root, target)) = context.overlay {
-                command
-                    .env("OVER_OVERLAY_NAME", name)
-                    .env("OVER_OVERLAY_ROOT", absolute(root)?)
-                    .env("OVER_OVERLAY_TARGET", absolute(target)?);
-            }
-            // Inherit stdio for interactive tools; never reproduce their output in errors.
-            let status = if sudo {
-                let mut env = Vec::new();
-                let mut remove_env = Vec::new();
-                for (name, value) in command.as_std().get_envs() {
-                    if let Some(value) = value {
-                        env.push((name.to_owned(), value.to_owned()));
-                    } else {
-                        remove_env.push(name.to_owned());
-                    }
-                }
-                let target = context.templates.target_fs.target(
-                    true,
-                    context.templates.no_prompt,
-                    context.templates.dry_run || context.templates.read_only,
-                );
-                let cwd = cwd.clone();
-                tokio::task::spawn_blocking(move || target.run_hook(script, cwd, env, remove_env))
-                .await
-                .map_err(|_| failure("process", "elevated hook task failed"))?
-                // Preserve sanitized hook errors: transport context must not expose prepared values.
-                .map_err(|_| {
-                    failure(
-                        "process",
-                        "could not execute elevated hook; check sudo authorization, shell and cwd",
-                    )
-                })?
+                PreparedCommand::Native(specification)
             } else {
-                command.status().await.map_err(|error| {
-                let executable = if native { "the package manager" } else { "sh" };
-                failure("process", &format!("could not start hook ({:?}); ensure {executable} is available on PATH and cwd can be entered", error.kind()))
-            })?
+                prepared
             };
-            if !status.success() {
-                return Err(HookFailure {
-                    event,
-                    scope: context.scope.to_owned(),
-                    index: index + 1,
-                    status,
-                }
-                .into());
-            }
+            execution.execute(prepared, false).await?;
         }
     }
     Ok(())
+}
+
+// Every query and effect must retain the same lifecycle environment and execution identity.
+#[derive(Clone, Copy)]
+struct HookExecution<'a, 'context> {
+    sudo: bool,
+    cwd: &'a Path,
+    overrides: &'a BTreeMap<String, String>,
+    event: Event,
+    index: usize,
+    context: &'a HookContext<'context>,
+}
+
+impl HookExecution<'_, '_> {
+    async fn execute(&self, prepared: PreparedCommand, capture: bool) -> Result<Vec<u8>> {
+        let Self {
+            sudo,
+            cwd,
+            overrides,
+            event,
+            index,
+            context,
+        } = *self;
+        let absolute = |path: &Path| context.templates.absolute_path(path);
+        let failure =
+            |field: &str, reason: &str| hook_failure(event, index, context.scope, field, reason);
+        let (mut command, script, native) = match prepared {
+            PreparedCommand::Shell(script) => {
+                let mut command = Command::new("sh");
+                command.arg("-c").arg(&script);
+                (command, script, false)
+            }
+            PreparedCommand::Native(specification) => {
+                let script = if sudo {
+                    specification.script()
+                } else {
+                    String::new()
+                };
+                let mut command = Command::new(specification.program);
+                command.args(specification.args);
+                (command, script, true)
+            }
+        };
+        // Initial-checkout metadata is scoped to Git smudge, never bootstrap shell commands.
+        command.env_remove(crate::crypt::bootstrap::ENV);
+        command
+            .current_dir(cwd)
+            .envs(overrides)
+            .env("OVER_HOOK_ACTIVE", "1")
+            .env("OVER_HOOK_EVENT", event.to_string())
+            .env("OVER_REPOSITORY_ROOT", absolute(context.repository)?);
+        // Remove inherited context before supplying this lifecycle's own values.
+        for key in [
+            "OVER_TARGET_ROOT",
+            "OVER_OVERLAY_NAME",
+            "OVER_OVERLAY_ROOT",
+            "OVER_OVERLAY_TARGET",
+        ] {
+            command.env_remove(key);
+        }
+        if let Some(root) = context.target_root {
+            command.env("OVER_TARGET_ROOT", absolute(root)?);
+        }
+        if let Some((name, root, target)) = context.overlay {
+            command
+                .env("OVER_OVERLAY_NAME", name)
+                .env("OVER_OVERLAY_ROOT", absolute(root)?)
+                .env("OVER_OVERLAY_TARGET", absolute(target)?);
+        }
+        // Query output is machine-readable state, never child diagnostics or an error chain.
+        let mut captured = if capture && !sudo {
+            Some(
+                tokio::task::spawn_blocking(tempfile::tempfile)
+                    .await
+                    .map_err(|_| failure("query", "query output task failed"))?
+                    .map_err(|_| failure("query", "could not create query output file"))?,
+            )
+        } else {
+            None
+        };
+        if let Some(file) = &captured {
+            command.stdout(
+                file.try_clone()
+                    .map_err(|_| failure("query", "could not capture query output"))?,
+            );
+        }
+        // Inherit stdio for interactive tools; never reproduce their output in errors.
+        let status = if sudo {
+            let mut env = Vec::new();
+            let mut remove_env = Vec::new();
+            for (name, value) in command.as_std().get_envs() {
+                if let Some(value) = value {
+                    env.push((name.to_owned(), value.to_owned()));
+                } else {
+                    remove_env.push(name.to_owned());
+                }
+            }
+            let target = context.templates.target_fs.target(
+                true,
+                context.templates.no_prompt,
+                context.templates.dry_run || context.templates.read_only,
+            );
+            let cwd = cwd.to_owned();
+            let output = tokio::task::spawn_blocking(move || {
+                if capture {
+                    target.run_hook_output(script, cwd, env, remove_env)
+                } else {
+                    target.run_hook(script, cwd, env, remove_env).map(|status| {
+                        std::process::Output {
+                            status,
+                            stdout: Vec::new(),
+                            stderr: Vec::new(),
+                        }
+                    })
+                }
+            })
+            .await
+            .map_err(|_| failure("process", "elevated hook task failed"))?
+            // Preserve sanitized hook errors: transport context must not expose prepared values.
+            .map_err(|_| {
+                failure(
+                    "process",
+                    "could not execute elevated hook; check sudo authorization, shell and cwd",
+                )
+            })?;
+            if capture {
+                if !output.status.success() {
+                    return Err(failure("query", "Flatpak state query failed"));
+                }
+                return Ok(output.stdout);
+            }
+            output.status
+        } else {
+            command.status().await.map_err(|error| {
+                let executable = if native { "the package manager" } else { "sh" };
+                failure("process", &format!("could not start hook ({:?}); ensure {executable} is available on PATH and cwd can be entered", error.kind()))
+            })?
+        };
+        if !status.success() {
+            return Err(HookFailure {
+                event,
+                scope: context.scope.to_owned(),
+                index: index + 1,
+                status,
+            }
+            .into());
+        }
+        if let Some(mut file) = captured.take() {
+            let bytes = tokio::task::spawn_blocking(move || {
+                use std::io::{Read, Seek};
+                file.rewind()?;
+                let mut bytes = Vec::new();
+                file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+                Ok::<_, std::io::Error>(bytes)
+            })
+            .await
+            .map_err(|_| failure("query", "query output task failed"))?
+            .map_err(|_| failure("query", "could not read query output"))?;
+            if bytes.len() > 4 * 1024 * 1024 {
+                return Err(failure("query", "query output exceeds limit"));
+            }
+            return Ok(bytes);
+        }
+        Ok(Vec::new())
+    }
+
+    async fn run_reference(&self, request: builtin::flatpak::ReferenceRequest) -> Result<()> {
+        let Self {
+            event,
+            index,
+            context,
+            ..
+        } = *self;
+        use builtin::flatpak::{Reference, command};
+        let failure = |reason: &str| hook_failure(event, index, context.scope, "reference", reason);
+        let reference = tokio::task::spawn_blocking(move || Reference::download(&request.url))
+            .await
+            .map_err(|_| failure("descriptor task failed"))?
+            .map_err(|error| failure(&error.to_string()))?;
+        let query = |args| self.execute(PreparedCommand::Native(command(args)), true);
+        let arch = query(vec!["--default-arch".into()]).await?;
+        let arch = std::str::from_utf8(&arch)
+            .map_err(|_| failure("invalid architecture response"))?
+            .trim();
+        if arch.is_empty() || arch.contains(['/', '\n', '\t']) {
+            return Err(failure("invalid architecture response"));
+        }
+        let kind = if reference.kind == "app" {
+            "--app"
+        } else {
+            "--runtime"
+        };
+        let installed = query(vec![
+            "list".into(),
+            request.scope.flag().into(),
+            kind.into(),
+            "--columns=ref,origin".into(),
+        ])
+        .await?;
+        let installed = std::str::from_utf8(&installed)
+            .map_err(|_| failure("invalid installed-state response"))?;
+        if let Some(origin) = reference.installed_origin(installed, arch) {
+            let remotes = query(vec![
+                "remotes".into(),
+                request.scope.flag().into(),
+                "--columns=name,url".into(),
+            ])
+            .await?;
+            let remotes = std::str::from_utf8(&remotes)
+                .map_err(|_| failure("invalid remote-state response"))?;
+            reference
+                .check_origin(remotes, origin)
+                .map_err(|error| failure(&error.to_string()))?;
+            return Ok(());
+        }
+        let path = reference
+            .file
+            .path()
+            .to_str()
+            .ok_or_else(|| failure("temporary descriptor path is not UTF-8"))?;
+        self.execute(
+            PreparedCommand::Native(command(vec![
+                "install".into(),
+                request.scope.flag().into(),
+                "--from".into(),
+                "--".into(),
+                path.into(),
+            ])),
+            false,
+        )
+        .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
