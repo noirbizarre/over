@@ -92,8 +92,14 @@ fn select_input<'a>(
         return Ok((Some(overlay), args.name.as_deref()));
     }
     if let Some(input) = args.name.as_deref() {
-        // Match Repository::get without hiding malformed overlays behind revision errors.
-        if repo.root.join(input).try_exists()? {
+        // Follow directory symlinks like Repository::get, but do not let ordinary files shadow revisions.
+        // Load selected directories later so malformed overlay errors retain precedence.
+        let directory = match std::fs::metadata(repo.root.join(input)) {
+            Ok(metadata) => metadata.is_dir(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
+        if directory {
             return Ok((Some(input), None));
         }
     }
@@ -824,12 +830,19 @@ mod tests {
     fn overlay_precedence_preserves_errors_and_explicit_selection_accepts_revisions() {
         let tmp = TempDir::new().unwrap();
         tmp.child("main").create_dir_all().unwrap();
+        tmp.child("main/over.toml")
+            .write_str("invalid = [")
+            .unwrap();
         let repository = Repository::new(tmp.path().to_path_buf());
         let mut args = params(Some("main"), tmp.path().to_path_buf());
         assert_eq!(
             select_input(&repository, &args).unwrap(),
             (Some("main"), None)
         );
+        let error = resolve_scope(&repository, tmp.path(), Some("main"))
+            .err()
+            .unwrap();
+        assert!(format!("{error:#}").contains("failed to load overlay 'main'"));
         args.name = Some("missing".into());
         assert_eq!(
             select_input(&repository, &args).unwrap(),
@@ -840,6 +853,24 @@ mod tests {
             select_input(&repository, &args).unwrap(),
             (Some("main"), Some("missing"))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_symlinks_keep_overlay_precedence_while_file_symlinks_allow_revisions() {
+        let tmp = TempDir::new().unwrap();
+        tmp.child("directory").create_dir_all().unwrap();
+        tmp.child("file").write_str("ordinary file").unwrap();
+        let repository = Repository::new(tmp.path().to_path_buf());
+        for (target, expected) in [
+            ("directory", (Some("alias"), None)),
+            ("file", (None, Some("alias"))),
+        ] {
+            std::os::unix::fs::symlink(tmp.path().join(target), tmp.path().join("alias")).unwrap();
+            let args = params(Some("alias"), tmp.path().to_path_buf());
+            assert_eq!(select_input(&repository, &args).unwrap(), expected);
+            fs::remove_file(tmp.path().join("alias")).unwrap();
+        }
     }
 
     #[test]
