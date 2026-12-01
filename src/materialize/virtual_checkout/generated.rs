@@ -330,6 +330,7 @@ pub(crate) struct Analysis {
     pub desired: RenderedInventory,
     pub local: RenderedInventory,
     pub updates: BTreeMap<PathBuf, Option<RenderedFile>>,
+    metadata_updates: BTreeSet<PathBuf>,
     pub conflicts: BTreeMap<PathBuf, String>,
 }
 
@@ -449,6 +450,7 @@ pub(crate) fn analyze(
         desired,
         local: BTreeMap::new(),
         updates: BTreeMap::new(),
+        metadata_updates: BTreeSet::new(),
         conflicts: BTreeMap::new(),
     };
     let paths: BTreeSet<_> = analysis
@@ -525,10 +527,13 @@ pub(crate) fn analyze(
                     .metadata(&entry.target.join(&path), false)?
                     .permissions()
                     .mode()
-                    & 0o777
+                    & 0o7777
                     != permissions.bits()
                 {
                     analysis.updates.insert(path.clone(), Some(wanted.clone()));
+                    // Chmod-only repairs must not rewrite set-ID content or
+                    // disturb timestamps and extended metadata on unchanged files.
+                    analysis.metadata_updates.insert(path.clone());
                 }
             }
             continue;
@@ -724,6 +729,7 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
     }
     // Check every changed leaf before publishing any update: rename and unlink
     // must not bypass read-only protection merely because a sibling is rendered.
+    let mut metadata_guards = BTreeMap::new();
     for path in analysis.updates.keys() {
         let target = entry.target.join(path);
         crate::materialize::disposal::validate_relative_ancestors_with(
@@ -731,7 +737,15 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
             &target,
             &entry.access,
         )?;
-        match leaf_access(entry, path)?.fs.metadata(&target, false) {
+        let access = leaf_access(entry, path)?;
+        if analysis.metadata_updates.contains(path) {
+            metadata_guards.insert(
+                path.clone(),
+                crate::target_fs::MetadataGuard::capture(&access.fs, &target)?,
+            );
+            continue;
+        }
+        match access.fs.metadata(&target, false) {
             Ok(metadata) if metadata.is_file() => ensure!(
                 !metadata.permissions().readonly(),
                 "file '{}' is read-only",
@@ -958,6 +972,12 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
             &entry.access,
         )?;
         let access = leaf_access(entry, path)?;
+        if let Some(guard) = metadata_guards.get(path) {
+            let mut permissions = access.permissions.clone();
+            permissions.mode = replacement.as_ref().and_then(|file| file.permissions);
+            guard.apply(&permissions)?;
+            continue;
+        }
         if let Some(file) = replacement {
             if file.generated {
                 crate::desired::content::validate_destination(file, &target, &access.fs)?;

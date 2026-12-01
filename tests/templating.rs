@@ -40,6 +40,69 @@ fn rendered_artifacts_preserve_reuse_and_repair_special_permission_bits(
     );
 }
 
+#[cfg(unix)]
+#[rstest]
+#[case("1755", 0o1755)]
+#[case("2755", 0o2755)]
+#[case("4755", 0o4755)]
+fn generated_checkouts_sync_and_repair_special_modes_without_rewriting_content(
+    #[case] configured: &str,
+    #[case] mode: u32,
+) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let fixture = Fixture::new(true);
+    let descriptor = fixture.source.join("app/over.yaml");
+    let original = fs::read_to_string(&descriptor).unwrap();
+    fs::write(
+        descriptor,
+        format!("{original}  - {{path: config.jinja, permissions: '{configured}'}}\n"),
+    )
+    .unwrap();
+    commit_all(&fixture.repo());
+    fixture.apply();
+    let target = fixture.target.join("config");
+    let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let before = fs::metadata(&target).unwrap();
+    assert_eq!(before.permissions().mode() & 0o7777, mode);
+    fixture.sync().arg("--pull-only").assert().success();
+    assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+    fixture
+        .sync()
+        .args(["--pull-only", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(contains("repair permissions"));
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o7777,
+        0o755
+    );
+    fixture.sync().arg("--pull-only").assert().success();
+    let repaired = fs::metadata(&target).unwrap();
+    assert_eq!(repaired.permissions().mode() & 0o7777, mode);
+    assert_eq!(repaired.ino(), before.ino());
+    assert_eq!(repaired.modified().unwrap(), modified);
+    if mode & 0o6000 != 0 {
+        // A metadata-only repair must not grant permission to rewrite set-ID content.
+        fs::write(fixture.source.join("app/config.jinja"), "source update\n").unwrap();
+        commit_all(&fixture.repo());
+        fixture
+            .sync()
+            .arg("--pull-only")
+            .assert()
+            .failure()
+            .stdout(contains("set-id"));
+        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+    }
+}
+
 #[test]
 fn generated_sync_previews_list_clean_creates_replacements_and_removals_without_writing() {
     let fixture = Fixture::new(true);
