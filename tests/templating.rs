@@ -82,6 +82,82 @@ fn generated_sync_previews_list_clean_creates_replacements_and_removals_without_
 }
 
 #[rstest]
+fn generated_sync_previews_classify_ordinary_changes_after_the_planned_pull(
+    #[values("addition", "modification", "deletion")] change: &str,
+    #[values("none", "unstaged", "staged")] remaining: &str,
+) {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.source.join("app/independent"), "base\n").unwrap();
+    commit_all(&fixture.repo());
+    fixture.apply();
+    let name = if change == "addition" {
+        "added"
+    } else {
+        "plain"
+    };
+    if change == "deletion" {
+        fs::remove_file(fixture.source.join("app/plain")).unwrap();
+    } else {
+        fs::write(fixture.source.join("app").join(name), "source update\n").unwrap();
+    }
+    commit_all(&fixture.repo());
+    if remaining != "none" {
+        fs::write(fixture.target.join("independent"), "local edit\n").unwrap();
+        if remaining == "staged" {
+            // Native Git can stage independently after HEAD advances; Over's
+            // staging command correctly requires syncing the old association first.
+            let repo = fixture.repo();
+            let mut index = repo.index().unwrap();
+            let item = index.get_path(Path::new("app/independent"), 0).unwrap();
+            index.add_frombuffer(&item, b"local edit\n").unwrap();
+            index.write().unwrap();
+        }
+    }
+    let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let state = fs::read(&state_path).unwrap();
+    let snapshot = fixture.snapshot();
+    let index = fs::read(fixture.repo().path().join("index")).unwrap();
+    let before = fs::read(fixture.target.join(name)).ok();
+    let mut preview = fixture.sync();
+    preview.args(["--dry-run", "--pull-only"]);
+    if remaining == "none" {
+        preview
+            .assert()
+            .success()
+            .stdout(contains("would reconcile generated checkout"));
+    } else {
+        preview
+            .assert()
+            .failure()
+            .stdout(contains("uncommitted changes"));
+    }
+    assert_eq!(fs::read(&state_path).unwrap(), state);
+    assert_eq!(fixture.snapshot(), snapshot);
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
+    );
+    assert_eq!(fs::read(fixture.target.join(name)).ok(), before);
+    if remaining == "none" {
+        fixture.sync().arg("--pull-only").assert().success();
+    } else {
+        fixture.sync().arg("--pull-only").assert().failure();
+        assert_eq!(
+            fs::read(fixture.target.join("independent")).unwrap(),
+            b"local edit\n"
+        );
+    }
+    assert_eq!(
+        fs::read(fixture.target.join(name)).ok(),
+        (change != "deletion").then(|| b"source update\n".to_vec())
+    );
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
+    );
+}
+
+#[rstest]
 #[case(false)]
 #[case(true)]
 fn templates_explicitly_access_dependency_data_without_inheriting_it(#[case] checkout: bool) {

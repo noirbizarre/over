@@ -339,6 +339,7 @@ async fn sync_generated_virtual_checkout(
     opts: &SyncOptions,
 ) -> Result<SyncOutcome> {
     let path = entry.target.clone();
+    let mut prospective_changes = None;
     if opts.pull {
         let reconcile_entry = entry.clone();
         let dry_run = opts.dry_run;
@@ -351,11 +352,17 @@ async fn sync_generated_virtual_checkout(
             crate::materialize::virtual_checkout::generated::reconcile(&reconcile_entry, dry_run)
         })
         .await?;
-        if let Err(error) = result.and_then(|outcome| outcome.ensure_clean()) {
-            return Ok(SyncOutcome::Blocked {
-                path,
-                reason: error.to_string(),
-            });
+        match result.and_then(|outcome| {
+            outcome.ensure_clean()?;
+            Ok(outcome)
+        }) {
+            Ok(outcome) => prospective_changes = outcome.prospective_changes,
+            Err(error) => {
+                return Ok(SyncOutcome::Blocked {
+                    path,
+                    reason: error.to_string(),
+                });
+            }
         }
     }
     let clean = if opts.pull && opts.dry_run {
@@ -368,6 +375,22 @@ async fn sync_generated_virtual_checkout(
     } else {
         SyncOutcome::UpToDate { path }
     };
+    if let Some((staged, unstaged)) = prospective_changes {
+        // Preview the consent requirement after the pull, without snapshotting
+        // or prompting against files that have deliberately not been published.
+        return Ok(if staged.is_empty() && unstaged.is_empty() {
+            clean
+        } else {
+            SyncOutcome::Blocked {
+                path: entry.target.clone(),
+                reason: if opts.push {
+                    "uncommitted changes; would prompt to commit".into()
+                } else {
+                    "uncommitted changes; run `over commit` or re-run without --pull-only".into()
+                },
+            }
+        });
+    }
     finish_virtual_checkout_sync(entry, opts, clean).await
 }
 

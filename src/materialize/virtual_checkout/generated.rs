@@ -619,6 +619,7 @@ pub(crate) fn persist(entry: &DesiredEntry, record: &state::VirtualCheckoutRecor
 
 pub(crate) struct ReconcileOutcome {
     conflicts: Vec<ReconcileConflict>,
+    pub(crate) prospective_changes: Option<(Vec<git::FileChange>, Vec<git::FileChange>)>,
 }
 
 struct ReconcileConflict {
@@ -627,7 +628,7 @@ struct ReconcileConflict {
 }
 
 impl ReconcileOutcome {
-    pub(crate) fn ensure_clean(self) -> Result<()> {
+    pub(crate) fn ensure_clean(&self) -> Result<()> {
         if !self.conflicts.is_empty() {
             let paths = self
                 .conflicts
@@ -670,6 +671,22 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
     // Preview and execution must carry the same attention decision; logging a
     // conflict is insufficient for callers deciding whether sync may continue.
     let outcome = ReconcileOutcome {
+        prospective_changes: if dry_run {
+            let inspection = inspect_analysis(entry, &analysis, true, true)?;
+            let generated = generated_paths(entry)?;
+            let ordinary_changes = |changes: Vec<git::FileChange>| {
+                changes
+                    .into_iter()
+                    .filter(|change| !generated.contains(&change.path))
+                    .collect()
+            };
+            Some((
+                ordinary_changes(inspection.staged),
+                ordinary_changes(inspection.unstaged),
+            ))
+        } else {
+            None
+        },
         conflicts: analysis
             .conflicts
             .keys()
@@ -1046,6 +1063,15 @@ pub(crate) fn inspection(
     tracked: bool,
 ) -> Result<crate::status::virtual_checkout::Inspection> {
     let analysis = analyze(entry, Some(record))?;
+    inspect_analysis(entry, &analysis, tracked, false)
+}
+
+fn inspect_analysis(
+    entry: &DesiredEntry,
+    analysis: &Analysis,
+    tracked: bool,
+    prospective: bool,
+) -> Result<crate::status::virtual_checkout::Inspection> {
     let hashes = |inventory: &RenderedInventory| {
         inventory
             .iter()
@@ -1112,7 +1138,14 @@ pub(crate) fn inspection(
                 entries.insert(path.clone(), canonical);
             }
         }
-        match self::local(entry, path)? {
+        // A preview compares the planned physical result with the authoritative
+        // index. Rereading the unchanged target would invent local edits from pulls.
+        let current = if prospective && let Some(update) = analysis.updates.get(path) {
+            update.clone()
+        } else {
+            self::local(entry, path)?
+        };
+        match current {
             Some(file) => {
                 let head = head
                     .get_path(&source_path)
