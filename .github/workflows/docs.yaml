@@ -40,13 +40,17 @@ jobs:
 
       # Schemas must reflect the Rust definitions in the same revision as the site.
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
 
       # uv is pinned by mise.lock, so the docs build uses the same version
       # as `mise run docs:build` locally.
       - uses: jdx/mise-action@v5
         with:
           cache: true
+
+      # Schema builds use the same compiler caching as CI, with their own outputs.
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: docs-v1
 
       - name: Validate configuration schemas
         run: mise run schemas:validate

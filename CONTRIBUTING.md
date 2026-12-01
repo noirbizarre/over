@@ -18,9 +18,88 @@ Windows CI places build outputs and temporary files on a ReFS Dev Drive.
 The shared setup action exports `TMP`, `TEMP` and `TMPDIR` for all subsequent
 steps and child processes, with temporary storage outside the cached target directory.
 
-Rust itself is not managed by mise: `rust-toolchain.toml` pins the channel, and
-rustup installs it. CI uses `dtolnay/rust-toolchain` because it needs per-job
-components and cross-compilation targets.
+### Mr Boxington build caching
+
+[Mr Boxington](https://mr-boxington.jdx.dev/setup) is enabled through mise's
+native Rust option (requires mise 2026.9.2+). Rustup provides the stable channel
+declared in `rust-toolchain.toml`; keep that channel and the mise Rust version
+in sync when changing a pin, preserving existing components and other options.
+Explicit `RUSTUP_TOOLCHAIN` selections win. In GitHub Actions, the runtime
+preserves the rustup default selected by `dtolnay/rust-toolchain`, including
+MSRV jobs. Mise still ensures its stable install and declared components exist;
+the install request stays stable so locked installs remain valid.
+
+```bash
+mise exec -- cargo build --locked
+mise exec -- cargo nextest run
+mise exec -- mbx doctor
+```
+
+**Mise tasks have mbx built in:** `mise build`, `mise test`, and their explicit
+forms `mise run build` and `mise run test` already route Cargo through mbx; no
+extra `mbx` prefix is needed. Plain terminal `cargo` requires effective
+mise activation or shims; a direct rustup Cargo proxy bypasses it. Coding agents
+should use `mise exec` rather than assume the terminal's PATH. Native integration
+does not require `mbx setup` or configure rust-analyzer. Doctor can warn about a
+missing standalone shim even when wrapping works; verify real build summaries.
+If personal environment paths shadow the wrapper in task shells, enable
+`[settings] activate_aggressive = true` in ignored `mise.local.toml` or use the
+explicit `mise exec -- cargo ...` route.
+
+An existing compiler wrapper makes mbx delegate rather than cache. Inspect
+Cargo configuration and `RUSTC_WRAPPER` before changing one; an authorized
+project-only `[build] rustc-wrapper = ""` override can clear an inherited wrapper.
+Environment-selected wrappers still take precedence and prevent mbx caching.
+
+CI uses `jdx/mr-boxington-action` instead of sccache and rust-cache. Its default
+GitHub `target` payload includes Cargo outputs and registry/git downloads, so
+an additional rust-cache action is unnecessary. Successful main pushes populate
+the cache; all pull requests only restore to avoid expensive archive creation
+and PR-scoped entries competing for the cache budget. Cross-build jobs separate
+debug and release profiles in their cache generations.
+Native builds also use compiler caching.
+Publication jobs use `backend: local` without shared compiler-output restores
+or saves. No separate remote cache service or local-to-CI connection is configured.
+
+Local compiler actions, eligible links, build scripts and C/C++ compilations
+are cached by default. Compilation scheduling, in-flight deduplication and
+learned private incremental reuse are also enabled. For concurrent agents or
+test suites, optionally add `[scheduler] tests = true` in workspace `.mbx.toml`;
+it schedules tests, not their outcomes. Review nextest timeouts if tests queue.
+
+Automatic cache collection follows your global mbx policy or mbx's bounded
+defaults. Configure machine-specific budgets in `~/.config/mbx/config.toml`,
+not in the project. For example, to cap the combined cache at 60 GiB:
+
+```toml
+[gc]
+max_total_size = "60GiB"
+max_size = "45GiB"
+incremental_max_size = "15GiB"
+```
+
+The incremental allowance includes generated sources. Low disk space can trigger
+collection below these limits; active state is protected. `MBX_GC_AUTO=0` in your
+environment disables automatic collection, including low-disk collection.
+Preview cleanup with `mise exec -- mbx gc --dry-run`.
+
+Managed target placement stays disabled through `MBX_TARGET_VIEWS=0`: ordinary
+worktree `target/` directories are outside these cache budgets. Private incremental
+state lives in the mbx cache and survives worktree deletion and `cargo clean`.
+Use `mise exec -- mbx clean /absolute/retired/worktree` to remove a retired
+checkout's private state while keeping shared compiler outputs.
+
+To demonstrate reuse, run equivalent builds in two fresh temporary target
+directories using `--target-dir` and `MBX_SUMMARY=full`. Require positive mbx hits
+on the second build; Cargo freshness is not a hit. Diagnose with
+`mise exec -- mbx explain --last` and remove only your temporary targets.
+
+To undo, remove or disable `mr_boxington` first and run `mise reshim`, then remove
+the mbx tool/lock entry and introduced environment settings. Restore rustup-only
+ownership by removing the added mise Rust entry, preserving unrelated pins and
+options. Remove any wrapper/scheduler and local activation overrides you added;
+keep the shared cache. Set the template answer `mbx = false` and review the
+rendered update to restore the original CI cache actions too.
 
 Dev and test profiles use `debug = "line-tables-only"` to retain line-number
 backtraces with smaller outputs and less linker IO. Full debugger variable
@@ -41,14 +120,24 @@ optional comprehensive check.
 
 ## Tasks
 
+Commit `Cargo.lock`: local build, test, coverage and lint tasks use `--locked`,
+as does CI, to enforce the committed dependency versions without updating them.
+If the lockfile is missing in a fresh project, run `cargo generate-lockfile`
+before running these commands.
+
+Dependency updates are explicit: run `cargo update` (or `cargo update -p <package>`
+for a targeted update), review the `Cargo.lock` diff, run the relevant checks and
+commit the updated lockfile. After intentionally changing dependencies in
+`Cargo.toml`, update the lockfile explicitly before running locked tasks.
+
 `mise build` uses source/output freshness checks to avoid starting Cargo when
-nothing changed. Cargo handles incremental compilation whenever the task runs.
+nothing changed. Cargo handles incremental compilation whenever the task runs, with mbx caching.
 The default tracks `src/`, `build.rs`, the manifests, toolchain and Cargo config,
 and checks the debug binary and library outputs.
 Extend `tasks.build.sources` for external path dependencies or build assets.
 Adjust its outputs for custom target directories or compilation targets.
 After changing environment-only inputs such as `RUSTFLAGS` or `RUSTUP_TOOLCHAIN`,
-use `mise run --force build`. Use `mise exec -- cargo build` directly for one-off
+use `mise run --force build`. Use `mise exec -- cargo build --locked` directly for one-off
 profile/target options.
 
 | Command | What it does |

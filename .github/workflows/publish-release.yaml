@@ -61,9 +61,10 @@ jobs:
       - name: Tune Windows runner
         uses: ./.github/actions/setup-windows
         if: runner.os == 'Windows'
-      - uses: Swatinem/rust-cache@v2
+      # Published binaries must not depend on shared compiler-output caches.
+      - uses: jdx/mr-boxington-action@v1
         with:
-          key: release-${{ matrix.build.target }}
+          backend: local
       - uses: taiki-e/install-action@cross
         if: matrix.build.cross
       # Standalone Windows binaries must start without a separately installed redistributable.
@@ -84,7 +85,7 @@ jobs:
           if [ "${CROSS:-}" = true ]; then
             cross build --release --locked --target "$TARGET" --features vendored
           else
-            cargo build --release --locked --target "$TARGET" --features vendored
+            mbx build --release --locked --target "$TARGET" --features vendored
           fi
           # Homebrew, AUR and binstall expect archives with the binary at the root.
           mkdir -p dist staging
