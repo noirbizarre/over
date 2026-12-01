@@ -1224,6 +1224,7 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
     let mut record =
         state::record_for_entry(entry)?.context("generated checkout has no recorded snapshot")?;
     state::verify(entry, &record)?;
+    let root_guard = PathGuard::capture_with(&entry.target, &entry.access.fs)?;
     let mut generated = record
         .generated
         .clone()
@@ -1235,6 +1236,12 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
     let (_, source) = source(entry)?;
     let (repo, _) = git::discover_source(source)?;
     let inventory = tree_inventory(&repo, &generated.base, &record)?;
+    let protection = super::safety::SourceProtection::new(&repo)?;
+    protection.validate_paths(&entry.target, paths, &entry.access)?;
+    let directory_access: BTreeMap<_, _> = super::metadata::directory_assignments(entry)?
+        .into_iter()
+        .collect();
+    let mut parents = BTreeMap::new();
     let mut prepared = Vec::new();
     for path in paths {
         ensure!(
@@ -1243,6 +1250,47 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
             entry.target.join(path).display()
         );
         let current = local(entry, path)?;
+        if let Some(file) = inventory.get(path) {
+            let access = leaf_access(entry, path)?;
+            access.validate_identities()?;
+            if file.generated {
+                crate::desired::content::validate_destination(
+                    file,
+                    &entry.target.join(path),
+                    &access.fs,
+                )?;
+            }
+            ensure!(
+                file.mode != 0o120000,
+                "restore generated checkout symlinks through their source workflow"
+            );
+            for relative in path
+                .ancestors()
+                .skip(1)
+                .take_while(|path| !path.as_os_str().is_empty())
+            {
+                let directory = entry.target.join(relative);
+                let access = directory_access
+                    .get(&directory)
+                    .cloned()
+                    .unwrap_or_else(|| entry.access.child(relative, true));
+                access.validate_identities()?;
+                let missing = match access.fs.metadata(&directory, false) {
+                    Ok(metadata) => {
+                        ensure!(
+                            metadata.is_dir() && !metadata.is_symlink(),
+                            "restore ancestor '{}' is not a real directory",
+                            directory.display()
+                        );
+                        false
+                    }
+                    Err(error) if crate::target_fs::is_not_found(&error) => true,
+                    Err(error) => return Err(error),
+                };
+                let guard = PathGuard::capture_with(&directory, &access.fs)?;
+                parents.insert(relative.to_path_buf(), (access, guard, missing));
+            }
+        }
         let guard =
             PathGuard::capture_with(&entry.target.join(path), &leaf_access(entry, path)?.fs)?;
         prepared.push((path, current, guard));
@@ -1250,58 +1298,133 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
     if dry_run {
         return Ok(());
     }
-    for (path, before, guard) in prepared {
-        guard.verify()?;
-        ensure!(
-            same(local(entry, path)?.as_ref(), before.as_ref()),
-            "restore target changed while preparing"
-        );
-        let target = entry.target.join(path);
-        if let Some(file) = inventory.get(path) {
-            if file.generated {
-                crate::desired::content::validate_destination(
-                    file,
-                    &target,
-                    &leaf_access(entry, path)?.fs,
-                )?;
-            }
-            ensure!(
-                file.mode != 0o120000,
-                "restore generated checkout symlinks through their source workflow"
-            );
-            leaf_access(entry, path)?.fs.write(
-                &target,
-                &file.bytes,
-                Some(crate::overlays::FileMode::from_bits(
-                    generated
-                        .permissions
-                        .get(path)
-                        .copied()
-                        .unwrap_or(if file.generated {
-                            0o600 | (file.mode as u32 & 0o111)
-                        } else {
-                            file.mode as u32
-                        }),
-                )),
+    protection.validate_paths(
+        &entry.target,
+        paths.iter().chain(parents.keys()),
+        &entry.access,
+    )?;
+    // Prepare shallowest-first with each directory's source policy, not the
+    // leaf's privilege setting. Existing scaffolds retain their user metadata.
+    let mut created = Vec::new();
+    let preparation = (|| -> Result<()> {
+        for (relative, (access, guard, missing)) in &parents {
+            root_guard.verify()?;
+            guard.verify()?;
+            let directory = entry.target.join(relative);
+            crate::materialize::disposal::validate_relative_ancestors_with(
+                &entry.target,
+                &directory,
+                &entry.access,
             )?;
-        } else if before.is_some() {
-            leaf_access(entry, path)?.fs.remove_file(&target)?;
+            if *missing {
+                match access.fs.metadata(&directory, false) {
+                    Ok(_) => anyhow::bail!(
+                        "restore parent '{}' appeared after preparation",
+                        directory.display()
+                    ),
+                    Err(error) if crate::target_fs::is_not_found(&error) => {}
+                    Err(error) => return Err(error),
+                }
+                access.fs.create_dir_all(&directory)?;
+                let metadata = access.fs.metadata(&directory, false)?;
+                ensure!(
+                    metadata.is_dir() && !metadata.is_symlink(),
+                    "restore parent '{}' changed kind",
+                    directory.display()
+                );
+                created.push((
+                    crate::target_fs::MetadataGuard::capture(&access.fs, &directory)?,
+                    access,
+                ));
+            }
         }
-        generated.conflicts.remove(path);
-        generated.reverse_observed.remove(path);
-        if entry
-            .intent
-            .checkout_scope()
-            .rendered
-            .as_ref()
-            .and_then(|inventory| inventory.get(path))
-            .is_some_and(|file| !file.generated)
-        {
-            generated.sources.remove(path);
+        Ok(())
+    })();
+    if let Err(error) = preparation {
+        // No leaf has been published yet; unwind only scaffolds this restore made.
+        for (guard, access) in created.iter().rev() {
+            guard
+                .verify()
+                .with_context(|| format!("{error:#}; restore parent changed during rollback"))?;
+            access
+                .fs
+                .remove_dir(guard.path())
+                .with_context(|| format!("{error:#}; could not roll back restore parent"))?;
         }
+        return Err(error);
     }
-    record.generated = Some(generated);
-    persist(entry, &record)
+    let publication = (|| -> Result<()> {
+        for (path, before, guard) in prepared {
+            root_guard.verify()?;
+            for (_, guard, _) in parents.values() {
+                guard.verify()?;
+            }
+            for (guard, _) in &created {
+                guard.verify()?;
+            }
+            guard.verify()?;
+            ensure!(
+                same(local(entry, path)?.as_ref(), before.as_ref()),
+                "restore target changed while preparing"
+            );
+            let target = entry.target.join(path);
+            if let Some(file) = inventory.get(path) {
+                if file.generated {
+                    crate::desired::content::validate_destination(
+                        file,
+                        &target,
+                        &leaf_access(entry, path)?.fs,
+                    )?;
+                }
+                ensure!(
+                    file.mode != 0o120000,
+                    "restore generated checkout symlinks through their source workflow"
+                );
+                leaf_access(entry, path)?.fs.write(
+                    &target,
+                    &file.bytes,
+                    Some(crate::overlays::FileMode::from_bits(
+                        generated
+                            .permissions
+                            .get(path)
+                            .copied()
+                            .unwrap_or(if file.generated {
+                                0o600 | (file.mode as u32 & 0o111)
+                            } else {
+                                file.mode as u32
+                            }),
+                    )),
+                )?;
+            } else if before.is_some() {
+                leaf_access(entry, path)?.fs.remove_file(&target)?;
+            }
+            generated.conflicts.remove(path);
+            generated.reverse_observed.remove(path);
+            if entry
+                .intent
+                .checkout_scope()
+                .rendered
+                .as_ref()
+                .and_then(|inventory| inventory.get(path))
+                .is_some_and(|file| !file.generated)
+            {
+                generated.sources.remove(path);
+            }
+        }
+        record.generated = Some(generated);
+        persist(entry, &record)
+    })();
+    // Restrictive directory modes must wait until all selected children have
+    // been restored, including already-published work if a later leaf fails.
+    for (guard, access) in created.into_iter().rev() {
+        guard
+            .apply(&access.permissions)
+            .with_context(|| match &publication {
+                Ok(()) => "could not finalize restored directory metadata".to_owned(),
+                Err(error) => format!("{error:#}; could not finalize restored directory metadata"),
+            })?;
+    }
+    publication
 }
 
 pub(crate) fn remove(entry: &DesiredEntry) -> Result<()> {

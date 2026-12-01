@@ -4130,6 +4130,130 @@ fn ordinary_restore_keeps_index_and_source_semantics_in_a_template_checkout() {
     assert_eq!(fixture.snapshot(), snapshot);
 }
 
+#[cfg(unix)]
+#[rstest]
+#[case("missing")]
+#[case("existing")]
+#[case("symlink")]
+#[case("file")]
+fn generated_restore_prepares_only_safe_missing_parents_with_source_directory_policy(
+    #[case] ancestor: &str,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new(true);
+    let descriptor = fixture.source.join("app/over.yaml");
+    let original = fs::read_to_string(&descriptor).unwrap();
+    fs::write(descriptor, format!("{original}  - {{path: nested, permissions: '0750'}}\n  - {{path: nested/deeper/config.jinja, permissions: '0640'}}\n")).unwrap();
+    fs::create_dir_all(fixture.source.join("app/nested/deeper")).unwrap();
+    fs::write(
+        fixture.source.join("app/nested/deeper/config.jinja"),
+        "nested generated output\n",
+    )
+    .unwrap();
+    commit_all(&fixture.repo());
+    fixture.apply();
+    fs::remove_dir_all(fixture.target.join("nested")).unwrap();
+    if ancestor == "existing" {
+        fs::create_dir(fixture.target.join("nested")).unwrap();
+        fs::set_permissions(
+            fixture.target.join("nested"),
+            fs::Permissions::from_mode(0o701),
+        )
+        .unwrap();
+    }
+    // Root and unrelated scaffolds have user metadata which restore does not own.
+    fs::set_permissions(&fixture.target, fs::Permissions::from_mode(0o711)).unwrap();
+    fs::create_dir(fixture.target.join("unrelated")).unwrap();
+    fs::set_permissions(
+        fixture.target.join("unrelated"),
+        fs::Permissions::from_mode(0o701),
+    )
+    .unwrap();
+    let outside = fixture.temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    if ancestor == "symlink" {
+        std::os::unix::fs::symlink(&outside, fixture.target.join("nested")).unwrap();
+    } else if ancestor == "file" {
+        fs::write(fixture.target.join("nested"), "host file").unwrap();
+    }
+    let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let state = fs::read(&state_path).unwrap();
+    let snapshot = fixture.snapshot();
+    let index = fs::read(fixture.repo().path().join("index")).unwrap();
+    let mut preview = fixture.command("restore");
+    preview
+        .args(["--overlay", "app", "--dry-run", "--target"])
+        .arg(&fixture.target)
+        .arg(fixture.target.join("nested/deeper/config"));
+    if matches!(ancestor, "missing" | "existing") {
+        preview.assert().success();
+        assert!(!fixture.target.join("nested/deeper").exists());
+        assert_eq!(fs::read(&state_path).unwrap(), state);
+        assert_eq!(fixture.snapshot(), snapshot);
+        assert_eq!(
+            fs::read(fixture.repo().path().join("index")).unwrap(),
+            index
+        );
+        fixture.restore("nested/deeper/config", &[]);
+        assert_eq!(
+            fs::read(fixture.target.join("nested/deeper/config")).unwrap(),
+            b"nested generated output"
+        );
+        for (path, mode) in [
+            ("nested", if ancestor == "existing" { 0o701 } else { 0o750 }),
+            ("nested/deeper", 0o750),
+            ("nested/deeper/config", 0o640),
+        ] {
+            assert_eq!(
+                fs::metadata(fixture.target.join(path))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                mode,
+                "{path}"
+            );
+        }
+    } else {
+        preview.assert().failure();
+        fixture
+            .command("restore")
+            .args(["--overlay", "app", "--target"])
+            .arg(&fixture.target)
+            .arg(fixture.target.join("nested/deeper/config"))
+            .assert()
+            .failure();
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        if ancestor == "file" {
+            assert_eq!(
+                fs::read(fixture.target.join("nested")).unwrap(),
+                b"host file"
+            );
+        } else {
+            assert_eq!(
+                fs::read_link(fixture.target.join("nested")).unwrap(),
+                outside
+            );
+        }
+    }
+    for (path, mode) in [
+        (fixture.target.clone(), 0o711),
+        (fixture.target.join("unrelated"), 0o701),
+    ] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o7777,
+            mode
+        );
+    }
+    assert_eq!(fs::read(state_path).unwrap(), state);
+    assert_eq!(fixture.snapshot(), snapshot);
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
+    );
+}
+
 #[rstest]
 #[case(false)]
 #[case(true)]
