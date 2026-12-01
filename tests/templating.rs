@@ -3743,12 +3743,38 @@ fn ordinary_siblings_clean_non_idempotent_filters_once_without_recleaning_raw_bl
         Vec::new()
     };
     fixture.assert_ordinary_inspection(&expected);
+    if edited {
+        fixture.sync().arg("--pull-only").assert().failure();
+        assert_eq!(
+            fs::read(fixture.target.join("plain")).unwrap(),
+            b"genuine ordinary edit\n"
+        );
+    } else {
+        fixture.sync().arg("--pull-only").assert().success();
+        fs::write(fixture.source.join("app/plain"), "source update\n").unwrap();
+        fixture.git(&["add", "app/plain"]);
+        fixture.git(&["commit", "-qm", "advance filtered sibling"]);
+        fixture.sync().arg("--pull-only").assert().success();
+        assert_eq!(
+            fs::read(fixture.target.join("plain")).unwrap(),
+            b"clean:source update\n"
+        );
+        fixture.assert_ordinary_inspection(&[]);
+    }
 }
 
 #[cfg(unix)]
-#[test]
-fn normalization_only_ordinary_edits_do_not_invent_generated_checkout_conflicts() {
+#[rstest]
+#[case("crlf")]
+#[case("mode")]
+#[case("overlap")]
+fn normalization_only_ordinary_edits_do_not_invent_generated_checkout_conflicts(
+    #[case] edit: &str,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
     let fixture = Fixture::new(true);
+    fixture.git(&["config", "core.filemode", "false"]);
     fs::write(
         fixture.source.join(".gitattributes"),
         "app/plain text eol=lf\n",
@@ -3757,10 +3783,35 @@ fn normalization_only_ordinary_edits_do_not_invent_generated_checkout_conflicts(
     fixture.git(&["add", "--all"]);
     fixture.git(&["commit", "-qm", "normalize ordinary sibling"]);
     fixture.apply();
-    fs::write(fixture.target.join("plain"), "ordinary\r\n").unwrap();
+    let local = if edit == "overlap" {
+        "local edit\n"
+    } else {
+        "ordinary\r\n"
+    };
+    fs::write(fixture.target.join("plain"), local).unwrap();
+    if edit == "mode" {
+        fs::set_permissions(
+            fixture.target.join("plain"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
     fs::write(fixture.source.join("app/plain"), "source update\n").unwrap();
     fixture.git(&["add", "app/plain"]);
     fixture.git(&["commit", "-qm", "advance ordinary sibling"]);
+    if edit == "overlap" {
+        fixture
+            .sync()
+            .arg("--pull-only")
+            .assert()
+            .failure()
+            .stdout(contains("conflicts"));
+        assert_eq!(
+            fs::read(fixture.target.join("plain")).unwrap(),
+            local.as_bytes()
+        );
+        return;
+    }
     fixture
         .command("status")
         .args(["app", "--short", "--target"])
@@ -3776,6 +3827,12 @@ fn normalization_only_ordinary_edits_do_not_invent_generated_checkout_conflicts(
         fs::read(fixture.target.join("plain")).unwrap(),
         b"ordinary\r\n"
     );
+    fixture.sync().arg("--pull-only").assert().success();
+    assert_eq!(
+        fs::read(fixture.target.join("plain")).unwrap(),
+        b"source update\n"
+    );
+    fixture.assert_ordinary_inspection(&[]);
 }
 
 #[cfg(unix)]

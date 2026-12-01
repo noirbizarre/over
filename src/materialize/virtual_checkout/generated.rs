@@ -174,6 +174,37 @@ fn same(left: Option<&RenderedFile>, right: Option<&RenderedFile>) -> bool {
     }
 }
 
+fn ordinary(base: Option<&RenderedFile>, desired: Option<&RenderedFile>) -> bool {
+    !base.is_some_and(|file| file.generated) && !desired.is_some_and(|file| file.generated)
+}
+
+fn canonical_ordinary(
+    repo: &Repository,
+    scratch: &crate::actions::git::diff::Scratch,
+    path: &Path,
+    file: Option<&RenderedFile>,
+    expected: Option<&[Option<(Oid, i32)>]>,
+) -> Result<Option<(Oid, i32)>> {
+    file.map(|file| {
+        ensure!(
+            file.mode != 0o120000,
+            "ordinary checkout destination '{}' is a symlink",
+            file.source.display()
+        );
+        // Snapshot bytes are raw blobs; re-cleaning them corrupts non-idempotent
+        // filters. Local bytes instead compare with the index and known baselines.
+        snapshot::canonical_entry(
+            repo,
+            scratch,
+            path,
+            &file.bytes,
+            file.mode,
+            expected.unwrap_or(&[Some(oid(file)?)]),
+        )
+    })
+    .transpose()
+}
+
 pub(crate) fn tree_inventory(
     repo: &Repository,
     commit: &str,
@@ -437,6 +468,9 @@ pub(crate) fn analyze(
         &paths,
         &entry.access,
     )?;
+    let scratch = crate::actions::git::diff::Scratch::new(&repo)?;
+    let index = repo.index()?;
+    let head = git::base_tree(&repo, None)?;
     for path in paths {
         let current = local(entry, &path)?;
         if let Some(current) = &current {
@@ -444,7 +478,43 @@ pub(crate) fn analyze(
         }
         let mut base = analysis.base.get(&path).cloned();
         let wanted = analysis.desired.get(&path);
-        if same(current.as_ref(), wanted) {
+        let previous_conflict = generated.and_then(|generated| generated.conflicts.get(&path));
+        if let Some(commit) = previous_conflict.filter(|commit| !commit.is_empty()) {
+            base = tree_inventory(
+                &repo,
+                commit,
+                record.context("missing conflict snapshot association")?,
+            )?
+            .remove(&path);
+        }
+        let (matches_wanted, matches_base, wanted_matches_base) = if ordinary(base.as_ref(), wanted)
+        {
+            let source_path = managed.join(&path);
+            let base = canonical_ordinary(&repo, &scratch, &source_path, base.as_ref(), None)?;
+            let wanted = canonical_ordinary(&repo, &scratch, &source_path, wanted, None)?;
+            let indexed = index
+                .get_path(&source_path, 0)
+                .map(|item| (item.id, item.mode as i32));
+            let head = head
+                .get_path(&source_path)
+                .ok()
+                .map(|item| (item.id(), item.filemode()));
+            let current = canonical_ordinary(
+                &repo,
+                &scratch,
+                &source_path,
+                current.as_ref(),
+                Some(&[indexed, base, head]),
+            )?;
+            (current == wanted, current == base, wanted == base)
+        } else {
+            (
+                same(current.as_ref(), wanted),
+                same(current.as_ref(), base.as_ref()),
+                same(wanted, base.as_ref()),
+            )
+        };
+        if matches_wanted {
             #[cfg(unix)]
             if let Some(wanted) = wanted
                 && let Some(permissions) = wanted.permissions
@@ -462,15 +532,6 @@ pub(crate) fn analyze(
                 }
             }
             continue;
-        }
-        let previous_conflict = generated.and_then(|generated| generated.conflicts.get(&path));
-        if let Some(commit) = previous_conflict.filter(|commit| !commit.is_empty()) {
-            base = tree_inventory(
-                &repo,
-                commit,
-                record.context("missing conflict snapshot association")?,
-            )?
-            .remove(&path);
         }
         if let Some(generated) = generated
             && generated.pending.is_some()
@@ -490,9 +551,9 @@ pub(crate) fn analyze(
                 continue;
             }
         }
-        let result = if same(current.as_ref(), base.as_ref()) {
+        let result = if matches_base {
             Some(wanted.cloned())
-        } else if same(wanted, base.as_ref()) && previous_conflict.is_none() {
+        } else if wanted_matches_base && previous_conflict.is_none() {
             None
         } else if let (Some(base), Some(current), Some(wanted)) =
             (base.as_ref(), current.as_ref(), wanted)
@@ -503,7 +564,7 @@ pub(crate) fn analyze(
         };
         if let Some(result) = result {
             analysis.updates.insert(path, result);
-        } else if !same(wanted, base.as_ref()) || previous_conflict.is_some() {
+        } else if !wanted_matches_base || previous_conflict.is_some() {
             let original = previous_conflict
                 .cloned()
                 .or_else(|| generated.map(|generated| generated.base.clone()))
@@ -1006,13 +1067,7 @@ pub(crate) fn inspection(
         .chain(analysis.desired.iter())
         .filter(|(_, file)| !file.generated)
         // A conversion still has a generated side: retain its physical comparison domain.
-        .filter(|(path, _)| {
-            !analysis.base.get(*path).is_some_and(|file| file.generated)
-                && !analysis
-                    .desired
-                    .get(*path)
-                    .is_some_and(|file| file.generated)
-        })
+        .filter(|(path, _)| ordinary(analysis.base.get(*path), analysis.desired.get(*path)))
         .map(|(path, _)| path.clone())
         .collect();
     // Index additions are inspection inputs only: reconciliation must not adopt
@@ -1051,41 +1106,26 @@ pub(crate) fn inspection(
             (&analysis.desired, &mut desired),
         ] {
             if let Some(file) = inventory.get(path) {
-                // Snapshot bytes are materialized blobs, not worktree inputs: a known
-                // raw blob must bypass non-idempotent clean filters. Protected plaintext
-                // still passes through the shared authenticated canonicalization path.
-                let canonical = snapshot::canonical_entry(
-                    &repo,
-                    &scratch,
-                    &source_path,
-                    &file.bytes,
-                    file.mode,
-                    &[Some(oid(file)?)],
-                )?;
+                let canonical =
+                    canonical_ordinary(&repo, &scratch, &source_path, Some(file), None)?
+                        .context("missing ordinary snapshot")?;
                 entries.insert(path.clone(), canonical);
             }
         }
         match self::local(entry, path)? {
             Some(file) => {
-                // Ordinary checkout readers reject links: normalizing their mode
-                // could hide a file-to-link replacement with identical blob bytes.
-                ensure!(
-                    file.mode != 0o120000,
-                    "ordinary checkout destination '{}' is a symlink",
-                    entry.target.join(path).display()
-                );
                 let head = head
                     .get_path(&source_path)
                     .ok()
                     .map(|item| (item.id(), item.filemode()));
-                let canonical = snapshot::canonical_entry(
+                let canonical = canonical_ordinary(
                     &repo,
                     &scratch,
                     &source_path,
-                    &file.bytes,
-                    file.mode,
-                    &[indexed.get(path).copied(), base.get(path).copied(), head],
-                )?;
+                    Some(&file),
+                    Some(&[indexed.get(path).copied(), base.get(path).copied(), head]),
+                )?
+                .context("missing ordinary target")?;
                 local.insert(path.clone(), canonical);
             }
             None => {
@@ -1094,8 +1134,8 @@ pub(crate) fn inspection(
         }
     }
     let unstaged = git::entry_changes(&indexed, &local);
-    // Reconciliation/journals use physical bytes. Only inspection may dismiss
-    // an ordinary conflict or update made equivalent by Git's filters/filemode.
+    // Both analysis and inspection compare ordinary siblings in Git's domain;
+    // publication and recovery fingerprints retain the original physical bytes.
     let conflicts: Vec<_> = analysis
         .conflicts
         .keys()
