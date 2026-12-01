@@ -188,9 +188,18 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ui::info("No overlays found.").ok();
     }
 
-    let mut needs_attention = false;
+    let mut targets = Vec::new();
+    let mut desired = Vec::new();
     for overlay in &overlays {
-        needs_attention |= sync_overlay(cli, &repo, &root, overlay, args.no_uses, &opts).await?;
+        let (target, tree) = sync_desired(&repo, &root, overlay, args.no_uses, &opts)?;
+        targets.push(target);
+        desired.push(tree);
+    }
+    // Preflight every root before publication while retaining its resolved template context.
+    let outcomes = sync::sync_local_many(&desired, &opts).await?;
+    let mut needs_attention = false;
+    for ((overlay, target), outcomes) in overlays.iter().zip(&targets).zip(&outcomes) {
+        needs_attention |= report_sync_overlay(cli, overlay, target, outcomes)?;
     }
     if needs_attention {
         bail!("one or more checkouts need attention — see `conflict`/`blocked` entries above");
@@ -259,15 +268,13 @@ async fn sync_selection(
     }
 }
 
-async fn sync_overlay(
-    cli: &CLI,
+fn sync_desired(
     repo: &Repository,
     root: &Path,
     overlay: &Overlay,
     no_uses: bool,
     opts: &SyncOptions,
-) -> Result<bool> {
-    let _progress = ui::progress::current().phase(format!("Synchronizing {}", overlay.name));
+) -> Result<(PathBuf, DesiredTree)> {
     let ctx = Context::builder()
         .dry_run(opts.dry_run)
         .no_prompt(opts.no_prompt)
@@ -283,8 +290,15 @@ async fn sync_overlay(
     // Full `uses` graph (not `build_own`): sync reconciles everything an
     // overlay pulls in, exactly like `status`/`diff`/`Overlay::apply` do.
     let desired = DesiredTree::build(&ctx, overlay)?;
-    let outcomes = sync::sync_local(&desired, opts).await?;
+    Ok((target, desired))
+}
 
+fn report_sync_overlay(
+    cli: &CLI,
+    overlay: &Overlay,
+    target: &Path,
+    outcomes: &[SyncOutcome],
+) -> Result<bool> {
     if outcomes.is_empty() {
         if cli.verbose {
             ui::info(format!(
@@ -311,10 +325,10 @@ async fn sync_overlay(
     // Unconditional summary (mirrors `status::Report::counts()`), so a
     // plain `over sync` still reports e.g. "1 up to date" without needing
     // `--verbose` — only the noisier per-checkout lines below are gated.
-    ui::info(format!("  {}", summarize(&outcomes))).ok();
+    ui::info(format!("  {}", summarize(outcomes))).ok();
 
     let mut needs_attention = false;
-    for outcome in &outcomes {
+    for outcome in outcomes {
         needs_attention |= outcome.needs_attention();
         if cli.verbose || !matches!(outcome, SyncOutcome::UpToDate { .. }) {
             ui::info(format!("  {outcome}")).ok();

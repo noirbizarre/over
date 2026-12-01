@@ -291,10 +291,20 @@ pub(crate) fn merge_directory_permissions(
 pub(crate) fn directory_metadata(
     tree: &DesiredTree,
 ) -> anyhow::Result<std::collections::BTreeMap<PathBuf, crate::overlays::Permissions>> {
+    directory_metadata_many(std::slice::from_ref(tree))
+}
+
+pub(crate) fn directory_metadata_many(
+    trees: &[DesiredTree],
+) -> anyhow::Result<std::collections::BTreeMap<PathBuf, crate::overlays::Permissions>> {
     use anyhow::Context as _;
     let mut directories =
         std::collections::BTreeMap::<PathBuf, (crate::target_fs::Access, String)>::new();
-    for entry in tree.entries() {
+    // Keep each root's scaffold decisions and rendering while comparing all physical containers.
+    for (tree, entry) in trees
+        .iter()
+        .flat_map(|tree| tree.entries().iter().map(move |entry| (tree, entry)))
+    {
         let assignments = if entry.intent.is_virtual_checkout() {
             crate::materialize::virtual_checkout::metadata::directory_assignments(entry)?
         } else if matches!(entry.intent, MaterializationIntent::Directory) {

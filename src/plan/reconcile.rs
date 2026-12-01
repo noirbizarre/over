@@ -23,10 +23,39 @@ pub(crate) struct DirectoryMetadata(
 
 impl DirectoryMetadata {
     pub(crate) fn prepare(desired: &DesiredTree) -> Result<Self> {
+        Self::prepare_many(std::slice::from_ref(desired))
+    }
+
+    pub(crate) fn prepare_many(desired: &[DesiredTree]) -> Result<Self> {
         Ok(Self(
             Vec::new(),
-            crate::desired::ownership::directory_metadata(desired)?,
+            crate::desired::ownership::directory_metadata_many(desired)?,
         ))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Capture established checkout containers around publication, including newly created parents.
+    pub(crate) fn capture_checkout(&mut self, entry: &DesiredEntry) -> Result<()> {
+        for (path, access) in
+            crate::materialize::virtual_checkout::metadata::directory_assignments(entry)?
+        {
+            if !access.has_metadata() {
+                continue;
+            }
+            match access.fs.metadata(&path, false) {
+                Ok(node) if node.is_dir() => self.0.push((
+                    crate::target_fs::MetadataGuard::capture(&access.fs, &path)?,
+                    access.permissions,
+                )),
+                Ok(_) => {}
+                Err(error) if crate::target_fs::is_not_found(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn finish(self, result: Result<()>) -> Result<()> {

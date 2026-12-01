@@ -115,6 +115,270 @@ fn commit_all(repo: &git2::Repository) {
 
 #[cfg(unix)]
 #[rstest::rstest]
+fn sync_finalizes_shared_directories_after_every_participant_publishes(
+    #[values("ordinary", "generated", "mixed")] backend: &str,
+    #[values(false, true)] reversed: bool,
+    #[values(false, true)] all: bool,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    for app in ["git", "ssh"] {
+        if backend == "generated" || (backend == "mixed" && app == "git") {
+            fs::write(
+                fixture.source.join(format!("apps/{app}/over.yaml")),
+                "rules:\n  - {path: '**/*.jinja', template: true, strip_extension: true}\n",
+            )
+            .unwrap();
+            fs::write(
+                fixture
+                    .source
+                    .join(format!("apps/{app}/.config/systemd/user/{app}.jinja")),
+                format!("rendered {app}"),
+            )
+            .unwrap();
+            fs::remove_file(
+                fixture
+                    .source
+                    .join(format!("apps/{app}/.config/systemd/user/{app}")),
+            )
+            .unwrap();
+        }
+    }
+    if reversed {
+        fs::write(
+            fixture.source.join("hosts/laptop/over.yaml"),
+            "uses: [apps/ssh, apps/git]\n",
+        )
+        .unwrap();
+    }
+    commit_all(&fixture.repo());
+    fixture.apply();
+    let directory = fixture.home.join(".config/systemd/user");
+    assert_ne!(
+        fs::metadata(&directory).unwrap().permissions().mode() & 0o200,
+        0
+    );
+    for app in ["git", "ssh"] {
+        let policy = fixture.source.join(format!("apps/{app}/over.yaml"));
+        let mut descriptor = fs::read_to_string(&policy).unwrap_or_else(|_| "rules:\n".into());
+        descriptor.push_str("  - {path: .config/systemd/user, permissions: '0500'}\n");
+        fs::write(policy, descriptor).unwrap();
+        let extension = if backend == "generated" || (backend == "mixed" && app == "git") {
+            ".jinja"
+        } else {
+            ""
+        };
+        fs::write(
+            fixture.source.join(format!(
+                "apps/{app}/.config/systemd/user/new-{app}{extension}"
+            )),
+            format!("new {app}"),
+        )
+        .unwrap();
+    }
+    commit_all(&fixture.repo());
+    let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let state = fs::read(&state_path).unwrap();
+    let index = fs::read(fixture.repo().path().join("index")).unwrap();
+    fixture
+        .command("sync")
+        .arg(if all { "--all" } else { "hosts/laptop" })
+        .args(["--dry-run", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    assert_eq!(fs::read(&state_path).unwrap(), state);
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
+    );
+    assert_ne!(
+        fs::metadata(&directory).unwrap().permissions().mode() & 0o200,
+        0
+    );
+    for app in ["git", "ssh"] {
+        assert!(!directory.join(format!("new-{app}")).exists());
+    }
+    let mut command = fixture.command("sync");
+    command
+        .arg(if all { "--all" } else { "hosts/laptop" })
+        .args(["--no-prompt", "--target"])
+        .arg(&fixture.home);
+    let output = command.output().unwrap();
+    let mode = fs::metadata(&directory).unwrap().permissions().mode() & 0o777;
+    // Reopen before asserting so a failing regression can still clean up its fixture.
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(mode, 0o500);
+    for app in ["git", "ssh"] {
+        assert_eq!(
+            fs::read_to_string(directory.join(format!("new-{app}"))).unwrap(),
+            format!("new {app}")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+fn failed_sync_still_finalizes_directories_of_published_participants(
+    #[values(false, true)] all: bool,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    fixture.apply();
+    if all {
+        // Separate selected roots must share failure finalization even without a common uses graph.
+        fs::write(fixture.source.join("hosts/laptop/over.yaml"), "{}").unwrap();
+    }
+    for app in ["git", "ssh"] {
+        fs::write(
+            fixture.source.join(format!("apps/{app}/over.yaml")),
+            "rules:\n  - {path: .config/systemd/user, permissions: '0500'}\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        fixture.source.join("apps/git/.config/systemd/user/new-git"),
+        "published",
+    )
+    .unwrap();
+    fs::write(
+        fixture.source.join("apps/ssh/.config/systemd/user/ssh"),
+        "source update",
+    )
+    .unwrap();
+    commit_all(&fixture.repo());
+    let directory = fixture.home.join(".config/systemd/user");
+    let readonly = directory.join("ssh");
+    // The later participant fails preflight after the first has already published.
+    fs::set_permissions(&readonly, fs::Permissions::from_mode(0o444)).unwrap();
+    let output = fixture
+        .command("sync")
+        .arg(if all { "--all" } else { "hosts/laptop" })
+        .args(["--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .output()
+        .unwrap();
+    let mode = fs::metadata(&directory).unwrap().permissions().mode() & 0o777;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&readonly, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("read-only"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(mode, 0o500);
+    assert_eq!(fs::read(directory.join("new-git")).unwrap(), b"published");
+    assert_eq!(fs::read(readonly).unwrap(), b"ssh\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_all_preflights_directory_policies_across_independent_roots() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    fs::write(fixture.source.join("hosts/laptop/over.yaml"), "{}").unwrap();
+    for (app, mode) in [("git", "0500"), ("ssh", "0700")] {
+        fs::write(
+            fixture.source.join(format!("apps/{app}/over.yaml")),
+            format!("rules:\n  - {{path: .config/systemd/user, permissions: '{mode}'}}\n"),
+        )
+        .unwrap();
+        fs::write(
+            fixture
+                .source
+                .join(format!("apps/{app}/.config/systemd/user/new-{app}")),
+            "never publish",
+        )
+        .unwrap();
+    }
+    commit_all(&fixture.repo());
+    let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let state = fs::read(&state_path).unwrap();
+    let index = fs::read(fixture.repo().path().join("index")).unwrap();
+    fixture
+        .command("sync")
+        .args(["--all", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .failure()
+        .stderr(contains("conflicting directory metadata"));
+    assert_eq!(fs::read(state_path).unwrap(), state);
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
+    );
+    for app in ["git", "ssh"] {
+        assert!(
+            !fixture
+                .home
+                .join(format!(".config/systemd/user/new-{app}"))
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn sync_all_preserves_independent_root_rendering_contexts() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.source.join("hosts/laptop/over.yaml"),
+        "mode: symlink\n",
+    )
+    .unwrap();
+    for app in ["git", "ssh"] {
+        fs::write(fixture.source.join(format!("apps/{app}/over.yaml")),
+            format!("data: {{value: {app}}}\nrules:\n  - {{path: '**/*.jinja', template: true, strip_extension: true}}\n")).unwrap();
+        fs::write(
+            fixture
+                .source
+                .join(format!("apps/{app}/.env.d/{app}.jinja")),
+            "{{ data.value }} base",
+        )
+        .unwrap();
+        fs::remove_file(fixture.source.join(format!("apps/{app}/.env.d/{app}"))).unwrap();
+    }
+    commit_all(&fixture.repo());
+    for app in ["git", "ssh"] {
+        fixture
+            .command("apply")
+            .arg(format!("apps/{app}"))
+            .args(["--no-prompt", "--target"])
+            .arg(&fixture.home)
+            .assert()
+            .success();
+        fs::write(
+            fixture
+                .source
+                .join(format!("apps/{app}/.env.d/{app}.jinja")),
+            "{{ data.value }} updated",
+        )
+        .unwrap();
+    }
+    commit_all(&fixture.repo());
+    fixture
+        .command("sync")
+        .args(["--all", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    for app in ["git", "ssh"] {
+        assert_eq!(
+            fs::read_to_string(fixture.home.join(format!(".env.d/{app}"))).unwrap(),
+            format!("{app} updated")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
 #[case("mode", false, false)]
 #[case("mode", true, false)]
 #[case("mode", false, true)]
