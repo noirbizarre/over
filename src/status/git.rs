@@ -115,9 +115,10 @@ pub(crate) fn inspect_reporting(entry: &DesiredEntry) -> Result<Status> {
 /// tracking branch — exactly what this module always computed before
 /// #140.
 ///
-/// `pub(crate)`: used directly by [`inspect`] for the root sync surface,
-/// and by `crate::unapply` for its removal-safety gate on *every* `Checkout`
-/// entry (root or declared) — see the module doc.
+/// Used by [`inspect_runtime`] for full root-checkout inspection and by
+/// `crate::unapply` for its removal-safety gate on *every* `Checkout` entry
+/// (root or declared). Reporting uses provisioning-only inspection instead;
+/// ordinary Git manages these repositories, not virtual-checkout sync.
 pub(crate) fn inspect_content(entry: &DesiredEntry) -> Result<Status> {
     let Provenance::Git { config, .. } = &entry.provenance else {
         unreachable!(
