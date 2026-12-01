@@ -104,9 +104,24 @@ impl Repository {
 
     /// Discover a single root descriptor without mistaking broken paths for absence.
     pub fn root_descriptor(&self) -> Result<Option<PathBuf>> {
+        Self::descriptor_in(&self.root, "root")
+    }
+
+    /// Locate an overlay's own descriptor or choose a new path in the preferred format.
+    pub fn editable_overlay_descriptor(&self, name: &str) -> Result<PathBuf> {
+        let directory = self.overlay_directory(name)?;
+        if let Some(descriptor) = Self::descriptor_in(&directory, "overlay")? {
+            return Ok(descriptor);
+        }
+        // Only new files need format policy; malformed existing descriptors remain repairable.
+        let format = self.preferred_format().unwrap_or_default();
+        Ok(directory.join(format!("{BASENAME}.{}", format.extension())))
+    }
+
+    fn descriptor_in(directory: &std::path::Path, scope: &str) -> Result<Option<PathBuf>> {
         let mut descriptors = Vec::new();
         for ext in EXTENSIONS {
-            let path = self.root.join(format!("{BASENAME}.{ext}"));
+            let path = directory.join(format!("{BASENAME}.{ext}"));
             match std::fs::symlink_metadata(&path) {
                 Ok(_) => {
                     // Follow valid descriptor links, but never offer to replace a dangling one.
@@ -114,7 +129,7 @@ impl Repository {
                         .with_context(|| format!("failed to inspect {}", path.display()))?
                         .is_file()
                     {
-                        bail!("root descriptor {} must be a file", path.display());
+                        bail!("{scope} descriptor {} must be a file", path.display());
                     }
                     descriptors.push(path);
                 }
@@ -127,8 +142,8 @@ impl Repository {
         }
         if descriptors.len() > 1 {
             bail!(
-                "expected exactly one root over.toml, over.yaml or over.yml in {} (found {})",
-                self.root.display(),
+                "expected exactly one {scope} over.toml, over.yaml or over.yml in {} (found {})",
+                directory.display(),
                 descriptors.len()
             );
         }
@@ -253,10 +268,14 @@ impl Repository {
             .replace('\\', "/"))
     }
 
-    /// Get an overlay by its name/relative path
-    pub fn get(&self, name: &str) -> Result<Overlay> {
+    fn overlay_directory(&self, name: &str) -> Result<PathBuf> {
         let root = self.root.join(name);
         let root = super::mapping::lexical(&root);
+        anyhow::ensure!(
+            root.starts_with(&self.root),
+            "overlay '{name}' is outside repository {}",
+            self.root.display()
+        );
         anyhow::ensure!(
             !root.starts_with(self.root.join(".over")),
             ".over is reserved repository administration"
@@ -268,6 +287,13 @@ impl Repository {
                 root.display()
             );
         }
+        anyhow::ensure!(root.is_dir(), "overlay '{name}' must be a directory");
+        Ok(root)
+    }
+
+    /// Get an overlay by its name/relative path
+    pub fn get(&self, name: &str) -> Result<Overlay> {
+        let root = self.overlay_directory(name)?;
         if let Some(cache) = &self.loaded
             && let Some(overlay) = cache
                 .lock()
