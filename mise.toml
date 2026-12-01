@@ -11,13 +11,12 @@
 # Resolve tools through mise.lock and keep it updated.
 lockfile = true
 
-# Do not let mise adopt `rust-toolchain.toml`.
-# Rust is installed by rustup locally and by `dtolnay/rust-toolchain` in CI,
-# which handle per-job components and cross-compilation targets that mise does not.
-# Leaving both in charge would have mise shadow the toolchain CI just installed.
+# The explicit Rust entry supplies native wrapping. Avoid a second request
+# from the version file; runtime selection below preserves CI's toolchain.
 idiomatic_version_file_enable_tools = []
 
 [tools]
+mr-boxington = "latest"
 actionlint = "latest"
 # actionlint silently skips its shellcheck integration when the binary is absent
 shellcheck = "latest"
@@ -39,6 +38,30 @@ uv = "latest"
 # Add project-wide tools here; tools needed by only one task belong on that task.
 devcontainer-cli = "latest"
 # --- end project-specific tools ---
+
+# Mise orders tool paths by declaration order. Keep Rust after cargo tools so
+# older binaries in $CARGO_HOME/bin cannot shadow the project's locked versions.
+# Keep the install request stable and lockable; runtime selection lives in env.
+rust = { version = "stable", components = [
+  "rustfmt",
+  "clippy",
+], mr_boxington = true }
+
+[env]
+# dtolnay selects a rustup default, not RUSTUP_TOOLCHAIN. Explicit selections
+# win; otherwise retain that default in Actions and the project's channel locally.
+RUSTUP_TOOLCHAIN = """
+{%- if env.RUSTUP_TOOLCHAIN | default(value='', boolean=true) -%}
+{{ env.RUSTUP_TOOLCHAIN }}
+{%- elif env.GITHUB_ACTIONS | default(value='') == 'true' -%}
+{{ exec(command='rustup default') | trim | split(pat=' ') | first }}
+{%- else -%}
+stable
+{%- endif -%}
+"""
+# Keep existing target outputs in place; automatic cache collection follows
+# the developer's global mbx policy (or mbx's bounded defaults).
+MBX_TARGET_VIEWS = "0"
 
 [hooks]
 postinstall = [
@@ -67,16 +90,17 @@ outputs = [
   "target/debug/libover.rlib",
 ]
 # Keep freshness checks and Docker's default input aligned even with CARGO_TARGET_DIR set.
-run = "cargo build --target-dir target"
+run = "cargo build --locked --target-dir target"
 
 [tasks.test]
 description = "Run tests (accepts nextest selectors)"
 raw_args = true
-run = "cargo nextest run"
+run = "cargo nextest run --locked"
 
 [tasks.cover]
 description = "Run tests with coverage"
-run = "cargo llvm-cov nextest"
+raw_args = true
+run = "cargo llvm-cov nextest --locked"
 
 [tasks.format]
 description = "Format the code"
@@ -91,7 +115,7 @@ description = "Lint the code"
 # `-Dclippy::all` rather than the template's `-D warnings`: this predates the
 # template attachment and AGENTS.md documents it as the convention. Keep this
 # task aligned with that guidance; Clippy runs explicitly and in CI, not hooks.
-run = "cargo clippy --all-targets --all-features -- -Dclippy::all"
+run = "cargo clippy --locked --all-targets --all-features -- -Dclippy::all"
 
 [tasks.spell]
 description = "Check spelling"
@@ -130,11 +154,11 @@ depends = ["check", "docs:build"]
 [tasks.cli]
 description = "Run over from source"
 raw_args = true
-run = "cargo run --bin over --"
+run = "cargo run --locked --bin over --"
 
 [tasks.setup]
 description = "Install over locally, into ~/.cargo/bin"
-run = "cargo install --path . --force"
+run = "cargo install --locked --path . --force"
 
 # --- Documentation ----------------------------------------------------------
 

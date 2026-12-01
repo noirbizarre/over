@@ -21,12 +21,8 @@ env:
   MISE_NO_HOOKS: "1"
   RUST_BACKTRACE: full
 
-  # sccache caches individual objects, so a Cargo.lock bump doesn't force a full rebuild the way rust-cache's key does.
-  RUSTC_WRAPPER: sccache
-  # Incremental compilation's on-disk state can't be reused by sccache, so the two are mutually exclusive.
+  # Shared action caching cannot reuse Cargo's private incremental state.
   CARGO_INCREMENTAL: "0"
-  # Backs sccache with GitHub's own Actions cache instead of a separate cloud bucket and its credentials.
-  SCCACHE_GHA_ENABLED: "true"
   # lld-link ships with windows-latest (no install step) and links faster than link.exe; nextest links one binary
   # per test target, so this matters. Scoped to this triple, so it's a no-op on Linux/macOS — which already
   # defaults to Apple's own faster linker on Xcode 15+.
@@ -48,12 +44,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
 
       # Clippy checks target metadata, but build scripts and procedural macros still need linking.
       - uses: rui314/setup-mold@v1
-
-      - uses: mozilla-actions/sccache-action@v0.0.11
 
       # Tool versions come from mise.toml + mise.lock, so CI runs exactly
       # what `mise run default` runs locally. No pinned mise version: an
@@ -62,6 +55,13 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           cache: true
+
+      # Includes Cargo downloads and target outputs; do not duplicate rust-cache.
+      # Workload generations scope fallback restores too, unlike key suffixes.
+      # PRs restore only: archiving large target trees delays feedback and churns the cache budget.
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: lint-v1
 
       # Run the same hooks as `git commit`, then the heavier Rust lint task
       # separately so committing does not require a Clippy compilation.
@@ -78,7 +78,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Validate the release setup
-        run: gh ship validate
+        run: mise run ship:validate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -130,9 +130,9 @@ jobs:
         uses: ./.github/actions/setup-windows
         if: runner.os == 'Windows'
 
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: mozilla-actions/sccache-action@v0.0.11
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: tests-${{ matrix.os.flag }}-v1
 
       - name: Verify Windows build storage
         if: runner.os == 'Windows'
@@ -145,7 +145,7 @@ jobs:
           LLVM_PROFILE_FILE_NAME: ${{ runner.os == 'macOS' && '%m.profraw' || '%m-%b.profraw' }}
           # %b requires a build ID in each instrumented binary; Darwin keeps its native linker settings.
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C link-arg=/build-id' || runner.os == 'Linux' && '-C link-arg=-Wl,--build-id=sha1' || '' }}
-        run: cargo llvm-cov nextest --profile ci --lcov --output-path lcov.info
+        run: mise run cover --profile ci --lcov --output-path lcov.info
 
       # Debug runs need raw inputs even when a corrupt profile prevents generating lcov.info.
       - name: Upload coverage artifacts
@@ -200,26 +200,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
-      - uses: Swatinem/rust-cache@v2
 
       # This job is Linux-only, so mold always applies (see the lint job).
       - uses: rui314/setup-mold@v1
-
-      - uses: mozilla-actions/sccache-action@v0.0.11
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: msrv-v1
 
       # `check`, not `test`: dev-dependencies routinely require a newer
       # toolchain than the crate itself, and the MSRV is a promise about
       # consuming the library, not about developing it.
       - name: Check
-        run: cargo check --all-targets
+        run: mbx check --locked --all-targets
 
   # PRs check every target cheaply; main also supplies optimized binaries for images.
   build:
     name: 🏗️ Build (${{ matrix.build.label }})
     runs-on: ${{ matrix.build.runner }}
     env:
-      # cross's containers do not contain the caller's sccache executable.
-      RUSTC_WRAPPER: ""
       RUSTFLAGS: -D warnings
       PROFILE: ${{ github.event_name == 'pull_request' && 'dev' || 'release' }}
     strategy:
@@ -243,9 +241,10 @@ jobs:
       - name: Tune Windows runner
         uses: ./.github/actions/setup-windows
         if: runner.os == 'Windows'
-      - uses: Swatinem/rust-cache@v2
+      # Separate profiles so main's optimized builds do not evict PR baselines.
+      - uses: jdx/mr-boxington-action@v1
         with:
-          key: build-${{ env.PROFILE }}-${{ matrix.build.target }}
+          cache-generation: build-${{ env.PROFILE }}-${{ matrix.build.target }}-v1
       - uses: taiki-e/install-action@cross
         if: matrix.build.cross
       # Exercise the same CRT choice as downloaded Windows release binaries.
@@ -264,7 +263,7 @@ jobs:
           if [ "${CROSS:-}" = "true" ]; then
             cross build --profile "$PROFILE" --locked --target "$TARGET" --features vendored
           else
-            cargo build --profile "$PROFILE" --locked --target "$TARGET" --features vendored
+            mbx build --profile "$PROFILE" --locked --target "$TARGET" --features vendored
           fi
 
       - name: Upload binary
