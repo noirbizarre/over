@@ -30,6 +30,10 @@ Or download a binary from the
 See [all installation options](https://github.com/noirbizarre/over#installation)
 for supported platforms. The walkthrough below uses Git and a POSIX shell.
 
+Optionally enable [shell integration](commands/completion.md#optional-shell-integration)
+for completions and current-shell helpers such as [`over cd`](commands/cd.md).
+Over remains fully usable without integration.
+
 For development containers, use the [Over Feature](devcontainer.md) to install
 Over and apply overlays in your existing development image.
 
