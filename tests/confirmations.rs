@@ -374,8 +374,17 @@ fn removal_confirmations_highlight_unquoted_names_and_paths(
             "{transcript:?}"
         );
     }
+    // Git canonicalizes repository paths (notably /var -> /private/var on macOS).
+    let path = if args[0] == "user" {
+        git2::Repository::open(&fixture.source)
+            .unwrap()
+            .path()
+            .to_path_buf()
+    } else {
+        fixture.source.clone()
+    };
     assert_eq!(
-        transcript.contains(&format!("\x1b[34m{}", fixture.source.display())),
+        transcript.contains(&format!("\x1b[34m{}", path.display())),
         color,
         "{transcript:?}"
     );
