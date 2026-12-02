@@ -752,6 +752,15 @@ mod tests {
         (td, repo)
     }
 
+    #[test]
+    fn unknown_git_config_fields_reject_the_descriptor() {
+        let (td, repo) = repo_and_root();
+        td.child("app/over.yaml")
+            .write_str("git_config:\n  ignores: [user.*]\n")
+            .unwrap();
+        assert!(repo.get("app").is_err());
+    }
+
     #[rstest]
     #[case(false, false)]
     #[case(true, false)]
