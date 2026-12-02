@@ -573,6 +573,12 @@ trailing newlines preserve blank lines and are significant. Existing marker
 layouts remain readable; applying an unchanged block does not rewrite it.
 Empty `content` sidecars are skipped. Block operations also support empty blocks.
 
+LF and CRLF marker lines are recognized. New marker lines and separators follow
+the existing block or destination's line-ending convention; the literal payload
+keeps its declared line endings. Bytes outside the managed block are preserved,
+including comments, blank lines, and mixed line endings. The same preservation
+applies to Over's managed Git exclude blocks.
+
 Hand-edited managed content is a conflict, never silently overwritten. Unapply
 removes only the block, preserving unrelated content. Use
 [permissions](#file-permissions) to manage the destination's mode.

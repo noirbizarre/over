@@ -1129,13 +1129,30 @@ pub fn configure_filters(repo: &git2::Repository) -> Result<()> {
     // libgit2 replaces this path through its own lockfile; Windows cannot replace
     // the destination while NamedTempFile still holds its open handle.
     let copy = copy.into_temp_path();
-    let mut config = git2::Config::open(&copy)?;
-    for (name, command) in &commands {
-        config.set_str(name, command)?;
+    let source = fs::read_to_string(&copy)?;
+    {
+        // Preserve Git's single-value validation (notably duplicate-filter refusal)
+        // while keeping its normalized rendering confined to the unpublished copy.
+        let mut config = git2::Config::open(&copy)?;
+        for (name, command) in &commands {
+            config.set_str(name, command)?;
+        }
+        for (name, value) in booleans {
+            config.set_bool(name, value)?;
+        }
     }
-    for (name, value) in booleans {
-        config.set_bool(name, value)?;
-    }
+    let edits = commands
+        .iter()
+        .map(|(name, command)| ((*name).to_owned(), Some(command.clone().into())))
+        .chain(
+            booleans
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), Some(value.to_string().into()))),
+        )
+        .collect();
+    let edited = crate::document_edit::git::edit(&source, &edits)?;
+    fs::write(&copy, &edited)?;
+    let config = git2::Config::open(&copy)?;
     // Included later values must not silently shadow commands written to the copy.
     for (name, command) in &commands {
         ensure!(
@@ -1150,7 +1167,9 @@ pub fn configure_filters(repo: &git2::Repository) -> Result<()> {
         );
     }
     drop(config);
-    lock.publish(&path, &fs::read(&copy)?)?;
+    if edited != source {
+        lock.publish(&path, edited.as_bytes())?;
+    }
     #[cfg(unix)]
     File::open(repo.commondir())?.sync_all()?;
     Ok(())

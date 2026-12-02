@@ -1070,11 +1070,8 @@ fn update_with_ingestion(
         }
     })?;
     let worktree_attributes = attributes.clone();
-    let attributes = attributes.replace("\r\n", "\n");
+    let newline = crate::document_edit::newline(&attributes);
     let mut proposed = attributes.clone();
-    if !proposed.ends_with('\n') && !proposed.is_empty() {
-        proposed.push('\n');
-    }
     let mut paths = Vec::new();
     for pattern in patterns {
         ensure!(
@@ -1102,8 +1099,11 @@ fn update_with_ingestion(
             pattern.clone()
         };
         let quoted = serde_json::to_string(&rule)?;
+        if !proposed.ends_with('\n') && !proposed.is_empty() {
+            proposed.push_str(newline);
+        }
         proposed.push_str(&format!(
-            "{quoted} {} -text\n",
+            "{quoted} {} -text{newline}",
             if add {
                 "filter=over diff=over"
             } else {
@@ -1291,11 +1291,13 @@ fn update_with_ingestion(
             index.add(&entry)?;
         }
     }
+    // Raw blob staging bypasses Git's line-ending conversion; keep canonical
+    // attributes in the index while retaining the source bytes for the worktree.
     stage_blob(
         &mut index,
         repo,
         Path::new(".gitattributes"),
-        proposed.as_bytes(),
+        &attribute_bytes(proposed.as_bytes()),
     )?;
     for path in access_files
         .keys()
@@ -1336,11 +1338,8 @@ fn update_with_ingestion(
     snapshots.extend(removals.iter().map(|path| root.join(path)));
     snapshots.extend(working_changes.keys().cloned());
     let index_bytes = index_bytes(repo, &index)?;
-    let working_proposed = if worktree_attributes.contains("\r\n") {
-        proposed.replace('\n', "\r\n")
-    } else {
-        proposed.clone()
-    };
+    // Proposed attributes already retain the original bytes and chosen rule terminators.
+    let working_proposed = proposed;
     let mut expected = BTreeMap::from([
         (
             attributes_path.clone(),

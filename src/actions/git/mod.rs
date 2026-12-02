@@ -306,17 +306,13 @@ impl Action for EnsureGitRepository {
 
                 // Associate the overlay with this repository so that
                 // subsequent `over git mount` skips the overlay prompt.
-                let mut git_config = repo.config().with_context(|| {
-                    format!("failed to open git config for {}", repo_path.display())
-                })?;
-                git_config
-                    .set_str("over.overlay", &overlay_name)
-                    .with_context(|| {
-                        format!(
-                            "failed to set over.overlay in git config for {}",
-                            repo_path.display()
-                        )
-                    })?;
+                crate::document_edit::git::write(
+                    &repo.commondir().join("config"),
+                    std::collections::BTreeMap::from([(
+                        "over.overlay".into(),
+                        Some(overlay_name.into()),
+                    )]),
+                )?;
 
                 Ok::<(), anyhow::Error>(())
             })
@@ -375,6 +371,28 @@ fn ensure_remotes_inner(
     remotes: &HashMap<String, config::RemoteConfig>,
     verbose: bool,
 ) -> Result<()> {
+    for name in remotes.keys() {
+        anyhow::ensure!(git2::Remote::is_valid_name(name), "invalid remote name");
+    }
+    if remotes
+        .values()
+        .any(|remote| remote.fetch.is_some() || remote.push.is_some())
+    {
+        // git2 exposes refspec parsing only through persisted remote APIs. Stage
+        // native validation elsewhere so an invalid spec cannot publish even a URL change.
+        let temporary = tempfile::tempdir()?;
+        let validation = Repository::init_bare(temporary.path())?;
+        for (name, remote) in remotes {
+            if let Some(fetch) = &remote.fetch {
+                validation.remote_with_fetch(name, &remote.url, fetch)?;
+            } else {
+                validation.remote(name, &remote.url)?;
+            }
+            if let Some(push) = &remote.push {
+                validation.remote_add_push(name, push)?;
+            }
+        }
+    }
     let existing_remotes = repo.remotes()?;
     let existing_names: Vec<&str> = existing_remotes
         .iter()
@@ -382,12 +400,18 @@ fn ensure_remotes_inner(
         .collect();
 
     for (name, remote_config) in remotes {
+        let config_path = repo.commondir().join("config");
         if existing_names.contains(&name.as_str()) {
             // Remote exists — update URL if different
             let existing = repo.find_remote(name.as_str())?;
             if existing.url().ok() != Some(remote_config.url.as_str()) {
-                repo.remote_set_url(name, &remote_config.url)
-                    .map_err(|error| operation_error("failed to update remote URL", error))?;
+                crate::document_edit::git::write(
+                    &config_path,
+                    std::collections::BTreeMap::from([(
+                        format!("remote.{name}.url"),
+                        Some(remote_config.url.clone().into()),
+                    )]),
+                )?;
                 if verbose {
                     ui::info("  Updated remote URL").ok();
                 }
@@ -395,13 +419,20 @@ fn ensure_remotes_inner(
             drop(existing);
         } else {
             // Create new remote
-            if let Some(fetch) = &remote_config.fetch {
-                repo.remote_with_fetch(name, &remote_config.url, fetch)
-                    .map_err(|error| operation_error("failed to create remote", error))?;
-            } else {
-                repo.remote(name, &remote_config.url)
-                    .map_err(|error| operation_error("failed to create remote", error))?;
-            }
+            let fetch = remote_config
+                .fetch
+                .clone()
+                .unwrap_or_else(|| format!("+refs/heads/*:refs/remotes/{name}/*"));
+            crate::document_edit::git::write(
+                &config_path,
+                std::collections::BTreeMap::from([
+                    (
+                        format!("remote.{name}.url"),
+                        Some(remote_config.url.clone().into()),
+                    ),
+                    (format!("remote.{name}.fetch"), Some(fetch.into())),
+                ]),
+            )?;
             if verbose {
                 ui::info("  Added remote").ok();
             }
@@ -410,19 +441,11 @@ fn ensure_remotes_inner(
         if let Some(fetch) = &remote_config.fetch {
             let existing = repo.find_remote(name)?.fetch_refspecs()?;
             if existing.len() != 1 || existing.get(0)? != Some(fetch.as_str()) {
-                let mut git_cfg = repo.config()?;
                 let key = format!("remote.{name}.fetch");
-                // Replacing each matching multivar separately would leave duplicate refspecs.
-                match git_cfg.remove_multivar(&key, ".*") {
-                    Ok(()) => {}
-                    Err(error) if error.code() == git2::ErrorCode::NotFound => {}
-                    Err(error) => {
-                        return Err(error).with_context(|| format!("failed to clear {key}"));
-                    }
-                }
-                git_cfg
-                    .set_str(&key, fetch)
-                    .with_context(|| format!("failed to set {key}"))?;
+                crate::document_edit::git::write(
+                    &config_path,
+                    std::collections::BTreeMap::from([(key, Some(fetch.clone().into()))]),
+                )?;
             }
         }
 
@@ -436,28 +459,45 @@ fn ensure_remotes_inner(
                 .any(|r| r == push.as_str());
             drop(existing);
             if !already_has {
-                repo.remote_add_push(name, push)?;
+                let mut values = repo
+                    .find_remote(name)?
+                    .push_refspecs()?
+                    .into_iter()
+                    .map(|value| {
+                        value?
+                            .map(str::to_owned)
+                            .ok_or_else(|| anyhow!("push refspec is not UTF-8"))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                values.push(push.clone());
+                crate::document_edit::git::write(
+                    &config_path,
+                    std::collections::BTreeMap::from([(
+                        format!("remote.{name}.push"),
+                        Some(config::ConfigValue::Multiple(values)),
+                    )]),
+                )?;
             }
         }
 
         // Apply arbitrary extra config keys to the remote section
         if !remote_config.extras.is_empty() {
-            let mut git_cfg = repo.config()?;
             for (key, value) in &remote_config.extras {
                 let config_key = format!("remote.{name}.{key}");
-                git_cfg
-                    .set_str(&config_key, value)
-                    .with_context(|| format!("failed to set {config_key}"))?;
+                crate::document_edit::git::write(
+                    &config_path,
+                    std::collections::BTreeMap::from([(config_key, Some(value.clone().into()))]),
+                )?;
             }
         }
 
         // Apply tagopt
         if let Some(tagopt) = &remote_config.tagopt {
-            let mut git_cfg = repo.config()?;
             let config_key = format!("remote.{name}.tagopt");
-            git_cfg
-                .set_str(&config_key, tagopt)
-                .with_context(|| format!("failed to set {config_key}"))?;
+            crate::document_edit::git::write(
+                &config_path,
+                std::collections::BTreeMap::from([(config_key, Some(tagopt.clone().into()))]),
+            )?;
         }
     }
 
@@ -624,12 +664,15 @@ fn apply_git_config<V: Clone + Into<config::ConfigValue>>(
     verbose: bool,
 ) -> Result<()> {
     // A repository config handle includes global files; only edit the shared local file.
-    let mut git_cfg = git2::Config::open(&repo.commondir().join("config"))?;
-    for (key, value) in entries {
+    crate::document_edit::git::write(
+        &repo.commondir().join("config"),
+        entries
+            .iter()
+            .map(|(key, value)| (key.clone(), Some(value.clone().into())))
+            .collect(),
+    )?;
+    for key in entries.keys() {
         let safe_key = display_key(key);
-        write_config_value(&mut git_cfg, key, &value.clone().into()).map_err(|error| {
-            operation_error(&format!("failed to set git config {safe_key}"), error)
-        })?;
         if verbose {
             ui::info(format!("  Set config {safe_key}")).ok();
         }
@@ -639,8 +682,7 @@ fn apply_git_config<V: Clone + Into<config::ConfigValue>>(
 
 /// Apply git config entries to a `config.worktree` file at the given path.
 ///
-/// Opens (or creates) the file via `git2::Config::open` and writes each
-/// entry.  This is used for both the bare repository's own
+/// Edits selected entries without reformatting the file. Used for the bare repository's own
 /// `.git/config.worktree` and for per-worktree files under
 /// `.git/worktrees/<name>/config.worktree`.
 fn apply_config_to_file<V: Clone + Into<config::ConfigValue>>(
@@ -648,46 +690,16 @@ fn apply_config_to_file<V: Clone + Into<config::ConfigValue>>(
     entries: &HashMap<String, V>,
     verbose: bool,
 ) -> Result<()> {
-    let mut cfg = git2::Config::open(path)
-        .with_context(|| format!("failed to open config at {}", path.display()))?;
-    for (key, value) in entries {
+    let edits = entries
+        .iter()
+        .map(|(key, value)| (key.clone(), Some(value.clone().into())))
+        .collect();
+    crate::document_edit::git::write(path, edits)?;
+    for key in entries.keys() {
         let safe_key = display_key(key);
-        write_config_value(&mut cfg, key, &value.clone().into()).map_err(|error| {
-            operation_error(
-                &format!("failed to set {safe_key} in {}", path.display()),
-                error,
-            )
-        })?;
         if verbose {
             ui::info(format!("  Set {} {safe_key}", path.display())).ok();
         }
-    }
-    Ok(())
-}
-
-/// Replace lists rather than matching existing values, preserving duplicate order on reapply.
-pub(crate) fn write_config_value(
-    config: &mut git2::Config,
-    key: &str,
-    value: &config::ConfigValue,
-) -> std::result::Result<(), git2::Error> {
-    // Programmatic callers can construct an empty enum variant despite deserialization guards.
-    if value.values().is_empty() {
-        return Err(git2::Error::from_str(
-            "Git config value lists must not be empty",
-        ));
-    }
-    match config.remove_multivar(key, ".*") {
-        Ok(()) => {}
-        Err(error) if error.code() == git2::ErrorCode::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    if let config::ConfigValue::Scalar(value) = value {
-        return config.set_str(key, value);
-    }
-    for value in value.values() {
-        // This expression cannot match a real value, so every call appends, including duplicates.
-        config.set_multivar(key, "a^", value)?;
     }
     Ok(())
 }
@@ -711,24 +723,22 @@ fn apply_per_worktree_config(
     }
 
     // Auto-managed shared config entries
-    let mut git_cfg = repo.config()?;
-    git_cfg
-        .set_str("extensions.worktreeConfig", "true")
-        .context("failed to set extensions.worktreeConfig")?;
+    let mut shared = std::collections::BTreeMap::from([(
+        "extensions.worktreeConfig".into(),
+        Some("true".to_owned().into()),
+    )]);
     if verbose {
         ui::info("  Set config extensions.worktreeConfig = true").ok();
     }
 
     let is_bare = config.worktree || config.worktrees.is_some();
     if is_bare {
-        git_cfg
-            .set_str("core.bare", "false")
-            .context("failed to set core.bare = false in shared config")?;
+        shared.insert("core.bare".into(), Some("false".to_owned().into()));
         if verbose {
             ui::info("  Set config core.bare = false").ok();
         }
     }
-    drop(git_cfg);
+    crate::document_edit::git::write(&repo.commondir().join("config"), shared)?;
 
     // Auto-managed + user entries in config.worktree
     let wt_config_path = repo.path().join("config.worktree");
@@ -1116,6 +1126,44 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![Some(fetch)]
         );
+    }
+
+    #[rstest::rstest]
+    #[case(Some("+refs/heads/*:refs/remotes/managed/main"), None)]
+    #[case(Some("refs/heads/main:refs/remotes/bad name"), None)]
+    #[case(None, Some("refs/heads/*:refs/heads/main"))]
+    #[case(None, Some("refs/heads/main:refs/heads/bad name"))]
+    fn invalid_remote_refspecs_leave_all_config_bytes_unchanged(
+        #[case] fetch: Option<&str>,
+        #[case] push: Option<&str>,
+        #[values(false, true)] existing: bool,
+    ) {
+        let (_td, repo) = create_source_repo();
+        if existing {
+            repo.remote("managed", "https://example.com/old.git")
+                .unwrap();
+        }
+        let valid = config::RemoteConfig {
+            url: "https://example.com/new.git".into(),
+            fetch: Some("+refs/heads/*:refs/remotes/managed/*".into()),
+            push: Some("refs/heads/main:refs/heads/main".into()),
+            tagopt: Some("--tags".into()),
+            extras: HashMap::from([("prune".into(), "true".into())]),
+        };
+        let mut invalid = valid.clone();
+        if let Some(fetch) = fetch {
+            invalid.fetch = Some(fetch.into());
+        }
+        if let Some(push) = push {
+            invalid.push = Some(push.into());
+        }
+        // A bad declaration must also prevent publication of other valid remotes.
+        let remotes = HashMap::from([("managed".into(), invalid), ("other".into(), valid)]);
+        let path = repo.commondir().join("config");
+        let before = fs::read(&path).unwrap();
+
+        assert!(ensure_remotes(&repo, &remotes, false).is_err());
+        assert_eq!(fs::read(path).unwrap(), before);
     }
 
     #[test]

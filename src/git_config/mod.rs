@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -395,11 +394,12 @@ impl Snapshot {
                         .entry(component.clone())
                         .or_insert_with(|| json!({}));
                 }
-                remove_key(config, "", key);
-                config
-                    .as_object_mut()
-                    .context("invalid config mapping")?
-                    .insert(key.clone(), serde_json::to_value(value)?);
+                if !replace_key(config, "", key, &serde_json::to_value(value)?) {
+                    config
+                        .as_object_mut()
+                        .context("invalid config mapping")?
+                        .insert(key.clone(), serde_json::to_value(value)?);
+                }
             }
         }
         let mut files = Vec::new();
@@ -407,11 +407,13 @@ impl Snapshot {
             if before.value == after.value {
                 continue;
             }
-            let bytes = if before.path.extension().is_some_and(|ext| ext == "toml") {
-                toml::to_string_pretty(&after.value)?.into_bytes()
-            } else {
-                serde_yml::to_string(&after.value)?.into_bytes()
-            };
+            let bytes = crate::document_edit::reconcile(
+                &before.path,
+                std::str::from_utf8(&before.original)?,
+                &before.value,
+                &after.value,
+            )?
+            .into_bytes();
             parse(&before.path, &bytes)?;
             files.push(FileEdit {
                 path: before.path.clone(),
@@ -430,34 +432,22 @@ impl Snapshot {
                 self.live.get(key).map(ConfigValue::values)
                     != value.as_ref().map(ConfigValue::values)
             }) {
-                let mut prepared = tempfile::NamedTempFile::new_in(
-                    self.live_path.parent().context("config has no parent")?,
+                let changed = edits
+                    .iter()
+                    .filter(|(key, value)| {
+                        self.live.get(*key).map(ConfigValue::values)
+                            != value.as_ref().map(ConfigValue::values)
+                    })
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                let after = crate::document_edit::git::edit(
+                    std::str::from_utf8(self.live_bytes.as_deref().unwrap_or_default())?,
+                    &changed,
                 )?;
-                prepared.write_all(self.live_bytes.as_deref().unwrap_or_default())?;
-                // libgit2 replaces its input via a lockfile; Windows blocks that rename while
-                // NamedTempFile holds the destination open. Keep cleanup ownership, not the handle.
-                let prepared = prepared.into_temp_path();
-                {
-                    let mut config = git2::Config::open(&prepared)?;
-                    for (key, value) in edits {
-                        // Remove all occurrences first: set replaces a multivar, rather than failing on it.
-                        match config.remove_multivar(key, ".*") {
-                            Ok(()) => {}
-                            Err(error) if error.code() == git2::ErrorCode::NotFound => {}
-                            Err(_) => bail!("cannot remove selected Git configuration key"),
-                        }
-                        if let Some(value) = value {
-                            crate::actions::git::write_config_value(&mut config, key, value)
-                                .map_err(|_| {
-                                    anyhow!("cannot write selected Git configuration key")
-                                })?;
-                        }
-                    }
-                }
                 files.push(FileEdit {
                     path: self.live_path.clone(),
                     before: self.live_bytes.clone(),
-                    after: fs::read(&prepared)?,
+                    after: after.into_bytes(),
                 });
             }
         }
@@ -532,13 +522,35 @@ fn remove_key(value: &mut Value, prefix: &str, key: &str) -> bool {
         if value.is_object() {
             let removed = remove_key(value, &dotted, key);
             changed |= removed;
-            !(removed && value.as_object().is_some_and(|map| map.is_empty()))
+            // Empty containers can own comments and explicit user layout.
+            true
         } else {
             let removed = normalized_key(&dotted) == key;
             changed |= removed;
             !removed
         }
     });
+    changed
+}
+
+fn replace_key(value: &mut Value, prefix: &str, key: &str, replacement: &Value) -> bool {
+    let Some(map) = value.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    for (part, value) in map {
+        let dotted = if prefix.is_empty() {
+            part.clone()
+        } else {
+            format!("{prefix}.{part}")
+        };
+        if value.is_object() {
+            changed |= replace_key(value, &dotted, key, replacement);
+        } else if normalized_key(&dotted) == key {
+            *value = replacement.clone();
+            changed = true;
+        }
+    }
     changed
 }
 
@@ -936,7 +948,6 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("config");
         fs::write(&path, "").unwrap();
-        let mut config = git2::Config::open(&path).unwrap();
         let values = ConfigValue::Multiple(vec![
             "one".into(),
             "one".into(),
@@ -945,14 +956,20 @@ mod tests {
             "two".into(),
         ]);
         for _ in 0..2 {
-            crate::actions::git::write_config_value(&mut config, "wipe.command", &values).unwrap();
+            crate::document_edit::git::write(
+                &path,
+                BTreeMap::from([("wipe.command".into(), Some(values.clone()))]),
+            )
+            .unwrap();
         }
         assert_eq!(read_live(&path).unwrap().0["wipe.command"], values);
         assert!(
-            crate::actions::git::write_config_value(
-                &mut config,
-                "wipe.command",
-                &ConfigValue::Multiple(Vec::new())
+            crate::document_edit::git::write(
+                &path,
+                BTreeMap::from([(
+                    "wipe.command".into(),
+                    Some(ConfigValue::Multiple(Vec::new()))
+                )])
             )
             .is_err()
         );

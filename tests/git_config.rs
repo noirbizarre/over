@@ -226,6 +226,54 @@ fn dry_run_ignored_patterns_and_noninteractive_errors_never_change_configuration
     );
 }
 
+#[rstest]
+#[case("toml")]
+#[case("yaml")]
+fn editing_configuration_preserves_the_original_document_and_live_layout(#[case] extension: &str) {
+    let fixture = Fixture::new(extension);
+    let target = serde_json::to_string(&fixture.repo.workdir().unwrap().to_string_lossy()).unwrap();
+    let original = if extension == "toml" {
+        format!(
+            "# schema header\r\ntarget  = {target} # destination\r\n\r\n[git]\r\nurl = 'https://example.org/source'\r\n[git.config]\r\n[git.config.user]\r\nname  = 'Old' # identity\r\n[git.config.core]\r\neditor = 'vim' # keep"
+        )
+    } else {
+        format!(
+            "# schema header\r\ntarget: {target} # destination\r\n\r\ngit:\r\n  url: 'https://example.org/source'\r\n  config:\r\n    user:\r\n      name: 'Old' # identity\r\n    core:\r\n      editor: 'vim' # keep"
+        )
+    };
+    fs::write(&fixture.descriptor, &original).unwrap();
+    let live_path = fixture.repo.path().join("config");
+    let live = fs::read_to_string(&live_path).unwrap()
+        + "# user settings\r\n[user]\r\n  name  = Old # identity\r\n[other]\r\n  value = untouched";
+    fs::write(&live_path, &live).unwrap();
+    fixture
+        .command(&["set", "user.name", "New"])
+        .assert()
+        .success();
+    let expected = original.replace("'Old'", "'New'");
+    assert_eq!(fs::read_to_string(&fixture.descriptor).unwrap(), expected);
+    assert_eq!(
+        fs::read_to_string(&live_path).unwrap(),
+        live.replace("= Old", "= New")
+    );
+    fixture.command(&["add", "user.name"]).assert().success();
+    assert_eq!(fs::read_to_string(&fixture.descriptor).unwrap(), expected);
+    fixture.command(&["add", "other.value"]).assert().success();
+    let added = fs::read_to_string(&fixture.descriptor).unwrap();
+    assert!(added.contains("# schema header\r\n"));
+    assert!(added.contains("# keep"));
+    assert!(!added.ends_with('\n'));
+    fixture
+        .command(&["rm", "other.value", "--keep-local"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&fixture.descriptor).unwrap(), expected);
+    assert_eq!(
+        fs::read_to_string(&live_path).unwrap(),
+        live.replace("= Old", "= New")
+    );
+}
+
 #[test]
 fn worktree_scope_updates_private_values_from_linked_worktree_dispatch() {
     let fixture = Fixture::new("toml");

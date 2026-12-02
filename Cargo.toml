@@ -139,6 +139,8 @@ tokio = { version = "1.52", features = [
 ] }
 indicatif = "0.18"
 toml = { version = "1.0", features = ["parse", "display"] }
+# Source spans allow edits without reformatting the rest of a descriptor.
+toml_edit = "0.25"
 git2 = { version = "0.21", features = ["ssh", "https"] }
 git2_credentials = "0.16"
 async-trait = "0.1"

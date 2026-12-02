@@ -655,16 +655,40 @@ fn repeated_narrow_additions_keep_policy_minimal_and_index_blobs_encrypted() {
     }
 }
 
-#[test]
-fn policy_updates_preserve_existing_comments_rules_and_legacy_guards() {
+#[rstest::rstest]
+#[case("\n")]
+#[case("\r\n")]
+fn policy_updates_preserve_existing_comments_rules_and_legacy_guards(#[case] newline: &str) {
     let (root, _) = repository();
-    let original = "# User policy\n*.md diff=markdown\n.gitattributes -filter !diff\n.over/crypt/** -filter !diff -text\n# A legacy duplicate stays in its original position\n.gitattributes -filter !diff\n.over/crypt/** -filter !diff -text\n";
-    fs::write(root.path().join(".gitattributes"), original).unwrap();
+    // Let Git normalize text policy files without overriding the existing -text rules.
+    git(
+        root.path(),
+        &[
+            "config",
+            "core.autocrlf",
+            if newline == "\r\n" { "true" } else { "input" },
+        ],
+    );
+    let original = "# User policy\n*.md diff=markdown\n.gitattributes -filter !diff\n.over/crypt/** -filter !diff -text\n# A legacy duplicate stays in its original position\n.gitattributes -filter !diff\n.over/crypt/** -filter !diff -text\n".replace('\n', newline);
+    fs::write(root.path().join(".gitattributes"), &original).unwrap();
     fs::write(root.path().join("token"), "secret").unwrap();
     over(root.path(), &["crypt", "add", "token"]);
+    let expected = format!("{original}\"/token\" filter=over diff=over -text{newline}");
     assert_eq!(
         fs::read_to_string(root.path().join(".gitattributes")).unwrap(),
-        format!("{original}\"/token\" filter=over diff=over -text\n")
+        expected
+    );
+    assert_eq!(
+        git(root.path(), &["show", ":.gitattributes"]).stdout,
+        expected.replace("\r\n", "\n").as_bytes()
+    );
+    assert!(
+        git(
+            root.path(),
+            &["diff", "--name-only", "--", ".gitattributes"]
+        )
+        .stdout
+        .is_empty()
     );
     over::crypt::format::inspect(&git(root.path(), &["show", ":token"]).stdout).unwrap();
 }

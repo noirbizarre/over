@@ -10,6 +10,7 @@ pub mod crypt;
 pub mod desired;
 pub mod diff;
 pub mod doctor;
+mod document_edit;
 pub mod editor;
 pub mod exec;
 pub mod git_config;
