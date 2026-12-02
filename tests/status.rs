@@ -803,13 +803,13 @@ fn root_declared_repositories_report_provisioning_without_repository_content(
         .stdout(contains("config incorrect: remote.origin.url"))
         .stdout(contains("repository.txt").not())
         .stderr("");
-    // Keep registration metadata to distinguish a missing worktree from missing config.
+    // A stale worktree registration is broken; an absent ordinary clone is missing.
     fs::rename(&paths[0], temp.path().join("removed")).unwrap();
     run("status")
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("missing:"))
+        .stdout(contains(if worktrees { "broken:" } else { "missing:" }))
         .stderr("");
 }
 
