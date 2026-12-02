@@ -69,11 +69,17 @@ impl Initialization {
         if self.repository.validate_initialization()?.as_ref() != Some(canonical) {
             bail!("repository configuration changed during initialization; retry");
         }
-        if origin.is_some() {
-            repo.remote_set_url("origin", canonical)
-        } else {
-            repo.remote("origin", canonical).map(|_| ())
+        let mut edits = std::collections::BTreeMap::from([(
+            "remote.origin.url".into(),
+            Some(canonical.clone().into()),
+        )]);
+        if origin.is_none() {
+            edits.insert(
+                "remote.origin.fetch".into(),
+                Some("+refs/heads/*:refs/remotes/origin/*".to_owned().into()),
+            );
         }
+        crate::document_edit::git::write(&repo.commondir().join("config"), edits)
         .with_context(|| {
             format!(
                 "failed to set origin in {}; repair Git configuration and retry with --set-origin",

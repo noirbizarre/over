@@ -572,6 +572,23 @@ fn build_git_entry(config: &GitRepoConfig) -> serde_yml::Mapping {
     entry
 }
 
+fn is_exported_git_field(key: &str) -> bool {
+    matches!(
+        key,
+        "url"
+            | "branch"
+            | "tag"
+            | "rev"
+            | "recurse_submodules"
+            | "worktree"
+            | "per_worktree_config"
+            | "worktrees"
+            | "remotes"
+            | "config"
+            | "worktree_config"
+    )
+}
+
 /// Read-modify-write the overlay descriptor to add/merge a git entry.
 ///
 /// Detects the existing descriptor format (TOML or YAML) and writes
@@ -608,6 +625,7 @@ fn update_descriptor_toml(
             .map_err(|e| anyhow!("failed to parse {}: {}", descriptor_path.display(), e))?
     };
 
+    let before = serde_json::to_value(&doc)?;
     let table = doc
         .as_table_mut()
         .ok_or_else(|| anyhow!("{} root is not a table", descriptor_path.display()))?;
@@ -624,27 +642,33 @@ fn update_descriptor_toml(
     // Convert serde_yml::Mapping → toml::Value::Table
     let yaml_entry = build_git_entry(config);
     let mut toml_entry = yaml_mapping_to_toml(&yaml_entry)?;
-    // Import policy is source-scoped, so replacing exported properties must retain it verbatim.
-    if let Some(ignore) = git_table
-        .get(rel_path)
-        .and_then(|entry| entry.get("config_ignore"))
-        .cloned()
-    {
-        toml_entry
-            .as_table_mut()
-            .expect("entry is a table")
-            .insert("config_ignore".into(), ignore);
+    // Export only owns exported properties, not source policy or extension fields.
+    if let Some(existing) = git_table.get(rel_path).and_then(toml::Value::as_table) {
+        for (key, value) in existing {
+            if !is_exported_git_field(key) {
+                toml_entry
+                    .as_table_mut()
+                    .expect("entry is a table")
+                    .insert(key.clone(), value.clone());
+            }
+        }
     }
     git_table.insert(rel_path.to_string(), toml_entry);
 
-    let output = toml::to_string_pretty(&doc)
-        .map_err(|e| anyhow!("failed to serialize {}: {}", descriptor_path.display(), e))?;
+    let output = crate::document_edit::reconcile(
+        descriptor_path,
+        &content,
+        &before,
+        &serde_json::to_value(&doc)?,
+    )?;
     let output = if creating {
         Format::Toml.schema_header(crate::overlays::OVERLAY_SCHEMA_URL) + &output
     } else {
         output
     };
-    std::fs::write(descriptor_path, output)?;
+    if output != content || creating {
+        std::fs::write(descriptor_path, output)?;
+    }
 
     Ok(())
 }
@@ -672,6 +696,7 @@ fn update_descriptor_yaml(
     if doc.is_null() {
         doc = serde_yml::Value::Mapping(serde_yml::Mapping::new());
     }
+    let before = serde_json::to_value(&doc)?;
     let root = doc
         .as_mapping_mut()
         .ok_or_else(|| anyhow!("{} root is not a mapping", descriptor_path.display()))?;
@@ -686,23 +711,29 @@ fn update_descriptor_yaml(
         .ok_or_else(|| anyhow!("git section is not a mapping"))?;
 
     let mut entry = build_git_entry(config);
-    if let Some(ignore) = git_map
-        .get(rel_path)
-        .and_then(|entry| entry.get("config_ignore"))
-        .cloned()
-    {
-        entry.insert("config_ignore", ignore);
+    if let Some(existing) = git_map.get(rel_path).and_then(serde_yml::Value::as_mapping) {
+        for (key, value) in existing {
+            if !is_exported_git_field(key) {
+                entry.insert(key.clone(), value.clone());
+            }
+        }
     }
     git_map.insert(rel_path.to_string(), serde_yml::Value::Mapping(entry));
 
-    let output = serde_yml::to_string(&doc)
-        .map_err(|e| anyhow!("failed to serialize {}: {}", descriptor_path.display(), e))?;
+    let output = crate::document_edit::reconcile(
+        descriptor_path,
+        &content,
+        &before,
+        &serde_json::to_value(&doc)?,
+    )?;
     let output = if creating {
         Format::Yaml.schema_header(crate::overlays::OVERLAY_SCHEMA_URL) + &output
     } else {
         output
     };
-    std::fs::write(descriptor_path, output)?;
+    if output != content || creating {
+        std::fs::write(descriptor_path, output)?;
+    }
 
     Ok(())
 }
@@ -1296,6 +1327,30 @@ mod tests {
     }
 
     // ── update_overlay_descriptor (integration) ─────────────────────────
+
+    #[rstest::rstest]
+    #[case(
+        "toml",
+        "# schema\r\ntarget  = '~' # keep\r\n[git.'my/repo']\r\nconfig_ignore = ['private.*'] # policy\r\nurl  = 'old' # origin\r\n[other]\r\nvalue = 1"
+    )]
+    #[case(
+        "yaml",
+        "# schema\r\ntarget: '~' # keep\r\ngit:\r\n  my/repo:\r\n    config_ignore: ['private.*'] # policy\r\n    url: 'old' # origin\r\nother:\r\n  value: 1"
+    )]
+    fn exporting_a_repository_keeps_existing_formatting_and_source_policy(
+        #[case] extension: &str,
+        #[case] original: &str,
+    ) {
+        let td = TempDir::new().unwrap();
+        let descriptor = td.path().join(format!("over.{extension}"));
+        std::fs::write(&descriptor, original).unwrap();
+        let config: GitRepoConfig = toml::from_str("url = 'new'").unwrap();
+        update_overlay_descriptor(td.path(), "my/repo", &config).unwrap();
+        let expected = original.replace("'old'", "'new'");
+        assert_eq!(std::fs::read_to_string(&descriptor).unwrap(), expected);
+        update_overlay_descriptor(td.path(), "my/repo", &config).unwrap();
+        assert_eq!(std::fs::read_to_string(&descriptor).unwrap(), expected);
+    }
 
     #[test]
     fn update_overlay_descriptor_detects_yaml_format() {

@@ -4,6 +4,57 @@ use assert_cmd::Command;
 use rstest::rstest;
 use serde_json::json;
 
+#[test]
+fn crlf_partial_files_round_trip_through_apply_status_diff_and_unapply() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let target = temp.path().join("target");
+    fs::create_dir_all(source.join("ov")).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(source.join("ov/over.toml"), "target = '~'\n").unwrap();
+    fs::write(
+        source.join("ov/entry.partial.toml"),
+        "target = '~/settings'\ncontent = 'managed'\n",
+    )
+    .unwrap();
+    let original = "# hand-written\r\nsetting = value\r\n";
+    fs::write(target.join("settings"), original).unwrap();
+    let command = |verb: &str| {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        command
+            .env("XDG_STATE_HOME", temp.path().join("state"))
+            .env("XDG_CACHE_HOME", temp.path().join("cache"))
+            .env_remove("OVER_HOOK_ACTIVE")
+            .arg("--home")
+            .arg(&source)
+            .args([verb, "ov", "--target"])
+            .arg(&target);
+        command
+    };
+    command("apply").arg("--no-prompt").assert().success();
+    let applied =
+        format!("{original}# >>> over: entry >>>\r\nmanaged\r\n# <<< over: entry <<<\r\n");
+    assert_eq!(
+        fs::read_to_string(target.join("settings")).unwrap(),
+        applied
+    );
+    command("status").assert().success();
+    command("diff")
+        .assert()
+        .success()
+        .stdout(predicates::str::is_empty());
+    command("apply").arg("--no-prompt").assert().success();
+    assert_eq!(
+        fs::read_to_string(target.join("settings")).unwrap(),
+        applied
+    );
+    command("unapply").arg("--yes").assert().success();
+    assert_eq!(
+        fs::read_to_string(target.join("settings")).unwrap(),
+        original
+    );
+}
+
 #[cfg(unix)]
 #[rstest]
 fn partial_inspection_rejects_a_fifo_instead_of_waiting_for_a_writer(

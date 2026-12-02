@@ -93,8 +93,12 @@ Existing inherited keys are edited in their declaring descriptor. New keys go
 beside the repository declaration. Removing an inherited key removes contributing
 declarations in the selected overlay's ancestor chain so an older value cannot
 reappear. These edits can affect other overlays sharing that source; modified
-paths are reported. Descriptors retain TOML/YAML format and unrelated fields,
-but are reserialized, which may change formatting and remove comments.
+paths are reported. Edits preserve comments, spacing, quoting, section order,
+and line endings in existing TOML/YAML descriptors and live Git configuration.
+Existing nested or dotted key declarations retain their representation, and
+unchanged values do not trigger a rewrite. Only selected entries and necessary
+structural delimiters change. YAML edits that require changing shared anchors
+or traversing aliases are rejected; expand those declarations before editing.
 
 Concurrent edits and existing locks abort publication. Multi-file edits attempt
 to restore earlier writes if publication fails and report any remaining partial

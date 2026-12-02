@@ -103,10 +103,10 @@ pub fn get_overlay_config(repo: &git2::Repository) -> Result<Option<String>> {
 
 /// Write `over.overlay` to the repository's local git config.
 pub fn set_overlay_config(repo: &git2::Repository, name: &str) -> Result<()> {
-    let mut config = repo.config()?;
-    config
-        .set_str("over.overlay", name)
-        .map_err(|e| anyhow!("failed to write over.overlay to git config: {}", e))
+    crate::document_edit::git::write(
+        &repo.commondir().join("config"),
+        std::collections::BTreeMap::from([("over.overlay".into(), Some(name.to_owned().into()))]),
+    )
 }
 
 /// Compute the relative path from the overlay's resolved target to the repo working directory.

@@ -56,6 +56,51 @@ pub(crate) fn publish_symlink(
         target,
         r#type: LinkType::Soft,
     };
-    std::fs::write(&path, toml::to_string_pretty(&config)?)?;
+    let output = match std::fs::read_to_string(&path) {
+        Ok(original) => {
+            let before: serde_json::Value = toml::from_str(&original)?;
+            let mut after = before.clone();
+            // Sidecars may contain hand-written comments and unrelated declarations.
+            for (key, value) in serde_json::to_value(&config)?
+                .as_object()
+                .ok_or_else(|| anyhow!("invalid symlink declaration"))?
+            {
+                after[key] = value.clone();
+            }
+            let output = crate::document_edit::reconcile(&path, &original, &before, &after)?;
+            if output == original {
+                return Ok(path);
+            }
+            output
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            toml::to_string_pretty(&config)?
+        }
+        Err(error) => return Err(error.into()),
+    };
+    std::fs::write(&path, output)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updating_a_symlink_sidecar_preserves_its_comments_and_layout() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("ov");
+        std::fs::create_dir(&root).unwrap();
+        let repository = crate::overlays::Repository::new(directory.path().to_owned());
+        let overlay = Overlay::new(&repository, &root).unwrap();
+        let path = root.join("link.link.toml");
+        let original =
+            "# hand-written declaration\r\ntype  = 'soft' # keep\r\ntarget = 'old' # destination";
+        std::fs::write(&path, original).unwrap();
+        publish_symlink(&overlay, Path::new("link"), "new".into()).unwrap();
+        let expected = original.replace("'old'", "'new'");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        publish_symlink(&overlay, Path::new("link"), "new".into()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    }
 }

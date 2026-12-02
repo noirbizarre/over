@@ -209,7 +209,10 @@ pub fn validate_block(marker: &str, content: &str) -> Result<()> {
 /// Canonical declaration content: one optional terminal newline belongs to
 /// the marker separator. Additional terminal newlines remain meaningful.
 pub fn canonical_content(content: &str) -> &str {
-    content.strip_suffix('\n').unwrap_or(content)
+    content
+        .strip_suffix("\r\n")
+        .or_else(|| content.strip_suffix('\n'))
+        .unwrap_or(content)
 }
 
 fn begin_line(marker: &str) -> String {
@@ -275,7 +278,7 @@ fn find_line(text: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
             break; // `rest` is empty: reached the end of `text`.
         }
         let line = &rest[..line_len];
-        let trimmed = line.strip_suffix('\n').unwrap_or(line);
+        let trimmed = canonical_content(line);
         if trimmed == needle {
             return Some((pos, pos + line_len));
         }
@@ -308,7 +311,7 @@ pub fn find_block<'a>(text: &'a str, marker: &str) -> BlockState<'a> {
                 // `end_start` is the byte offset of the end-marker line
                 // itself, so `content` always carries the newline that
                 // terminated its own last line — strip exactly one.
-                BlockState::Found(content.strip_suffix('\n').unwrap_or(content))
+                BlockState::Found(canonical_content(content))
             }
         },
     }
@@ -326,19 +329,20 @@ fn block_only(marker: &str, content: &str) -> String {
 /// already end in one, so existing content is never disturbed.
 pub fn append_block(text: &str, marker: &str, content: &str) -> String {
     let mut out = text.to_string();
+    let newline = crate::document_edit::newline(text);
     if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
+        out.push_str(newline);
     }
     out.push_str(&begin_line(marker));
-    out.push('\n');
+    out.push_str(newline);
     if !content.is_empty() {
         out.push_str(content);
         if !content.ends_with('\n') {
-            out.push('\n');
+            out.push_str(newline);
         }
     }
     out.push_str(&end_line(marker));
-    out.push('\n');
+    out.push_str(newline);
     out
 }
 
@@ -357,11 +361,16 @@ pub fn replace_block(text: &str, marker: &str, content: &str) -> String {
         return text.to_string();
     };
     let mut out = String::with_capacity(text.len() + content.len());
+    let newline = if text[..begin_end].ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     out.push_str(&text[..begin_end]);
     if !content.is_empty() {
         out.push_str(content);
         if !content.ends_with('\n') {
-            out.push('\n');
+            out.push_str(newline);
         }
     }
     out.push_str(&text[end_start..]);
@@ -708,6 +717,8 @@ mod tests {
     #[case("m", "text")]
     #[case("m", "text\n")]
     #[case("m", "text\n\n")]
+    #[case("m", "text\r\n")]
+    #[case("m", "text\r\n\r\n")]
     #[case("m", "# >>> over: m >>>\ntext")]
     #[case("m", "# <<< over: other <<<")]
     #[case("", "unicode: é")]
@@ -723,6 +734,25 @@ mod tests {
         );
         assert_eq!(replace_block(&text, marker, content), text);
         assert_eq!(remove_block(&text, marker), "before\nafter\n");
+    }
+
+    #[rstest]
+    #[case("")]
+    #[case("text")]
+    #[case("first\nsecond\n")]
+    #[case("first\r\nsecond\r\n\r\n")]
+    fn crlf_blocks_preserve_verbatim_payloads_and_surrounding_bytes(#[case] content: &str) {
+        let text = append_block("# user\r\n", "m", content) + "# after\n";
+        assert!(text.contains("# >>> over: m >>>\r\n"));
+        assert!(text.contains("# <<< over: m <<<\r\n"));
+        assert_eq!(
+            find_block(&text, "m"),
+            BlockState::Found(canonical_content(content))
+        );
+        assert_eq!(replace_block(&text, "m", content), text);
+        assert_eq!(remove_block(&text, "m"), "# user\r\n# after\n");
+        assert!(!strip_block_markers(&text, "m").contains("over: m"));
+        assert!(validate_block("m", "text\r\n# <<< over: m <<<\r\n").is_err());
     }
 
     #[rstest]
