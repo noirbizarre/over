@@ -39,6 +39,7 @@ nav = [
     { "Configuration reference" = "configuration/reference.md" },
     { "Root configuration" = "configuration/root.md" },
     { "Overlay configuration" = "configuration/overlay.md" },
+    { "Template context" = "configuration/template-context.md" },
     { "Materialization" = "configuration/materialization.md" },
     { "Install hooks" = "install-config.md" },
   ] },
