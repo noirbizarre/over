@@ -57,7 +57,7 @@ Secret names are public in filenames and Git history, even while locked.
 The default messages include names too; configure
 [message templates](../configuration/root.md#secret-commit-messages) to customize
 them or omit names from messages. Secret values are never available to secret
-commit-message templates. [Hook templates](../configuration/template-context.md#secretexpression--hooks-only)
+commit-message templates. [Hook templates](../configuration/root.md#lifecycle-hooks)
 can explicitly resolve secrets instead.
 Commit pending changes to the selected entry or encryption metadata before
 mutating secrets. Reads do not stage or commit anything, and identical-value
