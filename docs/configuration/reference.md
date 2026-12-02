@@ -306,8 +306,11 @@ worktree provisioning ignores `tag` and `rev`, with lint warnings. A present
 disabling provisioning. It also changes the default of `per_worktree_config`.
 
 Apply reapplies remotes, configuration, and worktree provisioning to existing
-repositories. `branch` is a clone-time choice, not a branch-switching policy for
-existing clones. `recurse_submodules` applies only when creating a fresh non-bare
+repositories. A worktree destination must match a valid registration in the
+declared repository; an unrelated existing path or stale registration is reported
+as broken and must be resolved before apply can provision it. `branch` is a
+clone-time choice, not a branch-switching policy for existing clones.
+`recurse_submodules` applies only when creating a fresh non-bare
 clone; it does not update existing repositories or initialize submodules in
 bare/worktree mode. Manage these repositories with ordinary Git;
 [`over sync`](../commands/sync.md) serves a different purpose.

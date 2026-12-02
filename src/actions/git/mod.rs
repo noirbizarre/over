@@ -527,6 +527,43 @@ fn validate_worktree_paths(base: &Path, admin: &Path, config: &GitRepoConfig) ->
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WorktreePresence {
+    Missing,
+    Valid,
+    Broken,
+}
+
+pub(crate) fn worktree_presence(
+    repo: &Repository,
+    name: &str,
+    path: &Path,
+) -> Result<WorktreePresence> {
+    let registered = match repo.find_worktree(name) {
+        Ok(worktree) => Some(worktree),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let present = match std::fs::symlink_metadata(path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    match (registered, present) {
+        (None, false) => Ok(WorktreePresence::Missing),
+        (Some(worktree), true) => {
+            // Registration alone does not prove that the declared destination is its worktree.
+            if worktree.validate().is_err()
+                || !matches!((std::fs::canonicalize(worktree.path()), std::fs::canonicalize(path)), (Ok(a), Ok(b)) if a == b)
+            {
+                return Ok(WorktreePresence::Broken);
+            }
+            Ok(WorktreePresence::Valid)
+        }
+        _ => Ok(WorktreePresence::Broken),
+    }
+}
+
 /// Ensure worktrees exist for a bare repository.
 fn ensure_worktrees(
     repo: &Repository,
@@ -538,18 +575,19 @@ fn ensure_worktrees(
     if config.worktree {
         validate_worktree_destination(base_path, repo.path(), &detect_default_branch(repo)?)?;
     }
-    let existing_worktrees = repo.worktrees()?;
-    let existing_names: Vec<&str> = existing_worktrees
-        .iter()
-        .filter_map(|r| r.ok().flatten())
-        .collect();
-
     // Auto-create default branch worktree when worktree=true
     if config.worktree {
         let default_branch = detect_default_branch(repo)?;
         let wt_path = base_path.join(&default_branch);
-        if !existing_names.contains(&default_branch.as_str()) && !wt_path.exists() {
-            create_worktree(repo, &default_branch, &default_branch, &wt_path, verbose)?;
+        match worktree_presence(repo, &default_branch, &wt_path)? {
+            WorktreePresence::Missing => {
+                create_worktree(repo, &default_branch, &default_branch, &wt_path, verbose)?
+            }
+            WorktreePresence::Valid => {}
+            WorktreePresence::Broken => anyhow::bail!(
+                "worktree '{}' is obstructed or has an invalid registration",
+                wt_path.display()
+            ),
         }
     }
 
@@ -557,8 +595,15 @@ fn ensure_worktrees(
     if let Some(worktrees) = &config.worktrees {
         for (name, entry) in worktrees {
             let wt_path = base_path.join(name);
-            if !existing_names.contains(&name.as_str()) && !wt_path.exists() {
-                create_worktree(repo, name, &entry.branch, &wt_path, verbose)?;
+            match worktree_presence(repo, name, &wt_path)? {
+                WorktreePresence::Missing => {
+                    create_worktree(repo, name, &entry.branch, &wt_path, verbose)?
+                }
+                WorktreePresence::Valid => {}
+                WorktreePresence::Broken => anyhow::bail!(
+                    "worktree '{}' is obstructed or has an invalid registration",
+                    wt_path.display()
+                ),
             }
 
             // Apply per-worktree config if specified
@@ -996,6 +1041,33 @@ mod tests {
         }
 
         (td, repo)
+    }
+
+    #[test]
+    fn worktree_presence_distinguishes_valid_obstructed_and_stale_paths() {
+        let (_source, repo) = create_source_repo();
+        let target = TempDir::new().unwrap();
+        let path = target.path().join("development");
+        assert_eq!(
+            worktree_presence(&repo, "development", &path).unwrap(),
+            WorktreePresence::Missing
+        );
+        fs::create_dir(&path).unwrap();
+        assert_eq!(
+            worktree_presence(&repo, "development", &path).unwrap(),
+            WorktreePresence::Broken
+        );
+        fs::remove_dir(&path).unwrap();
+        create_worktree(&repo, "development", "develop", &path, false).unwrap();
+        assert_eq!(
+            worktree_presence(&repo, "development", &path).unwrap(),
+            WorktreePresence::Valid
+        );
+        fs::remove_dir_all(&path).unwrap();
+        assert_eq!(
+            worktree_presence(&repo, "development", &path).unwrap(),
+            WorktreePresence::Broken
+        );
     }
 
     #[rstest::rstest]
