@@ -994,15 +994,21 @@ mod tests {
         assert_eq!(overlay.name, "myoverlay");
     }
 
-    #[test]
-    fn host_overlay_renders_machine_template() {
+    #[rstest::rstest]
+    #[case("hostname", "laptop")]
+    #[case("distro", "ubuntu")]
+    #[case("distro_id", "ubuntu")]
+    fn host_overlay_selection_accepts_machine_facts_and_the_deprecated_alias(
+        #[case] attribute: &str,
+        #[case] value: &str,
+    ) {
         let tmp = TempDir::new().unwrap();
         fs::write(
             tmp.path().join("over.toml"),
-            "host_overlay = \"hosts/{{ machine.hostname }}\"",
+            format!("host_overlay = \"hosts/{{{{ machine.{attribute} }}}}\""),
         )
         .unwrap();
-        let ov = tmp.path().join("hosts/laptop");
+        let ov = tmp.path().join(format!("hosts/{value}"));
         fs::create_dir_all(&ov).unwrap();
         fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
 
@@ -1012,15 +1018,15 @@ mod tests {
             arch: "x86_64".to_string(),
             hostname: "laptop".to_string(),
             username: "tester".to_string(),
-            distro: None,
-            distro_id: None,
+            distro: Some("ubuntu".into()),
+            distro_name: Some("Ubuntu".into()),
         };
         let ctx = exec::Context::builder()
             .repository(repo.clone())
             .machine(machine)
             .build();
         let overlay = repo.host_overlay(&ctx).unwrap().unwrap();
-        assert_eq!(overlay.name, "hosts/laptop");
+        assert_eq!(overlay.name, format!("hosts/{value}"));
     }
 
     #[test]

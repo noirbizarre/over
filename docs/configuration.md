@@ -11,6 +11,7 @@ that inheritance chain.
 | [Configuration reference](configuration/reference.md) | Every attribute, its type and default, and whether it is available in root, overlay, or both scopes |
 | [Root configuration](configuration/root.md) | Repository preferences, overlay discovery, host context, and lifecycle hooks |
 | [Overlay configuration](configuration/overlay.md) | Targets, composition, inheritance, mappings, metadata, and sidecars |
+| [Template context](configuration/template-context.md) | Template objects and attributes with example data, filters, functions, and scope availability |
 | [Materialization](configuration/materialization.md) | File/directory symlinks, editable checkouts, precedence, and lifecycle |
 | [Install hooks](install-config.md) | Opted-in installation commands and migration guidance |
 
@@ -77,7 +78,7 @@ relative to their ignore file.
 Shared template `paths` are anchored to captured invocation inputs, so later
 evaluations and hook working-directory changes cannot reinterpret them against
 another process directory. They are normalized without following symlinks.
-See [Targets and templates](configuration/overlay.md#targets-and-templates) for
+See [Template paths](configuration/template-context.md#paths) for
 the meanings and availability of `paths.home`, `paths.over`, and `paths.target`.
 
 ## Root configuration

@@ -87,7 +87,7 @@ field in either permissions object prevents descriptor loading.
 source repository instead.
 
 Destination templates can use `machine` facts (`os`, `arch`, `hostname`,
-`username`, `distro`, `distro_id`), shared `paths`, the current `overlay`, and
+`username`, `distro`, `distro_name`), shared `paths`, the current `overlay`, and
 local `data`, resolved `host`, and explicit dependency `overlays`:
 
 ```toml
@@ -95,31 +95,17 @@ local `data`, resolved `host`, and explicit dependency `overlays`:
 target = "~/Workspaces/{{ overlay.name | split('/') | last }}"
 ```
 
-The same context is available to path templates and every lifecycle hook field
-(`when`, `command`, `env` values, and `cwd`):
+See [Template context](template-context.md) for all objects, attributes with
+example data, filters, functions, and scope availability. `machine.distro` is
+the distribution ID, such as `ubuntu`; `machine.distro_name` is the readable
+name, such as `Ubuntu`.
 
-| Field | Meaning |
-| --- | --- |
-| `paths.home` | The current user's detected home directory, independent of `--target`, `OVER_TARGET`, and `--home` |
-| `paths.over` | The active Over source repository root |
-| `paths.target` | The current overlay's resolved base destination, independent of rule targets |
-
-These values are filesystem paths serialized as absolute native path strings.
-They retain symlink spelling and do not require the destination to exist. Paths
-that cannot be represented as UTF-8 produce an error rather than a lossy string.
-Each dependency and its hooks see its own target; repository apply hooks
-see the selected overlay's target when one distinct root is selected. With
-multiple distinct selected roots, repository hooks have no `overlay` or
-`paths.target`; their `OVER_TARGET_ROOT` still identifies the execution target root.
-
-Unavailable fields are undefined, not null. `paths.target` is unavailable during
-init, multi-root repository hooks, host-overlay selection, and evaluation of
-the target definition itself.
-`paths.home` is unavailable if home detection fails; `paths.over` is unavailable
-for library contexts with no repository. No unrelated directory is substituted.
-Guard optional inputs with `paths.target is defined`, or provide an explicit
-fallback with `default`. Unguarded undefined values fail template evaluation,
-including in ordinary destination templates.
+Shared `paths.home`, `paths.over`, and `paths.target` identify the detected home,
+source repository, and current overlay's resolved base destination. Unavailable
+path attributes are undefined, including `paths.target` while evaluating the
+base target itself. Guard optional inputs with `paths.target is defined` or
+an explicit `default`; unguarded undefined values fail template evaluation.
+See [Template paths](template-context.md#paths) for normalization and scope rules.
 
 For example, a sidecar can refer to `{{ paths.target }}/shared`, while a target
 definition can use `{{ paths.home }}/Workspaces`. Unlike `~`, `paths.home` does
@@ -181,70 +167,31 @@ The opt-in wrapper also supplies an authored JSON Schema when the library's
 
 ### Template filters
 
-The `yesno` filter converts a value to the string `yes` or `no` in all supported
-template scopes:
+The [filter reference](template-context.md#over-filters) documents Over's
+`yesno` and `flatten` filters, including input types, truthiness, and errors:
 
 ```jinja
-{{ data.enabled | yesno }}
-```
-
-It follows Jinja truthiness: `false`, `none`, numeric zero, empty strings, and
-empty collections produce `no`; truthy values produce `yes`. Nonempty strings
-such as `"false"`, `"no"`, and `"0"` are truthy and produce `yes`.
-
-Undefined values still fail template evaluation. Provide an explicit default
-for optional inputs: `{{ data.enabled | default(false) | yesno }}`.
-
-The `flatten` filter removes exactly one level of nested sequences:
-
-```jinja
+{{ data.enabled | default(false) | yesno }}
 {{ [[1, [2]], [], [3]] | flatten }} {# [1, [2], 3] #}
 ```
 
-Empty inner sequences contribute no items. Order and duplicates are preserved;
-strings, mappings, and null items remain intact. The input must be a sequence
-(including ranges or sequence iterators), not a string, mapping, or null.
-Undefined inputs or items fail evaluation. To flatten another level, apply the
-filter again explicitly.
+See also the available
+[built-in filters, globals, and tests](template-context.md#built-in-filters-globals-and-tests).
 
 ### Template utilities
 
-The global `_` namespace provides utilities in every supported template scope,
-including paths, file contents, and lifecycle hook fields.
-
-`_.data.collect(key)` concatenates list-valued `data` contributions from the
-same ordered overlay objects exposed by `allowOverlays`. It includes actual
-selected participants and their dependencies once each, respecting `--no-uses`;
-it does not implicitly include unrelated overlays or host defaults. Contexts
-with an empty participant list produce an empty result.
-
-The string key names a literal top-level data field: `"a.b"` looks up a key
-named `a.b`, not a nested field. Missing or null contributions are skipped;
-other non-list contributions fail evaluation. Lists are concatenated by one
-level, preserving order, duplicates, nested lists, and null list items. Use
-`unique` explicitly to deduplicate:
-
-```jinja
-{{ _.data.collect("archlinux") | unique | list }}
-```
-
-`_.shell.quote(value)` quotes one string as a POSIX `sh` argument.
-`_.shell.args(values)` quotes each string in a sequence and joins the results
-with spaces. Use them directly in shell commands without additional quotes:
+The global `_` namespace provides `_.data.collect(key)` for ordered participant
+data aggregation, and `_.shell.quote(value)` / `_.shell.args(values)` for POSIX
+shell argument quoting. For example, an apply hook can aggregate package lists:
 
 ```jinja
 paru -S --needed -- {{ _.shell.args(_.data.collect("archlinux") | unique) }}
 ```
 
-Empty strings remain empty arguments; an empty argument sequence produces an
-empty string. Spaces, single quotes, newlines, Unicode, and shell-special
-characters are preserved literally. Only strings are accepted as arguments;
-convert other scalar types explicitly when appropriate. Null, nested
-collections, undefined values, and strings containing NUL are rejected.
-The outer input to `args` must be a sequence, not a string or mapping.
-These helpers target POSIX shells, not PowerShell or Windows command prompts.
-Quoting preserves argument boundaries; use `--` where supported to prevent
-argument values from being interpreted as command options.
+See [Functions and utility objects](template-context.md#functions-and-utility-objects)
+for signatures, example results, participant availability, and quoting rules.
+Hook environments additionally expose `secret()`; ordinary file and path
+templates do not.
 
 ### File templates
 

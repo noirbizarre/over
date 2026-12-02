@@ -151,6 +151,36 @@ mod tests {
     use super::*;
 
     #[rstest]
+    #[case(Some("ubuntu"), Some("Ubuntu"))]
+    #[case(None, None)]
+    fn machine_distribution_aliases_preserve_ids_names_and_nulls_in_content(
+        #[case] distro: Option<&str>,
+        #[case] name: Option<&str>,
+    ) {
+        let mut ctx = crate::exec::Context::default();
+        ctx.machine.distro = distro.map(str::to_owned);
+        ctx.machine.distro_name = name.map(str::to_owned);
+        let serialized = serde_json::to_value(&ctx.machine).unwrap();
+        assert_eq!(serialized["distro"], serde_json::json!(distro));
+        assert_eq!(serialized["distro_id"], serialized["distro"]);
+        assert_eq!(serialized["distro_name"], serde_json::json!(name));
+        assert_eq!(
+            render_content(
+                "{{ machine.distro is defined and machine.distro_id is defined and machine.distro_name is defined }}",
+                &ctx,
+            ).unwrap(),
+            "True",
+        );
+        assert_eq!(
+            render_content(
+                "{{ (machine.distro == machine.distro_id) | yesno }}:{{ (machine.distro is none) | yesno }}:{{ machine.distro_name | default('missing', true) }}",
+                &ctx,
+            ).unwrap(),
+            format!("yes:{}:{}", if distro.is_none() { "yes" } else { "no" }, name.unwrap_or("missing")),
+        );
+    }
+
+    #[rstest]
     #[case("true", "yes")]
     #[case("false", "no")]
     #[case("none", "no")]

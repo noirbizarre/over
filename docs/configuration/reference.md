@@ -434,7 +434,7 @@ hooks:
       packages: "{{ data.debian }}"
       options:
         assume_yes: true
-      when: machine.distro_id in ["debian", "ubuntu"]
+      when: machine.distro in ["debian", "ubuntu"]
     - command: ./scripts/install-tools
       when: machine.os == "linux"
   post-apply:
@@ -443,6 +443,9 @@ hooks:
       env:
         DEPLOYMENT_HOST: "{{ machine.hostname }}"
 ```
+
+See [Template context](template-context.md) for all objects, attributes, filters,
+and functions available to these expressions.
 
 Most builtin lists accept literal string arrays or a single complete typed expression
 that produces a string list. Flatpak's package list also accepts structured entries,

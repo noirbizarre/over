@@ -8,7 +8,7 @@ hooks:
   install:
     - builtin: paru
       packages: [neovim]
-      when: machine.os == "linux" and machine.distro_id == "arch"
+      when: machine.os == "linux" and machine.distro == "arch"
     - builtin: homebrew
       packages: [neovim]
       when: machine.os == "macos"
@@ -71,7 +71,7 @@ hooks:
       packages: [wl-clipboard]
       options:
         assume_yes: true
-      when: machine.distro_id in ["debian", "ubuntu"]
+      when: machine.distro in ["debian", "ubuntu"]
     - builtin: homebrew
       packages: [neovim]
       when: machine.os == "linux"
@@ -212,7 +212,9 @@ Install hooks use the same [structured-hook features](configuration/root.md#life
 as other events: shorthand or templated `command`, `when`, `cwd`, and `env`.
 Conditions run before execution fields render; a skipped hook neither resolves
 execution-only secrets nor spawns a process. `machine.os` is `linux`, `macos`,
-or `windows`; select Linux distributions with `machine.distro_id`.
+or `windows`; select Linux distributions with `machine.distro`. See
+[Template context](configuration/template-context.md) for all objects, filters,
+functions, and example attribute values.
 
 `paths.home` is the actual user's home, `paths.over` the source repository root,
 and `paths.target` the current overlay's effective destination. Use
@@ -246,7 +248,7 @@ hooks:
   install:
     - command: "pacman -S --needed -- {{ _.shell.args(data.archlinux.packages) }}"
       sudo: true
-      when: machine.distro_id == "arch"
+      when: machine.distro == "arch"
 ```
 
 Root hooks can inspect all actual participants through `allowOverlays`, an ordered
@@ -285,7 +287,7 @@ hooks:
       options:
         skip_review: true
         pgp_fetch: true
-      when: machine.distro_id == "arch"
+      when: machine.distro == "arch"
 ```
 
 Collection preserves application order and duplicates; `unique` explicitly
@@ -352,7 +354,7 @@ hooks:
       packages: [neovim]
       options:
         assume_yes: true
-      when: machine.os == "linux" and machine.distro_id == "ubuntu"
+      when: machine.os == "linux" and machine.distro == "ubuntu"
 ```
 
 Move per-overlay pre/post-install steps into the same ordered command list, or

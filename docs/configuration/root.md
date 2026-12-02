@@ -326,6 +326,9 @@ remain errors. Environment names must be nonempty and contain neither `=` nor NU
 
 ### Templates and conditions
 
+See [Template context](template-context.md) for the complete object and attribute
+catalog, example data, filters, functions, and availability by rendering scope.
+
 Commands (including shorthand), every `env` value, and `cwd` use the shared
 MiniJinja environment immediately before execution. They expose machine facts,
 the inherited process `env`, resolved `overlays`, and the shared `paths` object

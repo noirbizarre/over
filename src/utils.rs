@@ -130,7 +130,7 @@ fn parse_os_release_field(content: &str, key: &str) -> Option<String> {
         .map(|value| value.trim_matches('"').to_string())
 }
 
-/// Distro ID (e.g. `"ubuntu"`, `"arch"`) for `machine.distro_id` templates.
+/// Distro ID (e.g. `"ubuntu"`, `"arch"`) for `machine.distro` templates.
 /// Memoized because machine facts must remain consistent within an invocation.
 pub fn detect_linux_distro_id() -> Option<String> {
     static DISTRO_ID: OnceLock<Option<String>> = OnceLock::new();
@@ -143,7 +143,7 @@ pub fn detect_linux_distro_id() -> Option<String> {
 }
 
 /// Human-readable distro name (e.g. `"Ubuntu"`, `"Arch Linux"`) from
-/// `/etc/os-release`, exposed to templates as `machine.distro`.
+/// `/etc/os-release`, exposed to templates as `machine.distro_name`.
 pub fn detect_linux_distro_name() -> Option<String> {
     static DISTRO_NAME: OnceLock<Option<String>> = OnceLock::new();
     DISTRO_NAME

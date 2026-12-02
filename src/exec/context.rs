@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use gethostname::gethostname;
 use indicatif::{MultiProgress, ProgressBar};
-use serde::Serialize;
+use serde::{Serialize, ser::SerializeStruct};
 
 use crate::overlays::{DataMap, Overlay, Repository};
 use crate::utils;
@@ -12,14 +12,31 @@ use crate::utils;
 /// Machine facts exposed to templates as `{{ machine.* }}` (OS, arch,
 /// hostname, username, Linux distro), enabling conditional overlay behavior
 /// per machine.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct MachineInfo {
     pub os: String,
     pub arch: String,
     pub hostname: String,
     pub username: String,
+    /// Distribution ID, suitable for conditional configuration (for example, `ubuntu`).
     pub distro: Option<String>,
-    pub distro_id: Option<String>,
+    /// Human-readable distribution name (for example, `Ubuntu`).
+    pub distro_name: Option<String>,
+}
+
+impl Serialize for MachineInfo {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut machine = serializer.serialize_struct("MachineInfo", 7)?;
+        machine.serialize_field("os", &self.os)?;
+        machine.serialize_field("arch", &self.arch)?;
+        machine.serialize_field("hostname", &self.hostname)?;
+        machine.serialize_field("username", &self.username)?;
+        machine.serialize_field("distro", &self.distro)?;
+        machine.serialize_field("distro_name", &self.distro_name)?;
+        // Synthesize the deprecated alias so injected machine facts cannot make it disagree.
+        machine.serialize_field("distro_id", &self.distro)?;
+        machine.end()
+    }
 }
 
 impl MachineInfo {
@@ -30,8 +47,8 @@ impl MachineInfo {
             arch: ARCH.to_string(),
             hostname: gethostname().to_string_lossy().to_string(),
             username: detect_username(),
-            distro: utils::detect_linux_distro_name(),
-            distro_id: utils::detect_linux_distro_id(),
+            distro: utils::detect_linux_distro_id(),
+            distro_name: utils::detect_linux_distro_name(),
         }
     }
 }
@@ -1132,6 +1149,8 @@ mod tests {
         let machine = MachineInfo::detect();
         assert_eq!(machine.os, std::env::consts::OS);
         assert_eq!(machine.arch, std::env::consts::ARCH);
+        assert_eq!(machine.distro, utils::detect_linux_distro_id());
+        assert_eq!(machine.distro_name, utils::detect_linux_distro_name());
     }
 
     #[test]
@@ -1142,7 +1161,7 @@ mod tests {
             hostname: "test-host".to_string(),
             username: "tester".to_string(),
             distro: None,
-            distro_id: None,
+            distro_name: None,
         };
         let ctx = Context::builder()
             .repository(dummy_repo())
