@@ -279,6 +279,11 @@ fn classify_fs(entry: &DesiredEntry, operation: &Operation) -> Result<Change> {
         )));
     }
     if let MaterializationIntent::RenderedFile(file) = &entry.intent {
+        if let Operation::Conflict { current } = operation {
+            return Ok(Change::Unexpected {
+                actual: current.clone(),
+            });
+        }
         let current = actual::inspect_with(&entry.target, &entry.access.fs)?;
         let bytes = match &current {
             ActualState::Symlink { points_to }
@@ -295,7 +300,13 @@ fn classify_fs(entry: &DesiredEntry, operation: &Operation) -> Result<Change> {
                 std::str::from_utf8(&bytes),
                 std::str::from_utf8(&file.bytes),
             ) {
-                (Ok(old), Ok(new)) if old == new => Ok(Change::Unchanged),
+                (Ok(old), Ok(new)) if old == new && matches!(operation, Operation::Noop) => {
+                    Ok(Change::Unchanged)
+                }
+                (Ok(old), Ok(new)) if old == new => Ok(Change::Modified(ContentDiff::from_texts(
+                    "rendered artifact needs repair\n",
+                    "rendered artifact matches desired state\n",
+                ))),
                 (Ok(old), Ok(new)) => Ok(Change::Modified(ContentDiff::from_texts(old, new))),
                 _ => Ok(Change::Modified(ContentDiff::binary())),
             },
@@ -644,6 +655,50 @@ mod tests {
             std::env::set_var("XDG_STATE_HOME", tmp.path());
         }
         tmp
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn rendered_diff_reports_identical_foreign_files_and_artifact_mode_drift() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _state = isolate_xdg_state();
+        let (td, repo) = repo_and_root();
+        td.child("ov/over.yaml")
+            .write_str("rules:\n  - {path: config, template: true}\n")
+            .unwrap();
+        td.child("ov/config").write_str("same\n").unwrap();
+        let target = td.path().join("target");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("config"), "same\n").unwrap();
+        let overlay = repo.get("ov").unwrap();
+        let ctx = Context::builder()
+            .root(target.clone())
+            .repository(repo)
+            .overlay(overlay.clone())
+            .build();
+        let desired = DesiredTree::build(&ctx, &overlay).unwrap();
+        let rendered = |report: &Report| {
+            report
+                .entries()
+                .iter()
+                .find(|e| e.entry.target == target.join("config"))
+                .unwrap()
+                .change
+                .clone()
+        };
+        assert!(matches!(
+            rendered(&Report::build(&desired).unwrap()),
+            Change::Unexpected { .. }
+        ));
+        fs::remove_file(target.join("config")).unwrap();
+        Plan::build(&desired).unwrap().execute(ctx).await.unwrap();
+        let artifact = fs::read_link(target.join("config")).unwrap();
+        fs::set_permissions(artifact, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(
+            rendered(&Report::build(&desired).unwrap()),
+            Change::Modified(_)
+        ));
     }
 
     #[rstest]
