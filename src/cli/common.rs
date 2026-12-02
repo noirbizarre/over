@@ -14,7 +14,7 @@ pub(crate) fn confirm_removal(message: &str, yes: bool, no_prompt: bool) -> Resu
         yes,
         !no_prompt && std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
         || {
-            let prompts = crate::ui::prompt::Prompts::default();
+            let prompts = crate::ui::prompt::Prompts::for_question(message);
             prompts
                 .confirm()
                 .with_prompt(message)

@@ -801,10 +801,61 @@ fn interactive_filters_choose_only_the_intended_bare_key(
     let output = success(fixture.terminal(&bare, &args, &steps));
     assert_eq!(output.stdout, b"binary\0\xff\n\n");
     let diagnostics = String::from_utf8_lossy(&output.stderr);
+    let diagnostics = console::strip_ansi_codes(&diagnostics);
     assert_eq!(diagnostics.contains("Choose a repository key"), menu);
+    if menu {
+        assert!(diagnostics.contains("Choose a repository key (secret token)"));
+    }
+    if selected == "alice/default" {
+        assert!(diagnostics.contains("Age identity file (secret token)"));
+    } else {
+        assert!(diagnostics.contains(&format!("Age key passphrase for {selected} (secret token)")));
+    }
     if selected != "alice/default" {
         assert!(!diagnostics.contains("Age identity file"));
     }
+    assert_inventory_unchanged(fixture.temp.path(), &before);
+}
+
+#[cfg(unix)]
+#[test]
+fn committed_historical_reads_identify_the_secret_in_both_password_prompts() {
+    let fixture = Fixture::empty();
+    fixture.passphrase("alice", "recovery", "repository-password", true);
+    let mut recipient = age::scrypt::Recipient::new("historical-password".into());
+    recipient.set_work_factor(1);
+    let mut ciphertext = Vec::new();
+    let mut writer =
+        age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+            .unwrap()
+            .wrap_output(&mut ciphertext)
+            .unwrap();
+    writer.write_all(b"historical\0\xff\n").unwrap();
+    writer.finish().unwrap();
+    fs::create_dir_all(fixture.root.join(".over/secrets")).unwrap();
+    fs::write(fixture.root.join(".over/secrets/token.age"), ciphertext).unwrap();
+    fixture.git(&["add", ".over/secrets/token.age"]);
+    fixture.git(&["commit", "-qm", "historical secret"]);
+    let bare = fixture.bare_clone();
+    let before = inventory(fixture.temp.path());
+    let output = success(fixture.terminal(
+        &bare,
+        &["secret", "get", "token"],
+        &[
+            (
+                "Age key passphrase for alice/recovery",
+                "repository-password\n",
+            ),
+            ("Age passphrase", "historical-password\n"),
+        ],
+    ));
+    assert_eq!(output.stdout, b"historical\0\xff\n");
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    let diagnostics = console::strip_ansi_codes(&diagnostics);
+    assert!(diagnostics.contains("Age key passphrase for alice/recovery (secret token)"));
+    assert!(diagnostics.contains("Age passphrase (secret token)"));
+    assert!(!diagnostics.contains("repository-password"));
+    assert!(!diagnostics.contains("historical-password"));
     assert_inventory_unchanged(fixture.temp.path(), &before);
 }
 
@@ -955,6 +1006,8 @@ fn interactive_identity_selection_keeps_prompts_off_binary_stdout() {
         fixture
             .command(Path::new("python3"))
             .env("OVER_TEST_PTY_SPLIT_STDOUT", "1")
+            .env_remove("NO_COLOR")
+            .env("CLICOLOR_FORCE", "1")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/age-pty.py"
@@ -972,7 +1025,12 @@ fn interactive_identity_selection_keeps_prompts_off_binary_stdout() {
             .unwrap(),
     );
     assert_eq!(output.stdout, b"binary\0\xff\n\n");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Age identity file"));
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(console::strip_ansi_codes(&diagnostics).contains("Age identity file (secret token)"));
+    assert!(
+        diagnostics.contains("\x1b[33mtoken\x1b["),
+        "{diagnostics:?}"
+    );
     assert_inventory_unchanged(fixture.temp.path(), &before);
 }
 

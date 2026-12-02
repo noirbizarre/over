@@ -101,6 +101,29 @@ impl Fixture {
         self.run(&["user", "add", "alice", "--recipient", RECIPIENT]);
     }
 
+    fn add_secret(&self) {
+        let mut child = self
+            .command(&[
+                "--home",
+                self.repo.to_str().unwrap(),
+                "secret",
+                "add",
+                "token",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"value\0\xff\n")
+            .unwrap();
+        success(child.wait_with_output().unwrap());
+    }
+
     fn software(&self) -> PathBuf {
         self.software_named("backup")
     }
@@ -259,6 +282,7 @@ fn one_shot_plugin_and_passphrase_reads_leave_the_repository_locked(#[case] verb
     assert!(String::from_utf8_lossy(&recovery.stderr).contains("Age key passphrase"));
     let diagnostics = String::from_utf8_lossy(&recovery.stderr);
     let diagnostics = console::strip_ansi_codes(&diagnostics);
+    assert!(diagnostics.contains("Age key passphrase for alice/recovery (secret token)"));
     assert_eq!(diagnostics.contains("✔ Secret token read"), verbose);
     assert!(diagnostics.contains("***"));
     assert!(!diagnostics.contains("[hidden]"));
@@ -956,10 +980,14 @@ fn an_unused_encrypted_identity_file_does_not_prompt_before_software_unlock() {
 #[case(true)]
 fn encrypted_passage_identity_files_unlock_or_allow_an_independent_source_to_recover(
     #[case] wrong_password: bool,
+    #[values(false, true)] one_shot: bool,
 ) {
     let fixture = Fixture::new();
     fixture.enroll();
     let software = fixture.software();
+    if one_shot {
+        fixture.add_secret();
+    }
     let missing = age::plugin::Identity::default_for_plugin("overmissingfixture").unwrap();
     let contents = zeroize::Zeroizing::new(format!(
         "{missing}\n{}",
@@ -978,11 +1006,22 @@ fn encrypted_passage_identity_files_unlock_or_allow_an_independent_source_to_rec
     let encrypted = fixture.directory.path().join("passage-identities.age");
     fs::write(&encrypted, ciphertext).unwrap();
     fixture.run(&["lock"]);
-    let mut args = vec!["unlock", "--identity", encrypted.to_str().unwrap()];
+    let mut args = if one_shot {
+        vec![
+            "--home",
+            fixture.repo.to_str().unwrap(),
+            "secret",
+            "get",
+            "token",
+        ]
+    } else {
+        vec!["unlock"]
+    };
+    args.extend(["--identity", encrypted.to_str().unwrap()]);
     if wrong_password {
         args.extend(["--identity", software.to_str().unwrap()]);
     }
-    success(fixture.terminal(
+    let output = success(fixture.terminal_output(
         &args,
         &[(
             "Age identity file passphrase",
@@ -993,7 +1032,18 @@ fn encrypted_passage_identity_files_unlock_or_allow_an_independent_source_to_rec
             },
         )],
         "success",
+        true,
     ));
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    let diagnostics = console::strip_ansi_codes(&diagnostics);
+    assert_eq!(diagnostics.contains("(secret token)"), one_shot);
+    if one_shot {
+        assert!(diagnostics.contains("Age identity file passphrase (secret token)"));
+        assert_eq!(output.stdout, b"value\0\xff\n");
+        assert!(
+            access::local_key_missing(&git2::Repository::open(&fixture.repo).unwrap()).unwrap()
+        );
+    }
 }
 
 #[rstest]
@@ -1055,20 +1105,58 @@ fn generated_software_recipients_remain_standard_age_recipients() {
     assert_eq!(bytes.len(), 96);
 }
 
-#[test]
-fn plugin_pin_and_confirmation_requests_reach_the_terminal_without_echoing_secrets() {
+#[rstest]
+fn plugin_pin_and_confirmation_requests_reach_the_terminal_without_echoing_secrets(
+    #[values(false, true)] one_shot: bool,
+) {
     let fixture = Fixture::new();
     fixture.enroll();
+    if one_shot {
+        fixture.add_secret();
+    }
     fixture.run(&["lock"]);
-    success(fixture.terminal(
-        &["unlock", "--identity", fixture.identity.to_str().unwrap()],
+    let mut args = if one_shot {
+        vec![
+            "--home",
+            fixture.repo.to_str().unwrap(),
+            "secret",
+            "get",
+            "token",
+        ]
+    } else {
+        vec!["unlock"]
+    };
+    args.extend(["--identity", fixture.identity.to_str().unwrap()]);
+    let output = success(fixture.terminal_output(
+        &args,
         &[
             ("Allow decryption?", "\x1b[A\n"),
             ("Device selector", "device\n"),
             ("Device PIN", "pin-sentinel\n"),
         ],
         "interactive",
+        true,
     ));
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    let diagnostics = console::strip_ansi_codes(&diagnostics);
+    assert_eq!(diagnostics.contains("(secret token)"), one_shot);
+    if one_shot {
+        for question in [
+            "Insert device and touch it",
+            "Allow decryption?",
+            "Device selector",
+            "Device PIN",
+        ] {
+            assert!(
+                diagnostics.contains(&format!("{question} (secret token)")),
+                "{diagnostics}"
+            );
+        }
+        assert_eq!(output.stdout, b"value\0\xff\n");
+        assert!(
+            access::local_key_missing(&git2::Repository::open(&fixture.repo).unwrap()).unwrap()
+        );
+    }
 }
 
 #[rstest]

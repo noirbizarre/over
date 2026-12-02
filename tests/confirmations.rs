@@ -329,6 +329,61 @@ fn unapply_requires_approval_before_removing_files_or_excludes(
 
 #[cfg(unix)]
 #[rstest]
+#[case(&["user", "revoke", "alice"], "Revoke user alice", &["alice"])]
+#[case(&["user", "delete", "alice"], "Delete empty user alice", &["alice"])]
+#[case(&["user", "key", "revoke", "alice/default"], "Revoke key default for user alice", &["default", "alice"])]
+#[case(&["user", "key", "detach", "alice/default"], "Detach key default for user alice", &["default", "alice"])]
+#[case(&["secret", "remove", "token"], "Remove secret token", &["token"])]
+fn removal_confirmations_highlight_unquoted_names_and_paths(
+    #[case] args: &[&str],
+    #[case] question: &str,
+    #[case] names: &[&str],
+    #[values(false, true)] color: bool,
+) {
+    let fixture = Fixture::new();
+    fixture.enroll();
+    // The Python mise shim creates this parent before the PTY child starts.
+    fs::create_dir_all(fixture.temp.path().join("state")).unwrap();
+    let before = fixture.snapshot();
+    let mut command = Command::new("python3");
+    fixture.environment(&mut command);
+    command
+        .args(["-c", include_str!("fixtures/age-pty.py")])
+        // The unstyled suffix remains stable when names and paths contain ANSI escapes.
+        .arg(serde_json::to_string(&[("?", "n\n")]).unwrap())
+        .arg(assert_cmd::cargo::cargo_bin!("over"))
+        .arg("--home")
+        .arg(&fixture.source)
+        .args(args);
+    if color {
+        command.env_remove("NO_COLOR").env("CLICOLOR_FORCE", "1");
+    } else {
+        command.env("NO_COLOR", "1").env_remove("CLICOLOR_FORCE");
+    }
+    let output = command.output().unwrap();
+    let transcript = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{transcript}");
+    assert!(
+        console::strip_ansi_codes(&transcript).contains(question),
+        "{transcript}"
+    );
+    for name in names {
+        assert_eq!(
+            transcript.contains(&format!("\x1b[33m{name}\x1b[")),
+            color,
+            "{transcript:?}"
+        );
+    }
+    assert_eq!(
+        transcript.contains(&format!("\x1b[34m{}", fixture.source.display())),
+        color,
+        "{transcript:?}"
+    );
+    fixture.assert_unchanged(&before);
+}
+
+#[cfg(unix)]
+#[rstest]
 #[case("\n", false)]
 #[case("n\n", false)]
 #[case("y\n", true)]
