@@ -301,8 +301,9 @@ impl Snapshot {
         Ok(())
     }
 
-    pub fn diff(&self, keys: &BTreeSet<String>) -> String {
-        let mut patch = String::new();
+    pub fn diff_inputs(&self, keys: &BTreeSet<String>) -> (String, String) {
+        let mut overlay = String::new();
+        let mut local = String::new();
         for key in keys {
             let before = self.desired.get(key);
             let after = self.live.get(key);
@@ -317,17 +318,18 @@ impl Snapshot {
             if equivalent(before, after) || contains_push {
                 continue;
             }
-            if patch.is_empty() {
-                patch.push_str("--- overlay\n+++ local\n");
-            }
-            patch.push_str(&format!("@@ {} @@\n", escaped(key)));
-            for (prefix, value) in [('-', before), ('+', after)] {
+            // Render only drift so equivalent or excluded settings cannot leak into diff context.
+            for (text, value) in [(&mut overlay, before), (&mut local, after)] {
                 for value in value.into_iter().flat_map(ConfigValue::values) {
-                    patch.push_str(&format!("{prefix}{} = {}\n", escaped(key), escaped(value)));
+                    text.push_str(&format!(
+                        "{} = {}\n",
+                        snapshot_escaped(key),
+                        snapshot_escaped(value)
+                    ));
                 }
             }
         }
-        patch
+        (overlay, local)
     }
 
     pub fn plan(&self, edits: &Edits, write_live: bool) -> Result<ChangeSet> {
@@ -563,6 +565,11 @@ pub fn equivalent(left: Option<&ConfigValue>, right: Option<&ConfigValue>) -> bo
     }
 }
 
+fn snapshot_escaped(text: &str) -> String {
+    // Display escaping alone conflates controls with literal escapes, hiding real drift from Git.
+    escaped(&text.replace('\\', "\\\\"))
+}
+
 pub fn escaped(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
@@ -724,10 +731,9 @@ mod tests {
             .unwrap();
         let snapshot = Snapshot::load(&overlay, ".", &repo, false).unwrap();
         assert_eq!(snapshot.desired["wipe.command"], value);
-        assert!(
-            snapshot
-                .diff(&BTreeSet::from(["wipe.command".into()]))
-                .is_empty()
+        assert_eq!(
+            snapshot.diff_inputs(&BTreeSet::from(["wipe.command".into()])),
+            (String::new(), String::new())
         );
         assert!(
             snapshot
@@ -935,12 +941,38 @@ mod tests {
             .set_str("wipe.command", "\u{1b}[31m")
             .unwrap();
         let snapshot = Snapshot::load(&overlay, ".", &repo, false).unwrap();
-        let patch = snapshot.diff(&BTreeSet::from(["wipe.command".into()]));
-        assert!(patch.starts_with("--- overlay\n+++ local\n"));
-        assert!(
-            patch.contains("-wipe.command = a\n-wipe.command = b\n+wipe.command = \\u{1b}[31m")
+        let (overlay, local) = snapshot.diff_inputs(&BTreeSet::from(["wipe.command".into()]));
+        assert_eq!(overlay, "wipe.command = a\nwipe.command = b\n");
+        assert_eq!(local, "wipe.command = \\u{1b}[31m\n");
+        assert!(!local.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn equivalent_scalars_and_additive_push_refspecs_never_appear_as_diff_context() {
+        let (_directory, repo, overlay) = fixture(
+            "[git]\nurl = 'https://example.org/source'\n[git.config]\n'wipe.command' = 'last'\n[git.remotes.upstream]\nurl = 'https://example.org/upstream'\npush = 'refs/heads/main'",
+            "toml",
         );
-        assert!(!patch.contains('\u{1b}'));
+        let mut config = repo.config().unwrap();
+        for value in ["earlier", "last"] {
+            config.set_multivar("wipe.command", "a^", value).unwrap();
+        }
+        for value in ["refs/heads/main", "refs/heads/extra"] {
+            config
+                .set_multivar("remote.upstream.push", "a^", value)
+                .unwrap();
+        }
+        let keys = BTreeSet::from(["wipe.command".into(), "remote.upstream.push".into()]);
+        let snapshot = Snapshot::load(&overlay, ".", &repo, false).unwrap();
+        assert_eq!(snapshot.diff_inputs(&keys), (String::new(), String::new()));
+        config
+            .set_multivar("wipe.command", ".*", "changed")
+            .unwrap();
+        let snapshot = Snapshot::load(&overlay, ".", &repo, false).unwrap();
+        let (before, after) = snapshot.diff_inputs(&keys);
+        assert_eq!(before, "wipe.command = last\n");
+        assert!(!after.contains("remote.upstream"));
+        assert!(after.contains("wipe.command = changed"));
     }
 
     #[test]

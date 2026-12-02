@@ -11,6 +11,7 @@ over git config add 'wipe.*' 'user.email'
 over git config add -p 'user.*'
 over git config diff
 over git config diff 'wipe.*'
+over git config diff --difftool
 over git config set user.email work@example.com
 over git config set wipe.command 'another command' --append
 over git config rm 'wipe.*'
@@ -22,6 +23,14 @@ over git config rm user.email --keep-local
 `add` copies existing live settings into the overlay. With no arguments it opens
 a searchable multiselect. Use `-p/--patch` to select interactively within supplied
 patterns. Select a section row for all its keys, or select individual keys.
+Section checkboxes reflect their keys: toggling a partial section selects all its
+keys, and toggling a fully selected section clears them. Section toggles include
+eligible keys hidden by search. You can uncheck individual keys after selecting
+a section. This also applies to `rm -p`.
+
+Only names change selection color. Key counts and management status stay dimmed;
+values retain their neutral color. After Enter, the selector is replaced by a
+compact summary of section names and selected keys, without values or annotations.
 Cancelling writes nothing. Outside a terminal, supply patterns or `--all`.
 
 Patterns are Git key globs, not file paths: quote `wipe.*` so your shell leaves it
@@ -35,11 +44,20 @@ change live values or create an association.
 
 ## Diff, set, and remove
 
-`diff` shows a textual patch from **overlay to live configuration**: `-` lines
+`diff` delegates to `git diff` to show a patch from **overlay to live configuration**: `-` lines
 are declared values, `+` lines are live values. It includes unmanaged live
 settings and missing declared settings. Identical settings produce no output.
 Patterns restrict the comparison. Output includes values and preserves repeated
 value order.
+Control characters and literal backslashes are escaped so distinct values remain
+distinguishable in the generated text snapshots.
+
+Git controls colors, paging (`pager.diff`, `core.pager`, and `GIT_PAGER`), and
+configured external diff commands using the host repository's presentation
+settings. Normal Git terminal and piped-output behavior applies. Use `--difftool`
+to invoke `git difftool` with your configured tool and prompt preferences;
+setting `diff.tool` alone does not launch it. Tools receive temporary text
+snapshots labelled `overlay` and `local`, containing only selected differing settings.
 
 `set KEY VALUE` always updates both the overlay and live config. The key is
 literal, not a pattern. By default it replaces all existing values; `--append`
@@ -79,6 +97,8 @@ By default, commands read only the shared repository config, including when run
 from a linked worktree. Global/system settings and settings from included files
 are excluded. `set` and `rm` reject selected keys also supplied by includes;
 edit those source files explicitly.
+Global, system, and included settings can still control Git's diff presentation;
+they do not become comparison inputs.
 
 Use `--worktree` to target the current worktree's private configuration instead.
 Git's worktree configuration extension must already be enabled, and the worktree
