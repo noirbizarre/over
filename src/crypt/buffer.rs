@@ -30,6 +30,7 @@ pub(crate) fn reserve_secret(
 #[derive(Default)]
 struct PlaintextWriter {
     bytes: Zeroizing<Vec<u8>>,
+    limit: Option<usize>,
 }
 
 impl Write for PlaintextWriter {
@@ -39,7 +40,7 @@ impl Write for PlaintextWriter {
             .len()
             .checked_add(bytes.len())
             .ok_or_else(|| std::io::Error::other("protected content size overflow"))?;
-        if required > super::format::MAX_BYTES {
+        if self.limit.is_some_and(|limit| required > limit) {
             return Err(std::io::Error::other(
                 "protected content exceeds size limit",
             ));
@@ -54,7 +55,17 @@ impl Write for PlaintextWriter {
 }
 
 pub(crate) fn to_json(value: &impl Serialize) -> Result<Zeroizing<Vec<u8>>> {
-    let mut writer = PlaintextWriter::default();
+    to_json_with_limit(value, Some(super::format::MAX_BYTES))
+}
+
+pub(crate) fn to_json_with_limit(
+    value: &impl Serialize,
+    limit: Option<usize>,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let mut writer = PlaintextWriter {
+        limit,
+        ..Default::default()
+    };
     // serde_json::to_vec would release unwiped intermediate allocations while growing.
     serde_json::to_writer(&mut writer, value)
         .map_err(|_| anyhow::anyhow!("could not serialize protected content"))?;
@@ -116,6 +127,15 @@ pub(crate) fn read_optional(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_response_limits_are_explicit_and_account_for_escaping() {
+        let value = std::collections::BTreeMap::from([("token", "\0\n")]);
+        assert!(to_json_with_limit(&value, Some(16)).is_err());
+        let output = to_json_with_limit(&value, None).unwrap();
+        assert_eq!(output.as_slice(), br#"{"token":"\u0000\n"}"#);
+        assert_eq!(to_json(&value).unwrap().as_slice(), output.as_slice());
+    }
 
     #[test]
     fn ordinary_file_reads_do_not_inherit_a_protected_payload_limit() {

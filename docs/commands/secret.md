@@ -5,7 +5,7 @@ Manage named binary-safe secrets in the repository's encrypted native store.
 ```text
 over secret add <NAME> [--replace]
 over secret list
-over secret get <NAME> [--identity <PATH>]... [--user <USER>] [--key <KEY>]
+over secret get <NAME>... [--json] [--identity <PATH>]... [--user <USER>] [--key <KEY>]
 over secret remove <NAME> [--yes]
 over secret rename <OLD_NAME> <NEW_NAME>
 ```
@@ -13,8 +13,8 @@ over secret rename <OLD_NAME> <NEW_NAME>
 Accepts [global options](index.md#shared-options-and-selection). Unlike crypt/access
 commands, these always select the existing Over home through `--home`, then
 `OVER_HOME`, then `~/.dotfiles`, independently of the current Git repository.
-Storage requires the source Git repository root. There are no overlay,
-target or JSON options. Credential options apply only to `get`.
+Storage requires the source Git repository root. There are no overlay or
+target options. Credential and JSON options apply only to `get`.
 
 Adding, listing, removing, and renaming require an existing [`over unlock`](unlock.md).
 Getting a native secret uses a matching local key when available; otherwise it
@@ -33,7 +33,7 @@ Reads retain compatibility without migrating. Legacy Age entries additionally
 require their original passphrase. Conflicting stores are rejected for explicit
 reconciliation. Directory migrations retain an encrypted backup under Git's
 private `over-crypt/legacy-state-backup-*` path. Getting an entry reads only that
-value; listing reads names while retaining the unlock requirement.
+value (or requested batch); listing reads names while retaining the unlock requirement.
 
 ## One-shot reads
 
@@ -64,12 +64,43 @@ Initialization and `over unlock` use the same acquisition behavior.
 The chooser disappears after selection; the passphrase prompt identifies the
 selected `USER/KEY`. Hidden inputs show a fixed `***` marker after entry.
 Every credential prompt and device request during `get` also identifies the
-requested secret, with its name highlighted in yellow when color is enabled.
+requested secret or batch of secrets, with names highlighted in yellow when color is enabled.
 This includes encrypted identity-file passwords and historical Age passphrases.
 
 With `--verbose`, a successful `get` prints `✔ Secret NAME read` on stderr,
 with the name highlighted in yellow when color is enabled. Stdout still contains
-only the exact secret bytes.
+only the exact secret bytes, or the complete JSON object with `--json`.
+
+### Structured batch reads
+
+Use `--json` to retrieve several explicitly named secrets in one invocation:
+
+```sh
+over secret get install-password root-password user-password --json --user axel --key install
+```
+
+JSON mode always returns an object mapping names to string values, even for one
+name. Repeated names are read/decrypted once and emitted once; object keys are
+sorted. Multiple positional names require `--json`, including repeated names.
+Every value must be valid UTF-8. Unicode, trailing newlines, empty strings and
+embedded NUL are preserved through JSON string escaping. Invalid UTF-8 fails;
+use single-name raw mode for binary secrets.
+
+All requested native ciphertexts, access metadata and credential envelopes come
+from one captured HEAD snapshot. A matching local key avoids prompts; otherwise
+the batch selects a credential and unwraps the repository key once. Hardware
+and plugin providers retain their existing interaction behavior; this does not
+guarantee one physical touch. Historical standalone Age stores also support JSON
+batches using their existing filesystem reads and invocation-local credential
+cache, rather than a committed native snapshot.
+
+Over decrypts and validates every requested value and prepares the complete JSON
+response in memory before writing stdout. Missing, corrupt, inaccessible or
+invalid-UTF-8 values, authentication failure and cancellation fail the entire
+batch with nonzero status and empty stdout. Prompts and diagnostics remain on
+stderr. Batch reads retain the same invocation-only lifecycle: they create no
+persistent unlock state, checkout, or temporary secret file. A later normal
+unlock is a separate credential acquisition.
 
 Prompts require terminal stdin and stderr and never appear on stdout, so piping
 the value remains supported. Without a terminal, a usable identity must already
@@ -108,6 +139,7 @@ attribute for [readable Git value diffs](../usage/secrets.md#named-secrets).
 | `add NAME --replace` | Explicitly authorize replacing an existing name without a second confirmation |
 | `list` | Print sorted names, one per line, on stdout |
 | `get NAME` | Write exact decrypted bytes on stdout, without adding a newline |
+| `get NAME... --json` | Write a complete name-to-string object; require valid UTF-8 and deduplicate names |
 | `remove NAME` | Confirm removal of an existing entry; prior Git history is retained |
 | `rename OLD_NAME NEW_NAME` | Preserve the value under a new name without printing it or updating references |
 

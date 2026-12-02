@@ -432,6 +432,161 @@ fn success(output: Output) -> Output {
     output
 }
 
+#[rstest::rstest]
+#[case(false)]
+#[case(true)]
+fn json_batches_are_exact_atomic_and_read_only(#[case] bare: bool) {
+    let fixture = Fixture::new();
+    let text = "héllo 🌍\n\0\"\\\n";
+    success(fixture.secret("first", text.as_bytes(), false));
+    success(fixture.secret("second", b"another\n", false));
+    success(fixture.secret("binary", b"\xff", false));
+    if !bare {
+        success(fixture.over(&["lock"]));
+    }
+    fixture.commit_raw_blob(".over/secrets/corrupt", b"invalid ciphertext");
+    let root = if bare {
+        fixture.bare_clone()
+    } else {
+        fixture.root.clone()
+    };
+    // Neither staged values nor working-tree access metadata may replace committed inputs.
+    if !bare {
+        fs::write(root.join(".over/secrets/first"), b"corrupt staged value").unwrap();
+        // Stage through libgit2 to bypass the filter that correctly rejects locked writes.
+        let repo = git2::Repository::open(&root).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(".over/secrets/first")).unwrap();
+        index.write().unwrap();
+        fs::write(root.join(".over/crypt.json"), b"corrupt unstaged metadata").unwrap();
+    }
+    let before = inventory(fixture.temp.path());
+    let read = |names: &[&str], json: bool| {
+        let mut command = fixture.command(&cargo_bin("over"));
+        command
+            .arg("--home")
+            .arg(&root)
+            .args(["secret", "get"])
+            .args(names);
+        if json {
+            command.arg("--json");
+        }
+        command
+            .arg("--identity")
+            .arg(fixture.temp.path().join("alice.age"))
+            .args(["--user", "alice", "--key", "default"])
+            .output()
+            .unwrap()
+    };
+    let output = success(read(&["second", "first", "second"], true));
+    let mapping: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        mapping,
+        serde_json::json!({"first": text, "second": "another\n"})
+    );
+    assert_eq!(
+        success(read(&["first"], true)).stdout,
+        serde_json::to_vec(&serde_json::json!({"first": text})).unwrap()
+    );
+    assert_eq!(success(read(&["binary"], false)).stdout, b"\xff");
+    let missing_names = read(&[], true);
+    assert!(!missing_names.status.success());
+    assert!(missing_names.stdout.is_empty());
+    for names in [
+        vec!["first", "missing"],
+        vec!["missing", "first"],
+        vec!["first", "binary"],
+        vec!["binary", "first"],
+        vec!["first", "corrupt"],
+        vec!["corrupt", "first"],
+    ] {
+        let output = read(&names, true);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(text));
+    }
+    for names in [vec!["first", "second"], vec!["first", "first"]] {
+        let output = read(&names, false);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("require --json"));
+    }
+    assert_inventory_unchanged(fixture.temp.path(), &before);
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+#[case(false)]
+#[case(true)]
+fn a_json_batch_uses_one_hidden_acquisition_and_never_falls_back(#[case] bare: bool) {
+    let fixture = Fixture::new();
+    fixture.passphrase("alice", "install", "batch-password", false);
+    success(fixture.secret("first", b"one", false));
+    success(fixture.secret("second", b"two", false));
+    let root = if bare {
+        fixture.bare_clone()
+    } else {
+        success(fixture.over(&["lock"]));
+        fixture.root.clone()
+    };
+    let before = inventory(fixture.temp.path());
+    let args = [
+        "secret", "get", "first", "second", "--json", "--user", "alice",
+    ];
+    let output = success(fixture.terminal(
+        &root,
+        &args,
+        &[
+            ("alice/install (Age passphrase)", "\u{1b}[B\n"),
+            ("Age key passphrase", "batch-password\n"),
+        ],
+    ));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        serde_json::json!({"first": "one", "second": "two"})
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("batch-password"));
+    for answer in ["wrong-password\n", "\u{3}"] {
+        let output = fixture.terminal(
+            &root,
+            &args,
+            &[
+                ("alice/install (Age passphrase)", "\u{1b}[B\n"),
+                ("Age key passphrase", answer),
+            ],
+        );
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+    assert_inventory_unchanged(fixture.temp.path(), &before);
+}
+
+#[test]
+fn aggregate_json_batches_preserve_empty_values_without_migrating() {
+    let fixture = Fixture::new();
+    let repo = git2::Repository::open(&fixture.root).unwrap();
+    let key = over::crypt::access::local_key(&repo).unwrap();
+    let values = std::collections::BTreeMap::from([
+        ("empty", Vec::<u8>::new()),
+        ("text", b"value\n".to_vec()),
+    ]);
+    let ciphertext = key
+        .encrypt(&serde_json::to_vec(&(values, 1u32)).unwrap(), 1)
+        .unwrap();
+    fixture.commit_raw_blob(".over/secrets.yaml", &ciphertext);
+    let before = inventory(fixture.temp.path());
+    let output = success(fixture.over(&["secret", "get", "empty", "text", "empty", "--json"]));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        serde_json::json!({"empty": "", "text": "value\n"})
+    );
+    let failure = fixture.over(&["secret", "get", "text", "missing", "--json"]);
+    assert!(!failure.status.success());
+    assert!(failure.stdout.is_empty());
+    assert_inventory_unchanged(fixture.temp.path(), &before);
+}
+
 fn inventory(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut files = std::collections::BTreeMap::new();
     for item in fs::read_dir(root).unwrap() {
@@ -922,6 +1077,7 @@ fn a_locked_noninteractive_read_fails_closed_without_an_available_identity() {
 fn native_reads_ignore_staged_and_unstaged_changes_and_use_the_local_key_first() {
     let fixture = Fixture::new();
     success(fixture.secret("token", b"committed", false));
+    success(fixture.secret("second", b"also committed", false));
     fs::write(
         fixture.root.join(".over/secrets/token"),
         b"staged corruption",
@@ -942,6 +1098,23 @@ fn native_reads_ignore_staged_and_unstaged_changes_and_use_the_local_key_first()
     let output =
         success(fixture.over(&["secret", "get", "token", "--identity", "/missing/identity"]));
     assert_eq!(output.stdout, b"committed");
+    let output = success(fixture.over(&[
+        "secret",
+        "get",
+        "token",
+        "second",
+        "--json",
+        "--identity",
+        "/missing/identity",
+        "--user",
+        "nonexistent",
+        "--key",
+        "nonexistent",
+    ]));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        serde_json::json!({"token": "committed", "second": "also committed"})
+    );
     assert_inventory_unchanged(fixture.temp.path(), &before);
 }
 

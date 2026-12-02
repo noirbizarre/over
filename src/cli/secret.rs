@@ -1,7 +1,7 @@
 use std::io::{IsTerminal, Read, Write};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use clap::Subcommand;
 
 use crate::secrets::{CryptoService, SecretBytes, SecretName, SecretStore};
@@ -17,9 +17,13 @@ pub enum Commands {
     },
     /// List secret names using the repository unlock state
     List,
-    /// Read a committed secret to stdout, acquiring an invocation-only key if locked
+    /// Read committed secrets to stdout, acquiring one invocation-only key if locked
     Get {
-        name: String,
+        #[arg(required = true, num_args = 1.., value_name = "NAME")]
+        names: Vec<String>,
+        /// Return a name-to-string object (requires UTF-8; required for multiple names)
+        #[arg(long)]
+        json: bool,
         #[command(flatten)]
         credentials: super::crypt::Unlock,
     },
@@ -36,8 +40,15 @@ pub enum Commands {
 pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
     let home = cli.resolve_home()?;
     let context = match command {
-        Commands::Get { name, .. } => {
-            CredentialContext::for_secret(SecretName::parse(name)?.as_str())
+        Commands::Get { names, json, .. } => {
+            ensure!(
+                *json || names.len() == 1,
+                "multiple secret names require --json"
+            );
+            for name in names {
+                SecretName::parse(name)?;
+            }
+            CredentialContext::for_secrets(names)
         }
         _ => CredentialContext::default(),
     };
@@ -85,21 +96,56 @@ pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
                     &SecretName::parse(&new_name)?,
                 )?;
             }
-            Commands::Get { name, credentials } => {
-                let value = store.get_one_shot(&SecretName::parse(&name)?, |repo, registry| {
-                    // Acquisition returns a key without installing it or remembering its identity.
-                    Ok(super::crypt::acquire_repository_key_policy(
-                        repo,
-                        registry,
-                        &credentials,
-                        false,
-                        &context,
-                    )?
-                    .key)
-                })?;
+            Commands::Get {
+                names,
+                json,
+                credentials,
+            } => {
+                let parsed = names
+                    .iter()
+                    .map(|name| SecretName::parse(name))
+                    .collect::<Result<Vec<_>>>()?;
+                let acquire =
+                    |repo: &git2::Repository, registry: &crate::crypt::access::Registry| {
+                        // Acquisition returns a key without installing it or remembering its identity.
+                        Ok(super::crypt::acquire_repository_key_policy(
+                            repo,
+                            registry,
+                            &credentials,
+                            false,
+                            &context,
+                        )?
+                        .key)
+                    };
+                let values = if json {
+                    store.get_many_one_shot(&parsed, acquire)?
+                } else {
+                    vec![(parsed[0].clone(), store.get_one_shot(&parsed[0], acquire)?)]
+                };
+                // Borrow validated strings so serialization makes no unwiped plaintext copies.
+                let output = if json {
+                    let mapping = values
+                        .iter()
+                        .map(|(name, value)| {
+                            let text = std::str::from_utf8(value.expose()).map_err(|_| {
+                                anyhow::anyhow!("secret {} is not valid UTF-8", name.as_str())
+                            })?;
+                            Ok((name.as_str(), text))
+                        })
+                        .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
+                    // Batch output and JSON escaping can exceed the individual ciphertext limit.
+                    Some(crate::crypt::buffer::to_json_with_limit(&mapping, None)?)
+                } else {
+                    None
+                };
                 let mut stdout = std::io::stdout().lock();
                 stdout
-                    .write_all(value.expose())
+                    .write_all(
+                        output
+                            .as_deref()
+                            .map(Vec::as_slice)
+                            .unwrap_or_else(|| values[0].1.expose()),
+                    )
                     .context("could not write secret to stdout")?;
                 stdout.flush().context("could not flush stdout")?;
                 if verbose {
@@ -107,7 +153,7 @@ pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
                     crate::ui::warn(format!(
                         "{} Secret {} read",
                         crate::ui::emojis::checkmark().for_stderr(),
-                        crate::ui::style::yellow(&name).for_stderr(),
+                        crate::ui::style::yellow(names.join(", ")).for_stderr(),
                     ))?;
                 }
             }
