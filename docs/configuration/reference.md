@@ -46,6 +46,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 | `data` | Both | Mapping | Empty mapping | Local-only consumer metadata for templates and external tools. |
 | `host` | Both | Mapping | Empty mapping | Local host defaults, overridden by the configured host overlay's own mapping. |
 | `git` | Both | URL string, repository object, or placement mapping | No repositories | [Git repositories and worktrees](#git-repositories-git) to provision. |
+| `git_config` | Both | Object | Empty ignore list | [Git configuration selection policy](#git-configuration-selection-policy); ignore patterns accumulate through inheritance. |
 | `hooks` | Both | [Hooks object](#lifecycle-hooks-hooks) | No hooks | Local lifecycle commands and package-manager builtins; never inherited. |
 
 ### Root preferences
@@ -109,6 +110,7 @@ selected overlay:
 | `mode`, `permissions`, `sudo`, `rules` | At each scope, explicit baselines apply before that scope's rules. Permission components inherit independently. Rules accumulate; `rules: []` does not clear inherited rules. |
 | `data`, `host` | Local declarations only; never inherited. Both must be mappings. Effective `host` merges local defaults with configured-host overrides; lists, scalars, and nested nulls replace. |
 | `git` | Tables merge by key; nearer conflicting values replace earlier values. |
+| `git_config.ignore` | Lists accumulate through inheritance. |
 | `hooks` | Never inherited. Root hooks remain repository-scoped; child hooks belong to their own overlay. |
 | `$schema` | Document-local; never inherited. |
 
