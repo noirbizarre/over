@@ -4,6 +4,49 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0](https://github.com/noirbizarre/over/compare/0.9.0..0.10.0) - 2026-12-02
+
+### 💫 Features
+
+- **cli** Add cd and optional shell integration ([#391](https://github.com/noirbizarre/over/issues/391)) - ([4ba4420](https://github.com/noirbizarre/over/commit/4ba4420a10f8545e1d58e386f285abf9b59ae36e))
+- **edit** Add descriptor editing in the configured editor ([#392](https://github.com/noirbizarre/over/issues/392)) - ([bfe8016](https://github.com/noirbizarre/over/commit/bfe8016a1ec2ce04ab43fdbbd04f9d0a7a7c5dfe))
+- **hooks** Add declarative Flatpak support ([#394](https://github.com/noirbizarre/over/issues/394)) - ([9ec4596](https://github.com/noirbizarre/over/commit/9ec45968ac51854ec43ef5210babfe6c5e0627dc))
+
+### 🐛 Bug Fixes
+
+- **checkout** Compare complete generated permission modes - ([d568b12](https://github.com/noirbizarre/over/commit/d568b12fdaae77452c1d45ea0750b648cc194b01))
+- **git** Initialize nested submodules - ([5883f11](https://github.com/noirbizarre/over/commit/5883f1178cd00009c16e130074e01bf5877dc61d))
+- **log** Prevent files from shadowing revisions - ([7f40a9f](https://github.com/noirbizarre/over/commit/7f40a9f763d343cd3367bb1b410bf7749cbe92cd))
+- **restore** Prepare missing generated-file parents - ([e07fa72](https://github.com/noirbizarre/over/commit/e07fa72e9c7b0e2537fe295da72136bce1701289))
+- **sync** Defer shared directory metadata finalization - ([bc7e9a0](https://github.com/noirbizarre/over/commit/bc7e9a093a2ae840b11881c1191d4e92c6ec083d))
+- **sync** Classify generated previews after planned updates - ([30f8920](https://github.com/noirbizarre/over/commit/30f89208b689717dc9cb5a2e1ff3b72280a2ca9f))
+- **sync** Normalize ordinary generated-checkout siblings - ([9a391c5](https://github.com/noirbizarre/over/commit/9a391c515676b0c0c4faf6c49894c49b1e2211ff))
+- Reconcile checkout behavior and documentation inconsistencies ([#397](https://github.com/noirbizarre/over/issues/397)) - ([1a9b49e](https://github.com/noirbizarre/over/commit/1a9b49e6524cd85580c3474b018cb0ca757462c7))
+
+### 📚 Documentation
+
+- **checkout** Distinguish symlink shape from ownership - ([05ef8ad](https://github.com/noirbizarre/over/commit/05ef8ada7d91c0e26a42a0f33d0e4a9203f67752))
+- **cli** Clarify interactive overlay selection - ([57f5698](https://github.com/noirbizarre/over/commit/57f56981a771e335c0da7337af922b009bfb95db))
+- **git** Show staged diffs after adding files - ([6accd30](https://github.com/noirbizarre/over/commit/6accd30a466a30cf607c50b0e7dd70ccdd428e04))
+- **restore** Describe inferred and interactive selection - ([a8f6669](https://github.com/noirbizarre/over/commit/a8f66699339bd108f0f621bc48340603f170887d))
+- **status** Describe current git inspection responsibilities - ([f746990](https://github.com/noirbizarre/over/commit/f74699050f142ebd2822c309eaababa06b327504))
+- **status** Clarify commit selection semantics - ([4dca577](https://github.com/noirbizarre/over/commit/4dca577f623ae187325d26e8cb2b99b9d248439f))
+
+### 🧪 Tests
+
+- **cli** Isolate apply previews from user XDG state ([#396](https://github.com/noirbizarre/over/issues/396)) - ([658244c](https://github.com/noirbizarre/over/commit/658244c394ee06c8c051bc3a0e8bf9f8e42bb612))
+
+### 🏗️ Build
+
+- **deps** Update all dependencies - ([bf446b1](https://github.com/noirbizarre/over/commit/bf446b17feb639685ed9361e2be45fe3906895da))
+- **deps** Update mise.lock - ([70f529e](https://github.com/noirbizarre/over/commit/70f529e999b597ef1866c0e88cdd65ea7c84b3e0))
+- Refresh template, enable Mr Boxington, and update dependencies ([#395](https://github.com/noirbizarre/over/issues/395)) - ([deabb65](https://github.com/noirbizarre/over/commit/deabb650ffd285886c5a57c659b752a1fb04351d))
+- Merge template updates and enable Mr Boxington - ([947ffd2](https://github.com/noirbizarre/over/commit/947ffd27f01efe2285c46d74eda16f82964ae130))
+
+### Tpl
+
+- Render rust at main - ([a7355e6](https://github.com/noirbizarre/over/commit/a7355e6d990f397084ad2584fb547fec075b9c40))
+
 ## [0.9.0](https://github.com/noirbizarre/over/compare/0.8.0..0.9.0) - 2026-11-30
 
 ### 💫 Features
