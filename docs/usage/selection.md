@@ -28,8 +28,9 @@ Most commands check evidence in this order, stopping at the first matching tier
 
 The first matching tier must identify one overlay. Single-overlay commands can
 ask you to choose among equally strong candidates in an interactive terminal;
-a deeper target or configured host never breaks a tie automatically. Without
-prompting, the error lists the candidates and asks for an explicit overlay.
+a deeper target never breaks a tie automatically. `status` / `show` and `diff`
+use the configured host on an overlay-identity tie, as described below. Otherwise,
+without prompting, the error lists the candidates and asks for an explicit overlay.
 Conflicting Git association values and stale associations require correction
 or an explicit override.
 
@@ -83,7 +84,10 @@ Boolean confirmations put the **Yes/No** buttons below the question. Arrow keys
 move focus and Enter accepts it; **Y/N** answer directly. Each prompt retains its
 own default and consent requirements.
 
-Active context precedes the host. Ambiguity never invokes host fallback.
+Unique active context precedes the host. For `status` / `show` and `diff`, ambiguous
+cwd overlay identity also falls back to the configured host; without a host, the
+ambiguity remains an error. Ambiguous source mappings within one overlay remain
+errors. Other commands do not use the host to resolve ambiguity.
 Reporting commands retain their existing fallbacks rather than opening a picker.
 `log` never selects the host implicitly;
 name the host overlay explicitly to scope its history. `--all` on status/diff/sync explicitly bypasses inference and

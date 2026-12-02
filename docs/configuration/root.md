@@ -198,8 +198,10 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 See [contextual overlay selection](../usage/selection.md) for ranked evidence,
 Git associations, sibling files, and eligible interactive choices. Selection requires
 terminal stdin and stderr and honors `--no-prompt` where available. Conflicting
-operand ownership and ambiguous source mappings remain errors. Ambiguity does not
-fall through to the host.
+operand ownership and ambiguous source mappings remain errors. For `status` and
+`diff`, ambiguous cwd overlay identity falls back to the configured host, or remains
+an error if no host is configured. Other commands do not fall through to the host
+on ambiguity.
 
 The host overlay's own `host` mapping supplies machine-specific overrides to each
 overlay's local `host` defaults. Its `data`, ancestors, and dependency graph do not

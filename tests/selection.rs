@@ -796,6 +796,120 @@ fn the_environment_target_reaches_contextual_selection_before_the_default() {
     assert!(!output.contains("two"), "{output}");
 }
 
+#[rstest]
+#[case("status", false)]
+#[case("status", true)]
+#[case("diff", false)]
+#[case("diff", true)]
+fn reporting_uses_the_host_for_ambiguous_home_but_preserves_explicit_choices(
+    #[case] command: &str,
+    #[case] immediate_children: bool,
+) {
+    let fixture = Fixture::new();
+    for name in ["host-choice", "other-choice"] {
+        fixture.overlay(name, "target = '~'\nmode = 'symlink'");
+        // Nested files leave only target evidence at home; direct children add sibling evidence.
+        let relative = if immediate_children {
+            name.to_owned()
+        } else {
+            format!("nested/{name}")
+        };
+        let source = fixture.temp.child(format!("repo/{name}/{relative}"));
+        source.write_str("original\n").unwrap();
+        let repo = git2::Repository::init(fixture.path(&format!("repo/{name}"))).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(&relative)).unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+        repo.commit(Some("HEAD"), &signature, &signature, "Initial", &tree, &[])
+            .unwrap();
+        source.write_str("changed\n").unwrap();
+    }
+    fixture
+        .temp
+        .child("repo/over.toml")
+        .write_str("host_overlay = 'host-choice'")
+        .unwrap();
+
+    for (cwd, args, host_selected, other_selected) in [
+        ("home", vec![], true, false),
+        ("home", vec!["other-choice"], false, true),
+        ("home", vec!["--all"], true, true),
+        ("repo/other-choice", vec![], false, true),
+    ] {
+        let output = fixture
+            .command(command, &fixture.path(cwd))
+            .arg("--target")
+            .arg(&fixture.ctx.root)
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        // Status reports on stdout, while diff identifies its selected scopes on stderr.
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(text.contains("host-choice"), host_selected, "{text}");
+        assert_eq!(text.contains("other-choice"), other_selected, "{text}");
+    }
+}
+
+#[rstest]
+#[case("status", None)]
+#[case("diff", None)]
+#[case("status", Some("missing-host"))]
+#[case("diff", Some("missing-host"))]
+fn ambiguous_reporting_requires_a_valid_configured_host(
+    #[case] command: &str,
+    #[case] host: Option<&str>,
+) {
+    let fixture = Fixture::new();
+    fixture.overlay("one", "target = '~'");
+    fixture.overlay("two", "target = '~'");
+    if let Some(host) = host {
+        fixture
+            .temp
+            .child("repo/over.toml")
+            .write_str(&format!("host_overlay = '{host}'"))
+            .unwrap();
+    }
+    fixture
+        .command(command, &fixture.path("home"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .assert()
+        .failure()
+        .stderr(contains(host.unwrap_or("ambiguous overlay")));
+}
+
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn a_reporting_host_does_not_hide_ambiguous_source_mappings(#[case] command: &str) {
+    let fixture = Fixture::new();
+    fixture.overlay("one", "target = '~/base'\n[[rules]]\npath = 'first'\ntarget = '../mapped'\n[[rules]]\npath = 'second'\ntarget = '../mapped/nested'");
+    fixture
+        .temp
+        .child("repo/over.toml")
+        .write_str("host_overlay = 'one'")
+        .unwrap();
+    fixture
+        .temp
+        .child("repo/mapped/nested/new")
+        .create_dir_all()
+        .unwrap();
+    fixture
+        .command(command, &fixture.path("repo/mapped/nested/new"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .assert()
+        .failure()
+        .stderr(contains("ambiguous source path"));
+}
+
 #[test]
 fn data_prefers_active_source_context_before_the_configured_host() {
     let fixture = Fixture::new();
