@@ -56,7 +56,9 @@ the same isolated commit behavior as [`over commit`](../commands/commit.md).
 Secret names are public in filenames and Git history, even while locked.
 The default messages include names too; configure
 [message templates](../configuration/root.md#secret-commit-messages) to customize
-them or omit names from messages. Secret values are never available to templates.
+them or omit names from messages. Secret values are never available to secret
+commit-message templates. [Hook templates](../configuration/template-context.md#secretexpression--hooks-only)
+can explicitly resolve secrets instead.
 Commit pending changes to the selected entry or encryption metadata before
 mutating secrets. Reads do not stage or commit anything, and identical-value
 replacements create no empty commit. Git commit hooks may read secrets but
