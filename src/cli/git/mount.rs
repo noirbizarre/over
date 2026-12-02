@@ -594,7 +594,8 @@ fn update_descriptor_toml(
     rel_path: &str,
     config: &GitRepoConfig,
 ) -> Result<()> {
-    let content = if descriptor_path.exists() {
+    let creating = !descriptor_path.exists();
+    let content = if !creating {
         std::fs::read_to_string(descriptor_path)?
     } else {
         String::new()
@@ -638,6 +639,11 @@ fn update_descriptor_toml(
 
     let output = toml::to_string_pretty(&doc)
         .map_err(|e| anyhow!("failed to serialize {}: {}", descriptor_path.display(), e))?;
+    let output = if creating {
+        Format::Toml.schema_header(crate::overlays::OVERLAY_SCHEMA_URL) + &output
+    } else {
+        output
+    };
     std::fs::write(descriptor_path, output)?;
 
     Ok(())
@@ -648,7 +654,8 @@ fn update_descriptor_yaml(
     rel_path: &str,
     config: &GitRepoConfig,
 ) -> Result<()> {
-    let content = if descriptor_path.exists() {
+    let creating = !descriptor_path.exists();
+    let content = if !creating {
         std::fs::read_to_string(descriptor_path)?
     } else {
         String::new()
@@ -661,6 +668,10 @@ fn update_descriptor_yaml(
             .map_err(|e| anyhow!("failed to parse {}: {}", descriptor_path.display(), e))?
     };
 
+    // A header-only YAML descriptor parses as null, but still accepts its first Git entry.
+    if doc.is_null() {
+        doc = serde_yml::Value::Mapping(serde_yml::Mapping::new());
+    }
     let root = doc
         .as_mapping_mut()
         .ok_or_else(|| anyhow!("{} root is not a mapping", descriptor_path.display()))?;
@@ -686,6 +697,11 @@ fn update_descriptor_yaml(
 
     let output = serde_yml::to_string(&doc)
         .map_err(|e| anyhow!("failed to serialize {}: {}", descriptor_path.display(), e))?;
+    let output = if creating {
+        Format::Yaml.schema_header(crate::overlays::OVERLAY_SCHEMA_URL) + &output
+    } else {
+        output
+    };
     std::fs::write(descriptor_path, output)?;
 
     Ok(())
@@ -1139,8 +1155,10 @@ mod tests {
 
     // ── update_descriptor_yaml ──────────────────────────────────────────
 
-    #[test]
-    fn update_descriptor_yaml_creates_new_file_with_git_entry() {
+    #[rstest::rstest]
+    #[case(false)]
+    #[case(true)]
+    fn yaml_descriptors_accept_git_entries_when_missing_or_header_only(#[case] header_only: bool) {
         let td = TempDir::new().unwrap();
         let config = GitRepoConfig {
             url: "https://github.com/user/repo.git".into(),
@@ -1156,9 +1174,22 @@ mod tests {
             worktree_config: None,
         };
         let descriptor = td.path().join("over.yaml");
+        if header_only {
+            std::fs::write(&descriptor, "# $schema: ./overlay.json\n").unwrap();
+        }
         update_descriptor_yaml(&descriptor, "projects/myapp", &config).unwrap();
 
         let content = std::fs::read_to_string(&descriptor).unwrap();
+        if !header_only {
+            assert!(content.starts_with(
+                "# $schema: https://noirbizarre.github.io/over/schemas/overlay.json\n"
+            ));
+        }
+        let parsed: serde_yml::Value = serde_yml::from_str(&content).unwrap();
+        assert_eq!(
+            parsed["git"]["projects/myapp"]["branch"].as_str(),
+            Some("main")
+        );
         assert!(content.contains("projects/myapp"));
         assert!(content.contains("https://github.com/user/repo.git"));
         assert!(content.contains("main"));
@@ -1218,6 +1249,15 @@ mod tests {
         update_descriptor_toml(&descriptor, "projects/myapp", &config).unwrap();
 
         let content = std::fs::read_to_string(&descriptor).unwrap();
+        assert!(
+            content
+                .starts_with("#:schema https://noirbizarre.github.io/over/schemas/overlay.json\n")
+        );
+        let parsed: toml::Value = toml::from_str(&content).unwrap();
+        assert_eq!(
+            parsed["git"]["projects/myapp"]["branch"].as_str(),
+            Some("main")
+        );
         assert!(content.contains("projects/myapp"));
         assert!(content.contains("https://github.com/user/repo.git"));
         assert!(content.contains("main"));

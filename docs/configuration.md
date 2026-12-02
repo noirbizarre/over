@@ -29,13 +29,21 @@ in schema-aware TOML and YAML editors:
 
 Each schema supports `over.toml`, `over.yaml`, and `over.yml`. Select the schema
 by descriptor scope, not its filename: root and child files have the same name
-but accept different settings. Use the YAML `$schema` property or TOML schema
-directive shown in the
+but accept different settings. Use a YAML modeline or TOML schema directive at
+the top of the file to associate a schema URL or local path:
+
+```yaml
+# $schema: <schema-url-or-path>
+```
+
+For example, `# $schema: ./schemas/overlay.json` selects a local schema for YAML.
+The TOML syntax is `#:schema <schema-url-or-path>`.
+See the
 [root](configuration/root.md#editor-support) or
 [overlay](configuration/overlay.md#editor-support) reference to associate it
-with the correct schema. The YAML property is document-local editor metadata,
-ignored by Over and never inherited. TOML directives work with Taplo-compatible
-editors.
+with the correct schema. YAML also accepts an inline `$schema` property.
+Schema comments and the YAML property are document-local editor metadata,
+ignored by Over and never inherited. TOML directives work with Taplo-compatible editors.
 
 Schemas describe authored settings, so inherited fields may be omitted.
 Unknown keys in documented objects are editor errors; Over still warns and

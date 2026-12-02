@@ -2422,6 +2422,9 @@ fn new_overlay_creates_toml_descriptor() -> TestResult {
     let descriptor = tmp.path().join("myoverlay/over.toml");
     assert!(descriptor.exists());
     let content = fs::read_to_string(&descriptor)?;
+    assert!(
+        content.starts_with("#:schema https://noirbizarre.github.io/over/schemas/overlay.json\n")
+    );
     assert!(content.contains("target"));
     assert!(content.contains(target.to_str().unwrap()));
     Ok(())
@@ -2452,6 +2455,9 @@ fn new_overlay_creates_yaml_descriptor() -> TestResult {
     assert!(descriptor.exists());
     assert!(!tmp.path().join("yamloverlay/over.toml").exists());
     let content = fs::read_to_string(&descriptor)?;
+    assert!(
+        content.starts_with("# $schema: https://noirbizarre.github.io/over/schemas/overlay.json\n")
+    );
     assert!(content.contains("target:"));
     Ok(())
 }
@@ -2467,7 +2473,10 @@ fn new_overlay_dry_run_does_not_write() -> TestResult {
         .args(["new", "dryoverlay", target.to_str().unwrap(), "--dry-run"])
         .assert()
         .success()
-        .stdout(contains("Descriptor content (dry-run)"));
+        .stdout(contains("Descriptor content (dry-run)"))
+        .stdout(contains(
+            "#:schema https://noirbizarre.github.io/over/schemas/overlay.json",
+        ));
 
     // The overlay directory should NOT exist
     assert!(!tmp.path().join("dryoverlay").is_dir());
@@ -2583,20 +2592,35 @@ fn new_overlay_format_flag_overrides_root_config() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn new_overlay_with_tilde_target() -> TestResult {
+#[rstest::rstest]
+#[case("toml", "#:schema")]
+#[case("yaml", "# $schema:")]
+fn a_new_overlay_with_the_default_target_loads_with_only_a_schema_header(
+    #[case] format: &str,
+    #[case] directive: &str,
+) -> TestResult {
     let tmp = TempDir::new()?;
 
     Command::cargo_bin("over")?
         .arg("--home")
         .arg(tmp.path())
-        .args(["new", "homeoverlay", "~", "--force"])
+        .args(["new", "homeoverlay", "~", "--force", "--format", format])
         .assert()
         .success()
         .stdout(contains("homeoverlay"));
 
-    let content = fs::read_to_string(tmp.path().join("homeoverlay/over.toml"))?;
-    assert_eq!(content, "", "default target should not be written");
+    let content = fs::read_to_string(tmp.path().join(format!("homeoverlay/over.{format}")))?;
+    assert_eq!(
+        content,
+        format!("{directive} https://noirbizarre.github.io/over/schemas/overlay.json\n")
+    );
+    Command::cargo_bin("over")?
+        .arg("--home")
+        .arg(tmp.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(contains("homeoverlay"));
     Ok(())
 }
 
@@ -2632,7 +2656,8 @@ fn new_overlay_tilde_target_written_when_parent_overrides() -> TestResult {
 
     let content = fs::read_to_string(tmp.path().join("childoverlay/over.toml"))?;
     assert_eq!(
-        content, "target = \"~\"\n",
+        content,
+        "#:schema https://noirbizarre.github.io/over/schemas/overlay.json\ntarget = \"~\"\n",
         "target should be written when it differs from inherited parent target"
     );
     Ok(())

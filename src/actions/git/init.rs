@@ -10,7 +10,7 @@ use git2::{
     build::{CheckoutBuilder, RepoBuilder},
 };
 
-use crate::overlays::{self, MaterializationKind};
+use crate::overlays::{self, CONFIG_SCHEMA_URL, Format, MaterializationKind};
 
 #[derive(Debug)]
 pub struct Initialization {
@@ -39,7 +39,9 @@ impl Initialization {
         // Publish only complete content, so a write failure cannot leave an empty default policy.
         let mut file = tempfile::NamedTempFile::new_in(&self.destination)
             .context("failed to prepare root configuration")?;
-        file.write_all(format!("mode = \"{mode}\"\n").as_bytes())
+        let content =
+            Format::Toml.schema_header(CONFIG_SCHEMA_URL) + &format!("mode = \"{mode}\"\n");
+        file.write_all(content.as_bytes())
             .with_context(|| format!("failed to write {}", path.display()))?;
         file.persist_noclobber(&path)
             .with_context(|| format!("failed to create {} without overwriting", path.display()))?;

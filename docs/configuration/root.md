@@ -92,10 +92,10 @@ files. Descriptors without a mode retain the implicit symlink fallback.
 ## Editor support
 
 Use the [repository-root schema](https://noirbizarre.github.io/over/schemas/config.json) for this descriptor.
-For YAML (`over.yaml` or `over.yml`), set `$schema` at the top:
+For YAML (`over.yaml` or `over.yml`), add a schema modeline at the top:
 
 ```yaml
-$schema: https://noirbizarre.github.io/over/schemas/config.json
+# $schema: https://noirbizarre.github.io/over/schemas/config.json
 format: yaml
 ```
 
@@ -106,8 +106,9 @@ For TOML, use a schema directive at the top of `over.toml`:
 format = "toml"
 ```
 
-The YAML `$schema` key is editor metadata, ignored by Over and never inherited.
-The TOML directive is a comment.
+YAML also accepts `$schema: https://noirbizarre.github.io/over/schemas/config.json`
+as an inline property. It is editor metadata, ignored by Over and never inherited.
+The YAML modeline and TOML directive are comments; both accept a schema URL or local path.
 See [Editor support](../configuration.md#editor-support) for validation scope.
 
 ## Format preference

@@ -25,7 +25,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 
 | Attribute | Scope | Type | Default | Purpose |
 | --- | --- | --- | --- | --- |
-| `$schema` | Both | String | None | Document-local editor schema URL; ignored by Over and never inherited. Use a schema comment directive for TOML. |
+| `$schema` | Both | String | None | Document-local editor schema URL; ignored by Over and never inherited. YAML also supports a `# $schema: <schema-url-or-path>` modeline; use a `#:schema` comment directive for TOML. |
 | `format` | Root | `toml` or `yaml` | `toml` | Format for newly written descriptors; does not restrict reading. `--format` takes precedence. |
 | `repository` | Root | String | Preserve cloned origin | Canonical literal Git remote used by `over init`. |
 | `sync` | Root | [Sync object](#source-synchronization-sync) | Host fallback and remote operations disabled | Sync target selection and remote policy for the Over source repository. |
