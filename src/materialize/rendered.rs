@@ -22,6 +22,47 @@ pub(crate) fn artifact(file: &crate::desired::content::RenderedFile) -> Result<P
         .join(&file.identity))
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Association {
+    target: PathBuf,
+    source: PathBuf,
+    artifact: PathBuf,
+}
+
+fn association_path(entry: &DesiredEntry) -> Result<PathBuf> {
+    let target = serde_json::to_vec(&entry.target)?;
+    let key = git2::Oid::hash_object(git2::ObjectType::Blob, &target)?;
+    Ok(crate::xdg::XdgDirs::new()?
+        .state_dir()
+        .join("rendered-associations")
+        .join(key.to_string()))
+}
+
+fn previously_managed(entry: &DesiredEntry, source: &Path, points_to: &Path) -> Result<bool> {
+    let bytes = match fs::read(association_path(entry)?) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let association: Association = serde_json::from_slice(&bytes)?;
+    Ok(association.target == entry.target
+        && association.source == source
+        && association.artifact == points_to)
+}
+
+fn record_association(entry: &DesiredEntry, source: &Path, artifact: &Path) -> Result<()> {
+    let association = Association {
+        target: entry.target.clone(),
+        source: source.to_path_buf(),
+        artifact: artifact.to_path_buf(),
+    };
+    atomic_write(
+        &association_path(entry)?,
+        &serde_json::to_vec(&association)?,
+        0o600,
+    )
+}
+
 fn artifact_matches(
     path: &Path,
     file: &crate::desired::content::RenderedFile,
@@ -87,7 +128,9 @@ impl Materializer for RenderedMaterializer {
                         Operation::Create
                     }
                 }
-                ActualState::Symlink { points_to } if points_to.parent() == path.parent() => {
+                ActualState::Symlink { points_to }
+                    if previously_managed(entry, &file.source, &points_to)? =>
+                {
                     Operation::Create
                 }
                 current => Operation::Conflict { current },
@@ -105,7 +148,10 @@ impl Materializer for RenderedMaterializer {
             let path = artifact(file)?;
             crate::desired::content::validate_destination(file, &entry.target, &entry.access.fs)?;
             let actual = actual::inspect_with(&entry.target, &entry.access.fs)?;
-            let managed_link = matches!(&actual, ActualState::Symlink { points_to } if points_to.parent() == path.parent());
+            let managed_link = match &actual {
+                ActualState::Symlink { points_to } => points_to == &path || previously_managed(&entry, &file.source, points_to)?,
+                _ => false,
+            };
             ensure!(matches!(actual, ActualState::Missing) || managed_link || ctx.force, "rendered destination '{}' conflicts with source template '{}'; move it aside or use --force", entry.target.display(), file.source.display());
             ensure!(!matches!(actual, ActualState::Directory), "rendered destination is a directory; move it aside");
             if !artifact_matches(&path, file, entry.permissions)? {
@@ -116,6 +162,7 @@ impl Materializer for RenderedMaterializer {
             guard.verify()?;
             if !matches!(actual, ActualState::Missing) { entry.access.fs.remove_file(&entry.target)?; }
             entry.access.fs.symlink(&path, &entry.target)?;
+            record_association(&entry, &file.source, &path)?;
             Ok(())
         }).await??;
         Ok(())

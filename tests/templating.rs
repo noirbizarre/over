@@ -2549,6 +2549,32 @@ fn symlink_templates_use_reconstructible_artifacts_without_touching_source() {
         .stderr(contains("source template"));
 }
 
+#[cfg(unix)]
+#[test]
+fn rendered_links_update_only_when_the_previous_artifact_is_associated_with_the_destination() {
+    let fixture = Fixture::new(false);
+    fixture.apply();
+    let destination = fixture.target.join("config");
+    let previous = fs::read_link(&destination).unwrap();
+    let source = fixture.source.join("app/config.jinja");
+    fs::write(&source, "changed {{ data.hostname }}\n").unwrap();
+    fixture.apply();
+    assert_eq!(fs::read_to_string(&destination).unwrap(), "changed first");
+    assert_ne!(fs::read_link(&destination).unwrap(), previous);
+
+    let foreign = previous.parent().unwrap().join("foreign-artifact");
+    fs::write(&foreign, "foreign\n").unwrap();
+    fs::remove_file(&destination).unwrap();
+    std::os::unix::fs::symlink(&foreign, &destination).unwrap();
+    fixture
+        .command("apply")
+        .args(["app", "--no-prompt", "--target"])
+        .arg(&fixture.target)
+        .assert()
+        .failure();
+    assert_eq!(fs::read_link(&destination).unwrap(), foreign);
+}
+
 #[test]
 fn checkout_templates_store_complete_snapshots_and_merge_disjoint_local_edits() {
     let fixture = Fixture::new(true);

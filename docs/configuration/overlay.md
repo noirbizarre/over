@@ -234,6 +234,11 @@ produce data for another template. Rendering never modifies the source template.
 In symlink mode, destinations link to atomic, reconstructible artifacts under
 `$XDG_STATE_HOME/over/rendered` (normally `~/.local/state/over/rendered`). A
 whole-directory symlink containing templates is expanded into leaf links.
+Over records destination-to-artifact associations under
+`$XDG_STATE_HOME/over/rendered-associations` to recognize older artifacts when
+templates change. If an older deployment lacks that association, a changed
+artifact link is a conflict; verify the destination and use `--force` to replace
+it and establish the association.
 In checkout mode, generated output is an ordinary physical file, rendered from
 committed source `HEAD`; commit template-file edits with Git in the source
 repository before syncing them, or use
