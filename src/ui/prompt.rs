@@ -6,19 +6,32 @@ use choisir::{Confirm, ConfirmPosition, Input, MultiSelect, PromptLayout, Prompt
 #[derive(Clone, Default)]
 pub(crate) struct CredentialContext {
     secret_name: Option<String>,
+    batch: bool,
 }
 
 impl CredentialContext {
     pub(crate) fn for_secret(name: &str) -> Self {
         Self {
             secret_name: Some(name.to_owned()),
+            batch: false,
+        }
+    }
+
+    pub(crate) fn for_secrets(names: &[String]) -> Self {
+        if names.len() == 1 {
+            return Self::for_secret(&names[0]);
+        }
+        Self {
+            secret_name: Some(names.join(", ")),
+            batch: true,
         }
     }
 
     pub(crate) fn label(&self, description: &str) -> String {
         match &self.secret_name {
             Some(name) => format!(
-                "{description} (secret {})",
+                "{description} ({} {})",
+                if self.batch { "secrets" } else { "secret" },
                 super::style::yellow(name).for_stderr()
             ),
             None => description.to_owned(),

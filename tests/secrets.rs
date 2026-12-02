@@ -9,6 +9,40 @@ const VALUE: &[u8] = b"secret-value-sentinel\0\n";
 const PASSPHRASE: &str = "secret-passphrase-sentinel";
 
 #[test]
+fn historical_json_batches_preserve_strings_and_fail_without_a_prefix() {
+    let home = TempDir::new().unwrap();
+    for (name, value) in [
+        ("first", VALUE),
+        ("second", "héllo\n".as_bytes()),
+        ("binary", b"\xff".as_slice()),
+    ] {
+        command(home.path())
+            .args(["add", name])
+            .write_stdin(value)
+            .assert()
+            .success();
+    }
+    let output = command(home.path())
+        .args(["get", "first", "second", "first", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output).unwrap(),
+        serde_json::json!({"first": std::str::from_utf8(VALUE).unwrap(), "second": "héllo\n"})
+    );
+    for last in ["missing", "binary"] {
+        command(home.path())
+            .args(["get", "first", last, "--json"])
+            .assert()
+            .failure()
+            .stdout("");
+    }
+}
+
+#[test]
 fn historical_secret_renames_preserve_ciphertext_and_reject_occupied_names() {
     let home = TempDir::new().unwrap();
     command(home.path())

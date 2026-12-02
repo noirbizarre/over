@@ -284,15 +284,45 @@ impl SecretStore {
             &crate::crypt::access::Registry,
         ) -> Result<crate::crypt::format::RepositoryKey>,
     ) -> Result<SecretBytes> {
-        if let Some(value) = super::snapshot::read(&self.repository, name, &self.crypto, acquire)? {
-            return Ok(value);
+        Ok(self
+            .get_many_one_shot(std::slice::from_ref(name), acquire)?
+            .remove(0)
+            .1)
+    }
+
+    pub(crate) fn get_many_one_shot(
+        &self,
+        names: &[SecretName],
+        acquire: impl FnOnce(
+            &git2::Repository,
+            &crate::crypt::access::Registry,
+        ) -> Result<crate::crypt::format::RepositoryKey>,
+    ) -> Result<Vec<(SecretName, SecretBytes)>> {
+        ensure!(!names.is_empty(), "at least one secret name is required");
+        let mut seen = std::collections::BTreeSet::new();
+        // Deduplicate before capturing blobs so repeated references never decrypt twice.
+        let names: Vec<_> = names
+            .iter()
+            .filter(|name| seen.insert(name.as_str()))
+            .cloned()
+            .collect();
+        if let Some(values) =
+            super::snapshot::read_many(&self.repository, &names, &self.crypto, acquire)?
+        {
+            return Ok(names.into_iter().zip(values).collect());
         }
         // Only historical Age stores retain filesystem reads; native data must never fall back.
         self.validate_legacy_fallback()?;
-        self.crypto.decrypt(
-            &fs::read(self.path(name)?).context("could not read encrypted secret")?,
-            true,
-        )
+        names
+            .into_iter()
+            .map(|name| {
+                let value = self.crypto.decrypt(
+                    &fs::read(self.path(&name)?).context("could not read encrypted secret")?,
+                    true,
+                )?;
+                Ok((name, value))
+            })
+            .collect()
     }
 
     pub(crate) fn read_for_resolution(

@@ -199,6 +199,24 @@ once, including when HEAD is detached. Commit the secret and its access metadata
 before cloning; missing or invalid committed state fails without filesystem
 fallback or partial plaintext output.
 
+For several installation passwords, acquire the repository key once and return
+one structured mapping:
+
+```sh
+over --home /run/dotfiles.git secret get \
+  install-password root-password user-password \
+  --json --user axel --key install
+```
+
+`--json` is required for multiple names and always returns an object, including
+for one name. Values must be valid UTF-8; JSON escaping preserves exact string
+content, including trailing newlines and embedded NUL. The caller still performs
+its own password validation. Duplicate names are decrypted once. Every value is
+read from the same captured commit, and any missing, corrupt or invalid-UTF-8
+entry fails the whole batch before stdout receives plaintext. Single-name raw
+reads remain available for arbitrary binary values. See
+[structured batch reads](../commands/secret.md#structured-batch-reads).
+
 Cloning writes the repository; the subsequent `secret get` does not modify it.
 Retrieval creates no checkout, index, persistent key, or unlock state, and leaves
 refs, configuration, and Git objects unchanged. The identity must be usable in

@@ -17,12 +17,16 @@ enum Encoding {
 
 struct Snapshot {
     registry: Registry,
-    ciphertext: Vec<u8>,
+    ciphertexts: Vec<Vec<u8>>,
     encoding: Encoding,
 }
 
 impl Snapshot {
     fn capture(repo: &git2::Repository, name: &SecretName) -> Result<Option<Self>> {
+        Self::capture_many(repo, std::slice::from_ref(name))
+    }
+
+    fn capture_many(repo: &git2::Repository, requested: &[SecretName]) -> Result<Option<Self>> {
         let commit = match repo.head() {
             Ok(head) => head
                 .peel_to_commit()
@@ -65,8 +69,8 @@ impl Snapshot {
             .context("secret does not exist in HEAD")?;
         let aggregate = selected.kind() != Some(git2::ObjectType::Tree);
         let mut encoding = Encoding::Aggregate;
-        let selected = if aggregate {
-            selected
+        let ciphertexts = if aggregate {
+            vec![blob(repo, &selected)?]
         } else {
             ensure!(
                 selected.name()? == "secrets",
@@ -96,21 +100,27 @@ impl Snapshot {
             } else {
                 Encoding::Entry
             };
-            let filename = if legacy {
-                format!("{}.age", name.as_str())
-            } else {
-                name.as_str().to_owned()
-            };
-            entries
-                .get_name(&filename)
-                .ok_or(super::ProviderError::Missing)
-                .context("secret does not exist in HEAD")?
-                .to_owned()
+            requested
+                .iter()
+                .map(|name| {
+                    let filename = if legacy {
+                        format!("{}.age", name.as_str())
+                    } else {
+                        name.as_str().to_owned()
+                    };
+                    let selected = entries
+                        .get_name(&filename)
+                        .ok_or(super::ProviderError::Missing)
+                        .with_context(|| {
+                            format!("secret {} does not exist in HEAD", name.as_str())
+                        })?;
+                    blob(repo, &selected)
+                })
+                .collect::<Result<Vec<_>>>()?
         };
-        let ciphertext = blob(repo, &selected)?;
         Ok(Some(Self {
             registry,
-            ciphertext,
+            ciphertexts,
             encoding,
         }))
     }
@@ -121,17 +131,40 @@ impl Snapshot {
         name: &SecretName,
         crypto: &CryptoService,
     ) -> Result<SecretBytes> {
+        Ok(self
+            .decrypt_many(key, std::slice::from_ref(name), crypto)?
+            .remove(0))
+    }
+
+    fn decrypt_many(
+        &self,
+        key: &RepositoryKey,
+        names: &[SecretName],
+        crypto: &CryptoService,
+    ) -> Result<Vec<SecretBytes>> {
         ensure!(
             key.repository == self.registry.repository
                 && key.generation == self.registry.generation,
             "key does not match the committed secret snapshot"
         );
         match self.encoding {
-            Encoding::Entry => return entry::decode(key, name, &self.ciphertext),
-            Encoding::Age => return crypto.decrypt(&self.ciphertext, true),
+            Encoding::Entry => {
+                return names
+                    .iter()
+                    .zip(&self.ciphertexts)
+                    .map(|(name, ciphertext)| entry::decode(key, name, ciphertext))
+                    .collect();
+            }
+            Encoding::Age => {
+                return self
+                    .ciphertexts
+                    .iter()
+                    .map(|ciphertext| crypto.decrypt(ciphertext, true))
+                    .collect();
+            }
             Encoding::Aggregate => (),
         }
-        let plaintext = key.decrypt(&self.ciphertext, 1)?;
+        let plaintext = key.decrypt(&self.ciphertexts[0], 1)?;
         let mut map: SecretMap = serde_json::from_slice(&plaintext)
             .map_err(|_| anyhow::anyhow!("invalid native secret store"))?;
         ensure!(map.1 == 1, "unsupported native secret store version");
@@ -139,12 +172,17 @@ impl Snapshot {
         for name in map.0.keys() {
             SecretName::parse(name)?;
         }
-        Ok(SecretBytes::new(
-            map.0
-                .remove(name.as_str())
-                .ok_or(super::ProviderError::Missing)
-                .context("secret does not exist in HEAD")?,
-        ))
+        names
+            .iter()
+            .map(|name| {
+                Ok(SecretBytes::new(
+                    map.0
+                        .remove(name.as_str())
+                        .ok_or(super::ProviderError::Missing)
+                        .context("secret does not exist in HEAD")?,
+                ))
+            })
+            .collect()
     }
 }
 
@@ -177,18 +215,31 @@ fn blob(repo: &git2::Repository, entry: &git2::TreeEntry<'_>) -> Result<Vec<u8>>
     Ok(repo.find_blob(entry.id())?.content().to_vec())
 }
 
+#[cfg(test)]
 pub(super) fn read(
     root: &Path,
     name: &SecretName,
     crypto: &CryptoService,
     acquire: impl FnOnce(&git2::Repository, &Registry) -> Result<RepositoryKey>,
 ) -> Result<Option<SecretBytes>> {
+    Ok(
+        read_many(root, std::slice::from_ref(name), crypto, acquire)?
+            .map(|mut values| values.remove(0)),
+    )
+}
+
+pub(super) fn read_many(
+    root: &Path,
+    names: &[SecretName],
+    crypto: &CryptoService,
+    acquire: impl FnOnce(&git2::Repository, &Registry) -> Result<RepositoryKey>,
+) -> Result<Option<Vec<SecretBytes>>> {
     let repo = match git2::Repository::discover(root) {
         Ok(repo) => repo,
         Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let Some(snapshot) = Snapshot::capture(&repo, name)? else {
+    let Some(snapshot) = Snapshot::capture_many(&repo, names)? else {
         return Ok(None);
     };
     // A bare Git directory is the source itself, never a filesystem-store fallback.
@@ -205,7 +256,7 @@ pub(super) fn read(
         Some(key) => key,
         None => acquire(&repo, &snapshot.registry)?,
     };
-    Ok(Some(snapshot.decrypt(&key, name, crypto)?))
+    Ok(Some(snapshot.decrypt_many(&key, names, crypto)?))
 }
 
 pub(super) fn read_existing(
@@ -323,6 +374,76 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(value.expose(), b"original\0\xff");
+        assert!(!repo.commondir().join("over-crypt").exists());
+    }
+
+    #[rstest::rstest]
+    #[case(false)]
+    #[case(true)]
+    fn a_batch_captures_every_value_before_one_acquisition(
+        #[case] bare: bool,
+        #[values(false, true)] aggregate: bool,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = initialize(temp.path(), bare);
+        let original = RepositoryKey::generate().unwrap();
+        publish(&repo, &original, b"original");
+        let map = BTreeMap::from([("first", b"one".to_vec()), ("second", b"two".to_vec())]);
+        let (oid, mode) = if aggregate {
+            let ciphertext = original
+                .encrypt(&serde_json::to_vec(&(&map, 1u32)).unwrap(), 1)
+                .unwrap();
+            (repo.blob(&ciphertext).unwrap(), 0o100644)
+        } else {
+            let mut entries = repo.treebuilder(None).unwrap();
+            for (name, value) in &map {
+                let ciphertext =
+                    entry::encode(&original, &SecretName::parse(name).unwrap(), value).unwrap();
+                entries
+                    .insert(*name, repo.blob(&ciphertext).unwrap(), 0o100644)
+                    .unwrap();
+            }
+            (entries.write().unwrap(), 0o040000)
+        };
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        let tree = parent.tree().unwrap();
+        let administration = super::subtree(&repo, &tree, ".over").unwrap();
+        let mut builder = repo.treebuilder(Some(&administration)).unwrap();
+        builder.insert("secrets", oid, mode).unwrap();
+        let mut root = repo.treebuilder(Some(&tree)).unwrap();
+        root.insert(".over", builder.write().unwrap(), 0o040000)
+            .unwrap();
+        let signature = git2::Signature::now("Snapshot", "snapshot@example.invalid").unwrap();
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "aggregate",
+            &repo.find_tree(root.write().unwrap()).unwrap(),
+            &[&parent],
+        )
+        .unwrap();
+        let names = [
+            SecretName::parse("first").unwrap(),
+            SecretName::parse("second").unwrap(),
+        ];
+        let mut acquisitions = 0;
+        let values = super::read_many(
+            temp.path(),
+            &names,
+            &CryptoService::default(),
+            |repo, registry| {
+                acquisitions += 1;
+                assert_eq!(registry.generation, original.generation);
+                publish(repo, &RepositoryKey::generate().unwrap(), b"replacement");
+                Ok(original)
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(acquisitions, 1);
+        assert_eq!(values[0].expose(), b"one");
+        assert_eq!(values[1].expose(), b"two");
         assert!(!repo.commondir().join("over-crypt").exists());
     }
 
