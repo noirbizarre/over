@@ -4,6 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use rstest::rstest;
 
@@ -57,6 +58,63 @@ impl Fixture {
             .args(args)
             .args(["--overlay", "ov"]);
         command
+    }
+
+    #[cfg(target_os = "linux")]
+    fn select(&self, operation: &str, keys: &str) -> std::process::Output {
+        // Choisir reads its controlling terminal; pipes cannot exercise keyboard selection.
+        let driver = r#"
+import errno, fcntl, os, pty, select, signal, struct, sys, time, tty
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[2], sys.argv[2:])
+tty.setraw(fd)
+fcntl.ioctl(fd, 0x5414, struct.pack('HHHH', 40, 120, 0, 0))
+deadline = time.monotonic() + 20
+output = b''
+sent = False
+while time.monotonic() < deadline:
+    if select.select([fd], [], [], 0.1)[0]:
+        try:
+            block = os.read(fd, 65536)
+        except OSError as error:
+            if error.errno == errno.EIO:
+                break
+            raise
+        if not block:
+            break
+        output += block
+        if not sent and b'Select sections' in output and b'confirm' in output:
+            os.write(fd, sys.argv[1].encode())
+            sent = True
+else:
+    os.kill(pid, signal.SIGKILL)
+    raise RuntimeError('config selector timed out: ' + repr(output))
+_, status = os.waitpid(pid, 0)
+sys.stdout.buffer.write(output)
+sys.exit(os.waitstatus_to_exitcode(status))
+"#;
+        Command::new("python3")
+            .current_dir(self.repo.workdir().unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.directory.path().join("global"))
+            .env("NO_COLOR", "1")
+            .env("TERM", "xterm")
+            .args(["-c", driver, keys])
+            .arg(assert_cmd::cargo::cargo_bin!("over"))
+            .arg("--home")
+            .arg(self.directory.path().join("source"))
+            .args([
+                "git",
+                "config",
+                operation,
+                "--patch",
+                "user.*",
+                "--overlay",
+                "ov",
+            ])
+            .output()
+            .unwrap()
     }
 }
 
@@ -282,4 +340,215 @@ fn worktree_scope_updates_private_values_from_linked_worktree_dispatch() {
         fs::read(fixture.repo.commondir().join("config")).unwrap(),
         before
     );
+    let linked_repo = git2::Repository::open(&linked).unwrap();
+    let mut private = git2::Config::open(&linked_repo.path().join("config.worktree")).unwrap();
+    private.set_str("color.ui", "always").unwrap();
+    private.set_str("user.name", "changed").unwrap();
+    fixture
+        .command(&["diff", "user.*", "--worktree"])
+        .current_dir(&linked)
+        .assert()
+        .success()
+        .stdout(contains("\u{1b}[").and(contains("user.name = changed")));
+}
+
+#[test]
+fn configured_tools_receive_directional_inputs_and_leave_configuration_untouched() {
+    let fixture = Fixture::new("toml");
+    fixture
+        .command(&["set", "wipe.command", "declared"])
+        .assert()
+        .success();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("wipe.command", "live").unwrap();
+    let marker = fixture.directory.path().join("inputs");
+    config.set_str("diff.tool", "inspect").unwrap();
+    config.set_bool("difftool.prompt", false).unwrap();
+    config.set_bool("difftool.trustExitCode", true).unwrap();
+    config
+        .set_str(
+            "difftool.inspect.cmd",
+            &format!(
+                "printf '%s\\n' \"$LOCAL\" \"$REMOTE\" > '{}'; cat \"$LOCAL\" \"$REMOTE\"",
+                marker.display()
+            ),
+        )
+        .unwrap();
+    fixture
+        .command(&["diff", "wipe.*"])
+        .assert()
+        .success()
+        .stdout(contains("-wipe.command = declared").and(contains("+wipe.command = live")));
+    assert!(!marker.exists());
+    let descriptor = fs::read(&fixture.descriptor).unwrap();
+    let live = fs::read(fixture.repo.path().join("config")).unwrap();
+    fixture
+        .command(&["diff", "wipe.*", "--difftool"])
+        .assert()
+        .success()
+        .stdout("wipe.command = declared\nwipe.command = live\n");
+    for path in fs::read_to_string(&marker).unwrap().lines() {
+        assert!(!std::path::Path::new(path).exists());
+    }
+    assert_eq!(fs::read(&fixture.descriptor).unwrap(), descriptor);
+    assert_eq!(fs::read(fixture.repo.path().join("config")).unwrap(), live);
+    config
+        .set_str(
+            "difftool.inspect.cmd",
+            &format!(
+                "printf '%s\\n' \"$LOCAL\" \"$REMOTE\" > '{}'; exit 1",
+                marker.display()
+            ),
+        )
+        .unwrap();
+    fixture
+        .command(&["diff", "wipe.*", "--difftool"])
+        .assert()
+        .failure()
+        .stderr(contains("Git config diff presentation failed"));
+    for path in fs::read_to_string(&marker).unwrap().lines() {
+        assert!(!std::path::Path::new(path).exists());
+    }
+    config
+        .set_str("diff.external", "printf 'EXTERNAL-DIFF\\n'")
+        .unwrap();
+    fixture
+        .command(&["diff", "wipe.*"])
+        .assert()
+        .success()
+        .stdout("EXTERNAL-DIFF\n");
+}
+
+#[rstest]
+#[case("\n", "\\n")]
+#[case("\t", "\\t")]
+#[case("\u{1b}", "\\u{1b}")]
+fn literal_escapes_do_not_hide_changes_from_control_characters(
+    #[case] declared: &str,
+    #[case] live: &str,
+) {
+    let fixture = Fixture::new("toml");
+    fixture
+        .command(&["set", "wipe.command", declared])
+        .assert()
+        .success();
+    fixture
+        .repo
+        .config()
+        .unwrap()
+        .set_str("wipe.command", live)
+        .unwrap();
+    let output = fixture
+        .command(&["diff", "wipe.*"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("-wipe.command = "), "{text}");
+    assert!(text.contains("+wipe.command = "), "{text}");
+    assert!(!text.contains('\u{1b}'));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn interactive_diff_uses_git_colors_and_pager_precedence_but_pipes_do_not_page() {
+    let fixture = Fixture::new("toml");
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("wipe.command", "live").unwrap();
+    config
+        .set_str("core.pager", "printf 'CORE-PAGER\\n'; cat")
+        .unwrap();
+    config
+        .set_str("pager.diff", "printf 'DIFF-PAGER\\n'; cat")
+        .unwrap();
+    config.set_str("color.ui", "auto").unwrap();
+    fixture
+        .command(&["diff", "wipe.*"])
+        .env_remove("GIT_PAGER")
+        .assert()
+        .success()
+        .stdout(
+            contains("+wipe.command = live")
+                .and(contains("PAGER").not())
+                .and(contains("\u{1b}[").not()),
+        );
+    let quote =
+        |path: &std::path::Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"));
+    let shell = format!(
+        "{} --home {} git config diff 'wipe.*' --overlay ov",
+        quote(std::path::Path::new(assert_cmd::cargo::cargo_bin!("over"))),
+        quote(&fixture.directory.path().join("source"))
+    );
+    Command::new("script")
+        .current_dir(fixture.repo.workdir().unwrap())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", fixture.directory.path().join("global"))
+        .env_remove("GIT_PAGER")
+        .env_remove("NO_COLOR")
+        .env("TERM", "xterm")
+        .args(["-q", "-e", "-c", &shell, "/dev/null"])
+        .assert()
+        .success()
+        .stdout(
+            contains("DIFF-PAGER")
+                .and(contains("CORE-PAGER").not())
+                .and(contains("\u{1b}[")),
+        );
+}
+
+#[cfg(target_os = "linux")]
+#[rstest]
+#[case("add")]
+#[case("rm")]
+fn interactive_section_selection_publishes_only_checked_keys_and_summarizes_without_values(
+    #[case] operation: &str,
+) {
+    let fixture = Fixture::new("toml");
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("user.email", "private@example.org").unwrap();
+    config.set_str("user.name", "Private Name").unwrap();
+    if operation == "rm" {
+        fixture.command(&["add", "user.*"]).assert().success();
+    }
+    let descriptor = fs::read(&fixture.descriptor).unwrap();
+    let live = fs::read(fixture.repo.path().join("config")).unwrap();
+    let cancelled = fixture.select(operation, " \x1b");
+    assert!(!cancelled.status.success());
+    assert_eq!(fs::read(&fixture.descriptor).unwrap(), descriptor);
+    assert_eq!(fs::read(fixture.repo.path().join("config")).unwrap(), live);
+    // Select the whole section, then exclude its first key before accepting.
+    let output = fixture.select(operation, " \x1b[B \r");
+    let text = String::from_utf8_lossy(&output.stdout).replace('\r', "");
+    assert!(
+        output.status.success(),
+        "{text}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (_, completion) = text.rsplit_once("[user]\n  name\n").expect(&text);
+    assert!(!completion.contains("Private Name"));
+    assert!(!completion.contains("private@example.org"));
+    assert!(!completion.contains("managed"));
+    let descriptor = fs::read_to_string(&fixture.descriptor).unwrap();
+    if operation == "add" {
+        assert!(descriptor.contains("user.name"));
+        assert!(!descriptor.contains("user.email"));
+        assert_eq!(fs::read(fixture.repo.path().join("config")).unwrap(), live);
+    } else {
+        assert!(!descriptor.contains("user.name"));
+        assert!(descriptor.contains("user.email"));
+        // Inspect only the file under test, not the developer's inherited identity.
+        let local = git2::Config::open(&fixture.repo.path().join("config")).unwrap();
+        assert!(local.get_string("user.name").is_err());
+        assert_eq!(
+            fixture
+                .repo
+                .config()
+                .unwrap()
+                .get_string("user.email")
+                .unwrap(),
+            "private@example.org"
+        );
+    }
 }

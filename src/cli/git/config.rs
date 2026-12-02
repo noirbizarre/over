@@ -3,7 +3,9 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
-use choisir::SearchMode;
+use choisir::{
+    MultiSelect, MultiSelectItem, MultiSelectRow, RowSpan, SearchMode, SelectItem, SelectionState,
+};
 use clap::{Args, Subcommand};
 
 use crate::actions::git::config::ConfigValue;
@@ -65,6 +67,8 @@ pub struct Diff {
     #[command(flatten)]
     target: Target,
     patterns: Vec<String>,
+    #[arg(long, help = "Show changes with the configured Git difftool")]
+    difftool: bool,
 }
 
 #[derive(Args, Clone, Debug)]
@@ -139,7 +143,11 @@ fn run(home: PathBuf, command: Commands) -> Result<()> {
                 .cloned()
                 .collect();
             let keys = select_keys(&snapshot, &candidates, &args.patterns, target, false)?;
-            print!("{}", snapshot.diff(&keys));
+            crate::actions::git::config_diff::present(
+                &repo,
+                snapshot.diff_inputs(&keys),
+                args.difftool,
+            )?;
         }
         Commands::Set(args) => {
             let key = normalized_key(&args.key);
@@ -257,35 +265,97 @@ fn interactive(snapshot: &Snapshot, keys: &BTreeSet<String>) -> Result<BTreeSet<
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
         "interactive selection requires a terminal; specify patterns or --all"
     );
-    let groups = selection_groups(&snapshot.desired, &snapshot.live, keys);
     let prompts = Prompts::default();
-    let choices = prompts
+    let selection = selection_groups(&snapshot.desired, &snapshot.live, keys);
+    let choices = config_selector(&prompts, selection)
+        .interact()
+        .context("configuration selection cancelled")?;
+    let keys = choices.into_iter().collect();
+    let summary = selection_summary(&keys);
+    if !summary.is_empty() {
+        console::Term::stderr().write_line(&summary)?;
+    }
+    Ok(keys)
+}
+
+struct ConfigSelection {
+    items: Vec<MultiSelectItem<String>>,
+    // Choisir's stable flattened identities let context stay separate from searchable names.
+    context: Vec<SelectionContext>,
+}
+
+enum SelectionContext {
+    Section(usize),
+    Key {
+        before: Option<String>,
+        after: Option<String>,
+    },
+}
+
+fn config_selector(prompts: &Prompts, selection: ConfigSelection) -> MultiSelect<'_, String> {
+    prompts
         .multi_select()
         .search(SearchMode::Typeahead)
         .with_prompt("Select sections or individual Git settings")
-        .items(
-            groups
-                .iter()
-                .enumerate()
-                .map(|(index, (label, _))| (index, label.as_str())),
-        )
-        .interact()
-        .context("configuration selection cancelled")?;
-    Ok(selected_groups(&groups, choices))
+        .choices(selection.items)
+        // Context belongs only to the live frame; accepted keys get their own grouped summary.
+        .report(false)
+        .render_item(move |row| {
+            let context = &selection.context[row.index];
+            selection_row(row, context)
+        })
 }
 
-fn selected_groups(groups: &[(String, BTreeSet<String>)], choices: Vec<usize>) -> BTreeSet<String> {
-    choices
-        .into_iter()
-        .flat_map(|index| groups[index].1.clone())
-        .collect()
+fn selection_row(row: MultiSelectRow<'_>, context: &SelectionContext) -> Vec<RowSpan> {
+    let neutral = console::Style::new().for_stderr();
+    let name = if row.selection == SelectionState::Checked {
+        neutral.clone().green()
+    } else {
+        neutral.clone()
+    };
+    let marker = match row.selection {
+        SelectionState::Unchecked => "⬚",
+        SelectionState::Mixed => "◩",
+        SelectionState::Checked => "✔",
+    };
+    let mut spans = vec![
+        RowSpan::new(if row.active { "❯ " } else { "  " }, neutral.clone()),
+        RowSpan::new(format!("{marker} "), neutral.clone()),
+        RowSpan::new(if row.section { "" } else { "  " }, neutral.clone()),
+        RowSpan::new(row.label, name).highlight_matches(),
+    ];
+    match context {
+        SelectionContext::Section(count) => {
+            spans.push(RowSpan::new(format!(" — {count} keys"), neutral.dim()))
+        }
+        SelectionContext::Key { before, after } => {
+            spans.push(RowSpan::new(
+                if before.is_some() {
+                    " (managed)"
+                } else {
+                    " (unmanaged)"
+                },
+                neutral.clone().dim(),
+            ));
+            spans.push(RowSpan::new(": ", neutral.clone()));
+            if let Some(before) = before {
+                spans.push(RowSpan::new(before, neutral.clone()));
+                spans.push(RowSpan::new(" → ", neutral.clone()));
+            }
+            spans.push(match after {
+                Some(after) => RowSpan::new(after, neutral),
+                None => RowSpan::new("(missing)", neutral.dim()),
+            });
+        }
+    }
+    spans
 }
 
 fn selection_groups(
     desired: &Settings,
     live: &Settings,
     keys: &BTreeSet<String>,
-) -> Vec<(String, BTreeSet<String>)> {
+) -> ConfigSelection {
     let mut sections: std::collections::BTreeMap<&str, BTreeSet<String>> =
         std::collections::BTreeMap::new();
     for key in keys {
@@ -294,33 +364,40 @@ fn selection_groups(
             .or_default()
             .insert(key.clone());
     }
-    let mut groups = Vec::new();
+    let mut items = Vec::new();
+    let mut context = Vec::new();
     for (section, keys) in sections {
-        groups.push((
-            format!("[{}] — all {} keys", escaped(section), keys.len()),
-            keys.clone(),
-        ));
+        context.push(SelectionContext::Section(keys.len()));
+        let mut children = Vec::new();
         for key in keys {
-            let before = desired
-                .get(&key)
-                .map(ToString::to_string)
-                .unwrap_or_else(|| "(unmanaged)".into());
-            let after = live
-                .get(&key)
-                .map(ToString::to_string)
-                .unwrap_or_else(|| "(missing)".into());
-            groups.push((
-                format!(
-                    "  {}: {} → {}",
-                    escaped(&key),
-                    escaped(&before),
-                    escaped(&after)
-                ),
-                BTreeSet::from([key]),
-            ));
+            context.push(SelectionContext::Key {
+                before: desired.get(&key).map(|value| escaped(&value.to_string())),
+                after: live.get(&key).map(|value| escaped(&value.to_string())),
+            });
+            let label = escaped(&key);
+            children.push(SelectItem::new(key, label));
         }
+        items.push(MultiSelectItem::section(
+            format!("[{}]", escaped(section)),
+            children,
+        ));
     }
-    groups
+    ConfigSelection { items, context }
+}
+
+fn selection_summary(keys: &BTreeSet<String>) -> String {
+    let mut sections = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for key in keys {
+        let (section, name) = key.rsplit_once('.').unwrap_or((key, key));
+        sections.entry(section).or_default().push(name);
+    }
+    // Full-key ordering can interleave a section with its subsections; group before reporting.
+    let mut lines = Vec::new();
+    for (section, names) in sections {
+        lines.push(format!("[{}]", escaped(section)));
+        lines.extend(names.into_iter().map(|name| format!("  {}", escaped(name))));
+    }
+    lines.join("\n")
 }
 
 fn finish(snapshot: &Snapshot, edits: Edits, live: bool, dry_run: bool) -> Result<()> {
@@ -357,45 +434,110 @@ mod tests {
     use super::*;
 
     #[test]
-    fn multiselect_accepts_sections_or_individual_keys_and_cancels_without_a_selection() {
+    fn section_toggles_check_children_and_allow_individual_exclusions_before_acceptance() {
         let live = Settings::from([
             ("user.email".into(), "mail".into()),
             ("user.name".into(), "name".into()),
         ]);
         let keys = live.keys().cloned().collect();
-        let groups = selection_groups(&Settings::new(), &live, &keys);
         let prompts = Prompts::default();
-        let mut accept = ScriptSession::new([Key::Char(' '), Key::Enter]);
-        let choices = prompts
-            .multi_select()
-            .search(SearchMode::Typeahead)
-            .items(
-                groups
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (label, _))| (index, label.as_str())),
-            )
+        let mut accept =
+            ScriptSession::new([Key::Char(' '), Key::ArrowDown, Key::Char(' '), Key::Enter]);
+        let choices = config_selector(&prompts, selection_groups(&Settings::new(), &live, &keys))
             .interact_with_session(&mut accept)
             .unwrap();
-        assert_eq!(selected_groups(&groups, choices), keys);
-        assert_eq!(selected_groups(&groups, vec![0, 1]), keys);
+        assert_eq!(choices, ["user.name"]);
+        let transcript = accept.transcript();
+        let frames: Vec<_> = transcript[0]
+            .frames()
+            .iter()
+            .map(|frame| frame.plain_rows().join("\n"))
+            .collect();
+        assert!(
+            frames
+                .iter()
+                .any(|frame| frame.contains("✔   user.email") && frame.contains("✔   user.name"))
+        );
+        assert!(frames.iter().any(|frame| frame.contains("◩ [user]")));
         assert_eq!(
-            selected_groups(&groups, vec![1]),
-            BTreeSet::from(["user.email".into()])
+            selection_summary(&choices.into_iter().collect()),
+            "[user]\n  name"
         );
         let mut cancel = ScriptSession::new([Key::Char(' '), Key::Escape]);
         assert!(
-            prompts
-                .multi_select()
-                .search(SearchMode::Typeahead)
-                .items(
-                    groups
-                        .iter()
-                        .enumerate()
-                        .map(|(index, (label, _))| (index, label.as_str()))
-                )
+            config_selector(&prompts, selection_groups(&Settings::new(), &live, &keys))
                 .interact_with_session(&mut cancel)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn filtering_preserves_section_membership_and_completion_omits_all_context() {
+        let live = Settings::from([
+            (
+                "remote.origin.url".into(),
+                "https://example.org/source".into(),
+            ),
+            ("user.email".into(), "private@example.org".into()),
+            ("user.name".into(), "Private Name".into()),
+        ]);
+        let keys = live.keys().cloned().collect();
+        let prompts = Prompts::default();
+        let mut session = ScriptSession::new([
+            Key::Char('e'),
+            Key::Char('m'),
+            Key::Char('a'),
+            Key::Char('i'),
+            Key::Char('l'),
+            Key::Char(' '),
+            Key::Enter,
+        ]);
+        let choices = config_selector(&prompts, selection_groups(&Settings::new(), &live, &keys))
+            .interact_with_session(&mut session)
+            .unwrap();
+        assert_eq!(choices, ["user.email", "user.name"]);
+        assert_eq!(
+            selection_summary(&keys),
+            "[remote.origin]\n  url\n[user]\n  email\n  name"
+        );
+        // Report suppression prevents choisir from repeating contextual values after cleanup.
+        let transcript = session.transcript();
+        assert!(!transcript[0].operations().iter().any(|record| matches!(
+            record.operation(), choisir::testing::OutputOperation::WriteLine(text) if text.contains("Select sections or individual Git settings ·")
+        )));
+    }
+
+    #[test]
+    fn toggling_names_never_restyles_counts_status_or_values() {
+        let context = SelectionContext::Key {
+            before: Some("before".into()),
+            after: Some("after".into()),
+        };
+        let render = |selection| {
+            selection_row(
+                MultiSelectRow {
+                    index: 1,
+                    label: "user.name",
+                    selection,
+                    active: false,
+                    section: false,
+                },
+                &context,
+            )
+            .into_iter()
+            .map(|span| {
+                span.style
+                    .force_styling(true)
+                    .apply_to(span.text)
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+        };
+        let before = render(SelectionState::Unchecked);
+        let after = render(SelectionState::Checked);
+        assert_ne!(before[3], after[3]);
+        assert_eq!(before[4..], after[4..]);
+        assert!(after[4].contains("\u{1b}[2m"));
+        assert_eq!(after[5..], [": ", "before", " → ", "after"]);
     }
 }

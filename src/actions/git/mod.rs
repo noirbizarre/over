@@ -1,6 +1,7 @@
 pub mod association;
 pub(crate) mod commit;
 pub mod config;
+pub(crate) mod config_diff;
 pub(crate) mod diagnostics;
 pub(crate) mod diff;
 pub(crate) mod index;
