@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1](https://github.com/noirbizarre/over/compare/0.10.0..0.10.1) - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- **schema** Add schema headers to generated descriptors ([#401](https://github.com/noirbizarre/over/issues/401)) - ([16ee5d8](https://github.com/noirbizarre/over/commit/16ee5d8198dd531c2b6331f498fa0069e4cabd38))
+- **selection** Fall back to host for ambiguous reporting context ([#398](https://github.com/noirbizarre/over/issues/398)) - ([8c1b330](https://github.com/noirbizarre/over/commit/8c1b330f1625f7a3721c31e25da4606ed7c21df0))
+- **templates** Normalize machine distro facts and document template context ([#400](https://github.com/noirbizarre/over/issues/400)) - ([0db034c](https://github.com/noirbizarre/over/commit/0db034c0abcb813f829545325aaaa4729277561b))
+
+### 📚 Documentation
+
+- **navigation** Enable sticky header ([#402](https://github.com/noirbizarre/over/issues/402)) - ([ff8362e](https://github.com/noirbizarre/over/commit/ff8362effe4303bdadaff48554d91a0da2c0567b))
+
 ## [0.10.0](https://github.com/noirbizarre/over/compare/0.9.0..0.10.0) - 2026-12-02
 
 ### 💫 Features
