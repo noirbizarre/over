@@ -35,9 +35,11 @@ Accepting opens a materialization choice:
 For example, selecting virtual checkout writes this minimal root configuration:
 
 ```toml
+#:schema https://noirbizarre.github.io/over/schemas/config.json
 mode = "checkout"
 ```
 
+The generated file includes a schema directive for repository-root editor support.
 Init reports the created path and repository default. This policy is inherited
 by overlays; nearer descriptors and ordered rules retain their precedence.
 The file is not staged or committed automatically. Review and commit it to share

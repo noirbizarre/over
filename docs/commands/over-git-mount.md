@@ -38,3 +38,7 @@ stores `over.overlay` for later commands. See the [Git group overview](git.md)
 and [`over git add`](over-git-add.md). After mounting, use
 [`over git config add`](over-git-config.md) to import additional Git settings,
 or `over git config diff` to compare declared and live settings.
+
+When exporting Git properties creates a descriptor, it includes the overlay
+schema association: a `#:schema` directive for TOML or a `# $schema:` modeline
+for YAML. See [Editor support](../configuration/overlay.md#editor-support).

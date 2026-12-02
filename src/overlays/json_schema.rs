@@ -11,8 +11,8 @@ use crate::hooks::Hooks;
 use super::repository::RootConfig;
 use super::{FileMode, MaterializationKind, Permissions, Rule};
 
-pub const CONFIG_SCHEMA_URL: &str = "https://noirbizarre.github.io/over/schemas/config.json";
-pub const OVERLAY_SCHEMA_URL: &str = "https://noirbizarre.github.io/over/schemas/overlay.json";
+// Keep existing public imports working while CLI generation avoids the optional schema feature.
+pub use super::{CONFIG_SCHEMA_URL, OVERLAY_SCHEMA_URL};
 
 // Resolved Overlay requires injected paths and defaults; those are not authored requirements.
 #[expect(

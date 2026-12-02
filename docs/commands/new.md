@@ -23,6 +23,10 @@ Options:
 flag, the root config's `format` field decides, and absent that, `toml` —
 see [Format preference](../configuration/root.md#format-preference).
 
+New descriptors include the overlay schema association at the top: a
+`#:schema` directive for TOML or a `# $schema:` modeline for YAML, even when
+all configuration settings are inherited. See [Editor support](../configuration/overlay.md#editor-support).
+
 `PATH` must stay within the overlay repository. Absolute paths, traversal, and
 administration directories (`.git` and `.over`) are rejected. Existing directory
 or descriptor symlinks must not redirect creation outside the repository, even

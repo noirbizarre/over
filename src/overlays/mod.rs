@@ -13,6 +13,11 @@ pub(crate) const DEFAULT_TARGET: &str = "~";
 /// Overlay files extensions
 pub(crate) const EXTENSIONS: &[&str] = &["yml", "yaml", "toml"];
 
+/// Published schema for repository-root descriptors.
+pub const CONFIG_SCHEMA_URL: &str = "https://noirbizarre.github.io/over/schemas/config.json";
+/// Published schema for intermediate and local overlay descriptors.
+pub const OVERLAY_SCHEMA_URL: &str = "https://noirbizarre.github.io/over/schemas/overlay.json";
+
 pub mod data;
 pub mod discovery;
 pub(crate) mod exclusions;
@@ -48,6 +53,14 @@ pub enum Format {
 }
 
 impl Format {
+    /// Returns an editor schema association without adding configuration fields.
+    pub fn schema_header(&self, schema: &str) -> String {
+        match self {
+            Format::Toml => format!("#:schema {schema}\n"),
+            Format::Yaml => format!("# $schema: {schema}\n"),
+        }
+    }
+
     /// Returns the file extension for this format.
     pub fn extension(&self) -> &str {
         match self {

@@ -407,7 +407,9 @@ fn explicit_setup_persists_the_repository_default_without_touching_source_edits(
         .success();
     assert_eq!(
         fs::read_to_string(tmp.path().join("over.toml")).unwrap(),
-        format!("mode = \"{mode}\"\n")
+        format!(
+            "#:schema https://noirbizarre.github.io/over/schemas/config.json\nmode = \"{mode}\"\n"
+        )
     );
     assert_eq!(
         fs::read_to_string(tmp.path().join("dotfile")).unwrap(),
@@ -483,7 +485,9 @@ fn missing_configuration_can_be_created_after_a_fresh_clone(#[case] mode: &str) 
         .success();
     assert_eq!(
         fs::read_to_string(dest.join("over.toml")).unwrap(),
-        format!("mode = \"{mode}\"\n")
+        format!(
+            "#:schema https://noirbizarre.github.io/over/schemas/config.json\nmode = \"{mode}\"\n"
+        )
     );
     assert_eq!(
         PathBuf::from(origin(&dest)).canonicalize().unwrap(),
@@ -663,7 +667,9 @@ sys.exit(os.waitstatus_to_exitcode(status))
         assert!(text.contains("Virtual checkout (recommended)"), "{text}");
         assert_eq!(
             fs::read_to_string(tmp.path().join("over.toml")).unwrap(),
-            format!("mode = \"{mode}\"\n")
+            format!(
+                "#:schema https://noirbizarre.github.io/over/schemas/config.json\nmode = \"{mode}\"\n"
+            )
         );
     } else {
         assert!(!tmp.path().join("over.toml").exists());

@@ -22,10 +22,10 @@ data:
 ## Editor support
 
 Use the [overlay schema](https://noirbizarre.github.io/over/schemas/overlay.json) for intermediate and local
-descriptors. For YAML (`over.yaml` or `over.yml`), set `$schema` at the top:
+descriptors. For YAML (`over.yaml` or `over.yml`), add a schema modeline at the top:
 
 ```yaml
-$schema: https://noirbizarre.github.io/over/schemas/overlay.json
+# $schema: https://noirbizarre.github.io/over/schemas/overlay.json
 description: Laptop configuration
 ```
 
@@ -35,6 +35,10 @@ For TOML, use a schema directive at the top of `over.toml`:
 #:schema https://noirbizarre.github.io/over/schemas/overlay.json
 description = "Laptop configuration"
 ```
+
+YAML also accepts `$schema: https://noirbizarre.github.io/over/schemas/overlay.json`
+as an inline property. Schema associations are editor metadata, ignored by Over
+and never inherited. Both comment forms accept a schema URL or local path.
 
 Policy fields may be omitted to inherit their values; `data`, `host`, and hooks are local. Use the
 [root schema](root.md#editor-support) for repository-only preferences instead.

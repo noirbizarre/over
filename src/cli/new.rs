@@ -325,10 +325,11 @@ fn build_descriptor(
     format: Format,
     git_entries: &HashMap<String, String>,
 ) -> Result<String> {
-    match format {
-        Format::Toml => Ok(build_toml_descriptor(target, git_entries)),
-        Format::Yaml => build_yaml_descriptor(target, git_entries),
-    }
+    let body = match format {
+        Format::Toml => build_toml_descriptor(target, git_entries),
+        Format::Yaml => build_yaml_descriptor(target, git_entries)?,
+    };
+    Ok(format.schema_header(crate::overlays::OVERLAY_SCHEMA_URL) + &body)
 }
 
 fn build_toml_descriptor(target: Option<&str>, git_entries: &HashMap<String, String>) -> String {
@@ -699,25 +700,37 @@ mod tests {
     #[test]
     fn build_descriptor_toml_format_delegates_to_toml_builder() {
         let content = build_descriptor(Some("~/test"), Format::Toml, &HashMap::new()).unwrap();
-        assert!(content.starts_with("target = "));
+        assert_eq!(
+            content,
+            "#:schema https://noirbizarre.github.io/over/schemas/overlay.json\ntarget = \"~/test\"\n"
+        );
     }
 
     #[test]
     fn build_descriptor_yaml_format_delegates_to_yaml_builder() {
         let content = build_descriptor(Some("~/test"), Format::Yaml, &HashMap::new()).unwrap();
-        assert!(content.starts_with("target: "));
+        assert_eq!(
+            content,
+            "# $schema: https://noirbizarre.github.io/over/schemas/overlay.json\ntarget: \"~/test\"\n"
+        );
     }
 
     #[test]
-    fn build_descriptor_toml_without_target_is_empty() {
+    fn a_toml_descriptor_without_settings_contains_only_the_schema_directive() {
         let content = build_descriptor(None, Format::Toml, &HashMap::new()).unwrap();
-        assert_eq!(content, "");
+        assert_eq!(
+            content,
+            "#:schema https://noirbizarre.github.io/over/schemas/overlay.json\n"
+        );
     }
 
     #[test]
-    fn build_descriptor_yaml_without_target_is_empty() {
+    fn a_yaml_descriptor_without_settings_contains_only_the_schema_modeline() {
         let content = build_descriptor(None, Format::Yaml, &HashMap::new()).unwrap();
-        assert_eq!(content, "");
+        assert_eq!(
+            content,
+            "# $schema: https://noirbizarre.github.io/over/schemas/overlay.json\n"
+        );
     }
 
     #[test]
