@@ -22,9 +22,11 @@ Options:
 ```
 
 When `NAME` is omitted, [infer from context](../usage/selection.md), then use a configured
-`host_overlay`. With neither, report on every overlay. Ambiguous context
-requires an explicit name; pass `--all` to report on every overlay regardless
-of context or default.
+`host_overlay`. Ambiguous cwd context (such as a home directory shared by several
+overlays) also falls back to the configured host. Without a configured host,
+ambiguous context requires an explicit name or `--all`; with no matching context,
+report on every overlay. Pass `--all` to report on every overlay regardless
+of context or default. Ambiguous source mappings within an overlay remain errors.
 
 Explicit `NAME` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data). Each target resolves

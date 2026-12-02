@@ -654,11 +654,24 @@ pub fn select(
     )))
 }
 
-/// Resolve a reporting command's active context before its host context.
+/// Prefer a unique reporting context, using the host for absent or ambiguous overlay identity.
 pub fn infer_or_host(ctx: &Context) -> Result<Option<Overlay>> {
-    match infer(ctx, &[])? {
-        Some(overlay) => Ok(Some(overlay)),
-        None => ctx.repository.host_overlay(ctx),
+    match infer(ctx, &[]) {
+        Ok(Some(overlay)) => Ok(Some(overlay)),
+        Ok(None) => ctx.repository.host_overlay(ctx),
+        Err(error)
+            if error.is::<AmbiguousSelection>()
+                && error
+                    .downcast_ref::<SelectionRequired>()
+                    .is_some_and(|selection| !selection.candidates.is_empty()) =>
+        {
+            // A host can choose an overlay identity, but cannot repair ambiguous source mappings.
+            match ctx.repository.host_overlay(ctx)? {
+                Some(overlay) => Ok(Some(overlay)),
+                None => Err(error),
+            }
+        }
+        Err(error) => Err(error),
     }
 }
 
