@@ -63,6 +63,9 @@ not try another key. Explicit identities retain automatic matching without a men
 Initialization and `over unlock` use the same acquisition behavior.
 The chooser disappears after selection; the passphrase prompt identifies the
 selected `USER/KEY`. Hidden inputs show a fixed `***` marker after entry.
+Every credential prompt and device request during `get` also identifies the
+requested secret, with its name highlighted in yellow when color is enabled.
+This includes encrypted identity-file passwords and historical Age passphrases.
 
 With `--verbose`, a successful `get` prints `✔ Secret NAME read` on stderr,
 with the name highlighted in yellow when color is enabled. Stdout still contains

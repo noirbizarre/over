@@ -43,6 +43,14 @@ impl fmt::Debug for CryptoService {
 
 impl Default for CryptoService {
     fn default() -> Self {
+        Self::with_prompt(|| hidden_input("Age passphrase").map(Into::into))
+    }
+}
+
+impl CryptoService {
+    pub(crate) fn with_prompt(
+        prompt: impl Fn() -> Result<SecretString> + Send + Sync + 'static,
+    ) -> Self {
         Self::from_sources(
             || match std::env::var("OVER_SECRET") {
                 Ok(value) => Ok(Some(value)),
@@ -51,12 +59,9 @@ impl Default for CryptoService {
                 }
                 Err(std::env::VarError::NotPresent) => Ok(None),
             },
-            || hidden_input("Age passphrase").map(Into::into),
+            prompt,
         )
     }
-}
-
-impl CryptoService {
     #[cfg(test)]
     pub(crate) fn for_test(
         source: impl Fn(bool) -> Result<Option<SecretString>> + Send + Sync + 'static,

@@ -3,6 +3,29 @@
 use choisir::theme::ThemeDecorator;
 use choisir::{Confirm, ConfirmPosition, Input, MultiSelect, PromptLayout, PromptSession, Select};
 
+#[derive(Clone, Default)]
+pub(crate) struct CredentialContext {
+    secret_name: Option<String>,
+}
+
+impl CredentialContext {
+    pub(crate) fn for_secret(name: &str) -> Self {
+        Self {
+            secret_name: Some(name.to_owned()),
+        }
+    }
+
+    pub(crate) fn label(&self, description: &str) -> String {
+        match &self.secret_name {
+            Some(name) => format!(
+                "{description} (secret {})",
+                super::style::yellow(name).for_stderr()
+            ),
+            None => description.to_owned(),
+        }
+    }
+}
+
 pub(crate) struct Prompts {
     theme: ThemeDecorator<'static>,
     session: PromptSession<'static>,
@@ -18,6 +41,59 @@ impl Default for Prompts {
 }
 
 impl Prompts {
+    pub(crate) fn for_question(question: &str) -> Self {
+        // Choisir sanitizes logical questions; only theme hooks may introduce trusted colors.
+        let styled: String = console::AnsiCodeIterator::new(question)
+            .map(|(text, escape)| {
+                if escape {
+                    // Retain our semantic foreground colors, never cursor controls from a path.
+                    match text {
+                        "\x1b[33m" | "\x1b[34m" | "\x1b[0m" => text.to_owned(),
+                        _ => String::new(),
+                    }
+                } else {
+                    text.chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect()
+                }
+            })
+            .collect();
+        let styled = crate::utils::short_paths(&styled);
+        let plain = console::strip_ansi_codes(&styled).into_owned();
+        let restore = move |text: &str| text.replacen(&plain, &styled, 1);
+        let select = restore.clone();
+        let select_selection = restore.clone();
+        let input = restore.clone();
+        let input_selection = restore.clone();
+        let confirm = restore.clone();
+        Self {
+            theme: super::style::dialog_theme()
+                .on_select_prompt(move |base, writer, prompt| {
+                    base.format_select_prompt(writer, &select(prompt))
+                })
+                .on_select_selection(move |base, writer, prompt, selection| {
+                    base.format_select_prompt_selection(
+                        writer,
+                        &select_selection(prompt),
+                        selection,
+                    )
+                })
+                .on_input_prompt(move |base, writer, prompt, default| {
+                    base.format_input_prompt(writer, &input(prompt), default)
+                })
+                .on_input_selection(move |base, writer, prompt, selection| {
+                    base.format_input_prompt_selection(writer, &input_selection(prompt), selection)
+                })
+                .on_confirm_prompt(move |base, writer, prompt, default| {
+                    base.format_confirm_prompt(writer, &confirm(prompt), default)
+                })
+                .on_confirm_selection(move |base, writer, prompt, selection| {
+                    base.format_confirm_prompt_selection(writer, &restore(prompt), selection)
+                }),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn input<T>(&self) -> Input<'_, T> {
         Input::with_theme(&self.theme)
             .display_text(&super::style::display_text)
@@ -64,6 +140,27 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn question_colors_survive_widget_sanitization_without_replaying_cursor_controls() {
+        let question = "Remove secret \x1b[33mtoken\x1b[0m from \x1b[34m/repo\x1b[0m?\x1b[2J";
+        let prompts = Prompts::for_question(question);
+        let mut session = ScriptSession::new([Key::Enter]);
+        assert!(
+            !prompts
+                .confirm()
+                .with_prompt(question)
+                .default(false)
+                .interact_with_session(&mut session)
+                .unwrap()
+        );
+        let transcript = session.transcript();
+        let rows = transcript[0].frames()[0].rows().join("\n");
+        assert!(rows.contains("\x1b[33mtoken\x1b["), "{rows:?}");
+        assert!(rows.contains("\x1b[34m/repo\x1b["), "{rows:?}");
+        assert!(!rows.contains("\x1b[2J"));
+        session.assert_finished().unwrap();
+    }
 
     #[test]
     fn shared_confirmations_keep_buttons_below_the_question() {

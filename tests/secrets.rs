@@ -148,6 +148,43 @@ fn named_secrets_round_trip_replace_and_remove_without_disclosing_values() {
 }
 
 #[cfg(unix)]
+#[rstest::rstest]
+fn historical_reads_identify_the_secret_in_the_password_prompt(#[values(false, true)] color: bool) {
+    let home = TempDir::new().unwrap();
+    command(home.path())
+        .args(["add", "token"])
+        .write_stdin(VALUE)
+        .assert()
+        .success();
+    let mut process = std::process::Command::new("python3");
+    process
+        .args(["-c", include_str!("fixtures/age-pty.py")])
+        .arg(serde_json::to_string(&[("Age passphrase", format!("{PASSPHRASE}\n"))]).unwrap())
+        .arg(assert_cmd::cargo::cargo_bin!("over"))
+        .arg("--home")
+        .arg(home.path())
+        .args(["secret", "get", "token"])
+        .env_remove("OVER_SECRET")
+        .env("OVER_TEST_PTY_SPLIT_STDOUT", "1");
+    if color {
+        process.env_remove("NO_COLOR").env("CLICOLOR_FORCE", "1");
+    } else {
+        process.env("NO_COLOR", "1").env_remove("CLICOLOR_FORCE");
+    }
+    let output = process.output().unwrap();
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{diagnostics}");
+    assert_eq!(output.stdout, VALUE);
+    assert!(console::strip_ansi_codes(&diagnostics).contains("Age passphrase (secret token)"));
+    assert_eq!(
+        diagnostics.contains("\x1b[33mtoken\x1b[0m"),
+        color,
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains(PASSPHRASE));
+}
+
+#[cfg(unix)]
 #[test]
 fn interactive_secret_input_identifies_the_secret_without_echoing_its_value() {
     let home = TempDir::new().unwrap();

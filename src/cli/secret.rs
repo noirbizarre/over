@@ -5,6 +5,7 @@ use anyhow::{Context as _, Result};
 use clap::Subcommand;
 
 use crate::secrets::{CryptoService, SecretBytes, SecretName, SecretStore};
+use crate::ui::{prompt::CredentialContext, style};
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum Commands {
@@ -34,7 +35,18 @@ pub enum Commands {
 
 pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
     let home = cli.resolve_home()?;
-    let store = SecretStore::new(&home, Arc::new(CryptoService::default()))?;
+    let context = match command {
+        Commands::Get { name, .. } => {
+            CredentialContext::for_secret(SecretName::parse(name)?.as_str())
+        }
+        _ => CredentialContext::default(),
+    };
+    let prompt_context = context.clone();
+    let crypto = CryptoService::with_prompt(move || {
+        crate::secrets::crypto::hidden_input(&prompt_context.label("Age passphrase"))
+            .map(Into::into)
+    });
+    let store = SecretStore::new(&home, Arc::new(crypto))?;
     let command = command.clone();
     let verbose = cli.verbose;
     // Crypto and terminal input are blocking; keep them off the async executor.
@@ -81,6 +93,7 @@ pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
                         registry,
                         &credentials,
                         false,
+                        &context,
                     )?
                     .key)
                 })?;
@@ -102,8 +115,9 @@ pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
                 let parsed = SecretName::parse(&name)?;
                 super::common::confirm_removal(
                     &format!(
-                        "Remove secret {name:?} from {} (history is retained)?",
-                        home.display()
+                        "Remove secret {} from {} (history is retained)?",
+                        style::yellow(&name).for_stderr(),
+                        style::path(home.display()).for_stderr()
                     ),
                     yes,
                     false,

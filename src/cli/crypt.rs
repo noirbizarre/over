@@ -452,7 +452,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
     for path in &opt.recipients_file {
         recipients.extend(crate::crypt::age::recipients_file(
             path,
-            crate::ui::age::Callbacks,
+            crate::ui::age::Callbacks::default(),
         )?);
     }
     if recipients.len() > 1 && opt.name_prefix.is_none() && opt.name.is_none() && can_prompt() {
@@ -561,7 +561,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
         &opt.user,
         entries,
         new_user,
-        crate::ui::age::Callbacks,
+        crate::ui::age::Callbacks::default(),
     )?;
     if names.len() > 1 {
         for name in names {
@@ -585,7 +585,11 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
         UserCommands::Add(opt) => add_key(&repo, opt, true),
         UserCommands::Delete { user, yes } => {
             super::common::confirm_removal(
-                &format!("Delete empty user {user:?} from {}?", repo.path().display()),
+                &format!(
+                    "Delete empty user {} from {}?",
+                    crate::ui::style::yellow(user).for_stderr(),
+                    crate::ui::style::repository(repo.path().display()).for_stderr()
+                ),
                 *yes,
                 false,
             )?;
@@ -594,8 +598,9 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
         UserCommands::Revoke { user, yes } => {
             super::common::confirm_removal(
                 &format!(
-                    "Revoke user {user:?} in {} and rotate/re-encrypt current state (history remains accessible)?",
-                    repo.path().display()
+                    "Revoke user {} in {} and rotate/re-encrypt current state (history remains accessible)?",
+                    crate::ui::style::yellow(user).for_stderr(),
+                    crate::ui::style::repository(repo.path().display()).for_stderr()
                 ),
                 *yes,
                 false,
@@ -604,7 +609,7 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
                 &repo,
                 Some((user, None)),
                 passphrase,
-                crate::ui::age::Callbacks,
+                crate::ui::age::Callbacks::default(),
             )
         }
         UserCommands::Key(UserKeyCommands::Add(opt)) => add_key(&repo, opt, false),
@@ -615,8 +620,10 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
             );
             super::common::confirm_removal(
                 &format!(
-                    "Detach key {key:?} for user {user:?} in {}?",
-                    repo.path().display()
+                    "Detach key {} for user {} in {}?",
+                    crate::ui::style::yellow(key).for_stderr(),
+                    crate::ui::style::yellow(user).for_stderr(),
+                    crate::ui::style::repository(repo.path().display()).for_stderr()
                 ),
                 *yes,
                 false,
@@ -627,8 +634,10 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
             let (user, key) = key_reference(user, key.as_deref())?;
             super::common::confirm_removal(
                 &format!(
-                    "Revoke key {key:?} for user {user:?} in {} and rotate/re-encrypt current state (history remains accessible)?",
-                    repo.path().display()
+                    "Revoke key {} for user {} in {} and rotate/re-encrypt current state (history remains accessible)?",
+                    crate::ui::style::yellow(key).for_stderr(),
+                    crate::ui::style::yellow(user).for_stderr(),
+                    crate::ui::style::repository(repo.path().display()).for_stderr()
                 ),
                 *yes,
                 false,
@@ -637,7 +646,7 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
                 &repo,
                 Some((user, Some(key))),
                 passphrase,
-                crate::ui::age::Callbacks,
+                crate::ui::age::Callbacks::default(),
             )
         }
         command => {
@@ -740,7 +749,7 @@ pub fn key(cli: &super::CLI, _command: &KeyCommands) -> Result<()> {
         &repository(cli)?,
         None,
         passphrase,
-        crate::ui::age::Callbacks,
+        crate::ui::age::Callbacks::default(),
     )
 }
 
@@ -800,7 +809,7 @@ pub(crate) fn acquire_repository_key(
     registry: &access::Registry,
     opt: &Unlock,
 ) -> Result<AcquiredKey> {
-    acquire_repository_key_policy(repo, registry, opt, true)
+    acquire_repository_key_policy(repo, registry, opt, true, &Default::default())
 }
 
 pub(crate) fn acquire_repository_key_policy(
@@ -808,6 +817,7 @@ pub(crate) fn acquire_repository_key_policy(
     registry: &access::Registry,
     opt: &Unlock,
     allow_temporary_files: bool,
+    context: &crate::ui::prompt::CredentialContext,
 ) -> Result<AcquiredKey> {
     let mut candidates: Vec<_> = registry
         .users
@@ -832,13 +842,14 @@ pub(crate) fn acquire_repository_key_policy(
                 format!("{user}/{name} ({kind})")
             })
             .collect();
-        let prompts = crate::ui::prompt::Prompts::default();
+        let question = context.label("Choose a repository key");
+        let prompts = crate::ui::prompt::Prompts::for_question(&question);
         let index = prompts
             .select()
             // The following credential prompt names the selected key without a redundant answer summary.
             .report(false)
             .search(choisir::SearchMode::Typeahead)
-            .with_prompt("Choose a repository key")
+            .with_prompt(&question)
             .items(labels.iter().enumerate())
             .default(0)
             .interact_on_opt(&console::Term::stderr())
@@ -873,10 +884,11 @@ pub(crate) fn acquire_repository_key_policy(
         } else {
             "Age identity file"
         };
-        let prompts = crate::ui::prompt::Prompts::default();
+        let question = context.label(prompt);
+        let prompts = crate::ui::prompt::Prompts::for_question(&question);
         let path: String = prompts
             .input()
-            .with_prompt(prompt)
+            .with_prompt(&question)
             .allow_empty(true)
             .interact_text_on(&console::Term::stderr())
             .map_err(crate::ui::age::choisir_error)?;
@@ -893,8 +905,8 @@ pub(crate) fn acquire_repository_key_policy(
             name: selection.map(|(_, name)| name).or(opt.key.as_deref()),
             allow_temporary_files,
         },
-        crate::ui::age::Callbacks,
-        passphrase,
+        crate::ui::age::Callbacks::with_context(context.clone()),
+        |description| passphrase(&context.label(description)),
         |recipient, path| used_identity = Some((recipient.to_owned(), path.to_path_buf())),
     )?;
     Ok(AcquiredKey {

@@ -6,10 +6,23 @@ use age::secrecy::SecretString;
 use zeroize::Zeroizing;
 
 use crate::crypt::age::InteractionError;
-use crate::ui::prompt::Prompts;
+use crate::ui::prompt::{CredentialContext, Prompts};
 
-#[derive(Clone, Copy)]
-pub struct Callbacks;
+#[derive(Clone, Default)]
+pub struct Callbacks {
+    context: CredentialContext,
+}
+
+impl Callbacks {
+    pub(crate) fn with_context(context: CredentialContext) -> Self {
+        Self { context }
+    }
+
+    fn label(&self, description: &str) -> String {
+        // Sanitize plugin text before adding our trusted terminal styling.
+        self.context.label(&safe(description))
+    }
+}
 
 fn safe(text: &str) -> String {
     // Plugin messages are untrusted terminal data, not terminal escape sequences.
@@ -73,19 +86,20 @@ impl age::Callbacks for Callbacks {
             eprintln!("Could not suspend progress output for the Age plugin message");
         }
         // Device insertion/touch instructions remain essential even if progress suspension fails.
-        eprintln!("{}", safe(message));
+        eprintln!("{}", self.label(message));
     }
 
     fn confirm(&self, message: &str, yes: &str, no: Option<&str>) -> Option<bool> {
         if !available() {
             return None;
         }
-        let prompts = Prompts::default();
+        let question = self.label(message);
+        let prompts = Prompts::for_question(&question);
         let labels = [safe(yes), safe(no.unwrap_or("Cancel"))];
         let selection = {
             prompts
                 .select()
-                .with_prompt(safe(message))
+                .with_prompt(&question)
                 .items(labels.iter().enumerate())
                 .default(1)
                 .interact_opt()
@@ -102,10 +116,11 @@ impl age::Callbacks for Callbacks {
         if !available() {
             return None;
         }
-        let prompts = Prompts::default();
+        let question = self.label(description);
+        let prompts = Prompts::for_question(&question);
         prompts
             .input()
-            .with_prompt(safe(description))
+            .with_prompt(&question)
             .interact_text()
             .map_err(|error| diagnostic(choisir_error(error)))
             .ok()
@@ -118,7 +133,7 @@ impl age::Callbacks for Callbacks {
         let _pause = terminal_result(super::progress::pause())?;
         let input = Zeroizing::new(prompt_result(
             dialoguer::Password::with_theme(&super::style::dialog_theme())
-                .with_prompt(safe(description))
+                .with_prompt(self.label(description))
                 .interact(),
         )?);
         Some(SecretString::new(input.as_str().into()))
@@ -131,6 +146,23 @@ mod tests {
 
     use super::{choisir_error, prompt_error};
     use crate::crypt::age::{InteractionError, interaction_error};
+
+    #[test]
+    fn plugin_escape_sequences_cannot_override_the_secret_context() {
+        let callbacks = super::Callbacks::with_context(
+            crate::ui::prompt::CredentialContext::for_secret("token"),
+        );
+        let label = callbacks.label("Device PIN\x1b[2J");
+        assert!(!label.contains("\x1b[2J"));
+        assert_eq!(
+            console::strip_ansi_codes(&label),
+            "Device PIN[2J (secret token)"
+        );
+        assert_eq!(
+            super::Callbacks::default().label("Device PIN"),
+            "Device PIN"
+        );
+    }
 
     #[rstest]
     #[case(std::io::ErrorKind::Interrupted, "cancelled or denied")]
