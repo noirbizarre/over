@@ -99,6 +99,7 @@ pub(crate) fn inspect_with(
                 .downcast_ref::<io::Error>()
                 .is_some_and(|error| error.kind() == io::ErrorKind::NotFound) =>
         {
+            validate_ancestors_with(path, access)?;
             return Ok(ActualState::Missing);
         }
         Err(error) => return Err(error),
@@ -118,6 +119,28 @@ pub(crate) fn inspect_with(
     } else {
         ActualState::File
     })
+}
+
+fn validate_ancestors_with(path: &Path, access: &crate::target_fs::TargetFs) -> Result<()> {
+    for ancestor in path
+        .ancestors()
+        .skip(1)
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        match access.metadata(ancestor, true) {
+            Ok(metadata) => {
+                anyhow::ensure!(
+                    metadata.is_dir(),
+                    "ancestor '{}' is not a directory",
+                    ancestor.display()
+                );
+                return Ok(());
+            }
+            Err(error) if crate::target_fs::is_not_found(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// Whether `path` is, recursively, nothing but symlinks (or doesn't exist
@@ -148,6 +171,17 @@ mod tests {
     use super::*;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
+
+    #[test]
+    fn access_aware_ancestor_validation_rejects_files_and_accepts_missing_directories() {
+        let td = TempDir::new().unwrap();
+        td.child("file").write_str("obstruction").unwrap();
+        let session = std::sync::Arc::new(crate::target_fs::Session::default());
+        // Read-only privileged access exercises policy dispatch without starting sudo.
+        let access = session.target(true, true, true);
+        assert!(validate_ancestors_with(&td.path().join("file/child"), &access).is_err());
+        assert!(validate_ancestors_with(&td.path().join("missing/child"), &access).is_ok());
+    }
 
     #[cfg(unix)]
     #[rstest::rstest]
