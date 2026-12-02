@@ -287,7 +287,7 @@ These fields belong to a detailed repository object, either directly under
 | `branch` | Both | String | None | Branch selected at clone time. |
 | `tag` | Both | String | None | Tag checked out for a non-bare repository. |
 | `rev` | Both | String | None | Revision checked out detached for a non-bare repository. |
-| `recurse_submodules` | Both | Boolean | `false` | Clone submodules. |
+| `recurse_submodules` | Both | Boolean | `false` | Recursively initialize submodules in a fresh non-bare clone. |
 | `worktree` | Both | Boolean | `true` if `worktrees` is present; otherwise `false` | Enable bare/worktree provisioning and automatic default-branch worktree creation. |
 | `per_worktree_config` | Both | Boolean | Effective `worktree` value | Enable Git worktree configuration. |
 | `worktrees` | Both | Mapping | None | Worktree names mapped to branch strings or [worktree objects](#named-worktrees). |
@@ -303,7 +303,9 @@ disabling provisioning. It also changes the default of `per_worktree_config`.
 
 Apply reapplies remotes, configuration, and worktree provisioning to existing
 repositories. `branch` is a clone-time choice, not a branch-switching policy for
-existing clones. Manage these repositories with ordinary Git;
+existing clones. `recurse_submodules` applies only when creating a fresh non-bare
+clone; it does not update existing repositories or initialize submodules in
+bare/worktree mode. Manage these repositories with ordinary Git;
 [`over sync`](../commands/sync.md) serves a different purpose.
 See [Git declarations](overlay.md#git-declarations) for worktree layout.
 

@@ -13,6 +13,7 @@ use crate::commit::{self, CommitOptions, CommitOutcome};
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
 use crate::materialize::virtual_checkout::git as vc_git;
 use crate::materialize::virtual_checkout::state as vc_state;
+use crate::plan::DirectoryMetadata;
 use crate::status::{self, Status};
 use crate::ui::prompt::Prompts;
 use crate::ui::{emojis, style};
@@ -138,6 +139,41 @@ impl fmt::Display for SyncOutcome {
 
 /// Reconcile local working copies without managing overlay-declared Git repositories.
 pub async fn sync_local(desired: &DesiredTree, opts: &SyncOptions) -> Result<Vec<SyncOutcome>> {
+    let mut outcomes = sync_local_many(std::slice::from_ref(desired), opts).await?;
+    Ok(outcomes.remove(0))
+}
+
+/// Keep each root's rendered inventory while coordinating shared physical containers.
+pub(crate) async fn sync_local_many(
+    desired: &[DesiredTree],
+    opts: &SyncOptions,
+) -> Result<Vec<Vec<SyncOutcome>>> {
+    // Reuse resolved trees so metadata coordination cannot alter each root's template context.
+    let mut metadata = DirectoryMetadata::prepare_many(desired)?;
+    let mut outcomes = Vec::new();
+    let result = async {
+        for tree in desired {
+            outcomes.push(sync_local_deferred(tree, opts, &mut metadata).await?);
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    // Each publisher releases its mutation lock before consent; finalization reacquires it only now.
+    // Taking the lock creates state storage, so blocked/unmaterialized checkouts must skip it.
+    let _ownership = if !metadata.is_empty() {
+        Some(tokio::task::spawn_blocking(vc_state::mutation_guard).await??)
+    } else {
+        None
+    };
+    metadata.finish(result).await?;
+    Ok(outcomes)
+}
+
+async fn sync_local_deferred(
+    desired: &DesiredTree,
+    opts: &SyncOptions,
+    metadata: &mut DirectoryMetadata,
+) -> Result<Vec<SyncOutcome>> {
     let maintain_exclusions = opts.pull
         && !opts.dry_run
         && desired
@@ -154,7 +190,11 @@ pub async fn sync_local(desired: &DesiredTree, opts: &SyncOptions) -> Result<Vec
         match &entry.intent {
             MaterializationIntent::VirtualCheckout
             | MaterializationIntent::ScopedVirtualCheckout(_) => {
-                outcomes.push(sync_virtual_checkout(entry, opts).await?);
+                let mut entry = entry.clone();
+                let mut scope = entry.intent.checkout_scope();
+                scope.defer_directory_metadata = true;
+                entry.intent = MaterializationIntent::ScopedVirtualCheckout(scope);
+                outcomes.push(sync_virtual_checkout_deferred(&entry, opts, metadata).await?);
             }
             _ => {}
         }
@@ -187,7 +227,11 @@ pub async fn sync_local(desired: &DesiredTree, opts: &SyncOptions) -> Result<Vec
 /// - `Conflict`: never auto-resolve incompatible same-file edits.
 /// - `Missing`/`Broken` -> [`SyncOutcome::Blocked`] (nothing to sync;
 ///   `over apply` materializes it).
-async fn sync_virtual_checkout(entry: &DesiredEntry, opts: &SyncOptions) -> Result<SyncOutcome> {
+async fn sync_virtual_checkout_deferred(
+    entry: &DesiredEntry,
+    opts: &SyncOptions,
+    metadata: &mut DirectoryMetadata,
+) -> Result<SyncOutcome> {
     let path = entry.target.clone();
     // Reconcile also initializes during apply; sync must not acquire deployment authority that way.
     let actual = crate::plan::actual::inspect_with(&entry.target, &entry.access.fs)?;
@@ -215,7 +259,7 @@ async fn sync_virtual_checkout(entry: &DesiredEntry, opts: &SyncOptions) -> Resu
         vc_state::verify(entry, record)?;
     }
     if crate::materialize::virtual_checkout::generated::active(entry)? {
-        return sync_generated_virtual_checkout(entry, opts).await;
+        return sync_generated_virtual_checkout(entry, opts, metadata).await;
     }
     let vc_status = status::virtual_checkout::inspect(entry)?;
 
@@ -246,7 +290,9 @@ async fn sync_virtual_checkout(entry: &DesiredEntry, opts: &SyncOptions) -> Resu
                     action: "refresh virtual checkout from source".into(),
                 });
             }
-            reconcile_virtual_checkout(entry, false).await?;
+            metadata.capture_checkout(entry)?;
+            let result = reconcile_virtual_checkout(entry, false).await;
+            capture_published_directories(metadata, entry, result)?;
             finish_virtual_checkout_sync(entry, opts, SyncOutcome::FastForwarded { path }).await
         }
         Status::Modified => {
@@ -337,9 +383,14 @@ async fn finish_virtual_checkout_sync(
 async fn sync_generated_virtual_checkout(
     entry: &DesiredEntry,
     opts: &SyncOptions,
+    metadata: &mut DirectoryMetadata,
 ) -> Result<SyncOutcome> {
     let path = entry.target.clone();
+    let mut prospective_changes = None;
     if opts.pull {
+        if !opts.dry_run {
+            metadata.capture_checkout(entry)?;
+        }
         let reconcile_entry = entry.clone();
         let dry_run = opts.dry_run;
         let result = tokio::task::spawn_blocking(move || {
@@ -351,11 +402,22 @@ async fn sync_generated_virtual_checkout(
             crate::materialize::virtual_checkout::generated::reconcile(&reconcile_entry, dry_run)
         })
         .await?;
-        if let Err(error) = result.and_then(|outcome| outcome.ensure_clean()) {
-            return Ok(SyncOutcome::Blocked {
-                path,
-                reason: error.to_string(),
-            });
+        let result = if opts.dry_run {
+            result
+        } else {
+            capture_published_directories(metadata, entry, result)
+        };
+        match result.and_then(|outcome| {
+            outcome.ensure_clean()?;
+            Ok(outcome)
+        }) {
+            Ok(outcome) => prospective_changes = outcome.prospective_changes,
+            Err(error) => {
+                return Ok(SyncOutcome::Blocked {
+                    path,
+                    reason: error.to_string(),
+                });
+            }
         }
     }
     let clean = if opts.pull && opts.dry_run {
@@ -368,7 +430,47 @@ async fn sync_generated_virtual_checkout(
     } else {
         SyncOutcome::UpToDate { path }
     };
+    if let Some((staged, unstaged)) = prospective_changes {
+        // Preview the consent requirement after the pull, without snapshotting
+        // or prompting against files that have deliberately not been published.
+        return Ok(if staged.is_empty() && unstaged.is_empty() {
+            clean
+        } else {
+            SyncOutcome::Blocked {
+                path: entry.target.clone(),
+                reason: if opts.push {
+                    "uncommitted changes; would prompt to commit".into()
+                } else {
+                    "uncommitted changes; run `over commit` or re-run without --pull-only".into()
+                },
+            }
+        });
+    }
     finish_virtual_checkout_sync(entry, opts, clean).await
+}
+
+fn capture_published_directories<T>(
+    metadata: &mut DirectoryMetadata,
+    entry: &DesiredEntry,
+    publication: Result<T>,
+) -> Result<T> {
+    // A publisher may fail after creating parents; retain their guards on the failure path too.
+    match (publication, metadata.capture_checkout(entry)) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(capture)) => {
+            Err(error.context(format!("could not capture directory metadata: {capture:#}")))
+        }
+    }
+}
+
+#[cfg(test)]
+async fn sync_virtual_checkout(entry: &DesiredEntry, opts: &SyncOptions) -> Result<SyncOutcome> {
+    Ok(
+        sync_local(&DesiredTree::from_entries(vec![entry.clone()]), opts)
+            .await?
+            .remove(0),
+    )
 }
 
 fn ordinary_virtual_checkout_changes(

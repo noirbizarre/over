@@ -98,18 +98,25 @@ This does not select the source repository. Consult each page's syntax for suppo
 An explicit overlay name selects that overlay. Otherwise commands first try
 [contextual overlay selection](../usage/selection.md): Git associations, source context, destination ownership,
 managed siblings, then target containment. Active context precedes any permitted host fallback;
-ambiguous contexts require an explicit overlay. Status/diff retain their
+single-overlay commands can offer a picker for equally strong candidates. Status/diff retain their
 all-overlay fallback without active or host context (`--all` forces all).
 Commit first infers ownership from named files' recorded checkout associations,
 then uses bounded inference from the current directory's Git association,
 recorded checkout/source ownership, or an ancestor source descriptor within the
 configured Over home, without discovering every overlay. Missing or ambiguous
-context requires `--overlay NAME`. A uniquely owned file operand works from a
-shared destination directory. Commit never falls back to the host.
+context offers a picker, or requires `--overlay NAME` when prompting is unavailable.
+A uniquely owned file operand works from a shared destination directory. Commit
+never falls back to the host.
 Apply and sync can separately opt into host fallback; sync requires explicit
 `--all` to operate repository-wide.
 Lint and doctor retain their broader diagnostic scopes. See
 [host context](../configuration/root.md#host-overlay-context).
+
+Interactive selection requires terminal stdin and stderr and honors `--no-prompt`
+where available. Type to filter, use arrow keys or PageUp/PageDown to navigate,
+and Enter to choose. Escape clears a filter first; Escape with no filter or
+Ctrl+C cancels. Conflicting operand ownership and ambiguous mappings within one
+overlay remain errors, even with an explicit overlay.
 
 `over cd` always selects the repository root without an operand, or exactly the
 explicitly named overlay. Contextual and host/default selection do not apply.

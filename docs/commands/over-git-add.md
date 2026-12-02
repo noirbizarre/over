@@ -22,8 +22,12 @@ Options:
 
 Without `--overlay`, [infer from the input paths](../usage/selection.md), preferring an
 explicit repository `over.overlay` association. All inferred operands must agree;
-ambiguous or missing selection requires an explicit overlay. The configured
-default does not choose an ingestion destination.
+equally strong overlay candidates or missing selection can offer an interactive
+picker. Without terminal stdin and stderr, select an explicit overlay. Type to
+filter, use arrows or PageUp/PageDown to navigate, and Enter to choose. Escape
+clears a filter first; Escape with no filter or Ctrl+C cancels. Conflicting
+operand ownership and ambiguous mappings within one overlay remain errors.
+The configured default does not choose an ingestion destination.
 
 Added files are also excluded from this repository's `git status` via the
 same per-overlay `.git/info/exclude` block that `over apply` maintains.
@@ -41,4 +45,4 @@ Rule targets are reversed just as for [`over add`](add.md), including
 repositories outside the overlay's base target. Virtual-checkout inputs stage
 selected snapshots in the overlay source index; symlink inputs retain
 move-and-link ingestion. Use [`over git status`](over-git-status.md) to inspect
-the host association and [`over diff`](diff.md) for staged checkout changes.
+the host association and [`over diff NAME --staged`](diff.md) for staged checkout changes.

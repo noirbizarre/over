@@ -14,8 +14,13 @@ repository is distinct from the source overlay repository selected by `--home`.
 
 Mount records the selected overlay in the host's Git config as `over.overlay`.
 Mount, add, and config accept `--overlay` to override this association, then use
-[contextual inference](../usage/selection.md) when omitted. Missing or ambiguous selection
-requires an explicit overlay. Status requires an existing association and reports
+[contextual inference](../usage/selection.md) when omitted. Mount and add can offer
+an interactive picker for missing selection or equally strong overlay candidates;
+otherwise select an explicit overlay. Conflicting operand ownership and ambiguous
+mappings within one overlay remain errors. The picker requires terminal stdin and
+stderr: type to filter, use arrows or PageUp/PageDown to navigate, and Enter to
+choose. Escape clears a filter first; Escape with no filter or Ctrl+C cancels.
+Status requires an existing association and reports
 an error if none is configured. These commands do not use `host_overlay` as
 their association-selection fallback. Only repository-local or enabled worktree
 associations count; worktree values override shared local values.

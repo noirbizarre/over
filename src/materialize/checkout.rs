@@ -74,9 +74,9 @@ impl Materializer for CheckoutMaterializer {
         // otherwise make `status::git::inspect`'s `Repository::open` fail
         // below -> `Status::Broken` -> collapse to `Noop`, silently stuck
         // forever (the exact bug #129 fixes). Check `ActualState` first so
-        // a `symlink -> checkout` migration is detected instead. Always
-        // safe: removing a symlink never touches overlay source content,
-        // unlike a git checkout's own uncommitted work.
+        // a `symlink -> checkout` migration candidate is detected instead.
+        // Shape does not prove ownership: later expected-source checks in
+        // remove_legacy_materialization must authorize removing the link.
         if let ActualState::Symlink { points_to } = &actual {
             return Ok(Operation::Migrate {
                 from: reconstruct_symlink_intent(points_to),
@@ -95,12 +95,11 @@ impl Materializer for CheckoutMaterializer {
         // this same target root before its first-ever clone, not evidence
         // of anything legacy.
         //
-        // Only auto-adopt when every leaf, recursively, is a symlink —
-        // nothing `over` didn't put there, so nothing is lost by removing
-        // it (`actual::is_symlink_only`, the same reasoning the branch
-        // above already applies to a single symlink). A real file mixed in
-        // means that can't be proven: surfaced as a conflict, never
-        // silently swallowed as `Noop` like it used to be.
+        // Every leaf must be a symlink to qualify as a migration candidate.
+        // Foreign links have the same shape, so remove_legacy_materialization
+        // must still verify the expected source mirror before deleting anything.
+        // A real file mixed in rejects the shape immediately: surface a conflict
+        // rather than silently swallowing it as Noop.
         if matches!(actual, ActualState::Directory)
             && !entry.target.join(".git").exists()
             && fs::read_dir(&entry.target)?.next().is_some()
@@ -167,11 +166,10 @@ impl Materializer for CheckoutMaterializer {
             );
         };
 
-        // `blocked: Some(_)` never occurs for a `symlink -> checkout`
-        // migration (removing a symlink is always safe, `classify` never
-        // constructs one) — `blocked: None` is spelled out explicitly
-        // anyway so this stays correct if that ever changes, rather than
-        // silently cloning over whatever's still there.
+        // Classification leaves link-shaped candidates unblocked, but does not
+        // authorize deletion. The removal helper verifies expected-source or
+        // source-mirror ownership; matching blocked: None also prevents future
+        // blocked migrations from silently cloning over existing content.
         if matches!(step.operation, Operation::Migrate { blocked: None, .. }) && !ctx.dry_run {
             let target = step.entry.target.clone();
             let source = actions::git::legacy_source(&ctx, overlay, &target)?;

@@ -18,7 +18,7 @@ pub struct Params {
     #[clap(
         short,
         long,
-        help = "Select an overlay (otherwise require an active overlay context)"
+        help = "Select an overlay (otherwise infer from paths or choose interactively)"
     )]
     overlay: Option<String>,
     #[clap(

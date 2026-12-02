@@ -123,16 +123,11 @@ pub(crate) fn inspect_with(
 /// Whether `path` is, recursively, nothing but symlinks (or doesn't exist
 /// at all) — no real file/directory content anywhere underneath.
 ///
-/// A symlink never holds unique data of its own — removing one is always
-/// safe (`CheckoutMaterializer::classify`'s stale-symlink branch, #129,
-/// already relies on exactly this reasoning for a single symlink). A
-/// directory built entirely of symlinks is safe to discard for the exact
-/// same reason, generalized: nothing is lost that `over` didn't put there
-/// in the first place. This is the primitive that recognizes a legacy
-/// `over` symlink-only installation with zero prior XDG state (#130) as
-/// safe to remove and replace with a checkout — a single real file
-/// anywhere underneath means that can't be proven, and must never be
-/// silently discarded.
+/// This proves shape only: foreign symlinks also satisfy it, so it cannot
+/// establish Over ownership or authorize deletion. Checkout migration uses it
+/// to identify candidates; later expected-source/source-mirror checks in
+/// `actions::git::remove_legacy_materialization` authorize removal. A real file
+/// anywhere underneath rejects even the candidate shape, preserving its content.
 pub fn is_symlink_only(path: &Path) -> Result<bool> {
     match inspect(path)? {
         ActualState::Missing | ActualState::Symlink { .. } => Ok(true),

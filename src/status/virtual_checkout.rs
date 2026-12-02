@@ -330,9 +330,10 @@ pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Resul
 /// Per-file changes between a virtual checkout's `base_oid` and the
 /// target's current on-disk content, retained as a test helper for base-relative
 /// comparisons. Command reports distinguish staged and unstaged changes instead;
-/// `over add` stages selected snapshots and `over commit` records only staged
-/// changes. Empty for a checkout with no recorded association (mirrors
-/// [`inspect`]'s own `Missing`/`Broken` fallback).
+/// `over add` stages selected snapshots. Reusable staged-only commit entry points
+/// record those snapshots; the CLI can also select explicit paths' current contents
+/// or interactively select current-content changes. Empty for a checkout with no
+/// recorded association (mirrors [`inspect`]'s own `Missing`/`Broken` fallback).
 #[cfg(test)]
 pub(crate) fn file_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> {
     let Some(record) = state::record_for_entry(entry)? else {

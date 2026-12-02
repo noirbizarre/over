@@ -174,6 +174,37 @@ fn same(left: Option<&RenderedFile>, right: Option<&RenderedFile>) -> bool {
     }
 }
 
+fn ordinary(base: Option<&RenderedFile>, desired: Option<&RenderedFile>) -> bool {
+    !base.is_some_and(|file| file.generated) && !desired.is_some_and(|file| file.generated)
+}
+
+fn canonical_ordinary(
+    repo: &Repository,
+    scratch: &crate::actions::git::diff::Scratch,
+    path: &Path,
+    file: Option<&RenderedFile>,
+    expected: Option<&[Option<(Oid, i32)>]>,
+) -> Result<Option<(Oid, i32)>> {
+    file.map(|file| {
+        ensure!(
+            file.mode != 0o120000,
+            "ordinary checkout destination '{}' is a symlink",
+            file.source.display()
+        );
+        // Snapshot bytes are raw blobs; re-cleaning them corrupts non-idempotent
+        // filters. Local bytes instead compare with the index and known baselines.
+        snapshot::canonical_entry(
+            repo,
+            scratch,
+            path,
+            &file.bytes,
+            file.mode,
+            expected.unwrap_or(&[Some(oid(file)?)]),
+        )
+    })
+    .transpose()
+}
+
 pub(crate) fn tree_inventory(
     repo: &Repository,
     commit: &str,
@@ -299,6 +330,7 @@ pub(crate) struct Analysis {
     pub desired: RenderedInventory,
     pub local: RenderedInventory,
     pub updates: BTreeMap<PathBuf, Option<RenderedFile>>,
+    metadata_updates: BTreeSet<PathBuf>,
     pub conflicts: BTreeMap<PathBuf, String>,
 }
 
@@ -418,6 +450,7 @@ pub(crate) fn analyze(
         desired,
         local: BTreeMap::new(),
         updates: BTreeMap::new(),
+        metadata_updates: BTreeSet::new(),
         conflicts: BTreeMap::new(),
     };
     let paths: BTreeSet<_> = analysis
@@ -437,6 +470,9 @@ pub(crate) fn analyze(
         &paths,
         &entry.access,
     )?;
+    let scratch = crate::actions::git::diff::Scratch::new(&repo)?;
+    let index = repo.index()?;
+    let head = git::base_tree(&repo, None)?;
     for path in paths {
         let current = local(entry, &path)?;
         if let Some(current) = &current {
@@ -444,7 +480,43 @@ pub(crate) fn analyze(
         }
         let mut base = analysis.base.get(&path).cloned();
         let wanted = analysis.desired.get(&path);
-        if same(current.as_ref(), wanted) {
+        let previous_conflict = generated.and_then(|generated| generated.conflicts.get(&path));
+        if let Some(commit) = previous_conflict.filter(|commit| !commit.is_empty()) {
+            base = tree_inventory(
+                &repo,
+                commit,
+                record.context("missing conflict snapshot association")?,
+            )?
+            .remove(&path);
+        }
+        let (matches_wanted, matches_base, wanted_matches_base) = if ordinary(base.as_ref(), wanted)
+        {
+            let source_path = managed.join(&path);
+            let base = canonical_ordinary(&repo, &scratch, &source_path, base.as_ref(), None)?;
+            let wanted = canonical_ordinary(&repo, &scratch, &source_path, wanted, None)?;
+            let indexed = index
+                .get_path(&source_path, 0)
+                .map(|item| (item.id, item.mode as i32));
+            let head = head
+                .get_path(&source_path)
+                .ok()
+                .map(|item| (item.id(), item.filemode()));
+            let current = canonical_ordinary(
+                &repo,
+                &scratch,
+                &source_path,
+                current.as_ref(),
+                Some(&[indexed, base, head]),
+            )?;
+            (current == wanted, current == base, wanted == base)
+        } else {
+            (
+                same(current.as_ref(), wanted),
+                same(current.as_ref(), base.as_ref()),
+                same(wanted, base.as_ref()),
+            )
+        };
+        if matches_wanted {
             #[cfg(unix)]
             if let Some(wanted) = wanted
                 && let Some(permissions) = wanted.permissions
@@ -455,22 +527,16 @@ pub(crate) fn analyze(
                     .metadata(&entry.target.join(&path), false)?
                     .permissions()
                     .mode()
-                    & 0o777
+                    & 0o7777
                     != permissions.bits()
                 {
                     analysis.updates.insert(path.clone(), Some(wanted.clone()));
+                    // Chmod-only repairs must not rewrite set-ID content or
+                    // disturb timestamps and extended metadata on unchanged files.
+                    analysis.metadata_updates.insert(path.clone());
                 }
             }
             continue;
-        }
-        let previous_conflict = generated.and_then(|generated| generated.conflicts.get(&path));
-        if let Some(commit) = previous_conflict.filter(|commit| !commit.is_empty()) {
-            base = tree_inventory(
-                &repo,
-                commit,
-                record.context("missing conflict snapshot association")?,
-            )?
-            .remove(&path);
         }
         if let Some(generated) = generated
             && generated.pending.is_some()
@@ -490,9 +556,9 @@ pub(crate) fn analyze(
                 continue;
             }
         }
-        let result = if same(current.as_ref(), base.as_ref()) {
+        let result = if matches_base {
             Some(wanted.cloned())
-        } else if same(wanted, base.as_ref()) && previous_conflict.is_none() {
+        } else if wanted_matches_base && previous_conflict.is_none() {
             None
         } else if let (Some(base), Some(current), Some(wanted)) =
             (base.as_ref(), current.as_ref(), wanted)
@@ -503,7 +569,7 @@ pub(crate) fn analyze(
         };
         if let Some(result) = result {
             analysis.updates.insert(path, result);
-        } else if !same(wanted, base.as_ref()) || previous_conflict.is_some() {
+        } else if !wanted_matches_base || previous_conflict.is_some() {
             let original = previous_conflict
                 .cloned()
                 .or_else(|| generated.map(|generated| generated.base.clone()))
@@ -558,6 +624,7 @@ pub(crate) fn persist(entry: &DesiredEntry, record: &state::VirtualCheckoutRecor
 
 pub(crate) struct ReconcileOutcome {
     conflicts: Vec<ReconcileConflict>,
+    pub(crate) prospective_changes: Option<(Vec<git::FileChange>, Vec<git::FileChange>)>,
 }
 
 struct ReconcileConflict {
@@ -566,7 +633,7 @@ struct ReconcileConflict {
 }
 
 impl ReconcileOutcome {
-    pub(crate) fn ensure_clean(self) -> Result<()> {
+    pub(crate) fn ensure_clean(&self) -> Result<()> {
         if !self.conflicts.is_empty() {
             let paths = self
                 .conflicts
@@ -609,6 +676,22 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
     // Preview and execution must carry the same attention decision; logging a
     // conflict is insufficient for callers deciding whether sync may continue.
     let outcome = ReconcileOutcome {
+        prospective_changes: if dry_run {
+            let inspection = inspect_analysis(entry, &analysis, true, true)?;
+            let generated = generated_paths(entry)?;
+            let ordinary_changes = |changes: Vec<git::FileChange>| {
+                changes
+                    .into_iter()
+                    .filter(|change| !generated.contains(&change.path))
+                    .collect()
+            };
+            Some((
+                ordinary_changes(inspection.staged),
+                ordinary_changes(inspection.unstaged),
+            ))
+        } else {
+            None
+        },
         conflicts: analysis
             .conflicts
             .keys()
@@ -646,6 +729,7 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
     }
     // Check every changed leaf before publishing any update: rename and unlink
     // must not bypass read-only protection merely because a sibling is rendered.
+    let mut metadata_guards = BTreeMap::new();
     for path in analysis.updates.keys() {
         let target = entry.target.join(path);
         crate::materialize::disposal::validate_relative_ancestors_with(
@@ -653,7 +737,15 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
             &target,
             &entry.access,
         )?;
-        match leaf_access(entry, path)?.fs.metadata(&target, false) {
+        let access = leaf_access(entry, path)?;
+        if analysis.metadata_updates.contains(path) {
+            metadata_guards.insert(
+                path.clone(),
+                crate::target_fs::MetadataGuard::capture(&access.fs, &target)?,
+            );
+            continue;
+        }
+        match access.fs.metadata(&target, false) {
             Ok(metadata) if metadata.is_file() => ensure!(
                 !metadata.permissions().readonly(),
                 "file '{}' is read-only",
@@ -880,6 +972,12 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
             &entry.access,
         )?;
         let access = leaf_access(entry, path)?;
+        if let Some(guard) = metadata_guards.get(path) {
+            let mut permissions = access.permissions.clone();
+            permissions.mode = replacement.as_ref().and_then(|file| file.permissions);
+            guard.apply(&permissions)?;
+            continue;
+        }
         if let Some(file) = replacement {
             if file.generated {
                 crate::desired::content::validate_destination(file, &target, &access.fs)?;
@@ -985,6 +1083,15 @@ pub(crate) fn inspection(
     tracked: bool,
 ) -> Result<crate::status::virtual_checkout::Inspection> {
     let analysis = analyze(entry, Some(record))?;
+    inspect_analysis(entry, &analysis, tracked, false)
+}
+
+fn inspect_analysis(
+    entry: &DesiredEntry,
+    analysis: &Analysis,
+    tracked: bool,
+    prospective: bool,
+) -> Result<crate::status::virtual_checkout::Inspection> {
     let hashes = |inventory: &RenderedInventory| {
         inventory
             .iter()
@@ -1006,13 +1113,7 @@ pub(crate) fn inspection(
         .chain(analysis.desired.iter())
         .filter(|(_, file)| !file.generated)
         // A conversion still has a generated side: retain its physical comparison domain.
-        .filter(|(path, _)| {
-            !analysis.base.get(*path).is_some_and(|file| file.generated)
-                && !analysis
-                    .desired
-                    .get(*path)
-                    .is_some_and(|file| file.generated)
-        })
+        .filter(|(path, _)| ordinary(analysis.base.get(*path), analysis.desired.get(*path)))
         .map(|(path, _)| path.clone())
         .collect();
     // Index additions are inspection inputs only: reconciliation must not adopt
@@ -1051,41 +1152,33 @@ pub(crate) fn inspection(
             (&analysis.desired, &mut desired),
         ] {
             if let Some(file) = inventory.get(path) {
-                // Snapshot bytes are materialized blobs, not worktree inputs: a known
-                // raw blob must bypass non-idempotent clean filters. Protected plaintext
-                // still passes through the shared authenticated canonicalization path.
-                let canonical = snapshot::canonical_entry(
-                    &repo,
-                    &scratch,
-                    &source_path,
-                    &file.bytes,
-                    file.mode,
-                    &[Some(oid(file)?)],
-                )?;
+                let canonical =
+                    canonical_ordinary(&repo, &scratch, &source_path, Some(file), None)?
+                        .context("missing ordinary snapshot")?;
                 entries.insert(path.clone(), canonical);
             }
         }
-        match self::local(entry, path)? {
+        // A preview compares the planned physical result with the authoritative
+        // index. Rereading the unchanged target would invent local edits from pulls.
+        let current = if prospective && let Some(update) = analysis.updates.get(path) {
+            update.clone()
+        } else {
+            self::local(entry, path)?
+        };
+        match current {
             Some(file) => {
-                // Ordinary checkout readers reject links: normalizing their mode
-                // could hide a file-to-link replacement with identical blob bytes.
-                ensure!(
-                    file.mode != 0o120000,
-                    "ordinary checkout destination '{}' is a symlink",
-                    entry.target.join(path).display()
-                );
                 let head = head
                     .get_path(&source_path)
                     .ok()
                     .map(|item| (item.id(), item.filemode()));
-                let canonical = snapshot::canonical_entry(
+                let canonical = canonical_ordinary(
                     &repo,
                     &scratch,
                     &source_path,
-                    &file.bytes,
-                    file.mode,
-                    &[indexed.get(path).copied(), base.get(path).copied(), head],
-                )?;
+                    Some(&file),
+                    Some(&[indexed.get(path).copied(), base.get(path).copied(), head]),
+                )?
+                .context("missing ordinary target")?;
                 local.insert(path.clone(), canonical);
             }
             None => {
@@ -1094,8 +1187,8 @@ pub(crate) fn inspection(
         }
     }
     let unstaged = git::entry_changes(&indexed, &local);
-    // Reconciliation/journals use physical bytes. Only inspection may dismiss
-    // an ordinary conflict or update made equivalent by Git's filters/filemode.
+    // Both analysis and inspection compare ordinary siblings in Git's domain;
+    // publication and recovery fingerprints retain the original physical bytes.
     let conflicts: Vec<_> = analysis
         .conflicts
         .keys()
@@ -1131,6 +1224,7 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
     let mut record =
         state::record_for_entry(entry)?.context("generated checkout has no recorded snapshot")?;
     state::verify(entry, &record)?;
+    let root_guard = PathGuard::capture_with(&entry.target, &entry.access.fs)?;
     let mut generated = record
         .generated
         .clone()
@@ -1142,6 +1236,12 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
     let (_, source) = source(entry)?;
     let (repo, _) = git::discover_source(source)?;
     let inventory = tree_inventory(&repo, &generated.base, &record)?;
+    let protection = super::safety::SourceProtection::new(&repo)?;
+    protection.validate_paths(&entry.target, paths, &entry.access)?;
+    let directory_access: BTreeMap<_, _> = super::metadata::directory_assignments(entry)?
+        .into_iter()
+        .collect();
+    let mut parents = BTreeMap::new();
     let mut prepared = Vec::new();
     for path in paths {
         ensure!(
@@ -1150,6 +1250,47 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
             entry.target.join(path).display()
         );
         let current = local(entry, path)?;
+        if let Some(file) = inventory.get(path) {
+            let access = leaf_access(entry, path)?;
+            access.validate_identities()?;
+            if file.generated {
+                crate::desired::content::validate_destination(
+                    file,
+                    &entry.target.join(path),
+                    &access.fs,
+                )?;
+            }
+            ensure!(
+                file.mode != 0o120000,
+                "restore generated checkout symlinks through their source workflow"
+            );
+            for relative in path
+                .ancestors()
+                .skip(1)
+                .take_while(|path| !path.as_os_str().is_empty())
+            {
+                let directory = entry.target.join(relative);
+                let access = directory_access
+                    .get(&directory)
+                    .cloned()
+                    .unwrap_or_else(|| entry.access.child(relative, true));
+                access.validate_identities()?;
+                let missing = match access.fs.metadata(&directory, false) {
+                    Ok(metadata) => {
+                        ensure!(
+                            metadata.is_dir() && !metadata.is_symlink(),
+                            "restore ancestor '{}' is not a real directory",
+                            directory.display()
+                        );
+                        false
+                    }
+                    Err(error) if crate::target_fs::is_not_found(&error) => true,
+                    Err(error) => return Err(error),
+                };
+                let guard = PathGuard::capture_with(&directory, &access.fs)?;
+                parents.insert(relative.to_path_buf(), (access, guard, missing));
+            }
+        }
         let guard =
             PathGuard::capture_with(&entry.target.join(path), &leaf_access(entry, path)?.fs)?;
         prepared.push((path, current, guard));
@@ -1157,58 +1298,133 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
     if dry_run {
         return Ok(());
     }
-    for (path, before, guard) in prepared {
-        guard.verify()?;
-        ensure!(
-            same(local(entry, path)?.as_ref(), before.as_ref()),
-            "restore target changed while preparing"
-        );
-        let target = entry.target.join(path);
-        if let Some(file) = inventory.get(path) {
-            if file.generated {
-                crate::desired::content::validate_destination(
-                    file,
-                    &target,
-                    &leaf_access(entry, path)?.fs,
-                )?;
-            }
-            ensure!(
-                file.mode != 0o120000,
-                "restore generated checkout symlinks through their source workflow"
-            );
-            leaf_access(entry, path)?.fs.write(
-                &target,
-                &file.bytes,
-                Some(crate::overlays::FileMode::from_bits(
-                    generated
-                        .permissions
-                        .get(path)
-                        .copied()
-                        .unwrap_or(if file.generated {
-                            0o600 | (file.mode as u32 & 0o111)
-                        } else {
-                            file.mode as u32
-                        }),
-                )),
+    protection.validate_paths(
+        &entry.target,
+        paths.iter().chain(parents.keys()),
+        &entry.access,
+    )?;
+    // Prepare shallowest-first with each directory's source policy, not the
+    // leaf's privilege setting. Existing scaffolds retain their user metadata.
+    let mut created = Vec::new();
+    let preparation = (|| -> Result<()> {
+        for (relative, (access, guard, missing)) in &parents {
+            root_guard.verify()?;
+            guard.verify()?;
+            let directory = entry.target.join(relative);
+            crate::materialize::disposal::validate_relative_ancestors_with(
+                &entry.target,
+                &directory,
+                &entry.access,
             )?;
-        } else if before.is_some() {
-            leaf_access(entry, path)?.fs.remove_file(&target)?;
+            if *missing {
+                match access.fs.metadata(&directory, false) {
+                    Ok(_) => anyhow::bail!(
+                        "restore parent '{}' appeared after preparation",
+                        directory.display()
+                    ),
+                    Err(error) if crate::target_fs::is_not_found(&error) => {}
+                    Err(error) => return Err(error),
+                }
+                access.fs.create_dir_all(&directory)?;
+                let metadata = access.fs.metadata(&directory, false)?;
+                ensure!(
+                    metadata.is_dir() && !metadata.is_symlink(),
+                    "restore parent '{}' changed kind",
+                    directory.display()
+                );
+                created.push((
+                    crate::target_fs::MetadataGuard::capture(&access.fs, &directory)?,
+                    access,
+                ));
+            }
         }
-        generated.conflicts.remove(path);
-        generated.reverse_observed.remove(path);
-        if entry
-            .intent
-            .checkout_scope()
-            .rendered
-            .as_ref()
-            .and_then(|inventory| inventory.get(path))
-            .is_some_and(|file| !file.generated)
-        {
-            generated.sources.remove(path);
+        Ok(())
+    })();
+    if let Err(error) = preparation {
+        // No leaf has been published yet; unwind only scaffolds this restore made.
+        for (guard, access) in created.iter().rev() {
+            guard
+                .verify()
+                .with_context(|| format!("{error:#}; restore parent changed during rollback"))?;
+            access
+                .fs
+                .remove_dir(guard.path())
+                .with_context(|| format!("{error:#}; could not roll back restore parent"))?;
         }
+        return Err(error);
     }
-    record.generated = Some(generated);
-    persist(entry, &record)
+    let publication = (|| -> Result<()> {
+        for (path, before, guard) in prepared {
+            root_guard.verify()?;
+            for (_, guard, _) in parents.values() {
+                guard.verify()?;
+            }
+            for (guard, _) in &created {
+                guard.verify()?;
+            }
+            guard.verify()?;
+            ensure!(
+                same(local(entry, path)?.as_ref(), before.as_ref()),
+                "restore target changed while preparing"
+            );
+            let target = entry.target.join(path);
+            if let Some(file) = inventory.get(path) {
+                if file.generated {
+                    crate::desired::content::validate_destination(
+                        file,
+                        &target,
+                        &leaf_access(entry, path)?.fs,
+                    )?;
+                }
+                ensure!(
+                    file.mode != 0o120000,
+                    "restore generated checkout symlinks through their source workflow"
+                );
+                leaf_access(entry, path)?.fs.write(
+                    &target,
+                    &file.bytes,
+                    Some(crate::overlays::FileMode::from_bits(
+                        generated
+                            .permissions
+                            .get(path)
+                            .copied()
+                            .unwrap_or(if file.generated {
+                                0o600 | (file.mode as u32 & 0o111)
+                            } else {
+                                file.mode as u32
+                            }),
+                    )),
+                )?;
+            } else if before.is_some() {
+                leaf_access(entry, path)?.fs.remove_file(&target)?;
+            }
+            generated.conflicts.remove(path);
+            generated.reverse_observed.remove(path);
+            if entry
+                .intent
+                .checkout_scope()
+                .rendered
+                .as_ref()
+                .and_then(|inventory| inventory.get(path))
+                .is_some_and(|file| !file.generated)
+            {
+                generated.sources.remove(path);
+            }
+        }
+        record.generated = Some(generated);
+        persist(entry, &record)
+    })();
+    // Restrictive directory modes must wait until all selected children have
+    // been restored, including already-published work if a later leaf fails.
+    for (guard, access) in created.into_iter().rev() {
+        guard
+            .apply(&access.permissions)
+            .with_context(|| match &publication {
+                Ok(()) => "could not finalize restored directory metadata".to_owned(),
+                Err(error) => format!("{error:#}; could not finalize restored directory metadata"),
+            })?;
+    }
+    publication
 }
 
 pub(crate) fn remove(entry: &DesiredEntry) -> Result<()> {

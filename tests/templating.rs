@@ -40,6 +40,69 @@ fn rendered_artifacts_preserve_reuse_and_repair_special_permission_bits(
     );
 }
 
+#[cfg(unix)]
+#[rstest]
+#[case("1755", 0o1755)]
+#[case("2755", 0o2755)]
+#[case("4755", 0o4755)]
+fn generated_checkouts_sync_and_repair_special_modes_without_rewriting_content(
+    #[case] configured: &str,
+    #[case] mode: u32,
+) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let fixture = Fixture::new(true);
+    let descriptor = fixture.source.join("app/over.yaml");
+    let original = fs::read_to_string(&descriptor).unwrap();
+    fs::write(
+        descriptor,
+        format!("{original}  - {{path: config.jinja, permissions: '{configured}'}}\n"),
+    )
+    .unwrap();
+    commit_all(&fixture.repo());
+    fixture.apply();
+    let target = fixture.target.join("config");
+    let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let before = fs::metadata(&target).unwrap();
+    assert_eq!(before.permissions().mode() & 0o7777, mode);
+    fixture.sync().arg("--pull-only").assert().success();
+    assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+    fixture
+        .sync()
+        .args(["--pull-only", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(contains("repair permissions"));
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o7777,
+        0o755
+    );
+    fixture.sync().arg("--pull-only").assert().success();
+    let repaired = fs::metadata(&target).unwrap();
+    assert_eq!(repaired.permissions().mode() & 0o7777, mode);
+    assert_eq!(repaired.ino(), before.ino());
+    assert_eq!(repaired.modified().unwrap(), modified);
+    if mode & 0o6000 != 0 {
+        // A metadata-only repair must not grant permission to rewrite set-ID content.
+        fs::write(fixture.source.join("app/config.jinja"), "source update\n").unwrap();
+        commit_all(&fixture.repo());
+        fixture
+            .sync()
+            .arg("--pull-only")
+            .assert()
+            .failure()
+            .stdout(contains("set-id"));
+        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+    }
+}
+
 #[test]
 fn generated_sync_previews_list_clean_creates_replacements_and_removals_without_writing() {
     let fixture = Fixture::new(true);
@@ -78,6 +141,82 @@ fn generated_sync_previews_list_clean_creates_replacements_and_removals_without_
         fs::read_to_string(fixture.target.join("config"))
             .unwrap()
             .contains("host=first")
+    );
+}
+
+#[rstest]
+fn generated_sync_previews_classify_ordinary_changes_after_the_planned_pull(
+    #[values("addition", "modification", "deletion")] change: &str,
+    #[values("none", "unstaged", "staged")] remaining: &str,
+) {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.source.join("app/independent"), "base\n").unwrap();
+    commit_all(&fixture.repo());
+    fixture.apply();
+    let name = if change == "addition" {
+        "added"
+    } else {
+        "plain"
+    };
+    if change == "deletion" {
+        fs::remove_file(fixture.source.join("app/plain")).unwrap();
+    } else {
+        fs::write(fixture.source.join("app").join(name), "source update\n").unwrap();
+    }
+    commit_all(&fixture.repo());
+    if remaining != "none" {
+        fs::write(fixture.target.join("independent"), "local edit\n").unwrap();
+        if remaining == "staged" {
+            // Native Git can stage independently after HEAD advances; Over's
+            // staging command correctly requires syncing the old association first.
+            let repo = fixture.repo();
+            let mut index = repo.index().unwrap();
+            let item = index.get_path(Path::new("app/independent"), 0).unwrap();
+            index.add_frombuffer(&item, b"local edit\n").unwrap();
+            index.write().unwrap();
+        }
+    }
+    let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let state = fs::read(&state_path).unwrap();
+    let snapshot = fixture.snapshot();
+    let index = fs::read(fixture.repo().path().join("index")).unwrap();
+    let before = fs::read(fixture.target.join(name)).ok();
+    let mut preview = fixture.sync();
+    preview.args(["--dry-run", "--pull-only"]);
+    if remaining == "none" {
+        preview
+            .assert()
+            .success()
+            .stdout(contains("would reconcile generated checkout"));
+    } else {
+        preview
+            .assert()
+            .failure()
+            .stdout(contains("uncommitted changes"));
+    }
+    assert_eq!(fs::read(&state_path).unwrap(), state);
+    assert_eq!(fixture.snapshot(), snapshot);
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
+    );
+    assert_eq!(fs::read(fixture.target.join(name)).ok(), before);
+    if remaining == "none" {
+        fixture.sync().arg("--pull-only").assert().success();
+    } else {
+        fixture.sync().arg("--pull-only").assert().failure();
+        assert_eq!(
+            fs::read(fixture.target.join("independent")).unwrap(),
+            b"local edit\n"
+        );
+    }
+    assert_eq!(
+        fs::read(fixture.target.join(name)).ok(),
+        (change != "deletion").then(|| b"source update\n".to_vec())
+    );
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
     );
 }
 
@@ -3743,12 +3882,38 @@ fn ordinary_siblings_clean_non_idempotent_filters_once_without_recleaning_raw_bl
         Vec::new()
     };
     fixture.assert_ordinary_inspection(&expected);
+    if edited {
+        fixture.sync().arg("--pull-only").assert().failure();
+        assert_eq!(
+            fs::read(fixture.target.join("plain")).unwrap(),
+            b"genuine ordinary edit\n"
+        );
+    } else {
+        fixture.sync().arg("--pull-only").assert().success();
+        fs::write(fixture.source.join("app/plain"), "source update\n").unwrap();
+        fixture.git(&["add", "app/plain"]);
+        fixture.git(&["commit", "-qm", "advance filtered sibling"]);
+        fixture.sync().arg("--pull-only").assert().success();
+        assert_eq!(
+            fs::read(fixture.target.join("plain")).unwrap(),
+            b"clean:source update\n"
+        );
+        fixture.assert_ordinary_inspection(&[]);
+    }
 }
 
 #[cfg(unix)]
-#[test]
-fn normalization_only_ordinary_edits_do_not_invent_generated_checkout_conflicts() {
+#[rstest]
+#[case("crlf")]
+#[case("mode")]
+#[case("overlap")]
+fn normalization_only_ordinary_edits_do_not_invent_generated_checkout_conflicts(
+    #[case] edit: &str,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
     let fixture = Fixture::new(true);
+    fixture.git(&["config", "core.filemode", "false"]);
     fs::write(
         fixture.source.join(".gitattributes"),
         "app/plain text eol=lf\n",
@@ -3757,10 +3922,35 @@ fn normalization_only_ordinary_edits_do_not_invent_generated_checkout_conflicts(
     fixture.git(&["add", "--all"]);
     fixture.git(&["commit", "-qm", "normalize ordinary sibling"]);
     fixture.apply();
-    fs::write(fixture.target.join("plain"), "ordinary\r\n").unwrap();
+    let local = if edit == "overlap" {
+        "local edit\n"
+    } else {
+        "ordinary\r\n"
+    };
+    fs::write(fixture.target.join("plain"), local).unwrap();
+    if edit == "mode" {
+        fs::set_permissions(
+            fixture.target.join("plain"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
     fs::write(fixture.source.join("app/plain"), "source update\n").unwrap();
     fixture.git(&["add", "app/plain"]);
     fixture.git(&["commit", "-qm", "advance ordinary sibling"]);
+    if edit == "overlap" {
+        fixture
+            .sync()
+            .arg("--pull-only")
+            .assert()
+            .failure()
+            .stdout(contains("conflicts"));
+        assert_eq!(
+            fs::read(fixture.target.join("plain")).unwrap(),
+            local.as_bytes()
+        );
+        return;
+    }
     fixture
         .command("status")
         .args(["app", "--short", "--target"])
@@ -3776,6 +3966,12 @@ fn normalization_only_ordinary_edits_do_not_invent_generated_checkout_conflicts(
         fs::read(fixture.target.join("plain")).unwrap(),
         b"ordinary\r\n"
     );
+    fixture.sync().arg("--pull-only").assert().success();
+    assert_eq!(
+        fs::read(fixture.target.join("plain")).unwrap(),
+        b"source update\n"
+    );
+    fixture.assert_ordinary_inspection(&[]);
 }
 
 #[cfg(unix)]
@@ -3932,6 +4128,130 @@ fn ordinary_restore_keeps_index_and_source_semantics_in_a_template_checkout() {
         b"preserved generated edit"
     );
     assert_eq!(fixture.snapshot(), snapshot);
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case("missing")]
+#[case("existing")]
+#[case("symlink")]
+#[case("file")]
+fn generated_restore_prepares_only_safe_missing_parents_with_source_directory_policy(
+    #[case] ancestor: &str,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new(true);
+    let descriptor = fixture.source.join("app/over.yaml");
+    let original = fs::read_to_string(&descriptor).unwrap();
+    fs::write(descriptor, format!("{original}  - {{path: nested, permissions: '0750'}}\n  - {{path: nested/deeper/config.jinja, permissions: '0640'}}\n")).unwrap();
+    fs::create_dir_all(fixture.source.join("app/nested/deeper")).unwrap();
+    fs::write(
+        fixture.source.join("app/nested/deeper/config.jinja"),
+        "nested generated output\n",
+    )
+    .unwrap();
+    commit_all(&fixture.repo());
+    fixture.apply();
+    fs::remove_dir_all(fixture.target.join("nested")).unwrap();
+    if ancestor == "existing" {
+        fs::create_dir(fixture.target.join("nested")).unwrap();
+        fs::set_permissions(
+            fixture.target.join("nested"),
+            fs::Permissions::from_mode(0o701),
+        )
+        .unwrap();
+    }
+    // Root and unrelated scaffolds have user metadata which restore does not own.
+    fs::set_permissions(&fixture.target, fs::Permissions::from_mode(0o711)).unwrap();
+    fs::create_dir(fixture.target.join("unrelated")).unwrap();
+    fs::set_permissions(
+        fixture.target.join("unrelated"),
+        fs::Permissions::from_mode(0o701),
+    )
+    .unwrap();
+    let outside = fixture.temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    if ancestor == "symlink" {
+        std::os::unix::fs::symlink(&outside, fixture.target.join("nested")).unwrap();
+    } else if ancestor == "file" {
+        fs::write(fixture.target.join("nested"), "host file").unwrap();
+    }
+    let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let state = fs::read(&state_path).unwrap();
+    let snapshot = fixture.snapshot();
+    let index = fs::read(fixture.repo().path().join("index")).unwrap();
+    let mut preview = fixture.command("restore");
+    preview
+        .args(["--overlay", "app", "--dry-run", "--target"])
+        .arg(&fixture.target)
+        .arg(fixture.target.join("nested/deeper/config"));
+    if matches!(ancestor, "missing" | "existing") {
+        preview.assert().success();
+        assert!(!fixture.target.join("nested/deeper").exists());
+        assert_eq!(fs::read(&state_path).unwrap(), state);
+        assert_eq!(fixture.snapshot(), snapshot);
+        assert_eq!(
+            fs::read(fixture.repo().path().join("index")).unwrap(),
+            index
+        );
+        fixture.restore("nested/deeper/config", &[]);
+        assert_eq!(
+            fs::read(fixture.target.join("nested/deeper/config")).unwrap(),
+            b"nested generated output"
+        );
+        for (path, mode) in [
+            ("nested", if ancestor == "existing" { 0o701 } else { 0o750 }),
+            ("nested/deeper", 0o750),
+            ("nested/deeper/config", 0o640),
+        ] {
+            assert_eq!(
+                fs::metadata(fixture.target.join(path))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                mode,
+                "{path}"
+            );
+        }
+    } else {
+        preview.assert().failure();
+        fixture
+            .command("restore")
+            .args(["--overlay", "app", "--target"])
+            .arg(&fixture.target)
+            .arg(fixture.target.join("nested/deeper/config"))
+            .assert()
+            .failure();
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        if ancestor == "file" {
+            assert_eq!(
+                fs::read(fixture.target.join("nested")).unwrap(),
+                b"host file"
+            );
+        } else {
+            assert_eq!(
+                fs::read_link(fixture.target.join("nested")).unwrap(),
+                outside
+            );
+        }
+    }
+    for (path, mode) in [
+        (fixture.target.clone(), 0o711),
+        (fixture.target.join("unrelated"), 0o701),
+    ] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o7777,
+            mode
+        );
+    }
+    assert_eq!(fs::read(state_path).unwrap(), state);
+    assert_eq!(fixture.snapshot(), snapshot);
+    assert_eq!(
+        fs::read(fixture.repo().path().join("index")).unwrap(),
+        index
+    );
 }
 
 #[rstest]

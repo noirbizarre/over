@@ -3985,6 +3985,32 @@ fn unnamed_log_falls_back_to_repository_history_without_selecting_the_host(
 }
 
 #[test]
+fn log_accepts_a_revision_that_matches_an_ordinary_source_filename() -> TestResult {
+    let home = TempDir::new()?;
+    let cwd = TempDir::new()?;
+    let state = TempDir::new()?;
+    git(home.path(), &["init"]);
+    fs::write(home.path().join("release"), "ordinary file\n")?;
+    commit_all(home.path(), "release base");
+    git(home.path(), &["tag", "release"]);
+    fs::write(home.path().join("release"), "later content\n")?;
+    commit_all(home.path(), "after release");
+
+    Command::cargo_bin("over")?
+        .current_dir(cwd.path())
+        .arg("--home")
+        .arg(home.path())
+        .args(["log", "release", "--target"])
+        .arg(cwd.path())
+        .env("XDG_STATE_HOME", state.path())
+        .assert()
+        .success()
+        .stdout(contains("release base"))
+        .stdout(contains("after release").not());
+    Ok(())
+}
+
+#[test]
 fn log_resolves_revisions_in_the_overlay_repository_and_keeps_piped_output_plain() -> TestResult {
     let tmp = TempDir::new()?;
     let home = canonical_for_matching(tmp.path())?;
