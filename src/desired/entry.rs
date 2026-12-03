@@ -26,6 +26,9 @@ pub struct CheckoutScope {
     /// Current source selection is runtime policy, never persisted ownership.
     #[serde(skip)]
     pub source_policy: Option<(PathBuf, Arc<SourcePolicy>)>,
+    /// Declared Git containers authorize only their verified worktree boundaries.
+    #[serde(skip)]
+    pub declared_git: Vec<(PathBuf, GitRepoConfig)>,
 }
 
 impl PartialEq for CheckoutScope {

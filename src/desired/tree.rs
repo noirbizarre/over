@@ -828,6 +828,13 @@ fn finalize_entries(
     }
     let reporting = purpose == EntryPurpose::Reporting;
     let overlay = Arc::new(overlay.clone());
+    let declared_git: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| match &entry.provenance {
+            Provenance::Git { config, .. } => Some((entry.target.clone(), config.as_ref().clone())),
+            _ => None,
+        })
+        .collect();
     for entry in entries.iter_mut() {
         let logical = match &entry.provenance {
             Provenance::Overlay { source, .. } => {
@@ -876,6 +883,7 @@ fn finalize_entries(
         if entry.intent.is_virtual_checkout() {
             let mut scope = entry.intent.checkout_scope();
             scope.access = Box::new(entry.access.clone());
+            scope.declared_git = declared_git.clone();
             entry.intent = MaterializationIntent::ScopedVirtualCheckout(scope);
             crate::materialize::virtual_checkout::metadata::validate(entry)?;
         }
@@ -1457,6 +1465,7 @@ fn checkout_intent(routing: &ResolvedMappings, logical: &Path) -> Materializatio
             target_excludes,
             source_policy: None,
             projection: None,
+            declared_git: Vec::new(),
         })
     }
 }

@@ -150,6 +150,40 @@ struct Initial {
     groups: Vec<Group>,
 }
 
+fn declared_git_boundary(directory: &Path, scope: &CheckoutScope) -> Result<bool> {
+    for (root, config) in &scope.declared_git {
+        if !config.worktree && directory == root {
+            return Ok(true);
+        }
+        let Ok(name) = directory.strip_prefix(root) else {
+            continue;
+        };
+        let Some(name) = name.to_str().filter(|name| !name.contains('/')) else {
+            continue;
+        };
+        if !config.worktree && config.worktrees.is_none() {
+            continue;
+        }
+        let repo = match Repository::open(root.join(".git")) {
+            Ok(repo) => repo,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let declared = config
+            .worktrees
+            .as_ref()
+            .is_some_and(|trees| trees.contains_key(name))
+            || (config.worktree && crate::actions::git::detect_default_branch(&repo)? == name);
+        if declared
+            && crate::actions::git::worktree_presence(&repo, name, directory)?
+                == crate::actions::git::WorktreePresence::Valid
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Initial {
     fn assess(source: &Path, target: &Path, scope: &CheckoutScope) -> Result<Self> {
         match scope.access.fs.metadata(target, false) {
@@ -192,11 +226,21 @@ impl Initial {
                     .metadata(&target.join(&current), false)
                 {
                     Ok(metadata) if metadata.is_dir() && current != *path => {
-                        // A shared container may hold repositories, but its nested
-                        // checkout units must never become initialization scaffolds.
+                        // Only verified worktrees of this overlay's declared repositories
+                        // may be used as scaffolds; foreign checkout units stay protected.
                         let directory = target.join(&current);
+                        let git = scope
+                            .access
+                            .child(&current, true)
+                            .fs
+                            .metadata(&directory.join(".git"), false);
+                        let allowed = match git {
+                            Ok(_) => declared_git_boundary(&directory, scope)?,
+                            Err(error) if crate::target_fs::is_not_found(&error) => true,
+                            Err(error) => return Err(error),
+                        };
                         ensure!(
-                            matches!(scope.access.child(&current, true).fs.metadata(&directory.join(".git"), false), Err(error) if crate::target_fs::is_not_found(&error))
+                            allowed
                                 && super::state::record_for_blocking(&directory)?
                                     .is_none_or(|record| record.scope.projection.is_some()),
                             "virtual checkout path crosses protected checkout '{}'",
@@ -1183,6 +1227,23 @@ mod tests {
         Repository::init(fixture.target.path().join("nested")).unwrap();
         assert!(fixture.run(ConflictChoice::Overwrite).is_err());
         assert!(!fixture.target.path().join("nested/new").exists());
+    }
+
+    #[test]
+    fn initialization_refuses_an_unrelated_worktree_gitfile() {
+        let fixture = Fixture::new(&[("nested/new", "committed")]);
+        fs::create_dir(fixture.target.path().join("nested")).unwrap();
+        fs::write(
+            fixture.target.path().join("nested/.git"),
+            "gitdir: elsewhere\n",
+        )
+        .unwrap();
+        assert!(fixture.run(ConflictChoice::Overwrite).is_err());
+        assert!(!fixture.target.path().join("nested/new").exists());
+        assert_eq!(
+            fs::read_to_string(fixture.target.path().join("nested/.git")).unwrap(),
+            "gitdir: elsewhere\n"
+        );
     }
 
     #[cfg(unix)]
