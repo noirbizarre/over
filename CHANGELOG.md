@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.1](https://github.com/noirbizarre/over/compare/0.11.0..0.11.1) - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- **checkout** Support declared Git worktrees in virtual checkouts ([#413](https://github.com/noirbizarre/over/issues/413)) - ([0120114](https://github.com/noirbizarre/over/commit/01201144c91d9fe757dc61897fadfa99c24976e6))
+- **crypt** Contextualize repository unlock prompts ([#411](https://github.com/noirbizarre/over/issues/411)) - ([81e3d32](https://github.com/noirbizarre/over/commit/81e3d32e31a6e2bfbb4d5e8068fd5e79f8020ca1))
+
 ## [0.11.0](https://github.com/noirbizarre/over/compare/0.10.1..0.11.0) - 2026-12-03
 
 ### 💫 Features
