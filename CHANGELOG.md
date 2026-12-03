@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0](https://github.com/noirbizarre/over/compare/0.10.1..0.11.0) - 2026-12-03
+
+### 💫 Features
+
+- **secrets** Support batch one-shot reads with JSON output ([#408](https://github.com/noirbizarre/over/issues/408)) - ([7376571](https://github.com/noirbizarre/over/commit/7376571cd3f8ca5e480a068a87ddc2b3274e91b2))
+
+### 🐛 Bug Fixes
+
+- **diff** Report rendered conflicts and artifact drift - ([7b6b431](https://github.com/noirbizarre/over/commit/7b6b431bb9da71b48789754f4f01f9c566def76f))
+- **edit** Preserve formatting when updating user files ([#404](https://github.com/noirbizarre/over/issues/404)) - ([06c1fb8](https://github.com/noirbizarre/over/commit/06c1fb8dd0ac3979a338875de1f0528a36af4d8c))
+- **git** Verify declared worktree registrations - ([ff98938](https://github.com/noirbizarre/over/commit/ff98938edfe4b19fc51b5b7914742b322bacb839))
+- **git** Improve config diff and interactive key selection ([#403](https://github.com/noirbizarre/over/issues/403)) - ([0330686](https://github.com/noirbizarre/over/commit/0330686608c4bb89c5ad788afb190587a4115b1a))
+- **plan** Validate privileged missing path ancestors - ([aa86bbf](https://github.com/noirbizarre/over/commit/aa86bbf3ad8a41f8d60beb1ac306a574bc115f7b))
+- **secrets** Contextualize credential prompts and color confirmations ([#407](https://github.com/noirbizarre/over/issues/407)) - ([c1f27e6](https://github.com/noirbizarre/over/commit/c1f27e69a7fd5c39338412eca53fba57b3dc8876))
+- **templates** Verify rendered link ownership - ([809136b](https://github.com/noirbizarre/over/commit/809136b96fe2b7b234ad77ae19e60377504abe9c))
+- Reconcile materialization and documentation inconsistencies ([#409](https://github.com/noirbizarre/over/issues/409)) - ([10a3474](https://github.com/noirbizarre/over/commit/10a34741d6cce837b7407db6544d59d3a24f03fd))
+
+### 📚 Documentation
+
+- **checkout** Clarify atomic reconciliation boundaries - ([d4dc861](https://github.com/noirbizarre/over/commit/d4dc8610a568364a6e65fd646a457a4b59d0d96b))
+- **config** Clarify strict git config fields - ([54b0512](https://github.com/noirbizarre/over/commit/54b0512b19192f4d7238367adfce83fe95c09ad0))
+- **config** List git config selection policy - ([e32ed64](https://github.com/noirbizarre/over/commit/e32ed64edb7e85bdc10c91412499821af412907e))
+- **hooks** Clarify apply lifecycle ordering - ([ec1f85c](https://github.com/noirbizarre/over/commit/ec1f85c738e2e4e4b6389bd152f08a9f4b2f5259))
+- **materialization** Explain template directory expansion - ([d279be9](https://github.com/noirbizarre/over/commit/d279be90be510129edcee0b2ccbf7aa637c36af8))
+- **secrets** Correct hook template reference - ([14cd3d7](https://github.com/noirbizarre/over/commit/14cd3d7cf6c5ea77e2f8a9f043e1ddc2572b0449))
+- **secrets** Clarify template access to secret values - ([b169eff](https://github.com/noirbizarre/over/commit/b169eff314138dc0eac4eb636b4a79a5b7746404))
+
+### 🧪 Tests
+
+- **git** Expect broken stale worktree registrations - ([aa50e9b](https://github.com/noirbizarre/over/commit/aa50e9bc3f342f93c0ad29e223c9021a64c9f105))
+
 ## [0.10.1](https://github.com/noirbizarre/over/compare/0.10.0..0.10.1) - 2026-12-02
 
 ### 🐛 Bug Fixes
