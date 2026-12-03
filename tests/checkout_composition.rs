@@ -113,6 +113,176 @@ fn commit_all(repo: &git2::Repository) {
     .unwrap();
 }
 
+#[rstest::rstest]
+fn virtual_checkout_composes_with_a_declared_root_repository(
+    #[values(false, true)] worktree: bool,
+) {
+    let fixture = Fixture::new();
+    let upstream = fixture.temp.path().join("upstream");
+    fs::create_dir_all(&upstream).unwrap();
+    let repo = git2::Repository::init(&upstream).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    repo.config().unwrap().set_str("user.name", "Test").unwrap();
+    repo.config()
+        .unwrap()
+        .set_str("user.email", "test@example.com")
+        .unwrap();
+    fs::write(upstream.join("upstream.txt"), "upstream").unwrap();
+    commit_all(&repo);
+
+    let overlay = fixture.source.join("apps/git");
+    fs::write(
+        overlay.join("over.yaml"),
+        format!(
+            "git:\n  url: {}\n  worktree: {worktree}\n",
+            upstream.display()
+        ),
+    )
+    .unwrap();
+    let relative = if worktree { "main" } else { "nested" };
+    fs::create_dir_all(overlay.join(relative)).unwrap();
+    fs::write(overlay.join(relative).join("owned.txt"), "owned").unwrap();
+    commit_all(&fixture.repo());
+
+    fixture
+        .command("apply")
+        .args(["apps/git", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    let checkout = if worktree {
+        fixture.home.join("main")
+    } else {
+        fixture.home.clone()
+    };
+    assert_eq!(
+        fs::read_to_string(checkout.join("upstream.txt")).unwrap(),
+        "upstream"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.home.join(relative).join("owned.txt")).unwrap(),
+        "owned"
+    );
+    let head = git2::Repository::open(&checkout)
+        .unwrap()
+        .head()
+        .unwrap()
+        .target();
+    fs::write(checkout.join("local.txt"), "local").unwrap();
+    fixture
+        .command("apply")
+        .args(["apps/git", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    assert_eq!(
+        git2::Repository::open(&checkout)
+            .unwrap()
+            .head()
+            .unwrap()
+            .target(),
+        head
+    );
+    assert_eq!(
+        fs::read_to_string(checkout.join("local.txt")).unwrap(),
+        "local"
+    );
+    fs::write(overlay.join(relative).join("owned.txt"), "updated").unwrap();
+    commit_all(&fixture.repo());
+    fixture
+        .command("sync")
+        .args(["apps/git", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(fixture.home.join(relative).join("owned.txt")).unwrap(),
+        "updated"
+    );
+    assert_eq!(
+        fs::read_to_string(checkout.join("local.txt")).unwrap(),
+        "local"
+    );
+    assert_eq!(
+        git2::Repository::open(&checkout)
+            .unwrap()
+            .head()
+            .unwrap()
+            .target(),
+        head
+    );
+    // Removing the projection must not implicitly approve disposal of the real repository.
+    fixture
+        .command("unapply")
+        .args(["apps/git", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .failure()
+        .stdout(contains("checkout disposal"));
+    assert!(!fixture.home.join(relative).join("owned.txt").exists());
+    assert_eq!(
+        fs::read_to_string(checkout.join("upstream.txt")).unwrap(),
+        "upstream"
+    );
+    assert_eq!(
+        fs::read_to_string(checkout.join("local.txt")).unwrap(),
+        "local"
+    );
+    assert_eq!(
+        git2::Repository::open(&checkout)
+            .unwrap()
+            .head()
+            .unwrap()
+            .target(),
+        head
+    );
+}
+
+#[test]
+fn declared_worktree_leaf_collision_preserves_the_git_checkout() {
+    let fixture = Fixture::new();
+    let upstream = fixture.temp.path().join("upstream");
+    fs::create_dir_all(&upstream).unwrap();
+    let repo = git2::Repository::init(&upstream).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    repo.config().unwrap().set_str("user.name", "Test").unwrap();
+    repo.config()
+        .unwrap()
+        .set_str("user.email", "test@example.com")
+        .unwrap();
+    fs::write(upstream.join("owned.txt"), "upstream content").unwrap();
+    commit_all(&repo);
+    let overlay = fixture.source.join("apps/git");
+    fs::write(
+        overlay.join("over.yaml"),
+        format!("git:\n  url: {}\n  worktree: true\n", upstream.display()),
+    )
+    .unwrap();
+    fs::create_dir_all(overlay.join("main")).unwrap();
+    fs::write(overlay.join("main/owned.txt"), "overlay content").unwrap();
+    commit_all(&fixture.repo());
+    fixture
+        .command("apply")
+        .args(["apps/git", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .failure();
+    let checkout = fixture.home.join("main");
+    assert_eq!(
+        fs::read_to_string(checkout.join("owned.txt")).unwrap(),
+        "upstream content"
+    );
+    assert!(checkout.join(".git").is_file());
+    assert_eq!(
+        git2::Repository::open(&checkout)
+            .unwrap()
+            .head()
+            .unwrap()
+            .target(),
+        repo.head().unwrap().target()
+    );
+}
+
 #[cfg(unix)]
 #[rstest::rstest]
 fn sync_finalizes_shared_directories_after_every_participant_publishes(
