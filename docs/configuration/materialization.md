@@ -16,7 +16,7 @@ policy selects a mode. Initialization never migrates existing deployments.
 | Mode | When to use it | Behavior |
 | --- | --- | --- |
 | `symlink` | Share source files while retaining real target directories | Recurse and link individual files; implicit fallback |
-| `symlink-directory` | Share an entire directory as one unit | Link the directory without separately traversing its children |
+| `symlink-directory` | Share an entire directory as one unit | Link the directory as a unit unless file templates require leaf links |
 | `checkout` | Edit ordinary target files and record selected changes back to the source | Materialize tracked source content as a virtual checkout, without a target `.git` |
 
 The overlay root remains a directory scaffold under either symlink mode.
@@ -24,6 +24,8 @@ The overlay root remains a directory scaffold under either symlink mode.
 during traversal are still individually symlinked. Modes select directory units,
 not arbitrary single-file checkouts. New source files in a linked directory are
 visible through the link; new individually linked files require another apply.
+Directories containing selected [file templates](overlay.md#file-templates) are
+expanded into individual leaf links instead, so generated files can be rendered.
 
 Fresh checkouts own projected files, sharing destination directories with other
 overlays. Initial materialization reads committed source `HEAD`, so commit source
@@ -124,7 +126,9 @@ mode must redirect a containing directory instead or explicitly select symlink m
 Independent root files already work inside a root checkout projection without redirects.
 
 A whole-directory link is rejected before changes if it would expose ignored
-children or control metadata. Use file-level symlinks or checkout instead.
+children or control metadata. Use file-level symlinks or checkout instead. When
+templates cause a directory to be expanded into leaf links, it is no longer a
+whole-directory link exposing those children.
 
 ## Other materialization mechanisms
 

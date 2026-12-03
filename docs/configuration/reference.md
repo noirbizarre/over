@@ -46,6 +46,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 | `data` | Both | Mapping | Empty mapping | Local-only consumer metadata for templates and external tools. |
 | `host` | Both | Mapping | Empty mapping | Local host defaults, overridden by the configured host overlay's own mapping. |
 | `git` | Both | URL string, repository object, or placement mapping | No repositories | [Git repositories and worktrees](#git-repositories-git) to provision. |
+| `git_config` | Both | Object | Empty ignore list | [Git configuration selection policy](#git-configuration-selection-policy); ignore patterns accumulate through inheritance. |
 | `hooks` | Both | [Hooks object](#lifecycle-hooks-hooks) | No hooks | Local lifecycle commands and package-manager builtins; never inherited. |
 
 ### Root preferences
@@ -109,6 +110,7 @@ selected overlay:
 | `mode`, `permissions`, `sudo`, `rules` | At each scope, explicit baselines apply before that scope's rules. Permission components inherit independently. Rules accumulate; `rules: []` does not clear inherited rules. |
 | `data`, `host` | Local declarations only; never inherited. Both must be mappings. Effective `host` merges local defaults with configured-host overrides; lists, scalars, and nested nulls replace. |
 | `git` | Tables merge by key; nearer conflicting values replace earlier values. |
+| `git_config.ignore` | Lists accumulate through inheritance. |
 | `hooks` | Never inherited. Root hooks remain repository-scoped; child hooks belong to their own overlay. |
 | `$schema` | Document-local; never inherited. |
 
@@ -148,9 +150,11 @@ These values are accepted by both `mode` and `rules[].mode`:
 | `symlink-directory` | Both | Link child directories as whole units; the overlay root remains scaffolding. |
 | `checkout` | Both | Expose tracked source content in editable virtual checkouts, initially from committed source `HEAD`. |
 
-Whole-directory links and checkouts are atomic boundaries; descendant mode
-assignments cannot split them. See [Materialization](materialization.md) for
-ownership, target-mapping constraints, and lifecycle guidance.
+Whole-directory links and checkouts are atomic reconciliation boundaries;
+descendant mode assignments cannot split them. Fresh checkout projections own
+individual destination files, not necessarily their shared destination directories.
+See [Materialization](materialization.md) for ownership, target-mapping constraints,
+and lifecycle guidance.
 
 ### Permissions
 
@@ -302,8 +306,11 @@ worktree provisioning ignores `tag` and `rev`, with lint warnings. A present
 disabling provisioning. It also changes the default of `per_worktree_config`.
 
 Apply reapplies remotes, configuration, and worktree provisioning to existing
-repositories. `branch` is a clone-time choice, not a branch-switching policy for
-existing clones. `recurse_submodules` applies only when creating a fresh non-bare
+repositories. A worktree destination must match a valid registration in the
+declared repository; an unrelated existing path or stale registration is reported
+as broken and must be resolved before apply can provision it. `branch` is a
+clone-time choice, not a branch-switching policy for existing clones.
+`recurse_submodules` applies only when creating a fresh non-bare
 clone; it does not update existing repositories or initialize submodules in
 bare/worktree mode. Manage these repositories with ordinary Git;
 [`over sync`](../commands/sync.md) serves a different purpose.
@@ -503,7 +510,9 @@ none, or an empty string skips it. The string `"false"` runs it. Numbers,
 collections, undefined results, and expression errors fail. Skipped hooks do
 not render execution fields.
 
-Hooks never inherit. Root apply hooks run first, then participating overlays
+Hooks never inherit. During apply, root install hooks precede deployment; overlay
+install hooks follow reconciliation. Root post-apply hooks then run before overlay
+post-apply hooks, and root post-install hooks run last. Participating overlays run
 dependency-first in `uses` order; shared dependencies run once. Metadata-only
 participation, dry runs, and read-only commands do not execute hooks. Each
 command hook runs in a separate shell; template substitution is not shell escaping.
@@ -566,7 +575,8 @@ namespaces with the value types described above. Schemas do not replace
 
 Structured `permissions` and `rules[].permissions` objects are strict at runtime:
 only `mode`, `owner`, and `group` are accepted. Unknown fields in these objects
-are errors rather than ignored warnings.
+are errors rather than ignored warnings. The `git_config` object is also strict:
+only `ignore` is accepted.
 
 Removed attributes `install`, `default`, `defaults`, `materialization`, and
 `link_dirs` are unsupported. Use `hooks.install`, `host_overlay`, scalar

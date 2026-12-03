@@ -198,28 +198,30 @@ fn inspect_declared(target: &Path, config: &GitRepoConfig) -> Result<Status> {
         Err(_) => return Ok(Status::Broken),
     };
 
-    if !declared_worktrees_present(&repo, target, config)? {
-        return Ok(Status::Missing);
+    match declared_worktrees_status(&repo, target, config)? {
+        crate::actions::git::WorktreePresence::Missing => return Ok(Status::Missing),
+        crate::actions::git::WorktreePresence::Broken => return Ok(Status::Broken),
+        crate::actions::git::WorktreePresence::Valid => {}
     }
     // Bare repos never checkout a tag/rev (`actions::git::checkout_ref` is
     // only ever called for non-bare repos) — `check_ref: false`.
     declared_ref_status(&repo, config, false)
 }
 
-fn declared_worktrees_present(
+fn declared_worktrees_status(
     repo: &Repository,
     target: &Path,
     config: &GitRepoConfig,
-) -> Result<bool> {
+) -> Result<crate::actions::git::WorktreePresence> {
+    use crate::actions::git::{WorktreePresence, worktree_presence};
     config.validate_worktrees()?;
-    // Structural presence only: every explicitly named worktree directory
-    // must exist, and — when `worktree: true` auto-creates an unnamed
-    // default-branch worktree — that one too. Never inspects *content* of
-    // any worktree, unlike `inspect_content`'s aggregation above.
+    let mut result = WorktreePresence::Valid;
     if let Some(worktrees) = &config.worktrees {
         for name in worktrees.keys() {
-            if !target.join(name).exists() {
-                return Ok(false);
+            match worktree_presence(repo, name, &target.join(name))? {
+                WorktreePresence::Broken => return Ok(WorktreePresence::Broken),
+                WorktreePresence::Missing => result = WorktreePresence::Missing,
+                WorktreePresence::Valid => {}
             }
         }
     }
@@ -227,12 +229,14 @@ fn declared_worktrees_present(
         // Provisioning creates the automatic worktree even when named ones are declared.
         let default_branch = detect_default_branch(repo)?;
         crate::actions::git::config::validate_worktree_name(&default_branch)?;
-        if !target.join(&default_branch).exists() {
-            return Ok(false);
+        match worktree_presence(repo, &default_branch, &target.join(&default_branch))? {
+            WorktreePresence::Broken => return Ok(WorktreePresence::Broken),
+            WorktreePresence::Missing => result = WorktreePresence::Missing,
+            WorktreePresence::Valid => {}
         }
     }
 
-    Ok(true)
+    Ok(result)
 }
 
 /// Revision drift remains a reconciliation conflict; supporting Git settings
@@ -745,13 +749,8 @@ mod tests {
     }
 
     #[test]
-    fn bare_worktree_metadata_without_directory_is_missing() {
-        // The bare repo still lists "main" as a worktree (its
-        // `.git/worktrees/main` metadata is untouched), but the actual
-        // checkout directory is gone — e.g. deleted by hand outside
-        // `over`. Every configured worktree is then skipped via
-        // `continue`, so nothing contributes to `worst` and the entry
-        // falls back to `Missing`, same as a never-cloned checkout.
+    fn bare_worktree_metadata_without_directory_is_broken() {
+        // A stale registration prevents provisioning and needs explicit repair.
         let source_td = TempDir::new().unwrap();
         init_committed_repo(source_td.path());
         let dest_td = TempDir::new().unwrap();
@@ -759,7 +758,7 @@ mod tests {
         fs::remove_dir_all(dest_td.path().join("main")).unwrap();
 
         let e = entry(dest_td.path().to_path_buf(), git_config(true, None));
-        assert_eq!(inspect(&e).unwrap(), Status::Missing);
+        assert_eq!(inspect(&e).unwrap(), Status::Broken);
     }
 
     #[test]
@@ -853,6 +852,27 @@ mod tests {
     }
 
     #[test]
+    fn declared_worktree_with_foreign_destination_is_broken() {
+        let source = TempDir::new().unwrap();
+        init_committed_repo(source.path());
+        let target = TempDir::new().unwrap();
+        clone_bare_with_main_worktree(source.path(), target.path());
+        fs::create_dir(target.path().join("foreign")).unwrap();
+        let worktrees = HashMap::from([(
+            "foreign".into(),
+            crate::actions::git::config::WorktreeEntry {
+                branch: "other".into(),
+                config: None,
+            },
+        )]);
+        let entry = declared_entry(
+            target.path().to_path_buf(),
+            git_config(true, Some(worktrees)),
+        );
+        assert_eq!(inspect(&entry).unwrap(), Status::Broken);
+    }
+
+    #[test]
     fn missing_automatic_worktrees_are_unhealthy_without_weakening_content_safety() {
         let source = TempDir::new().unwrap();
         init_committed_repo(source.path());
@@ -873,8 +893,8 @@ mod tests {
             target.path().to_path_buf(),
             git_config(true, Some(worktrees)),
         );
-        assert_eq!(inspect_runtime(&entry).unwrap(), Status::Missing);
-        assert_eq!(inspect_reporting(&entry).unwrap(), Status::Missing);
+        assert_eq!(inspect_runtime(&entry).unwrap(), Status::Broken);
+        assert_eq!(inspect_reporting(&entry).unwrap(), Status::Broken);
         // Destructive consumers must still see dirt in every remaining worktree.
         assert_eq!(inspect_content(&entry).unwrap(), Status::Modified);
     }
