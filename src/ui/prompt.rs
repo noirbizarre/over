@@ -4,15 +4,20 @@ use choisir::theme::ThemeDecorator;
 use choisir::{Confirm, ConfirmPosition, Input, MultiSelect, PromptLayout, PromptSession, Select};
 
 #[derive(Clone, Default)]
-pub(crate) struct CredentialContext {
-    secret_name: Option<String>,
-    batch: bool,
+pub(crate) enum CredentialContext {
+    #[default]
+    Unspecified,
+    Unlock,
+    Secrets {
+        names: String,
+        batch: bool,
+    },
 }
 
 impl CredentialContext {
     pub(crate) fn for_secret(name: &str) -> Self {
-        Self {
-            secret_name: Some(name.to_owned()),
+        Self::Secrets {
+            names: name.to_owned(),
             batch: false,
         }
     }
@@ -21,20 +26,24 @@ impl CredentialContext {
         if names.len() == 1 {
             return Self::for_secret(&names[0]);
         }
-        Self {
-            secret_name: Some(names.join(", ")),
+        Self::Secrets {
+            names: names.join(", "),
             batch: true,
         }
     }
 
     pub(crate) fn label(&self, description: &str) -> String {
-        match &self.secret_name {
-            Some(name) => format!(
+        match self {
+            Self::Secrets { names, batch } => format!(
                 "{description} ({} {})",
-                if self.batch { "secrets" } else { "secret" },
-                super::style::yellow(name).for_stderr()
+                if *batch { "secrets" } else { "secret" },
+                super::style::yellow(names).for_stderr()
             ),
-            None => description.to_owned(),
+            Self::Unlock => format!(
+                "{description} ({})",
+                super::style::yellow("unlock").for_stderr()
+            ),
+            Self::Unspecified => description.to_owned(),
         }
     }
 }

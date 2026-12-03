@@ -809,7 +809,13 @@ pub(crate) fn acquire_repository_key(
     registry: &access::Registry,
     opt: &Unlock,
 ) -> Result<AcquiredKey> {
-    acquire_repository_key_policy(repo, registry, opt, true, &Default::default())
+    acquire_repository_key_policy(
+        repo,
+        registry,
+        opt,
+        true,
+        &crate::ui::prompt::CredentialContext::Unlock,
+    )
 }
 
 pub(crate) fn acquire_repository_key_policy(

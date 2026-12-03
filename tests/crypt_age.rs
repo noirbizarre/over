@@ -1263,14 +1263,16 @@ fn interactive_unlock_scopes_device_interaction_to_the_chosen_key(#[case] device
     let diagnostics = String::from_utf8_lossy(&output.stderr);
     let diagnostics = console::strip_ansi_codes(&diagnostics);
     assert!(!diagnostics.contains("Age identity file"));
-    assert!(diagnostics.contains("Choose a repository key"));
+    assert!(diagnostics.contains("Choose a repository key (unlock)"));
     assert!(!diagnostics.contains("Choose a repository key ·"));
     assert!(!diagnostics.contains("Trying passphrase key"));
     if device {
+        assert!(diagnostics.contains("Device PIN (unlock)"));
         assert!(!output.status.success());
         assert!(!diagnostics.contains("Trying passphrase key alice/recovery"));
         assert!(!fixture.repo.join(".git/over-crypt/key").exists());
     } else {
+        assert!(diagnostics.contains("Age key passphrase for alice/recovery (unlock)"));
         success(output);
         assert_eq!(fs::read(&fixture.log).unwrap(), log);
         assert!(fixture.repo.join(".git/over-crypt/key").exists());

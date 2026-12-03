@@ -164,6 +164,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn plugin_prompts_identify_repository_unlocking() {
+        let callbacks =
+            super::Callbacks::with_context(crate::ui::prompt::CredentialContext::Unlock);
+        assert_eq!(
+            console::strip_ansi_codes(&callbacks.label("Device PIN")),
+            "Device PIN (unlock)"
+        );
+    }
+
     #[rstest]
     #[case(std::io::ErrorKind::Interrupted, "cancelled or denied")]
     #[case(std::io::ErrorKind::Other, "unavailable or cancelled")]
