@@ -1,6 +1,7 @@
 //! Deployment authority stops at the backing source, even inside a shared target.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, ensure};
@@ -11,6 +12,34 @@ use crate::overlays::mapping;
 use crate::target_fs::Access;
 
 use super::{git, state::VirtualCheckoutRecord};
+
+pub(crate) const UNAPPLY_LEGACY_SYMLINK_HINT: &str =
+    "; for deployed symlinks, unapply the old layout first";
+
+#[derive(Debug)]
+pub(crate) struct ProtectedSourceOverlap {
+    pub(crate) destination: PathBuf,
+    pub(crate) overlay: Option<String>,
+    pub(crate) followed_leaf_alias: bool,
+    protected_root: PathBuf,
+}
+
+impl fmt::Display for ProtectedSourceOverlap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "virtual checkout destination '{}' overlaps protected source storage '{}'",
+            self.destination.display(),
+            self.protected_root.display()
+        )?;
+        if self.followed_leaf_alias {
+            f.write_str(UNAPPLY_LEGACY_SYMLINK_HINT)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ProtectedSourceOverlap {}
 
 pub(crate) struct SourceProtection {
     roots: BTreeSet<PathBuf>,
@@ -115,20 +144,18 @@ impl SourceProtection {
         } else {
             location.clone()
         };
-        let hint = if location != physical {
-            "; for deployed symlinks, unapply the old layout first"
-        } else {
-            ""
-        };
+        let followed_leaf_alias = location != physical;
         for resolved in [mapping::absolute(path)?, location, physical] {
             for root in &self.roots {
-                ensure!(
-                    !resolved.starts_with(root) && (!destructive || !root.starts_with(&resolved)),
-                    "virtual checkout destination '{}' overlaps protected source storage '{}'{}",
-                    path.display(),
-                    root.display(),
-                    hint
-                );
+                if resolved.starts_with(root) || (destructive && root.starts_with(&resolved)) {
+                    return Err(ProtectedSourceOverlap {
+                        destination: path.to_path_buf(),
+                        overlay: None,
+                        followed_leaf_alias,
+                        protected_root: root.clone(),
+                    }
+                    .into());
+                }
             }
         }
         Ok(())

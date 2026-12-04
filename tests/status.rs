@@ -846,6 +846,25 @@ fn failed_entry_inspections_fail_status_with_sanitized_diagnostics(#[case] short
 }
 
 #[test]
+fn unclassified_checkout_health_errors_remain_generic_in_debug_status() {
+    let fixture = CheckoutFixture::new();
+    let state = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let sentinel = "PRIVATE_CHECKOUT_STATE_SENTINEL";
+    fs::write(&state, format!("checkouts = [{sentinel}\n")).unwrap();
+    let generic = "cannot check overlay 'selected': inspect source files, Git configuration/index and checkout association";
+
+    fixture
+        .command("status")
+        .args(["--debug", "selected"])
+        .assert()
+        .code(1)
+        .stdout(contains(format!("Check failed: {generic}")))
+        .stdout(contains(sentinel).not())
+        .stderr(contains(generic))
+        .stderr(contains(sentinel).not());
+}
+
+#[test]
 fn findings_only_status_succeeds_for_all_selected_overlays_and_short_output() {
     let temp = TempDir::new().unwrap();
     let source = temp.path().join("source");

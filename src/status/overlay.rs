@@ -8,6 +8,9 @@ use anyhow::{Result, anyhow, ensure};
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
 use crate::exec::{Context, Ctx};
 use crate::hooks::Hooks;
+use crate::materialize::virtual_checkout::safety::{
+    ProtectedSourceOverlap, UNAPPLY_LEGACY_SYMLINK_HINT,
+};
 use crate::overlays::{Overlay, Repository};
 
 use super::{Report, changes, virtual_checkout};
@@ -254,12 +257,15 @@ impl OverlayReport {
         let health = health
             .inspect(|report| {
                 for entry in report.entries() {
-                    let details = if mode == InspectionMode::Full { explain(&entry.entry, &ordered) } else { Vec::new() };
+                    let details = if mode == InspectionMode::Full {
+                        explain(&entry.entry, &ordered)
+                    } else {
+                        Vec::new()
+                    };
                     entry_details.push(details);
                 }
             })
-            // Git/parser errors may quote credentials, scripts, or rendered data.
-            .map_err(|_| anyhow!("cannot check overlay '{}': inspect source files, Git configuration/index and checkout association", overlay.name));
+            .map_err(|error| health_error(&overlay.name, error));
         Ok(Self {
             configuration,
             dependencies: configurations,
@@ -268,6 +274,23 @@ impl OverlayReport {
             changes,
         })
     }
+}
+
+fn health_error(selected: &str, error: anyhow::Error) -> anyhow::Error {
+    // Report only allowlisted fields, never the source root or the underlying error chain.
+    if let Some(overlap) = error.downcast_ref::<ProtectedSourceOverlap>()
+        && overlap.followed_leaf_alias
+        && let Some(owner) = &overlap.overlay
+    {
+        return anyhow!(
+            "cannot check overlay {selected:?}: overlay {owner:?} has a virtual checkout destination {:?} that overlaps protected source storage{UNAPPLY_LEGACY_SYMLINK_HINT}",
+            overlap.destination
+        );
+    }
+    // Git/parser errors may quote credentials, scripts, or rendered data.
+    anyhow!(
+        "cannot check overlay '{selected}': inspect source files, Git configuration/index and checkout association"
+    )
 }
 
 /// Health and short consumers avoid preparing presentation data they never use.
