@@ -29,6 +29,9 @@ pub struct CheckoutScope {
     /// Declared Git containers authorize only their verified worktree boundaries.
     #[serde(skip)]
     pub declared_git: Vec<(PathBuf, GitRepoConfig)>,
+    /// Link-replacement authority is valid only for this apply invocation.
+    #[serde(skip)]
+    pub(crate) legacy_links: Option<Arc<crate::materialize::virtual_checkout::legacy::Links>>,
 }
 
 impl PartialEq for CheckoutScope {

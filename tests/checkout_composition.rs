@@ -1476,6 +1476,158 @@ fn force_never_converts_a_deployed_file_symlink_to_a_projection() {
     assert_eq!(fs::read_link(target).unwrap(), source);
 }
 
+#[cfg(unix)]
+fn legacy_deployment() -> Fixture {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let config = fixture.source.join("over.yaml");
+    fs::write(&config, "mode: symlink\noverlays: [apps/*]\n").unwrap();
+    fs::set_permissions(
+        fixture.source.join("apps/ssh/.env.d/ssh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    commit_all(&fixture.repo());
+    fixture
+        .command("apply")
+        .args(["apps/git", "apps/ssh", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    fs::write(config, "mode: checkout\noverlays: [apps/*]\n").unwrap();
+    commit_all(&fixture.repo());
+    fixture
+}
+
+#[cfg(unix)]
+fn migrate(fixture: &Fixture) -> Command {
+    let mut command = fixture.command("apply");
+    command
+        .args([
+            "apps/git",
+            "apps/ssh",
+            "--migrate-legacy-symlinks",
+            "--no-prompt",
+            "--target",
+        ])
+        .arg(&fixture.home);
+    command
+}
+
+#[cfg(unix)]
+#[test]
+fn opt_in_converts_exact_links_in_shared_target_from_committed_content() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let fixture = legacy_deployment();
+    let git = fixture.source.join("apps/git/.env.d/git");
+    let ssh = fixture.source.join("apps/ssh/.env.d/ssh");
+    let git_target = fixture.home.join(".env.d/git");
+    let ssh_target = fixture.home.join(".env.d/ssh");
+    assert_eq!(fs::read_link(&git_target).unwrap(), git);
+    assert_eq!(fs::read_link(&ssh_target).unwrap(), ssh);
+    fs::write(&git, "worktree edit").unwrap();
+    fs::remove_file(&ssh).unwrap();
+    let unrelated = fixture.home.join(".env.d/unrelated");
+    let foreign = fixture.home.join(".env.d/foreign");
+    fs::write(&unrelated, "keep me").unwrap();
+    symlink("unrelated", &foreign).unwrap();
+    let state = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    assert!(!state.exists());
+    migrate(&fixture)
+        .arg("--dry-run")
+        .assert()
+        .success()
+        .stdout(contains("Convert legacy symlink"))
+        .stdout(contains("source worktree content differs"))
+        .stdout(contains("source worktree file is missing"));
+    assert_eq!(fs::read_link(&git_target).unwrap(), git);
+    assert_eq!(fs::read_link(&ssh_target).unwrap(), ssh);
+    assert!(!state.exists());
+
+    migrate(&fixture).assert().success();
+    for (path, contents) in [(&git_target, "git\n"), (&ssh_target, "ssh\n")] {
+        assert!(path.symlink_metadata().unwrap().is_file());
+        assert_eq!(fs::read_to_string(path).unwrap(), contents);
+    }
+    assert_ne!(
+        ssh_target.metadata().unwrap().permissions().mode() & 0o111,
+        0
+    );
+    assert_eq!(fs::read_to_string(git).unwrap(), "worktree edit");
+    assert!(!ssh.exists());
+    assert_eq!(fs::read_to_string(unrelated).unwrap(), "keep me");
+    assert_eq!(fs::read_link(foreign).unwrap(), Path::new("unrelated"));
+    migrate(&fixture).assert().success();
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+#[case("foreign", "not an exact legacy link")]
+#[case("stale", "not an exact legacy link")]
+#[case("alias", "not an exact legacy link")]
+#[case("ancestor", "symlink")]
+#[case("overlap", "conflicting target ownership")]
+#[case("uncommitted", "no owned committed file")]
+fn migration_blockers_leave_earlier_overlay_links_intact(
+    #[case] obstruction: &str,
+    #[case] message: &str,
+) {
+    use std::os::unix::fs::symlink;
+
+    let fixture = legacy_deployment();
+    let git_target = fixture.home.join(".env.d/git");
+    let git_payload = fs::read_link(&git_target).unwrap();
+    let ssh_target = fixture.home.join(".env.d/ssh");
+    let ssh_payload = fs::read_link(&ssh_target).unwrap();
+    match obstruction {
+        "foreign" | "stale" | "alias" => {
+            let link = fixture.temp.path().join("other-source");
+            if obstruction == "foreign" {
+                fs::write(&link, "foreign").unwrap();
+            } else if obstruction == "alias" {
+                symlink(&ssh_payload, &link).unwrap();
+            }
+            fs::remove_file(&ssh_target).unwrap();
+            symlink(link, &ssh_target).unwrap();
+        }
+        "ancestor" => {
+            let directory = fixture.home.join(".config/systemd/user");
+            let moved = fixture.temp.path().join("moved");
+            fs::rename(&directory, &moved).unwrap();
+            symlink(moved, directory).unwrap();
+        }
+        "overlap" => {
+            fs::write(
+                fixture.source.join("apps/ssh/.env.d/git"),
+                "conflicting claim",
+            )
+            .unwrap();
+            // This claimant has no exact link at the destination, so remove
+            // the link and let ownership validation detect the overlap.
+            fs::remove_file(&git_target).unwrap();
+            commit_all(&fixture.repo());
+        }
+        "uncommitted" => {
+            let source = fixture.source.join("apps/ssh/.env.d/uncommitted");
+            fs::write(&source, "worktree only").unwrap();
+            symlink(source, fixture.home.join(".env.d/uncommitted")).unwrap();
+        }
+        _ => unreachable!(),
+    }
+    let before = fs::read_link(&ssh_target).unwrap();
+    migrate(&fixture)
+        .arg("--force")
+        .assert()
+        .failure()
+        .stderr(contains(message));
+    assert_eq!(fs::read_link(ssh_target).unwrap(), before);
+    if obstruction != "overlap" {
+        assert_eq!(fs::read_link(git_target).unwrap(), git_payload);
+    }
+}
+
 #[test]
 fn projected_leaves_cannot_enter_another_overlays_atomic_git_repository() {
     let fixture = Fixture::new();

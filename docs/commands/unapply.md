@@ -5,6 +5,10 @@ directories `over apply` created there, and remove owned checkouts subject to
 their disposal safeguards. The overlay source itself is never touched.
 Reapply reconstructs the current configured projection, not historical user data.
 
+When replacing a legacy symlink deployment, run `unapply` with the old
+configuration at its original source path before moving or swapping the
+repository or changing its layout.
+
 ```text
 Usage: over unapply [OPTIONS] [NAME]
 

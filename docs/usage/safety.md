@@ -52,6 +52,13 @@ A preview is a snapshot, not a reservation of those paths.
 Changing a mode authorizes automatic replacement only for reconstructible owned
 state: matching source links, exact source-link mirrors, or clean virtual
 checkouts without independent destinations. Foreign legacy links are preserved.
+Converting per-file symlinks to projected checkouts in a shared target requires
+`apply --migrate-legacy-symlinks`; `--force` alone does not grant that permission.
+Preview with `--dry-run` to see which links would be replaced by committed files
+and whether their source worktree contents differ. Conversion leaves the source
+worktree intact and cannot claim stale links pointing at a moved repository.
+To remove the old deployment, run `unapply` with the old configuration at its
+original source path before swapping repositories or changing the layout.
 To change a checkout to recursive per-file links, unapply its old layout first.
 Blocked migrations fail apply and suppress overlay install, post-apply, and root
 post-install hooks. Opted-in root install hooks have already run before deployment.

@@ -167,6 +167,7 @@ xattr = "1.6"
 [target.'cfg(unix)'.dependencies]
 # NSS account lookup and descriptor passing keep privileged I/O out of subprocess arguments.
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 # Already used by same-file; std's Windows link count is not stable.

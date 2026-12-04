@@ -12,7 +12,7 @@ use crate::desired::{CheckoutScope, DesiredEntry, Provenance};
 use crate::exec::Context;
 use crate::materialize::disposal::PathGuard;
 
-use super::{git, snapshot, state::VirtualCheckoutRecord};
+use super::{git, legacy, snapshot, state::VirtualCheckoutRecord};
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum Node {
@@ -204,7 +204,10 @@ impl Initial {
         };
         let protection = super::safety::SourceProtection::new(&repo)?;
         protection.validate_container(target, &scope.access)?;
-        protection.validate_paths(target, entries.keys(), &scope.access)?;
+        protection.validate_projected_paths(target, entries.keys(), &scope.access, Some(scope))?;
+        for (path, link) in scope.legacy_links.iter().flat_map(|links| links.iter()) {
+            link.verify_committed(entries.get(path))?;
+        }
         let mut groups: Vec<Group> = Vec::new();
         for (path, expected) in &entries {
             // Sorted tree paths keep descendants contiguous, so only the last
@@ -256,13 +259,19 @@ impl Initial {
                 }
             }
             if let Some(obstruction) = obstruction {
-                protection.validate_paths(target, [&obstruction], &scope.access)?;
+                protection.validate_projected_paths(
+                    target,
+                    [&obstruction],
+                    &scope.access,
+                    Some(scope),
+                )?;
                 let before = inventory_with(
                     &target.join(&obstruction),
                     &scope.access.child(&obstruction, false),
                 )?;
                 ensure!(
-                    scope.projection.is_none()
+                    legacy::observation(scope, &obstruction).is_some()
+                        || scope.projection.is_none()
                         || !before.values().any(|node| matches!(node, Node::Link(_))),
                     "cannot convert deployed symlinks at '{}'; unapply the old layout first",
                     target.join(&obstruction).display()
@@ -284,7 +293,7 @@ impl Initial {
                 groups.push(Group {
                     path: obstruction,
                     before,
-                    conflict: true,
+                    conflict: legacy::observation(scope, path).is_none(),
                 });
             } else {
                 groups.push(Group {
@@ -341,6 +350,25 @@ pub(super) fn has_conflicts(entry: &DesiredEntry) -> Result<bool> {
             .iter()
             .any(|group| group.conflict),
     )
+}
+
+pub(crate) fn preview_migrations(entry: &DesiredEntry) -> Result<()> {
+    let scope = entry.intent.checkout_scope();
+    let Some(links) = &scope.legacy_links else {
+        return Ok(());
+    };
+    let Provenance::Overlay { source, .. } = &entry.provenance else {
+        unreachable!();
+    };
+    let initial = Initial::assess(source, &entry.target, &scope)?;
+    for (relative, link) in links.iter() {
+        link.report(
+            &initial.repo,
+            &initial.managed.join(relative),
+            &entry.target.join(relative),
+        )?;
+    }
+    Ok(())
 }
 
 // Check ancestors of holes too: replacing `a` must not delete a mapping at `a/b`.
@@ -405,8 +433,9 @@ pub(super) fn initialize(
     overlay: &str,
     source: &Path,
     scope: CheckoutScope,
+    finalize: impl FnOnce(&VirtualCheckoutRecord) -> Result<()>,
 ) -> Result<VirtualCheckoutRecord> {
-    initialize_with(
+    initialize_with_finalize(
         ctx,
         target,
         overlay,
@@ -414,10 +443,34 @@ pub(super) fn initialize(
         scope,
         prompt_conflict,
         show_diff,
+        finalize,
     )
 }
 
+#[cfg(test)]
 fn initialize_with(
+    ctx: &Context,
+    target: &Path,
+    overlay: &str,
+    source: &Path,
+    scope: CheckoutScope,
+    prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
+    diff: impl FnMut(&Path, &Path) -> Result<()>,
+) -> Result<VirtualCheckoutRecord> {
+    initialize_with_finalize(
+        ctx,
+        target,
+        overlay,
+        source,
+        scope,
+        prompt,
+        diff,
+        |_| Ok(()),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn initialize_with_finalize(
     ctx: &Context,
     target: &Path,
     overlay: &str,
@@ -425,6 +478,7 @@ fn initialize_with(
     scope: CheckoutScope,
     mut prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
     mut diff: impl FnMut(&Path, &Path) -> Result<()>,
+    finalize: impl FnOnce(&VirtualCheckoutRecord) -> Result<()>,
 ) -> Result<VirtualCheckoutRecord> {
     let initial = Initial::assess(source, target, &scope)?;
     let guard = PathGuard::capture_with(target, &scope.access.fs)?;
@@ -515,6 +569,8 @@ fn initialize_with(
     }
     let mut regular = git::SourceTransaction::for_repository(&initial.repo)?;
     let mut replacements = Vec::new();
+    #[cfg(unix)]
+    let mut migrations = Vec::new();
     let mut source_observations = Vec::new();
     let prepared = (|| -> Result<()> {
         for (group, choice) in initial.groups.iter().zip(decisions) {
@@ -522,6 +578,23 @@ fn initialize_with(
                 ConflictChoice::Skip => {}
                 ConflictChoice::Overwrite => {
                     let contents = initial.committed_group(group)?;
+                    #[cfg(unix)]
+                    if let Some(link) = legacy::observation(&scope, &group.path) {
+                        validate_group(target, group, &scope, false)?;
+                        let Some(Node::File(bytes, mode)) = contents.get(Path::new("")) else {
+                            anyhow::bail!(
+                                "legacy symlink migration requires a committed regular file"
+                            );
+                        };
+                        migrations.push(legacy::Replacement::prepare(
+                            target,
+                            &group.path,
+                            link,
+                            bytes,
+                            *mode,
+                        )?);
+                        continue;
+                    }
                     let group_access = scope.access.child(&group.path, false);
                     ensure!(
                         contents.keys().all(|path| group_access
@@ -604,7 +677,7 @@ fn initialize_with(
     }
     // Every blob, permission check and source ingestion is prepared before the
     // first target write; a late obstruction must not leave earlier files applied.
-    let association = VirtualCheckoutRecord {
+    let mut association = VirtualCheckoutRecord {
         generated: None,
         initializing: false,
         overlay: overlay.into(),
@@ -615,14 +688,25 @@ fn initialize_with(
         scope: scope.clone(),
         source_repository: initial.repo.workdir().map(Path::to_path_buf),
     };
+    let mut reserved = false;
+    let migrating = scope
+        .legacy_links
+        .as_ref()
+        .is_some_and(|links| !links.is_empty());
     let applied = (|| -> Result<()> {
         guard.verify()?;
         source_guard.verify()?;
-        protection.validate_paths(target, initial.entries.keys(), &scope.access)?;
-        protection.validate_paths(
+        protection.validate_projected_paths(
+            target,
+            initial.entries.keys(),
+            &scope.access,
+            Some(&scope),
+        )?;
+        protection.validate_projected_paths(
             target,
             initial.groups.iter().map(|group| &group.path),
             &scope.access,
+            Some(&scope),
         )?;
         for path_guard in &target_guards {
             path_guard.verify()?;
@@ -652,22 +736,46 @@ fn initialize_with(
         if scope.projection.is_some() {
             // Reserve before publication so another owner cannot claim a partially installed file.
             super::state::reserve_initial(target, association.clone())?;
+            reserved = true;
         }
         regular.apply()?;
         for replacement in &mut replacements {
             replacement.apply()?;
         }
+        #[cfg(unix)]
+        for migration in &mut migrations {
+            migration.apply()?;
+        }
         scope.access.fs.create_dir_all(target)?;
+        #[cfg(unix)]
+        for migration in &migrations {
+            migration.verify_installed()?;
+        }
+        association.scope.legacy_links = None;
+        finalize(&association)?;
         Ok(())
     })();
     if let Err(error) = applied {
         let mut failures = Vec::new();
+        #[cfg(unix)]
+        for migration in migrations.iter_mut().rev() {
+            if let Err(rollback) = migration.rollback() {
+                failures.push(format!("{rollback:#}"));
+            }
+        }
         for replacement in replacements.iter_mut().rev() {
             if let Err(rollback) = replacement.rollback() {
                 failures.push(format!("{rollback:#}"));
             }
         }
         if let Err(rollback) = regular.rollback() {
+            failures.push(format!("{rollback:#}"));
+        }
+        if migrating
+            && reserved
+            && failures.is_empty()
+            && let Err(rollback) = super::state::cancel_initial(target, &association)
+        {
             failures.push(format!("{rollback:#}"));
         }
         ensure!(
@@ -1208,6 +1316,7 @@ mod tests {
             "ov",
             &fixture.source,
             scope,
+            |_| Ok(()),
         );
         assert!(result.is_err());
         assert_eq!(

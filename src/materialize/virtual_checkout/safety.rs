@@ -63,6 +63,16 @@ impl SourceProtection {
         paths: impl IntoIterator<Item = &'a PathBuf>,
         access: &Access,
     ) -> Result<()> {
+        self.validate_projected_paths(target, paths, access, None)
+    }
+
+    pub(crate) fn validate_projected_paths<'a>(
+        &self,
+        target: &Path,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+        access: &Access,
+        scope: Option<&CheckoutScope>,
+    ) -> Result<()> {
         for path in paths {
             ensure!(
                 !path.as_os_str().is_empty()
@@ -72,20 +82,39 @@ impl SourceProtection {
                 "invalid virtual checkout destination '{}'",
                 path.display()
             );
-            self.validate_path(&target.join(path), &access.child(path, false), true)?;
+            let link = scope.and_then(|scope| super::legacy::observation(scope, path));
+            if let Some(link) = link {
+                link.verify(target, path)?;
+            }
+            self.validate_path(
+                &target.join(path),
+                &access.child(path, false),
+                true,
+                link.is_none(),
+            )?;
         }
         Ok(())
     }
 
     pub(crate) fn validate_container(&self, target: &Path, access: &Access) -> Result<()> {
-        self.validate_path(target, access, false)
+        self.validate_path(target, access, false, true)
     }
 
-    fn validate_path(&self, path: &Path, access: &Access, destructive: bool) -> Result<()> {
+    fn validate_path(
+        &self,
+        path: &Path,
+        access: &Access,
+        destructive: bool,
+        follow_leaf: bool,
+    ) -> Result<()> {
         // Check the entry location as well as its referent: replacing an alias
         // located inside the source is unsafe even when it points elsewhere.
         let location = resolve(path, access, false)?;
-        let physical = resolve(path, access, true)?;
+        let physical = if follow_leaf {
+            resolve(path, access, true)?
+        } else {
+            location.clone()
+        };
         let hint = if location != physical {
             "; for deployed symlinks, unapply the old layout first"
         } else {
@@ -205,7 +234,7 @@ pub(crate) fn validate_entry_with_record(
     } else {
         collect_ordinary_paths(&repo, &managed, &scope, record, &mut paths)?;
     }
-    protection.validate_paths(&entry.target, &paths, &scope.access)
+    protection.validate_projected_paths(&entry.target, &paths, &scope.access, Some(&scope))
 }
 
 fn collect_ordinary_paths(
