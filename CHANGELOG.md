@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.2](https://github.com/noirbizarre/over/compare/0.11.1..0.11.2) - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- **checkout** Identify inaccessible paths in lint diagnostics ([#415](https://github.com/noirbizarre/over/issues/415)) - ([4140a75](https://github.com/noirbizarre/over/commit/4140a7568b9d40ac6938b0d69a4ebda136116510))
+
 ## [0.11.1](https://github.com/noirbizarre/over/compare/0.11.0..0.11.1) - 2026-12-03
 
 ### 🐛 Bug Fixes
