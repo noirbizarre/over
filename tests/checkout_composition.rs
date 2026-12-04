@@ -1502,6 +1502,8 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
     let before_index = fs::read(&index).unwrap();
     let before_config = fs::read(&config).unwrap();
     assert!(!state.exists());
+    // macOS may expose the temporary directory through the /var symlink.
+    let protected_root = fixture.source.canonicalize().unwrap();
 
     let diagnostic = format!(
         "overlay \"apps/dep\" has a virtual checkout destination {target:?} that overlaps protected source storage; for deployed symlinks, unapply the old layout first"
@@ -1526,8 +1528,8 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
         .code(1)
         .stdout("")
         .stderr(contains(&diagnostic))
-        .stderr(contains(source.to_string_lossy().as_ref()).not())
-        .stderr(contains(fixture.source.to_string_lossy().as_ref()).not());
+        .stderr(contains(fixture.source.to_string_lossy().as_ref()).not())
+        .stderr(contains(protected_root.to_string_lossy().as_ref()).not());
 
     assert_eq!(fs::read_link(&target).unwrap(), source);
     assert_eq!(fs::read_to_string(&source).unwrap(), "dependency\n");
@@ -1550,7 +1552,7 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
         .stderr(contains(format!(
             "virtual checkout destination '{}' overlaps protected source storage '{}'; for deployed symlinks, unapply the old layout first",
             target.display(),
-            fixture.source.display()
+            protected_root.display()
         )));
 }
 
