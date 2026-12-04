@@ -115,6 +115,8 @@ fn overlap(a: &DesiredEntry, b: &DesiredEntry) -> anyhow::Result<Option<PathBuf>
 
 /// Reject file ancestors even on platforms that report their children as absent.
 pub(crate) fn validate_directory_ancestors(path: &Path) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+
     for ancestor in path
         .ancestors()
         .skip(1)
@@ -133,7 +135,11 @@ pub(crate) fn validate_directory_ancestors(path: &Path) -> anyhow::Result<()> {
             // Missing intermediate directories are valid prospective destinations;
             // Windows also uses NotFound for children of files, so keep looking.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("failed to inspect ancestor '{}'", ancestor.display())
+                });
+            }
         }
     }
     Ok(())
@@ -484,6 +490,22 @@ mod tests {
     use crate::exec::Context;
     use crate::lint::{LintResult, lint_overlay_with_context, lint_repository_with_context};
     use crate::overlays::Repository;
+
+    #[cfg(unix)]
+    #[test]
+    fn ancestor_inspection_error_names_the_attempted_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let ancestor = file.join("child");
+
+        let error = super::validate_directory_ancestors(&ancestor.join("leaf")).unwrap_err();
+        assert!(error.to_string().contains(&*ancestor.to_string_lossy()));
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotADirectory
+        );
+    }
 
     #[cfg(unix)]
     #[test]

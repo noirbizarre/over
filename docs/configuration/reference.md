@@ -206,9 +206,12 @@ execute hooks.
 
 Git, rendering, secrets resolution, source updates, and XDG state/artifacts retain
 the invoking account. Declared Git provisioning cannot use sudo. Newly created
-implicit parents use the creating account's defaults; existing implicit parents
-are not assigned the leaf's ownership. Whole-directory symlinks reject child
-policies they cannot represent. Elevation and owner/group policy require Unix.
+implicit parents are subject to the creating process's effective umask, which sudo
+policy can affect. A leaf's permissions do not determine whether its parents are
+traversable, and existing implicit parents are not assigned the leaf's ownership.
+See [File permissions](overlay.md#file-permissions) for how this affects read-only
+inspection. Whole-directory symlinks reject child policies they cannot represent.
+Elevation and owner/group policy require Unix.
 
 ## Rules
 
