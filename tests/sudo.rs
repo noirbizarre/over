@@ -1,9 +1,10 @@
-//! A deterministic sudo stand-in exercises the real helper protocol without root or prompts.
+//! A sudo stand-in exercises the helper protocol; an opt-in Linux test checks real ownership.
 #![cfg(unix)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
 use assert_cmd::Command;
 use serde_json::json;
@@ -47,6 +48,28 @@ impl Fixture {
         .unwrap();
     }
 
+    fn generated_checkout(&self, target: &Path, ownership: Option<serde_json::Value>) {
+        let mut config = json!({
+            "sudo": true,
+            "mode": "checkout",
+            "target": target,
+            "rules": [{
+                "path": "**/*.jinja",
+                "template": true,
+                "strip_extension": true,
+                "permissions": "0644"
+            }]
+        });
+        if let Some(permissions) = ownership {
+            config["permissions"] = permissions;
+        }
+        self.config(config);
+        let nested = self.source.join("overlay/nested/deeper");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("file.jinja"), "{{ 'rendered' }}\n").unwrap();
+        self.commit();
+    }
+
     fn command(&self, verb: &str) -> Command {
         self.selected_command(verb, true)
     }
@@ -66,13 +89,19 @@ impl Fixture {
 
     fn base_command(&self) -> Command {
         let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        self.configure_command(&mut command);
         let path = std::env::join_paths(std::iter::once(self.bin.clone()).chain(
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
         ))
         .unwrap();
         command
             .env("PATH", path)
-            .env("FAKE_SUDO_TRACE", &self.trace)
+            .env("FAKE_SUDO_TRACE", &self.trace);
+        command
+    }
+
+    fn configure_command(&self, command: &mut Command) {
+        command
             .env("XDG_STATE_HOME", self.temp.path().join("state"))
             .env("XDG_CACHE_HOME", self.temp.path().join("cache"))
             .env("XDG_CONFIG_HOME", self.temp.path().join("config"))
@@ -80,7 +109,6 @@ impl Fixture {
             .env_remove("OVER_HOOK_ACTIVE")
             .arg("--home")
             .arg(&self.source);
-        command
     }
 
     fn forbid_sudo(&self) {
@@ -299,6 +327,154 @@ fn inaccessible_targets_report_inspection_errors_without_authentication() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("inspect"), "{stderr}");
     assert_eq!(fixture.starts(), 0);
+}
+
+fn assert_scaffold_inspection_failure(lint: &Output, status: &Output, blocked_path: &Path) {
+    assert!(!lint.status.success(), "{lint:?}");
+    let report: serde_json::Value = serde_json::from_slice(&lint.stdout)
+        .unwrap_or_else(|error| panic!("expected lint JSON: {error}: {lint:?}"));
+    let mut messages = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["message"].as_str());
+    let denied = std::io::Error::from_raw_os_error(libc::EACCES).to_string();
+    let blocked_path = blocked_path.to_string_lossy();
+    assert!(
+        messages.any(|message| {
+            message.contains("failed to inspect")
+                && message.contains(blocked_path.as_ref())
+                && message.contains(&denied)
+        }),
+        "{report}"
+    );
+
+    assert!(!status.status.success(), "{status:?}");
+    let status = format!(
+        "{}{}",
+        String::from_utf8_lossy(&status.stdout),
+        String::from_utf8_lossy(&status.stderr)
+    );
+    assert!(
+        status.contains("cannot check overlay") && status.contains("Check failed"),
+        "{status}"
+    );
+    assert!(!status.contains(blocked_path.as_ref()), "{status}");
+    assert!(!status.contains("Permission denied"), "{status}");
+}
+
+#[test]
+fn inaccessible_scaffolds_name_the_path_in_lint_without_sudo() {
+    // Root bypasses the traversal restriction that this test exercises.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.generated_checkout(&fixture.target, None);
+    fixture.command("apply").assert().success();
+    fixture.forbid_sudo();
+
+    let scaffold = fixture.target.join("nested");
+    let original = fs::metadata(&scaffold).unwrap().permissions();
+    fs::set_permissions(&scaffold, fs::Permissions::from_mode(0o000)).unwrap();
+    let lint = fixture.command("lint").arg("--json").output();
+    let status = fixture.command("status").output();
+    fs::set_permissions(&scaffold, original).unwrap();
+
+    assert_scaffold_inspection_failure(&lint.unwrap(), &status.unwrap(), &scaffold.join("deeper"));
+    assert_eq!(fixture.starts(), 0);
+}
+
+// In a disposable Linux environment with Git and noninteractive sudo on the
+// system PATH, run as a non-root user with sudo policy preserving both masks:
+// cargo test --test sudo elevated_checkout_scaffolds_respect_umask -- --ignored --nocapture
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires non-root invocation and real sudo in a disposable Linux environment"]
+fn elevated_checkout_scaffolds_respect_umask() {
+    const SYSTEM_PATH: &str = "/usr/bin:/bin";
+
+    fn sudo() -> std::process::Command {
+        let mut command = std::process::Command::new("sudo");
+        command.env("PATH", SYSTEM_PATH).args(["-n", "--"]);
+        command
+    }
+
+    struct Cleanup<'a>(&'a Path);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            // The target is a fixed child of a private fixture, never a path from CLI output.
+            match sudo().args(["rm", "-rf", "--"]).arg(self.0).output() {
+                Ok(output) if output.status.success() => {}
+                result => eprintln!("could not clean up {}: {result:?}", self.0.display()),
+            }
+        }
+    }
+
+    assert_ne!(unsafe { libc::geteuid() }, 0, "run as a non-root user");
+    for (umask, expected_mode) in [("077", "700"), ("022", "755")] {
+        let fixture = Fixture::new();
+        fs::set_permissions(fixture.temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        // The CLI's base target exists; only the configured checkout root starts absent.
+        let target = fixture.target.join("checkout");
+        fixture.generated_checkout(&target, Some(json!({"owner": "root", "group": "root"})));
+        let _cleanup = Cleanup(&target);
+
+        // Change only the apply process's mask to avoid races with other tests.
+        let mut apply = Command::new("/bin/sh");
+        apply
+            .args(["-c", "umask \"$1\" && shift && exec \"$@\"", "apply", umask])
+            .arg(assert_cmd::cargo::cargo_bin!("over"))
+            .env("PATH", SYSTEM_PATH)
+            .env("HOME", fixture.temp.path())
+            .current_dir(fixture.temp.path());
+        fixture.configure_command(&mut apply);
+        apply
+            .args(["apply", "overlay", "--no-prompt", "--target"])
+            .arg(&fixture.target)
+            .assert()
+            .success();
+
+        let scaffold = target.join("nested");
+        let deeper = scaffold.join("deeper");
+        let leaf = deeper.join("file");
+        // Inspect hidden descendants separately; Over's status and lint run as the caller.
+        let metadata = sudo()
+            .args(["stat", "-c", "%u:%g %a", "--"])
+            .args([&target, &scaffold, &deeper, &leaf])
+            .output()
+            .unwrap();
+        assert!(metadata.status.success(), "{metadata:?}");
+        let expected = format!("0:0 {expected_mode}\n").repeat(3) + "0:0 644\n";
+        assert_eq!(
+            String::from_utf8(metadata.stdout).unwrap(),
+            expected,
+            "umask {umask}; check sudo policy"
+        );
+
+        fixture.forbid_sudo();
+        let mut lint = fixture.command("lint");
+        let mut status = fixture.command("status");
+        for command in [&mut lint, &mut status] {
+            command
+                .env("HOME", fixture.temp.path())
+                .current_dir(fixture.temp.path());
+        }
+        lint.arg("--json");
+        if umask == "077" {
+            // With a restricted checkout root the first denied path can be above `deeper`.
+            assert_scaffold_inspection_failure(
+                &lint.output().unwrap(),
+                &status.output().unwrap(),
+                &scaffold,
+            );
+        } else {
+            lint.assert().success();
+            status.assert().success();
+            assert_eq!(fs::read_to_string(leaf).unwrap().trim(), "rendered");
+        }
+        assert_eq!(fixture.starts(), 0);
+    }
 }
 
 #[rstest::rstest]

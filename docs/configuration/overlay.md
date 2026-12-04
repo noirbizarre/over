@@ -504,6 +504,18 @@ This keeps a parent ownership change from blocking a later unprivileged child.
 If later publication fails, Over still attempts to finalize already-published
 directory metadata and reports any finalization failure alongside the original error.
 
+When no directory mode is set, the creating process's effective umask limits the
+permissions of new scaffold directories. Sudo policy can affect that mask. For
+example, `umask 077` can leave a root-owned scaffold at `0700`. A rendered file
+with mode `0644` is still inaccessible if your account cannot traverse a parent
+directory, so ordinary `over status` and `over lint` may fail to inspect it.
+
+For a deployment whose new scaffold directories are intended to be public, scope
+the mask to apply, for example `(umask 022; over apply my-overlay)`, and make sure
+sudo policy allows that effective mask. Keep restrictive modes explicit for
+private files and directories. Changing the umask does not repair directories
+that already exist; review and adjust permissions on the affected paths separately.
+
 ### Sudo mode
 
 Set `sudo: true` for the entire overlay or individual rules. The normal sudo

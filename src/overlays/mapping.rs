@@ -111,7 +111,11 @@ pub(crate) fn physical(path: &Path) -> Result<PathBuf> {
                 );
                 ancestor.pop();
             }
-            Err(error) => return Err(error).context("failed to inspect physical path"),
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("failed to inspect physical path '{}'", ancestor.display())
+                });
+            }
         }
     }
 }
@@ -606,6 +610,22 @@ mod tests {
     use crate::overlays::Repository;
     use assert_fs::prelude::*;
     use rstest::rstest;
+
+    #[cfg(unix)]
+    #[test]
+    fn physical_inspection_error_names_the_attempted_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let path = file.join("child");
+
+        let error = physical(&path).unwrap_err();
+        assert!(error.to_string().contains(&*path.to_string_lossy()));
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotADirectory
+        );
+    }
 
     #[rstest]
     #[case(
