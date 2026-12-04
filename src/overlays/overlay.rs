@@ -503,7 +503,15 @@ impl Overlay {
         };
         if ownership.is_some() {
             // Waiting for another mutation may have changed effective persisted ownership.
-            desired = DesiredTree::build_many(ctx, overlays)?;
+            let current = DesiredTree::build_many(ctx, overlays)?;
+            if ctx.migrate_legacy_symlinks {
+                use crate::materialize::virtual_checkout::legacy::observations;
+                anyhow::ensure!(
+                    observations(desired.entries(), None) == observations(current.entries(), None),
+                    "legacy symlinks changed during apply preflight; rerun to re-evaluate"
+                );
+            }
+            desired = current;
         }
         // A flat union has no winner: reject every claim before any participant writes.
         desired.validate_ownership()?;
@@ -528,6 +536,15 @@ impl Overlay {
                     crate::materialize::virtual_checkout::state::verify(entry, &record)?;
                 }
             }
+            if ctx.migrate_legacy_symlinks {
+                for entry in desired
+                    .entries()
+                    .iter()
+                    .filter(|entry| entry.intent.is_virtual_checkout())
+                {
+                    crate::materialize::virtual_checkout::initial::preview_migrations(entry)?;
+                }
+            }
         }
         // Freeze the compatible graph-wide union before any participant publishes;
         // metadata-only and Noop participants still contribute independent fields.
@@ -538,7 +555,7 @@ impl Overlay {
             for overlay in &participants {
                 let overlay_ctx = ctx.with_overlay(overlay.clone());
                 overlay
-                    .apply_own(&overlay_ctx, &mut directory_metadata)
+                    .apply_own(&overlay_ctx, &mut directory_metadata, &desired)
                     .await?;
                 applied.push((overlay, overlay.resolve_target(&overlay_ctx)?));
             }
@@ -658,6 +675,7 @@ impl Overlay {
         &self,
         ctx: &Ctx,
         metadata: &mut crate::plan::DirectoryMetadata,
+        composed: &DesiredTree,
     ) -> Result<()> {
         let target = self.resolve_target(ctx)?;
         // Match plan output's home-relative paths instead of leaking sandbox paths.
@@ -676,6 +694,14 @@ impl Overlay {
         let ctx_with_target =
             ctx.with_resolved_overlay(self.name.clone(), target.to_string_lossy().to_string());
         let desired = DesiredTree::build_own(&ctx_with_target, self)?;
+        if ctx.migrate_legacy_symlinks {
+            use crate::materialize::virtual_checkout::legacy::observations;
+            anyhow::ensure!(
+                observations(composed.entries(), Some(&self.name))
+                    == observations(desired.entries(), Some(&self.name)),
+                "legacy symlinks changed since composition preflight; rerun to re-evaluate"
+            );
+        }
         let mut plan = Plan::build(&desired)?;
         if ctx.verbose || ctx.dry_run {
             ui::info(format!("{plan}")).ok();

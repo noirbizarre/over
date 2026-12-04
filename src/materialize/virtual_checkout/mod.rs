@@ -8,7 +8,7 @@
 //!
 //! Like `CheckoutMaterializer`, this backend only handles *presence*:
 //! `Missing -> Create`, with fresh checkouts projecting finite owned leaves into
-//! shared directories. Deployed symlinks require explicit teardown first.
+//! shared directories. Exact legacy file links can be converted by opt-in.
 //! Any further nuance for an *existing* virtual
 //! checkout — dirty/added/deleted files, divergence from the source
 //! repository — is deliberately left to `over status`/`over diff`/
@@ -22,6 +22,7 @@ pub(crate) mod generated_migration;
 pub(crate) mod generated_snapshot;
 pub(crate) mod git;
 pub(crate) mod initial;
+pub(crate) mod legacy;
 pub(crate) mod metadata;
 pub(crate) mod safety;
 pub(crate) mod snapshot;
@@ -138,7 +139,8 @@ impl Materializer for VirtualCheckoutMaterializer {
         let Provenance::Overlay { source, .. } = &entry.provenance else {
             unreachable!()
         };
-        if matches!(actual, ActualState::Directory)
+        if scope.legacy_links.is_none()
+            && matches!(actual, ActualState::Directory)
             && super::symlink::directory_is_symlink_mirror_with(
                 &entry.target,
                 source,
@@ -258,9 +260,29 @@ impl Materializer for VirtualCheckoutMaterializer {
         let source = source.clone();
         let scope = step.entry.intent.checkout_scope();
         let ctx = ctx.clone();
-        let record =
-            spawn_blocking(move || initial::initialize(&ctx, &target, &overlay, &source, scope))
-                .await??;
+        let migrating = scope
+            .legacy_links
+            .as_ref()
+            .is_some_and(|links| !links.is_empty());
+        let mut final_entry = step.entry.clone();
+        let mut final_scope = scope.clone();
+        final_scope.legacy_links = None;
+        if migrating {
+            final_entry.intent = MaterializationIntent::ScopedVirtualCheckout(final_scope);
+        }
+        let record = spawn_blocking(move || {
+            initial::initialize(&ctx, &target, &overlay, &source, scope, |record| {
+                if migrating {
+                    metadata::apply(&final_entry)?;
+                    state::persist_initial_blocking(&target, record.clone())?;
+                }
+                Ok(())
+            })
+        })
+        .await??;
+        if migrating {
+            return Ok(());
+        }
         let entry = step.entry.clone();
         spawn_blocking(move || metadata::apply(&entry)).await??;
         state::persist(&step.entry.target, record).await

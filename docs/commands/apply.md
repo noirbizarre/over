@@ -18,6 +18,7 @@ Options:
   -n, --dry-run           Run without applying changes
       --read-only         Apply without source writes or persistent Over state (hooks and Git dependencies still run)
   -f, --force             Overwrite ordinary filesystem conflicts without prompting
+      --migrate-legacy-symlinks  Convert exact legacy file symlinks to projected checkouts
   -v, --verbose           Toggle verbose output
       --discard-checkout  Discard owned real checkouts, including local files and Git history
       --no-prompt         Fail on conflict instead of prompting
@@ -60,6 +61,12 @@ Options:
   conflicting directories. Checkout disposal requires separate confirmation
   or `--discard-checkout`; force alone is insufficient. Ownership and mapping
   boundaries cannot be overridden. See [Safety and recovery](../usage/safety.md).
+- After switching from `symlink` to `checkout` mode, preview conversions with
+  `over apply --dry-run --migrate-legacy-symlinks [NAMES]...`. The preview shows
+  which links would be replaced and whether the source worktree differs from the
+  committed files to be installed. Run again without `--dry-run` to convert them.
+  Conversion requires exact links to the current source, works in shared targets
+  on Unix without sudo, and is incompatible with `--read-only`.
 - Generated symlink-mode files (templates or extension-stripped outputs) have no
   interactive conflict menu or Absorb/write-back choice. An unmanaged destination
   fails unless `--force` authorizes a non-directory replacement. Directory

@@ -51,6 +51,13 @@ pub struct Params {
 
     #[clap(
         long,
+        conflicts_with = "read_only",
+        help = "Convert exact legacy file symlinks to projected checkouts"
+    )]
+    migrate_legacy_symlinks: bool,
+
+    #[clap(
+        long,
         help = "Discard owned real checkouts, including local files and Git history"
     )]
     discard_checkout: bool,
@@ -91,6 +98,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .debug(cli.debug)
         .verbose(cli.verbose)
         .force(args.force)
+        .migrate_legacy_symlinks(args.migrate_legacy_symlinks)
         .discard_checkout(args.discard_checkout)
         .no_prompt(args.no_prompt)
         .no_uses(args.no_uses)

@@ -2307,6 +2307,7 @@ dependencies = [
  "pretty_assertions",
  "rstest",
  "rust-ini",
+ "rustix",
  "same-file",
  "schemars",
  "serde",

@@ -536,9 +536,7 @@ fn collect_own_entries(
             return Ok(entries);
         }
         attach_rendered_checkouts(ctx, overlay, &mut entries)?;
-        for entry in &entries {
-            crate::materialize::virtual_checkout::safety::validate_entry(entry)?;
-        }
+        validate_checkout_sources(ctx, &mut entries)?;
         if ctx.source_read_only {
             crate::materialize::ephemeral::lower(ctx, overlay, &mut entries)?;
         }
@@ -604,13 +602,25 @@ fn collect_own_entries(
         return Ok(entries);
     }
     attach_rendered_checkouts(ctx, overlay, &mut entries)?;
-    for entry in &entries {
-        crate::materialize::virtual_checkout::safety::validate_entry(entry)?;
-    }
+    validate_checkout_sources(ctx, &mut entries)?;
     if ctx.source_read_only {
         crate::materialize::ephemeral::lower(ctx, overlay, &mut entries)?;
     }
     Ok(entries)
+}
+
+fn validate_checkout_sources(ctx: &exec::Context, entries: &mut [DesiredEntry]) -> Result<()> {
+    use crate::materialize::virtual_checkout::{legacy, safety};
+    for entry in entries {
+        if ctx.migrate_legacy_symlinks {
+            legacy::attach(entry)?;
+            if entry.intent.is_virtual_checkout() {
+                crate::materialize::virtual_checkout::metadata::validate(entry)?;
+            }
+        }
+        safety::validate_entry(entry)?;
+    }
+    Ok(())
 }
 
 fn attach_source_policy(entries: &mut [DesiredEntry], policy: &Arc<SourcePolicy>) {
@@ -885,7 +895,9 @@ fn finalize_entries(
             scope.access = Box::new(entry.access.clone());
             scope.declared_git = declared_git.clone();
             entry.intent = MaterializationIntent::ScopedVirtualCheckout(scope);
-            crate::materialize::virtual_checkout::metadata::validate(entry)?;
+            if !ctx.migrate_legacy_symlinks {
+                crate::materialize::virtual_checkout::metadata::validate(entry)?;
+            }
         }
         anyhow::ensure!(
             !entry.access.fs.is_privileged() || !matches!(entry.provenance, Provenance::Git { .. }),
@@ -1466,6 +1478,7 @@ fn checkout_intent(routing: &ResolvedMappings, logical: &Path) -> Materializatio
             source_policy: None,
             projection: None,
             declared_git: Vec::new(),
+            legacy_links: None,
         })
     }
 }

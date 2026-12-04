@@ -423,6 +423,20 @@ pub(crate) fn reserve_initial(target: &Path, mut record: VirtualCheckoutRecord) 
     })
 }
 
+pub(crate) fn cancel_initial(target: &Path, record: &VirtualCheckoutRecord) -> Result<()> {
+    let key = association_key(target, record)?;
+    state_file()?.update_blocking(|state| {
+        if state
+            .checkouts
+            .get(&key)
+            .is_some_and(|record| record.initializing)
+        {
+            state.checkouts.remove(&key);
+        }
+        Ok(())
+    })
+}
+
 /// Build positive claims without reading any destination content or publishing Git objects.
 pub(crate) fn resolve_projection(
     entry: &mut crate::desired::DesiredEntry,
@@ -547,42 +561,55 @@ pub(crate) async fn persist(target: &Path, record: VirtualCheckoutRecord) -> Res
 pub(crate) async fn persist_in(
     state_file: &StateFile<VirtualCheckoutState>,
     target: &Path,
-    mut record: VirtualCheckoutRecord,
+    record: VirtualCheckoutRecord,
 ) -> Result<()> {
     let key = association_key(target, &record)?;
     let target = target.to_path_buf();
     state_file
-        .update(move |s| {
-            if let Some(paths) = &mut record.scope.projection {
-                if let Some(previous) = s
-                    .checkouts
-                    .get(&key)
-                    .and_then(|old| old.scope.projection.as_ref())
-                {
-                    // Checkpoint publication must not erase an explicit acquisition after reset.
-                    paths.extend(previous.iter().cloned());
-                }
-                let root = record.source_repository.as_ref().ok_or_else(|| {
-                    anyhow::anyhow!("projected checkout lacks source repository identity")
-                })?;
-                let entry = crate::desired::DesiredEntry {
-                    access: Default::default(),
-                    target,
-                    provenance: crate::desired::Provenance::Overlay {
-                        overlay: record.overlay.clone(),
-                        source: root.join(&record.managed_path),
-                    },
-                    intent: crate::desired::MaterializationIntent::ScopedVirtualCheckout(
-                        record.scope.clone(),
-                    ),
-                    permissions: None,
-                };
-                validate_claims(s, &entry)?;
-            }
-            s.checkouts.insert(key, record);
-            Ok(())
-        })
+        .update(move |state| publish(state, &key, target, record))
         .await
+}
+
+pub(super) fn persist_initial_blocking(target: &Path, record: VirtualCheckoutRecord) -> Result<()> {
+    let key = association_key(target, &record)?;
+    let target = target.to_path_buf();
+    state_file()?.update_blocking(move |state| publish(state, &key, target, record))
+}
+
+fn publish(
+    s: &mut VirtualCheckoutState,
+    key: &str,
+    target: PathBuf,
+    mut record: VirtualCheckoutRecord,
+) -> Result<()> {
+    if let Some(paths) = &mut record.scope.projection {
+        if let Some(previous) = s
+            .checkouts
+            .get(key)
+            .and_then(|old| old.scope.projection.as_ref())
+        {
+            // Checkpoint publication must not erase an explicit acquisition after reset.
+            paths.extend(previous.iter().cloned());
+        }
+        let root = record.source_repository.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("projected checkout lacks source repository identity")
+        })?;
+        let entry = crate::desired::DesiredEntry {
+            access: Default::default(),
+            target,
+            provenance: crate::desired::Provenance::Overlay {
+                overlay: record.overlay.clone(),
+                source: root.join(&record.managed_path),
+            },
+            intent: crate::desired::MaterializationIntent::ScopedVirtualCheckout(
+                record.scope.clone(),
+            ),
+            permissions: None,
+        };
+        validate_claims(s, &entry)?;
+    }
+    s.checkouts.insert(key.into(), record);
+    Ok(())
 }
 
 /// Use the pre-removal key: a replacement symlink resolves to a different unit.
