@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.3](https://github.com/noirbizarre/over/compare/0.11.2..0.11.3) - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- **checkout** Migrate legacy file symlinks in shared targets ([#419](https://github.com/noirbizarre/over/issues/419)) - ([fe856e0](https://github.com/noirbizarre/over/commit/fe856e0627fe99038d3252efad252d555f7d6b4b))
+- **status** Report checkout obstructions from dependencies ([#421](https://github.com/noirbizarre/over/issues/421)) - ([557af2c](https://github.com/noirbizarre/over/commit/557af2c596f4ad094db8e6b339af3a4bc39ed45c))
+
 ## [0.11.2](https://github.com/noirbizarre/over/compare/0.11.1..0.11.2) - 2026-12-04
 
 ### 🐛 Bug Fixes
