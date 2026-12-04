@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
+#[cfg(unix)]
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use tempfile::TempDir;
 
@@ -1474,6 +1476,84 @@ fn force_never_converts_a_deployed_file_symlink_to_a_projection() {
         .failure()
         .stderr(contains("unapply the old layout first"));
     assert_eq!(fs::read_link(target).unwrap(), source);
+}
+
+#[cfg(unix)]
+#[test]
+fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
+    let fixture = Fixture::new();
+    let main = fixture.source.join("apps/main");
+    let dep = fixture.source.join("apps/dep");
+    fs::create_dir_all(&main).unwrap();
+    fs::create_dir_all(&dep).unwrap();
+    fs::write(main.join("over.yaml"), "uses: [apps/dep]\n").unwrap();
+    fs::write(main.join("main.conf"), "main\n").unwrap();
+    let source = dep.join("tool.conf");
+    fs::write(&source, "dependency\n").unwrap();
+    let repo = fixture.repo();
+    commit_all(&repo);
+
+    fs::create_dir_all(&fixture.home).unwrap();
+    let target = fixture.home.join("tool.conf");
+    std::os::unix::fs::symlink(&source, &target).unwrap();
+    let state = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let index = repo.path().join("index");
+    let config = repo.path().join("config");
+    let before_index = fs::read(&index).unwrap();
+    let before_config = fs::read(&config).unwrap();
+    assert!(!state.exists());
+    // macOS may expose the temporary directory through the /var symlink.
+    let protected_root = fixture.source.canonicalize().unwrap();
+
+    let diagnostic = format!(
+        "overlay \"apps/dep\" has a virtual checkout destination {target:?} that overlaps protected source storage; for deployed symlinks, unapply the old layout first"
+    );
+    fixture
+        .command("status")
+        .args(["--debug", "--target"])
+        .arg(&fixture.home)
+        .args(["--", "apps/main"])
+        .assert()
+        .code(1)
+        .stdout(contains(format!(
+            "Check failed: cannot check overlay \"apps/main\": {diagnostic}"
+        )))
+        .stderr(contains(&diagnostic));
+    fixture
+        .command("status")
+        .args(["--short", "--target"])
+        .arg(&fixture.home)
+        .args(["--", "apps/main"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(contains(&diagnostic))
+        .stderr(contains(fixture.source.to_string_lossy().as_ref()).not())
+        .stderr(contains(protected_root.to_string_lossy().as_ref()).not());
+
+    assert_eq!(fs::read_link(&target).unwrap(), source);
+    assert_eq!(fs::read_to_string(&source).unwrap(), "dependency\n");
+    assert_eq!(fs::read(index).unwrap(), before_index);
+    assert_eq!(fs::read(config).unwrap(), before_config);
+    assert!(!state.exists());
+    assert!(
+        !state
+            .with_file_name("virtual_checkout.mutation.lock")
+            .exists()
+    );
+
+    fixture
+        .command("apply")
+        .args(["--dry-run", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .args(["--", "apps/main"])
+        .assert()
+        .code(1)
+        .stderr(contains(format!(
+            "virtual checkout destination '{}' overlaps protected source storage '{}'; for deployed symlinks, unapply the old layout first",
+            target.display(),
+            protected_root.display()
+        )));
 }
 
 #[cfg(unix)]

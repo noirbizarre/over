@@ -618,7 +618,15 @@ fn validate_checkout_sources(ctx: &exec::Context, entries: &mut [DesiredEntry]) 
                 crate::materialize::virtual_checkout::metadata::validate(entry)?;
             }
         }
-        safety::validate_entry(entry)?;
+        safety::validate_entry(entry).map_err(|mut error| {
+            // A dependency can own the obstructed entry even when status selected its parent.
+            if let Provenance::Overlay { overlay, .. } = &entry.provenance
+                && let Some(overlap) = error.downcast_mut::<safety::ProtectedSourceOverlap>()
+            {
+                overlap.overlay = Some(overlay.clone());
+            }
+            error
+        })?;
     }
     Ok(())
 }
