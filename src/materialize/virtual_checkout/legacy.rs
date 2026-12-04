@@ -74,23 +74,10 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
             !access.fs.is_privileged(),
             "legacy symlink migration does not support sudo targets"
         );
-        #[cfg(not(unix))]
-        {
-            let _ = version;
-            anyhow::bail!("legacy symlink migration is not supported on this platform");
-        }
-        #[cfg(unix)]
-        {
-            let identity = unix::Identity::capture(&entry.target, &destination, &payload)?;
-            links.insert(
-                path.clone(),
-                Observation {
-                    payload,
-                    committed: version,
-                    identity,
-                },
-            );
-        }
+        links.insert(
+            path.clone(),
+            Observation::capture(&entry.target, &destination, payload, version)?,
+        );
     }
     let mut scope = scope.clone();
     scope.legacy_links = Some(Arc::new(links));
@@ -125,14 +112,31 @@ pub(crate) fn observations(
 }
 
 impl Observation {
+    #[cfg(unix)]
+    fn capture(root: &Path, path: &Path, payload: PathBuf, committed: (Oid, i32)) -> Result<Self> {
+        let identity = unix::Identity::capture(root, path, &payload)?;
+        Ok(Self {
+            payload,
+            committed,
+            identity,
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn capture(_: &Path, _: &Path, _: PathBuf, _: (Oid, i32)) -> Result<Self> {
+        anyhow::bail!("legacy symlink migration is not supported on this platform");
+    }
+
+    #[cfg(unix)]
     pub(crate) fn verify(&self, root: &Path, path: &Path) -> Result<()> {
-        #[cfg(unix)]
         self.identity
             .open_verified(root, &root.join(path), &self.payload)?;
-        #[cfg(not(unix))]
-        anyhow::bail!("legacy symlink migration is not supported on this platform");
-        #[cfg(unix)]
         Ok(())
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn verify(&self, _: &Path, _: &Path) -> Result<()> {
+        anyhow::bail!("legacy symlink migration is not supported on this platform");
     }
 
     pub(crate) fn verify_committed(&self, expected: Option<&(Oid, i32)>) -> Result<()> {
@@ -150,8 +154,7 @@ impl Observation {
         logical: &Path,
         destination: &Path,
     ) -> Result<()> {
-        let (oid, mode) = self.committed;
-        let bytes = crate::crypt::policy::materialized_blob(repo, logical, oid)?;
+        let bytes = crate::crypt::policy::materialized_blob(repo, logical, self.committed.0)?;
         let difference = match self.payload.symlink_metadata() {
             Ok(metadata) if metadata.is_file() => {
                 use std::io::Read;
@@ -173,7 +176,7 @@ impl Observation {
                 #[cfg(unix)]
                 let executable = {
                     use std::os::unix::fs::PermissionsExt;
-                    (metadata.permissions().mode() & 0o111 != 0) != (mode & 0o111 != 0)
+                    (metadata.permissions().mode() & 0o111 != 0) != (self.committed.1 & 0o111 != 0)
                 };
                 #[cfg(not(unix))]
                 let executable = false;
