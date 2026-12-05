@@ -1,8 +1,8 @@
 //! Opt-in, deferred native configuration values.
 //!
 //! Consumers choose `TypedValue<T>` in their authored schema, then resolve it only
-//! when the appropriate rendering context exists. No existing descriptor field
-//! opts in automatically. Ordinary textual templates still use `super::render_string`.
+//! when the appropriate rendering context exists. Package-manager builtin hook
+//! fields opt in; ordinary textual templates still use `super::render_string`.
 //!
 //! ```
 //! use over::exec::templates::typed::TypedValue;

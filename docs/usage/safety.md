@@ -93,7 +93,10 @@ post-install hooks. Opted-in root install hooks have already run before deployme
 
 ## Recovery limitations
 
-There is **no general backup, whole-command rollback, or crash-recovery journal**.
+There is **no general backup, whole-command rollback, or whole-command
+crash-recovery journal**. Encryption operations and generated-checkpoint
+publication use narrowly scoped journals; see [repository encryption](crypt.md)
+and [rendered-file commit recovery](../commands/commit.md#rendered-file-edits).
 Keep your own backups and commit/push important content before destructive
 choices. Overwrite and absorb do not preserve a permanent previous version.
 If creating a link fails after removing its target, that removal is not undone.
