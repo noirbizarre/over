@@ -15,6 +15,49 @@ struct Fixture {
     target: PathBuf,
 }
 
+#[cfg(unix)]
+#[test]
+fn progress_stays_hidden_while_an_external_diff_owns_the_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new(false);
+    fs::write(fixture.source.join("ov/file"), "changed\n").unwrap();
+    let driver = fixture.temp.path().join("slow-diff");
+    fs::write(
+        &driver,
+        "#!/bin/sh\nprintf 'DIFF-START\\n'\nsleep 0.4\nprintf 'DIFF-END\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = Command::new("python3");
+    fixture.environment(&mut command);
+    let output = command
+        .env("GIT_EXTERNAL_DIFF", &driver)
+        .env("TERM", "xterm")
+        .args(["-c", include_str!("fixtures/age-pty.py"), "[]"])
+        .arg(assert_cmd::cargo::cargo_bin!("over"))
+        .arg("--home")
+        .arg(&fixture.source)
+        .args(["diff", "ov", "--target"])
+        .arg(&fixture.target)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let transcript = String::from_utf8_lossy(&output.stdout);
+    let between = transcript
+        .split_once("DIFF-START")
+        .unwrap()
+        .1
+        .split_once("DIFF-END")
+        .unwrap()
+        .0;
+    assert!(!between.contains("Comparing overlay files"), "{transcript}");
+}
+
 #[test]
 fn multiple_overlays_in_one_repository_produce_one_combined_diff() {
     let fixture = Fixture::new(false);

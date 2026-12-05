@@ -178,6 +178,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         }
     }
 
+    // Keep progress hidden while Git, a pager, or a difftool owns the terminal.
+    let _pause = ui::progress::pause()?;
     if multiple && !path_only && !comparisons.is_empty() {
         ui::warn(format!(
             "Diff — overlays {}",
