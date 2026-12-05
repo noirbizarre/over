@@ -127,10 +127,11 @@ template limitations.
 Textual templates render strings, including when the entire template is a single
 `{{ expression }}`. They keep that behavior. Typed templating is a separate,
 opt-in API for configuration fields whose schema expects native values.
-Package-manager builtin hooks currently use it for `packages`, and Homebrew also
-uses it for `taps` and `casks`. These fields accept literal string lists or complete
-typed expressions; see the [builtin list-expression rules](../install-config.md#package-manager-builtins)
-for defaults, operand validation, and empty-list behavior.
+Package-manager builtin hooks currently use it for `packages`, Homebrew also
+uses it for `taps` and `casks`, and Flatpak uses it for `remotes` and `scope`.
+The list fields accept literal string lists or complete typed expressions; see the
+[builtin list-expression rules](../install-config.md#package-manager-builtins)
+and the [Flatpak reference](reference.md) for field-specific constraints.
 
 For an opted-in field, a single complete `{{ expression }}` yields a native
 MiniJinja value, validated against the destination type. Surrounding whitespace
@@ -433,8 +434,9 @@ are preserved, including for missing source paths. Shadowed destinations cannot
 identify their former source paths.
 
 Multiple overlays or multiple valid rule/source explanations are ambiguous;
-Over does not choose by specificity or use a default to break a tie. Naming an
-overlay does not resolve a source-path ambiguity inside it. See
+Over does not choose by specificity. For overlay-identity ties, `status`, `show`,
+and `diff` can fall back to the configured host. Neither that fallback nor naming
+an overlay resolves a source-path ambiguity inside it. See
 [contextual selection](../usage/selection.md) for evidence priorities.
 
 ### Materialization mode
@@ -624,7 +626,7 @@ routing. A detailed entry requires `url` and supports:
 | --- | --- |
 | `branch`, `tag`, `rev` | Select a branch, tag, or commit; choose the intended revision form |
 | `recurse_submodules` | Clone submodules; default `false` |
-| `worktree` | Bare repository with worktrees; implied by a `worktrees` map unless explicitly set |
+| `worktree` | Enable bare/worktree provisioning and an automatic default worktree; defaults to `true` when `worktrees` is present |
 | `per_worktree_config` | Enable worktree config; defaults to the effective worktree setting |
 | `worktrees` | Map names to branch strings or `{branch, config}` objects |
 | `remotes` | Extra named remotes with required `url`, optional `fetch`, `push`, `tagopt`, and extra string settings |
@@ -632,7 +634,10 @@ routing. A detailed entry requires `url` and supports:
 | `config_ignore` | Key globs excluded from unmanaged config import/diff candidates |
 | `worktree_config` | Bare repository's worktree-level configuration |
 
-For worktree mode, the default branch worktree is created automatically.
+In worktree mode, the default branch worktree is created automatically when
+`worktree` is enabled. A `worktrees` map still enables bare/worktree provisioning
+when `worktree: false`, but suppresses that automatic worktree and changes the
+default for `per_worktree_config`. See the [Git reference](reference.md#git-repositories-git).
 Per-worktree config manages `core.bare = false` and `extensions.worktreeConfig`
 in `.git/config`, and `core.bare = true` in `.git/config.worktree`.
 
@@ -724,7 +729,8 @@ namespaces. `target`, `uses`, and other Over settings remain outside `data`.
 
 ### Resolution and precedence
 
-All templates and hooks receive three namespaces, also exported by `over data`:
+Ordinary overlay-bound templates and hooks receive three namespaces, also
+exported by `over data`:
 
 - **`data`**: only the current overlay's own mapping. Directory ancestors,
   dependencies, and unrelated host-enabled overlays never contribute values.
@@ -734,7 +740,9 @@ All templates and hooks receive three namespaces, also exported by `over data`:
 - **`overlays`**: the current overlay's transitive `uses` dependencies, each
   retaining its own data. The current overlay itself is excluded.
 
-All three namespaces always exist. A descriptor-less overlay has empty local
+In these contexts, all three namespaces exist. Other rendering scopes have
+exceptions; see [template context](template-context.md) for bootstrap,
+multi-root, and operation-specific behavior. A descriptor-less overlay has empty local
 `data` and `host`. Without a configured host, `host` contains only current defaults;
 if neither declares values it is empty. Lists are complete values, never implicitly
 concatenated. `--no-uses` skips operations but retains dependency metadata and targets.
