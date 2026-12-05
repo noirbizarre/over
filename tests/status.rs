@@ -172,7 +172,7 @@ fn invalid_shared_dependencies_keep_lints_original_error_and_consumer_warnings(
         .stdout(contains("base: ✘ 1 error(s)"))
         .stdout(contains("alpha: ⚠ 1 warning(s)"))
         .stdout(contains("beta: ⚠ 1 warning(s)"))
-        .stdout(contains("1 error, 2 warnings found"));
+        .stdout(contains("✘ 1 error, ⚠ 2 warnings found"));
 }
 
 #[test]
