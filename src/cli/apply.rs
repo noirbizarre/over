@@ -107,7 +107,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .repository(repo)
         .build();
 
-    let selection_ctx = ctx.clone();
+    // Cwd inference can probe targets of overlays that will never be applied.
+    let selection_ctx = Context {
+        read_only: true,
+        ..ctx.as_ref().clone()
+    };
+    let execution_ctx = ctx.clone();
     let names = args.names.clone();
     let exclusions = (!args.skip.is_empty())
         .then(|| Exclusions::new(&args.skip))
@@ -117,15 +122,19 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             let result = (|| -> Result<_> {
                 let overlays =
                     if names.is_empty() {
-                        super::selection::apply_with_exclusions(&selection_ctx, &mut exclusions)?
-                            .into_iter()
-                            .collect::<Vec<_>>()
+                        super::selection::apply_with_exclusions(
+                            &selection_ctx,
+                            &execution_ctx,
+                            &mut exclusions,
+                        )?
+                        .into_iter()
+                        .collect::<Vec<_>>()
                     } else {
                         let mut overlays = Vec::new();
                         for name in names {
-                            let canonical = selection_ctx.repository.canonical_name(&name)?;
+                            let canonical = execution_ctx.repository.canonical_name(&name)?;
                             if !exclusions.excludes(&canonical) {
-                                overlays.push(selection_ctx.repository.get(&name).with_context(
+                                overlays.push(execution_ctx.repository.get(&name).with_context(
                                     || format!("could not select overlay '{name}'"),
                                 )?);
                             }
@@ -136,7 +145,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 if overlays.is_empty() {
                     return Ok(None);
                 }
-                let ctx = selection_ctx.resolve_data_many(&overlays)?;
+                let ctx = execution_ctx.resolve_data_many(&overlays)?;
                 exclusions.validate(&ctx, &overlays)?;
                 Ok(Some((overlays, ctx)))
             })();
@@ -152,15 +161,18 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
     let overlays = tokio::task::spawn_blocking(move || -> Result<Vec<Overlay>> {
         if names.is_empty() {
-            return Ok(vec![super::selection::apply(&selection_ctx)?]);
+            return Ok(vec![super::selection::apply(
+                &selection_ctx,
+                &execution_ctx,
+            )?]);
         }
         names
             .iter()
             .map(|name| {
-                selection_ctx.repository.get(name).with_context(|| {
+                execution_ctx.repository.get(name).with_context(|| {
                     format!(
                         "could not select overlay '{name}' from {}",
-                        selection_ctx.repository.root.display()
+                        execution_ctx.repository.root.display()
                     )
                 })
             })

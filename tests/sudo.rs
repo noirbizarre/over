@@ -29,7 +29,7 @@ impl Fixture {
         fs::create_dir_all(&target).unwrap();
         fs::create_dir_all(&bin).unwrap();
         let sudo = bin.join("sudo");
-        fs::write(&sudo, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_SUDO_TRACE\"\nwhile [ \"$1\" = -n ] || [ \"$1\" = -b ] || [ \"$1\" = -- ]; do shift; done\nenv -i HOME=/sudo-home PATH=/usr/bin:/bin \"$@\" &\nexit 0\n").unwrap();
+        fs::write(&sudo, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_SUDO_TRACE\"\nif [ -n \"$FAKE_SUDO_MARKER\" ]; then printf '%s\\n' \"$FAKE_SUDO_MARKER\" >&2; fi\nwhile [ \"$1\" = -n ] || [ \"$1\" = -b ] || [ \"$1\" = -- ]; do shift; done\nenv -i HOME=/sudo-home PATH=/usr/bin:/bin \"$@\" &\nexit 0\n").unwrap();
         fs::set_permissions(sudo, fs::Permissions::from_mode(0o755)).unwrap();
         Self {
             temp,
@@ -147,6 +147,110 @@ impl Fixture {
             &parents,
         )
         .unwrap();
+    }
+}
+
+#[rstest::rstest]
+#[case::cancelled("\u{1b}", &[], false, false, false)]
+#[case::unrelated("ordinary\r", &[], false, true, false)]
+#[case::privileged("overlay\r", &[], false, false, true)]
+#[case::privileged_with_exclusions("overlay\r", &["--skip", "unused"], false, false, true)]
+#[case::privileged_dependency("ordinary\r", &[], true, true, true)]
+#[case::metadata_only_dependency("ordinary\r", &["--no-uses"], true, true, false)]
+fn apply_picker_defers_sudo_until_the_confirmed_deployment_requires_it(
+    #[case] answer: &str,
+    #[case] flags: &[&str],
+    #[case] uses: bool,
+    #[case] deploys_ordinary: bool,
+    #[case] deploys_privileged: bool,
+) {
+    let fixture = Fixture::new();
+    let privileged = fixture.target.join("redirected/privileged");
+    // Redirected sudo mappings require elevated metadata reads even on accessible targets.
+    fixture.config(json!({
+        "target": "~/privileged-base",
+        "data": {"value": "from dependency"},
+        "rules": [{"path": "privileged", "target": privileged, "sudo": true}]
+    }));
+    fs::write(fixture.source.join("overlay/privileged"), "privileged").unwrap();
+    let ordinary = fixture.source.join("ordinary");
+    fs::create_dir(&ordinary).unwrap();
+    let mut config = json!({"rules": [{"path": "regular", "template": true}]});
+    let (source, rendered) = if uses {
+        config["uses"] = json!(["overlay"]);
+        ("{{ overlays.overlay.data.value }}", "from dependency")
+    } else {
+        ("ordinary", "ordinary")
+    };
+    fs::write(
+        ordinary.join("over.yaml"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    fs::write(ordinary.join("regular"), source).unwrap();
+    fixture.commit();
+
+    let picker = "Choose an overlay";
+    let sudo_marker = "FAKE_SUDO_STARTED";
+    let apply = fixture.selected_command("apply", false);
+    let mut command = std::process::Command::new("python3");
+    command
+        .current_dir(fixture.temp.path())
+        .args(["-c", include_str!("fixtures/age-pty.py")])
+        .arg(serde_json::to_string(&[(picker, answer)]).unwrap())
+        .arg(apply.get_program())
+        .args(apply.get_args())
+        .args(flags)
+        .env("FAKE_SUDO_MARKER", sudo_marker)
+        .env("NO_COLOR", "1")
+        .env("TERM", "xterm");
+    for (key, value) in apply.get_envs() {
+        if let Some(value) = value {
+            command.env(key, value);
+        } else {
+            command.env_remove(key);
+        }
+    }
+    let output = command.output().unwrap();
+    let transcript = String::from_utf8_lossy(&output.stdout);
+    assert_ne!(
+        output.status.code(),
+        Some(124),
+        "picker timed out: {transcript}"
+    );
+    assert_ne!(
+        output.status.code(),
+        Some(125),
+        "missing prompt: {transcript}"
+    );
+    assert_eq!(
+        output.status.success(),
+        deploys_ordinary || deploys_privileged,
+        "{transcript}"
+    );
+    let picker_start = transcript
+        .find(picker)
+        .unwrap_or_else(|| panic!("{transcript}"));
+    if deploys_privileged {
+        let sudo_start = transcript
+            .find(sudo_marker)
+            .unwrap_or_else(|| panic!("{transcript}"));
+        assert!(picker_start < sudo_start, "{transcript}");
+        assert_eq!(fs::read_to_string(&privileged).unwrap(), "privileged");
+    } else {
+        assert!(!privileged.exists());
+    }
+    assert_eq!(
+        fixture.starts(),
+        usize::from(deploys_privileged),
+        "{transcript}"
+    );
+
+    let regular = fixture.target.join("regular");
+    if deploys_ordinary {
+        assert_eq!(fs::read_to_string(&regular).unwrap(), rendered);
+    } else {
+        assert!(!regular.exists());
     }
 }
 
