@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.4](https://github.com/noirbizarre/over/compare/0.11.3..0.11.4) - 2026-12-05
+
+### 🐛 Bug Fixes
+
+- **apply** Prompt before replacing checkout symlinks ([#425](https://github.com/noirbizarre/over/issues/425)) - ([8d7a319](https://github.com/noirbizarre/over/commit/8d7a31909f09031c3bc3589c55d093340381bfe2))
+- **apply** Defer sudo until overlay selection ([#423](https://github.com/noirbizarre/over/issues/423)) - ([bbc7f02](https://github.com/noirbizarre/over/commit/bbc7f028301832e538ae7e8ec7fdafe1616307de))
+
 ## [0.11.3](https://github.com/noirbizarre/over/compare/0.11.2..0.11.3) - 2026-12-04
 
 ### 🐛 Bug Fixes
