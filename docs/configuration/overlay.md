@@ -724,7 +724,8 @@ namespaces. `target`, `uses`, and other Over settings remain outside `data`.
 
 ### Resolution and precedence
 
-All templates and hooks receive three namespaces, also exported by `over data`:
+Ordinary overlay-bound templates and hooks receive three namespaces, also
+exported by `over data`:
 
 - **`data`**: only the current overlay's own mapping. Directory ancestors,
   dependencies, and unrelated host-enabled overlays never contribute values.
@@ -734,7 +735,9 @@ All templates and hooks receive three namespaces, also exported by `over data`:
 - **`overlays`**: the current overlay's transitive `uses` dependencies, each
   retaining its own data. The current overlay itself is excluded.
 
-All three namespaces always exist. A descriptor-less overlay has empty local
+In these contexts, all three namespaces exist. Other rendering scopes have
+exceptions; see [template context](template-context.md) for bootstrap,
+multi-root, and operation-specific behavior. A descriptor-less overlay has empty local
 `data` and `host`. Without a configured host, `host` contains only current defaults;
 if neither declares values it is empty. Lists are complete values, never implicitly
 concatenated. `--no-uses` skips operations but retains dependency metadata and targets.
