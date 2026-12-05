@@ -637,7 +637,7 @@ routing. A detailed entry requires `url` and supports:
 In worktree mode, the default branch worktree is created automatically when
 `worktree` is enabled. A `worktrees` map still enables bare/worktree provisioning
 when `worktree: false`, but suppresses that automatic worktree and changes the
-default for `per_worktree_config`. See the [Git reference](reference.md#git).
+default for `per_worktree_config`. See the [Git reference](reference.md#git-repositories-git).
 Per-worktree config manages `core.bare = false` and `extensions.worktreeConfig`
 in `.git/config`, and `core.bare = true` in `.git/config.worktree`.
 
