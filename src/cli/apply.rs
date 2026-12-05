@@ -52,7 +52,7 @@ pub struct Params {
     #[clap(
         long,
         conflicts_with = "read_only",
-        help = "Convert exact legacy file symlinks to projected checkouts"
+        help = "Convert exact legacy file symlinks to projected checkouts without prompting"
     )]
     migrate_legacy_symlinks: bool,
 

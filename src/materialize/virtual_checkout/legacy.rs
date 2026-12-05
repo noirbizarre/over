@@ -1,4 +1,4 @@
-//! Runtime-only authority to replace exact legacy file symlinks.
+//! Runtime observations and no-follow replacement of projected file symlinks.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,10 +12,22 @@ use crate::desired::{CheckoutScope, DesiredEntry, MaterializationIntent, Provena
 use super::{git, state};
 
 pub(crate) type Links = BTreeMap<PathBuf, Observation>;
+pub(crate) type Unit = (String, PathBuf, PathBuf);
+
+pub(crate) fn unit(entry: &DesiredEntry) -> Option<Unit> {
+    let Provenance::Overlay { overlay, source } = &entry.provenance else {
+        return None;
+    };
+    entry
+        .intent
+        .is_virtual_checkout()
+        .then(|| (overlay.clone(), source.clone(), entry.target.clone()))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Observation {
     payload: PathBuf,
+    exact: bool,
     committed: (Oid, i32),
     #[cfg(unix)]
     identity: unix::Identity,
@@ -34,29 +46,50 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
     let Provenance::Overlay { source, .. } = &entry.provenance else {
         unreachable!();
     };
-    let (repo, managed) = git::discover_source(source)?;
-    let committed = git::scoped_entries(&repo, &git::base_tree(&repo, None)?, &managed, scope)?;
+    let mut committed = None;
     let mut links = Links::new();
-    for path in paths.iter().filter(|path| scope.owns_target(path)) {
+    'paths: for path in paths.iter().filter(|path| scope.owns_target(path)) {
         let destination = entry.target.join(path);
         let access = scope.access.child(path, false);
-        let metadata = match access.fs.metadata(&destination, false) {
-            Ok(metadata) => metadata,
-            Err(error) if crate::target_fs::is_not_found(&error) => continue,
-            // Initial checkout classification handles structural conflicts.
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotADirectory) =>
-            {
-                continue;
+        // Leave structural conflicts to checkout classification. Never treat a link
+        // below an obstructed parent as an independently replaceable leaf.
+        let mut current = entry.target.clone();
+        for component in std::iter::once(None).chain(path.components().map(Some)) {
+            if let Some(component) = component {
+                current.push(component);
             }
-            Err(error) => return Err(error),
-        };
-        if !metadata.is_symlink() {
-            continue;
+            let relative = current.strip_prefix(&entry.target)?;
+            let leaf = current == destination;
+            match scope
+                .access
+                .child(relative, !leaf)
+                .fs
+                .metadata(&current, false)
+            {
+                Ok(metadata) if leaf && metadata.is_symlink() => break,
+                Ok(metadata) if !leaf && metadata.is_dir() => continue,
+                Ok(_) => continue 'paths,
+                Err(error) if crate::target_fs::is_not_found(&error) => continue 'paths,
+                Err(error)
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotADirectory) =>
+                {
+                    continue 'paths;
+                }
+                Err(error) => return Err(error),
+            }
         }
-        let Some(&version) = committed.get(path) else {
+        if committed.is_none() {
+            let (repo, managed) = git::discover_source(source)?;
+            committed = Some(git::scoped_entries(
+                &repo,
+                &git::base_tree(&repo, None)?,
+                &managed,
+                scope,
+            )?);
+        }
+        let Some(&version) = committed.as_ref().and_then(|entries| entries.get(path)) else {
             anyhow::bail!(
                 "cannot migrate '{}': no owned committed file to install",
                 destination.display()
@@ -64,20 +97,17 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
         };
         // A checkout scope is routed as a unit: its destination and source
         // roots already incorporate the mapping, and ordinary leaves keep their names.
-        let payload = source.join(path);
-        ensure!(
-            access.fs.read_link(&destination)?.as_os_str() == payload.as_os_str(),
-            "cannot migrate '{}': not an exact legacy link; unapply with the old configuration at its original source path",
-            destination.display()
-        );
         ensure!(
             !access.fs.is_privileged(),
             "legacy symlink migration does not support sudo targets"
         );
         links.insert(
             path.clone(),
-            Observation::capture(&entry.target, &destination, payload, version)?,
+            Observation::capture(&entry.target, &destination, &source.join(path), version)?,
         );
+    }
+    if links.is_empty() {
+        return Ok(());
     }
     let mut scope = scope.clone();
     scope.legacy_links = Some(Arc::new(links));
@@ -93,29 +123,26 @@ pub(crate) fn observation<'a>(scope: &'a CheckoutScope, path: &Path) -> Option<&
 pub(crate) fn observations(
     entries: &[DesiredEntry],
     participant: Option<&str>,
-) -> BTreeMap<(PathBuf, PathBuf), Arc<Links>> {
+) -> BTreeMap<Unit, Arc<Links>> {
     entries
         .iter()
         .filter_map(|entry| {
-            let Provenance::Overlay { overlay, source } = &entry.provenance else {
-                return None;
-            };
-            if !entry.intent.is_virtual_checkout()
-                || participant.is_some_and(|name| name != overlay)
-            {
+            let unit = unit(entry)?;
+            if participant.is_some_and(|name| name != unit.0) {
                 return None;
             }
             let links = entry.intent.checkout_scope().legacy_links?;
-            (!links.is_empty()).then(|| ((source.clone(), entry.target.clone()), links))
+            Some((unit, links))
         })
         .collect()
 }
 
 impl Observation {
     #[cfg(unix)]
-    fn capture(root: &Path, path: &Path, payload: PathBuf, committed: (Oid, i32)) -> Result<Self> {
-        let identity = unix::Identity::capture(root, path, &payload)?;
+    fn capture(root: &Path, path: &Path, expected: &Path, committed: (Oid, i32)) -> Result<Self> {
+        let (identity, payload) = unix::Identity::capture(root, path)?;
         Ok(Self {
+            exact: payload.as_os_str() == expected.as_os_str(),
             payload,
             committed,
             identity,
@@ -123,8 +150,12 @@ impl Observation {
     }
 
     #[cfg(not(unix))]
-    fn capture(_: &Path, _: &Path, _: PathBuf, _: (Oid, i32)) -> Result<Self> {
+    fn capture(_: &Path, _: &Path, _: &Path, _: (Oid, i32)) -> Result<Self> {
         anyhow::bail!("legacy symlink migration is not supported on this platform");
+    }
+
+    pub(crate) fn is_exact(&self) -> bool {
+        self.exact
     }
 
     #[cfg(unix)]
@@ -154,6 +185,13 @@ impl Observation {
         logical: &Path,
         destination: &Path,
     ) -> Result<()> {
+        if !self.exact {
+            return crate::ui::info(format!(
+                "Destination symlink '{}' (payload {:?}) is not an exact legacy link; replacing it installs the committed file and leaves its referent untouched",
+                destination.display(),
+                self.payload,
+            ));
+        }
         let bytes = crate::crypt::policy::materialized_blob(repo, logical, self.committed.0)?;
         let difference = match self.payload.symlink_metadata() {
             Ok(metadata) if metadata.is_file() => {
@@ -315,17 +353,19 @@ mod unix {
     }
 
     impl Identity {
-        pub(super) fn capture(root: &Path, path: &Path, payload: &Path) -> Result<Self> {
+        pub(super) fn capture(root: &Path, path: &Path) -> Result<(Self, PathBuf)> {
+            use std::os::unix::ffi::OsStrExt;
+
             let (location, dir) = open_parent(root, path)?;
-            Ok(Self {
+            let name = Path::new(path.file_name().context("missing migration filename")?);
+            let payload = readlinkat(&dir, name, Vec::new())?;
+            let payload = PathBuf::from(std::ffi::OsStr::from_bytes(payload.to_bytes()));
+            let identity = Self {
                 location,
                 parent: fstat(&dir)?,
-                link: inspect_link(
-                    &dir,
-                    Path::new(path.file_name().context("missing migration filename")?),
-                    payload,
-                )?,
-            })
+                link: inspect_link(&dir, name, &payload)?,
+            };
+            Ok((identity, payload))
         }
 
         pub(super) fn open_verified(
@@ -540,7 +580,7 @@ mod unix {
 
     #[cfg(test)]
     mod tests {
-        use super::{Identity, Observation, Replacement};
+        use super::{Observation, Replacement};
         use std::fs;
         use std::os::unix::fs::symlink;
         use std::path::Path;
@@ -551,11 +591,13 @@ mod unix {
             let path = Path::new("nested/target");
             let payload = root.join("source");
             symlink(&payload, root.join(path)).unwrap();
-            let observation = Observation {
-                identity: Identity::capture(root, &root.join(path), &payload).unwrap(),
-                payload,
-                committed: (git2::Oid::zero(), 0o100644),
-            };
+            let observation = Observation::capture(
+                root,
+                &root.join(path),
+                &payload,
+                (git2::Oid::ZERO_SHA1, 0o100644),
+            )
+            .unwrap();
             Replacement::prepare(root, path, &observation, b"committed", 0o100644).unwrap()
         }
 

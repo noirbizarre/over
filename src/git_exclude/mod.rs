@@ -644,9 +644,16 @@ pub fn reconcile(targets: &[ManagedTarget]) -> Result<ExcludeReport> {
 /// Include scaffolding as discovery anchors, so an entirely ignored overlay
 /// can remove its old block without excluding the scaffolding itself.
 pub fn reconcile_desired(desired: &DesiredTree) -> Result<ExcludeReport> {
+    reconcile_applied(desired, false)
+}
+
+pub(crate) fn reconcile_applied(
+    desired: &DesiredTree,
+    retain_existing: bool,
+) -> Result<ExcludeReport> {
     let mut report = ExcludeReport::default();
     for expectation in expectations(discover_desired_groups(desired)?)?.into_values() {
-        reconcile_expectation(expectation, &mut report)?;
+        reconcile_expectation_with(expectation, &mut report, retain_existing)?;
     }
     Ok(report)
 }
@@ -993,6 +1000,14 @@ fn compute_expectation_with(
 
 /// Reconcile a single (repository, overlay) group's exclude block.
 fn reconcile_expectation(expectation: GroupExpectation, report: &mut ExcludeReport) -> Result<()> {
+    reconcile_expectation_with(expectation, report, false)
+}
+
+fn reconcile_expectation_with(
+    mut expectation: GroupExpectation,
+    report: &mut ExcludeReport,
+    retain_existing: bool,
+) -> Result<()> {
     for conflict in &expectation.tracked_conflicts {
         ui::warn(format!(
             "'{}' is already tracked by the repository at '{}' — not excluding it \
@@ -1018,7 +1033,25 @@ fn reconcile_expectation(expectation: GroupExpectation, report: &mut ExcludeRepo
         String::new()
     };
 
-    let new_content = match partial::find_block(&current, &expectation.marker) {
+    let existing_block = partial::find_block(&current, &expectation.marker);
+    if retain_existing && let BlockState::Found(existing) = &existing_block {
+        // A declined checkout remains deployed in its previous layout. Keep
+        // its protection while adding excludes for independently applied paths.
+        let previous: BTreeSet<_> = existing.lines().collect();
+        let missing: Vec<_> = expectation
+            .expected_content
+            .lines()
+            .filter(|line| !previous.contains(line))
+            .collect();
+        expectation.expected_content = if missing.is_empty() {
+            existing.to_string()
+        } else if existing.is_empty() {
+            missing.join("\n")
+        } else {
+            format!("{existing}\n{}", missing.join("\n"))
+        };
+    }
+    let new_content = match existing_block {
         BlockState::Malformed => {
             report.malformed.push(exclude_path.clone());
             ui::warn(format!(

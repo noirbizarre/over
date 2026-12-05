@@ -61,12 +61,15 @@ Options:
   conflicting directories. Checkout disposal requires separate confirmation
   or `--discard-checkout`; force alone is insufficient. Ownership and mapping
   boundaries cannot be overridden. See [Safety and recovery](../usage/safety.md).
-- After switching from `symlink` to `checkout` mode, preview conversions with
-  `over apply --dry-run --migrate-legacy-symlinks [NAMES]...`. The preview shows
-  which links would be replaced and whether the source worktree differs from the
-  committed files to be installed. Run again without `--dry-run` to convert them.
-  Conversion requires exact links to the current source, works in shared targets
-  on Unix without sudo, and is incompatible with `--read-only`.
+- When initializing a projected checkout over existing file symlinks, interactive
+  apply offers **Skip** (Enter or **S**) or **Replace** (**R**). Skip leaves the
+  affected checkout unit untouched so you can retry it. Replace installs committed
+  files at the link paths without touching their referents. For exact legacy links,
+  Over shows whether the source worktree differs from the committed files.
+  `--migrate-legacy-symlinks` preapproves exact links only; other links still require
+  a choice. `--no-prompt` refuses unresolved link conflicts, even with `--force`.
+  Use `--dry-run` to preview without making a choice. Replacement works in shared
+  targets on Unix without sudo and is unavailable with `--read-only`.
 - Generated symlink-mode files (templates or extension-stripped outputs) have no
   interactive conflict menu or Absorb/write-back choice. An unmanaged destination
   fails unless `--force` authorizes a non-directory replacement. Directory

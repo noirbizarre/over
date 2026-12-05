@@ -50,13 +50,19 @@ while time.monotonic() < deadline:
     output += block
     pending += block
     if sent < len(steps) and steps[sent][0].encode() in pending:
-        prompt, answer = steps[sent]
+        prompt, answer, *recreate_symlink = steps[sent]
         if "passphrase" in prompt or "PIN" in prompt or "Secret value" in prompt:
             ready = time.monotonic() + 2
             while termios.tcgetattr(fd)[3] & termios.ECHO:
                 if time.monotonic() >= ready:
                     raise RuntimeError("secret input did not disable echo")
                 time.sleep(0.01)
+        if recreate_symlink:
+            # Replace the inode while preserving the link's payload before answering.
+            path, = recreate_symlink
+            replacement = path + ".pty-replacement"
+            os.symlink(os.readlink(path), replacement)
+            os.replace(replacement, path)
         if answer == "\x03":
             os.killpg(pid, signal.SIGINT)
         else:
