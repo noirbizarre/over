@@ -68,12 +68,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .ok_or_else(|| anyhow!("could not determine home directory"))?;
 
     let overlays = match (&args.name, args.all) {
-        (Some(name), _) => vec![repo.get(name)?],
-        // An explicit all-selection must not succeed with silently omitted overlays.
-        (None, true) => repo
-            .inspect_overlays()?
-            .into_iter()
-            .collect::<Result<Vec<_>>>()?,
+        (Some(name), _) => vec![Ok(repo.get(name)?)],
+        (None, true) => repo.inspect_overlays()?,
         (None, false) => {
             let ctx = Context::builder()
                 .read_only(true)
@@ -83,11 +79,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             match tokio::task::spawn_blocking(move || crate::selection::infer_or_host(&ctx))
                 .await??
             {
-                Some(overlay) => vec![overlay],
-                None => repo
-                    .inspect_overlays()?
-                    .into_iter()
-                    .collect::<Result<Vec<_>>>()?,
+                Some(overlay) => vec![Ok(overlay)],
+                None => repo.inspect_overlays()?,
             }
         }
     };
@@ -106,18 +99,35 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     };
     let mut seen = std::collections::BTreeSet::new();
     let mut linked_paths = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
-    for overlay in &overlays {
-        let report = build_overlay_diff(&repo, &root, overlay, args.no_uses, views.clone()).await?;
+    let mut failures = 0;
+    for overlay in overlays {
+        let overlay = match overlay {
+            Ok(overlay) => overlay,
+            Err(error) => {
+                ui::warn(format!("{error:#}"))?;
+                failures += 1;
+                continue;
+            }
+        };
+        let report =
+            match build_overlay_diff(&repo, &root, &overlay, args.no_uses, views.clone()).await {
+                Ok(report) => report,
+                Err(error) => {
+                    ui::warn(format!("Overlay {}: {error:#}", overlay.name))?;
+                    failures += 1;
+                    continue;
+                }
+            };
         let _pause = ui::progress::pause()?;
         for diagnostic in &report.diagnostics {
             ui::warn(diagnostic)?;
         }
         for mut comparison in report.comparisons {
-            if comparison.trees.is_none() {
-                let paths = linked_paths
-                    .entry((comparison.repository.clone(), comparison.view))
-                    .or_default();
-                comparison.scope.retain(|path| paths.insert(path.clone()));
+            if comparison.trees.is_none()
+                && let Some(paths) =
+                    linked_paths.get(&(comparison.repository.clone(), comparison.view))
+            {
+                comparison.scope.retain(|path| !paths.contains(path));
             }
             if comparison.scope.is_empty() {
                 continue;
@@ -129,11 +139,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 comparison.view,
                 comparison.trees,
             );
-            if !seen.insert(key) {
+            if seen.contains(&key) {
                 continue;
             }
             ui::warn(format!(
-                "Overlay {} — repository {} — {}{}\n  scope: {}",
+                "Overlay {} — repository {} — {}{}",
                 crate::ui::style::overlay(&overlay.name).for_stderr(),
                 crate::ui::style::repository(comparison.repository.display()).for_stderr(),
                 if comparison.view == View::Staged {
@@ -145,20 +155,28 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                     .baseline
                     .as_ref()
                     .map(|base| format!(" ({base})"))
-                    .unwrap_or_default(),
-                comparison
-                    .scope
-                    .iter()
-                    .map(|path| crate::ui::style::path(path.display())
-                        .for_stderr()
-                        .to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .unwrap_or_default()
             ))?;
-            comparison.present(args.difftool).await?;
+            if let Err(error) = comparison.present(args.difftool).await {
+                ui::warn(format!("Overlay {}: {error:#}", overlay.name))?;
+                failures += 1;
+                continue;
+            }
+            if comparison.trees.is_none() {
+                linked_paths
+                    .entry((comparison.repository.clone(), comparison.view))
+                    .or_default()
+                    .extend(comparison.scope.iter().cloned());
+            }
+            seen.insert(key);
         }
     }
 
+    if failures > 0 {
+        return Err(anyhow!(
+            "diff failed for {failures} overlay or comparison(s)"
+        ));
+    }
     Ok(())
 }
 
