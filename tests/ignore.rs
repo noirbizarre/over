@@ -494,17 +494,32 @@ fn migrating_a_legacy_symlink_directory_to_checkout_preserves_newly_ignored_link
         "ov/over.toml",
         "target = '~/target'\n[[rules]]\npath = 'app'\nmode = 'checkout'\n",
     );
-    let mut command = fixture.command("apply");
-    command
+    let diagnostic = if cfg!(unix) {
+        "legacy symlink conflict"
+    } else {
+        "unapply the old layout first"
+    };
+    fixture
+        .command("apply")
         .args(["ov", "--verbose", "--no-prompt", "--target"])
-        .arg(&fixture.home);
-    let output = command.output().unwrap();
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(text.contains("unapply the old layout first"), "{text}");
+        .arg(&fixture.home)
+        .assert()
+        .failure()
+        .stderr(contains(diagnostic));
+    let selected = fixture.home.join("target/app/file");
+    assert!(selected.is_symlink());
+
+    #[cfg(unix)]
+    {
+        fixture
+            .command("apply")
+            .args(["ov", "--migrate-legacy-symlinks", "--no-prompt", "--target"])
+            .arg(&fixture.home)
+            .assert()
+            .success();
+        assert!(selected.symlink_metadata().unwrap().is_file());
+        assert_eq!(fs::read_to_string(selected).unwrap(), "selected");
+    }
     assert!(fixture.home.join("target/app/secret.pem").is_symlink());
     assert_eq!(
         fs::read_to_string(fixture.home.join("target/app/secret.pem")).unwrap(),

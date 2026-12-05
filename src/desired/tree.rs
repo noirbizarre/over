@@ -641,7 +641,11 @@ fn validate_checkout_sources(
 }
 
 fn discovers_checkout_links(ctx: &exec::Context, purpose: EntryPurpose) -> bool {
-    purpose == EntryPurpose::Apply && !ctx.source_read_only
+    // Implicit discovery needs the Unix no-follow writer. On other platforms,
+    // ordinary apply retains strict overlap checks unless migration was explicit.
+    purpose == EntryPurpose::Apply
+        && !ctx.source_read_only
+        && (cfg!(unix) || ctx.migrate_legacy_symlinks)
 }
 
 fn attach_source_policy(entries: &mut [DesiredEntry], policy: &Arc<SourcePolicy>) {
