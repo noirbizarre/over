@@ -458,9 +458,13 @@ fn build_inner(
     if stack.contains(&overlay.name) {
         stack.push(overlay.name.clone());
         anyhow::bail!(
-            "Cycle detected: overlay '{}' forms a cycle (path: {})",
-            overlay.name,
-            stack.join(" -> ")
+            "Cycle detected: overlay {} forms a cycle (path: {})",
+            crate::ui::style::overlay(&overlay.name).for_stderr(),
+            stack
+                .iter()
+                .map(|name| crate::ui::style::overlay(name).for_stderr().to_string())
+                .collect::<Vec<_>>()
+                .join(" -> ")
         );
     }
     stack.push(overlay.name.clone());
@@ -472,9 +476,12 @@ fn build_inner(
             tracing::debug!(overlay = %overlay.name, "skipping uses (--no-uses)");
         } else {
             for name in uses {
-                let used = ctx
-                    .resolved_overlay(name)
-                    .with_context(|| format!("used overlay '{}' not found", name))?;
+                let used = ctx.resolved_overlay(name).with_context(|| {
+                    format!(
+                        "used overlay {} not found",
+                        crate::ui::style::overlay(name).for_stderr()
+                    )
+                })?;
                 let sub_ctx = ctx.with_overlay(used.clone());
                 build_inner(&sub_ctx, &used, visited, stack, entries, sources, purpose)?;
             }

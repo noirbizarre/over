@@ -74,7 +74,11 @@ pub struct Params {
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     if cli.debug {
-        tracing::debug!(?cli, "CLI args");
+        tracing::debug!(
+            dry_run = args.dry_run,
+            read_only = args.read_only,
+            "CLI args"
+        );
     }
 
     let home = cli.resolve_home()?;
@@ -83,7 +87,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         crate::materialize::ephemeral::validate_source(&repo.root)?;
     }
     if cli.debug {
-        tracing::debug!(?repo, "repository");
+        tracing::debug!(root = %style::repository(repo.root.display()).for_stderr(), "repository");
     }
 
     let root = args
@@ -120,27 +124,31 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     if let Some(mut exclusions) = exclusions {
         let prepared = tokio::task::spawn_blocking(move || {
             let result = (|| -> Result<_> {
-                let overlays =
-                    if names.is_empty() {
-                        super::selection::apply_with_exclusions(
-                            &selection_ctx,
-                            &execution_ctx,
-                            &mut exclusions,
-                        )?
-                        .into_iter()
-                        .collect::<Vec<_>>()
-                    } else {
-                        let mut overlays = Vec::new();
-                        for name in names {
-                            let canonical = execution_ctx.repository.canonical_name(&name)?;
-                            if !exclusions.excludes(&canonical) {
-                                overlays.push(execution_ctx.repository.get(&name).with_context(
-                                    || format!("could not select overlay '{name}'"),
-                                )?);
-                            }
+                let overlays = if names.is_empty() {
+                    super::selection::apply_with_exclusions(
+                        &selection_ctx,
+                        &execution_ctx,
+                        &mut exclusions,
+                    )?
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                } else {
+                    let mut overlays = Vec::new();
+                    for name in names {
+                        let canonical = execution_ctx.repository.canonical_name(&name)?;
+                        if !exclusions.excludes(&canonical) {
+                            overlays.push(execution_ctx.repository.get(&name).with_context(
+                                || {
+                                    format!(
+                                        "could not select overlay {}",
+                                        style::overlay(&name).for_stderr()
+                                    )
+                                },
+                            )?);
                         }
-                        overlays
-                    };
+                    }
+                    overlays
+                };
                 // Empty roots otherwise activate metadata's host fallback and repository hooks.
                 if overlays.is_empty() {
                     return Ok(None);
@@ -171,8 +179,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             .map(|name| {
                 execution_ctx.repository.get(name).with_context(|| {
                     format!(
-                        "could not select overlay '{name}' from {}",
-                        execution_ctx.repository.root.display()
+                        "could not select overlay {} from {}",
+                        style::overlay(name).for_stderr(),
+                        style::repository(execution_ctx.repository.root.display()).for_stderr()
                     )
                 })
             })
@@ -180,7 +189,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     })
     .await??;
     if cli.debug {
-        tracing::debug!(?overlays, "resolved overlays");
+        let names = overlays
+            .iter()
+            .map(|overlay| style::overlay(&overlay.name).for_stderr().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        tracing::debug!(overlays = %names, "resolved overlays");
     }
 
     let ctx = ctx.resolve_data_many(&overlays)?;
@@ -191,14 +205,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             ui::warn(format!(
                 "{} {} {}: {}",
                 emojis::crossmark().for_stderr(),
-                style::heading("Failed to apply overlays"),
-                style::overlay(
-                    &overlays
-                        .iter()
-                        .map(|overlay| overlay.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
+                style::heading("Failed to apply overlays").for_stderr(),
+                overlays
+                    .iter()
+                    .map(|overlay| style::overlay(&overlay.name).for_stderr().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 e,
             ))
             .ok();

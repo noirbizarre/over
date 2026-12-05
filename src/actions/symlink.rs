@@ -12,7 +12,6 @@ use symlink::{symlink_dir, symlink_file};
 
 use crate::exec::{Action, Context, Ctx};
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 #[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -58,8 +57,8 @@ impl fmt::Display for EnsureSymlink {
             "{} {} {} -> {} ({})",
             emojis::LINK,
             style::white(format!("{kind}:")),
-            short_path(&self.source.to_string_lossy()),
-            short_path(&self.target.to_string_lossy()),
+            style::path(self.source.display()),
+            style::path(self.target.display()),
             kind,
         )
     }
@@ -112,7 +111,7 @@ impl Action for EnsureSymlink {
 
             if let Some(parent) = target.parent() {
                 // A file-level target rule can place a sidecar outside all source-directory scaffolds.
-                fs::create_dir_all(parent).with_context(|| format!("failed to create link parent '{}'", parent.display()))?;
+                fs::create_dir_all(parent).with_context(|| format!("failed to create link parent {}", style::path(parent.display()).for_stderr()))?;
             }
 
             match link_type {

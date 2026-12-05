@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand, crate_name};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, crate_name};
 
 use crate::ui::style::clap_styles;
 
@@ -59,6 +59,20 @@ pub struct CLI {
 
     #[clap(subcommand)]
     cmd: Option<Commands>,
+}
+
+fn interactive_command() -> clap::Command {
+    let command = CLI::command();
+    let Some(path) = std::env::var_os("OVER_HOME") else {
+        return command;
+    };
+    // Keep completion descriptions static and keep the original parser value.
+    command.mut_arg("home", |arg| {
+        let path = crate::utils::short_path(&path.to_string_lossy());
+        arg.hide_env(true).help(format!(
+            "Configuration and overlays root [env: OVER_HOME={path}]"
+        ))
+    })
 }
 
 #[derive(Subcommand, Debug)]
@@ -188,10 +202,23 @@ impl std::fmt::Display for StatusReportDisplayed {
 impl std::error::Error for StatusReportDisplayed {}
 
 pub async fn main() -> Result<()> {
-    let args = match CLI::try_parse() {
+    let args = match interactive_command()
+        .try_get_matches()
+        .and_then(|mut matches| CLI::from_arg_matches_mut(&mut matches))
+    {
         Ok(args) => args,
-        Err(error) => {
+        Err(mut error) => {
             // Clap's automatic exit bypasses our presentation boundary, including env paths in help.
+            use clap::error::{ContextKind, ContextValue, ErrorKind};
+            if error.kind() == ErrorKind::UnknownArgument
+                && let Some(ContextValue::String(argument)) = error.get(ContextKind::InvalidArg)
+                && std::path::Path::new(argument).is_absolute()
+            {
+                error.insert(
+                    ContextKind::InvalidArg,
+                    ContextValue::String(crate::utils::short_path(argument)),
+                );
+            }
             print_parser_message(&error.render(), error.use_stderr())?;
             std::process::exit(error.exit_code());
         }
@@ -289,8 +316,7 @@ pub async fn main() -> Result<()> {
             git::execute(&args, cmd).await?;
         }
         None => {
-            use clap::CommandFactory;
-            print_parser_message(&CLI::command().render_help(), false)?;
+            print_parser_message(&interactive_command().render_help(), false)?;
         }
     }
     Ok(())
@@ -307,7 +333,6 @@ fn print_parser_message(message: &clap::builder::StyledStr, stderr: bool) -> Res
     } else {
         message.to_string()
     };
-    let rendered = crate::utils::short_paths(&rendered);
     let term = if stderr {
         console::Term::stderr()
     } else {

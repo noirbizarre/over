@@ -406,7 +406,7 @@ fn finish(snapshot: &Snapshot, edits: Edits, live: bool, dry_run: bool) -> Resul
         ui::info(format!(
             "{} {}",
             if dry_run { "Would update" } else { "Update" },
-            file.path.display()
+            crate::ui::style::path(file.path.display())
         ))?;
     }
     if dry_run {

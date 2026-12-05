@@ -3,7 +3,6 @@ use std::fmt;
 use crate::desired::{DesiredEntry, MaterializationIntent};
 use crate::overlays::FileMode;
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 use super::actual::ActualState;
 
@@ -90,13 +89,13 @@ pub struct PlanStep {
 
 impl fmt::Display for PlanStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let target = short_path(&self.entry.target.to_string_lossy());
+        let target = style::path(self.entry.target.display());
 
         match (&self.entry.intent, &self.operation) {
             (MaterializationIntent::EphemeralFile(file), operation) => write!(
                 f,
                 "ephemeral file: {target} from {} ({operation:?})",
-                file.source.display()
+                style::path(file.source.display())
             ),
             (_, Operation::RepairMetadata { current, desired }) => {
                 write!(f, "metadata: {target} ({current} -> {desired})")
@@ -104,7 +103,7 @@ impl fmt::Display for PlanStep {
             (MaterializationIntent::RenderedFile(file), operation) => write!(
                 f,
                 "rendered file: {target} from {} ({operation:?})",
-                file.source.display()
+                style::path(file.source.display())
             ),
             (_, Operation::NeedsUnlock) => {
                 write!(
@@ -149,7 +148,7 @@ impl fmt::Display for PlanStep {
                 "{} {} {} -> {}",
                 emojis::LINK,
                 style::white("link:"),
-                short_path(&source.to_string_lossy()),
+                style::path(source.display()),
                 target,
             ),
             (
@@ -163,7 +162,7 @@ impl fmt::Display for PlanStep {
                 style::white("link:"),
                 target,
                 style::white("already linked to"),
-                short_path(&source.to_string_lossy()),
+                style::path(source.display()),
             ),
             (
                 MaterializationIntent::SymlinkFile { source, .. }
@@ -176,7 +175,7 @@ impl fmt::Display for PlanStep {
                 style::severity("conflict:", style::Severity::Error),
                 target,
                 current,
-                short_path(&source.to_string_lossy()),
+                style::path(source.display()),
             ),
             (MaterializationIntent::Checkout, Operation::Create) => write!(
                 f,

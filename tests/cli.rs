@@ -9,6 +9,46 @@ use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+#[cfg(unix)]
+#[test]
+fn missing_overlay_styles_the_name_and_directory_without_decorative_quotes() -> TestResult {
+    let home = TempDir::new()?;
+    let run = |colored: bool| -> Result<String, Box<dyn Error>> {
+        let mut command = Command::cargo_bin("over")?;
+        command.env("HOME", home.path());
+        if colored {
+            command.env_remove("NO_COLOR").env("CLICOLOR_FORCE", "1");
+        } else {
+            command.env("NO_COLOR", "1").env_remove("CLICOLOR_FORCE");
+        }
+        let output = command
+            .arg("--home")
+            .arg(home.path().join("source dir"))
+            .args(["diff", "apps/kittyy"])
+            .assert()
+            .failure()
+            .get_output()
+            .stderr
+            .clone();
+        Ok(String::from_utf8(output)?)
+    };
+    let plain = run(false)?;
+    let colored = run(true)?;
+    assert!(
+        plain.contains(
+            "overlay apps/kittyy not found (no such directory: ~/source dir/apps/kittyy)"
+        ),
+        "{plain}"
+    );
+    assert!(colored.contains("\x1b[36mapps/kittyy\x1b["), "{colored:?}");
+    assert!(
+        colored.contains("\x1b[34m~/source dir/apps/kittyy\x1b["),
+        "{colored:?}"
+    );
+    assert_eq!(console::strip_ansi_codes(&colored), plain);
+    Ok(())
+}
+
 #[rstest]
 #[case::root(vec!["--help"])]
 #[case::nested(vec!["user", "key", "--help"])]
@@ -1084,13 +1124,13 @@ fn lint_groups_transitive_dependency_warnings_under_alphabetical_headings() -> T
     assert_eq!(headings, ["alpha", "middle", "zulu"]);
     for name in ["alpha", "middle"] {
         assert!(
-            stdout.contains(&format!("{name}\n  warning: depends on overlay \"zulu\"")),
+            stdout.contains(&format!("{name}\n  warning: depends on overlay zulu")),
             "{stdout}"
         );
     }
     assert!(stdout.contains("zulu\n  error:"), "{stdout}");
     assert!(
-        stdout.contains("    = fix the errors in \"zulu\" first"),
+        stdout.contains("    = fix the errors in zulu first"),
         "{stdout}"
     );
     Command::cargo_bin("over")?

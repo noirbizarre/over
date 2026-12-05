@@ -75,9 +75,7 @@ impl Progress {
             .map(|(_, message)| message.as_str())
             .collect::<Vec<_>>()
             .join(" · ");
-        self.0
-            .spinner
-            .set_message(crate::utils::short_paths(&message));
+        self.0.spinner.set_message(message);
     }
 
     pub(crate) fn bar(&self, length: u64) -> Bar {
@@ -285,8 +283,7 @@ impl Write for TraceWriter {
         if !self.0.is_empty() {
             with_output(|| -> io::Result<()> {
                 let mut stderr = io::stderr().lock();
-                let message = crate::utils::short_paths(&String::from_utf8_lossy(&self.0));
-                stderr.write_all(message.as_bytes())?;
+                stderr.write_all(&self.0)?;
                 stderr.flush()
             })?;
             self.0.clear();
@@ -347,15 +344,12 @@ mod tests {
     }
 
     #[test]
-    fn phase_messages_abbreviate_home_paths_without_changing_stored_messages() {
+    fn phase_messages_are_displayed_verbatim() {
         let home = dirs::home_dir().unwrap();
         let progress = Progress::default();
         let message = format!("Applying {}", home.join("overlay").display());
         let phase = progress.phase(message.clone());
-        assert_eq!(
-            progress.0.spinner.message(),
-            format!("Applying ~{}overlay", std::path::MAIN_SEPARATOR)
-        );
+        assert_eq!(progress.0.spinner.message(), message);
         assert!(
             progress
                 .0
@@ -367,7 +361,10 @@ mod tests {
                 .any(|(_, value)| value == &message)
         );
         phase.set_message(format!("Checking {}", home.display()));
-        assert_eq!(progress.0.spinner.message(), "Checking ~");
+        assert_eq!(
+            progress.0.spinner.message(),
+            format!("Checking {}", home.display())
+        );
     }
 
     #[test]

@@ -1,11 +1,45 @@
+use std::fmt;
+
 use console::{Term, style};
 
 use anyhow::Result;
 
-/// Write human-readable output, abbreviating path tokens at the presentation boundary.
-/// Use [`literal`] for payloads such as file previews and commit subjects.
+/// A diagnostic shared by library and terminal callers. Its plain display keeps
+/// raw paths; the CLI renders known fields independently when it writes the chain.
+#[derive(Debug)]
+pub(crate) struct MissingOverlay {
+    pub name: String,
+    pub directory: std::path::PathBuf,
+}
+
+impl fmt::Display for MissingOverlay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "overlay {} not found (no such directory: {})",
+            self.name,
+            self.directory.display()
+        )
+    }
+}
+
+impl std::error::Error for MissingOverlay {}
+
+fn error_frame(error: &(dyn std::error::Error + 'static)) -> String {
+    if let Some(missing) = error.downcast_ref::<MissingOverlay>() {
+        format!(
+            "overlay {} not found (no such directory: {})",
+            super::style::overlay(&missing.name).for_stderr(),
+            super::style::path(missing.directory.display()).for_stderr(),
+        )
+    } else {
+        error.to_string()
+    }
+}
+
+/// Write human-readable output. Format path and overlay fields at the call site.
 pub fn info(msg: impl AsRef<str>) -> Result<()> {
-    literal(crate::utils::short_paths(msg.as_ref()))
+    literal(msg)
 }
 
 /// Write literal content without interpreting home-looking strings as path labels.
@@ -20,9 +54,8 @@ pub fn literal(msg: impl AsRef<str>) -> Result<()> {
 /// [`info`], for user-facing warnings that aren't a full error chain (see
 /// [`display_error`] for that).
 pub fn warn(msg: impl AsRef<str>) -> Result<()> {
-    let msg = crate::utils::short_paths(msg.as_ref());
     let term = Term::stderr();
-    super::progress::with_output(|| term.write_line(&msg))?;
+    super::progress::with_output(|| term.write_line(msg.as_ref()))?;
     Ok(())
 }
 
@@ -59,7 +92,7 @@ pub fn init_tracing(verbose: bool, debug: bool) {
 ///
 /// Produces styled output like:
 /// ```text
-/// ✘ error: overlay "foo" not found
+/// ✘ error: overlay foo not found
 ///   caused by: no descriptor file at path
 /// ```
 pub fn display_error(err: &anyhow::Error) {
@@ -73,8 +106,8 @@ pub fn display_error(err: &anyhow::Error) {
         let _ = term.write_line(&format!(
             "{} {} {}",
             super::emojis::crossmark().for_stderr().bold(),
-            style("error:").red().bold(),
-            crate::utils::short_paths(&top.to_string()),
+            style("error:").for_stderr().red().bold(),
+            error_frame(top),
         ));
     }
 
@@ -82,8 +115,8 @@ pub fn display_error(err: &anyhow::Error) {
     for cause in chain {
         let _ = term.write_line(&format!(
             "  {} {}",
-            style("caused by:").dim(),
-            crate::utils::short_paths(&cause.to_string()),
+            style("caused by:").for_stderr().dim(),
+            error_frame(cause),
         ));
     }
 }

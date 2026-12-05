@@ -29,7 +29,6 @@ use crate::actions::symlink::LinkType;
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent};
 use crate::plan::{Operation, Plan};
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 /// The status of a single [`DesiredEntry`] — a closed set covering every
 /// entry kind uniformly (directories, symlinks, and git checkouts alike),
@@ -98,7 +97,7 @@ pub struct EntryStatus {
 
 impl fmt::Display for EntryStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let target = style::path(short_path(&self.entry.target.to_string_lossy()));
+        let target = style::path(self.entry.target.display());
         let label = |text| style::severity(text, self.status.severity());
         match &self.status {
             Status::Locked => write!(

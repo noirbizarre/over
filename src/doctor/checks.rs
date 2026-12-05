@@ -11,6 +11,7 @@ use anyhow::{Context as _, Result};
 
 use crate::materialize::virtual_checkout::state::{self as vc_state, VirtualCheckoutState};
 use crate::overlays::Repository;
+use crate::ui::style;
 use crate::xdg::XdgDirs;
 use crate::xdg::state::StateFile;
 
@@ -25,7 +26,7 @@ pub fn environment_findings() -> Vec<Finding> {
     match which::which("git") {
         Ok(path) => findings.push(Finding::ok(format!(
             "git found on PATH ({})",
-            path.display()
+            style::path(path.display())
         ))),
         Err(_) => findings.push(Finding::warning(
             "git was not found on PATH — git-based overlays, checkouts, and virtual checkouts \
@@ -39,12 +40,12 @@ pub fn environment_findings() -> Vec<Finding> {
             match probe_writable(&state_dir) {
                 Ok(()) => findings.push(Finding::ok(format!(
                     "XDG state directory is writable ({})",
-                    state_dir.display()
+                    style::path(state_dir.display())
                 ))),
                 Err(e) => findings.push(Finding::error(format!(
-                    "XDG state directory '{}' is not writable: {e} (over sync and virtual \
+                    "XDG state directory {} is not writable: {e} (over sync and virtual \
                      checkouts persist bookkeeping there and will fail)",
-                    state_dir.display()
+                    style::path(state_dir.display())
                 ))),
             }
         }
@@ -140,14 +141,18 @@ fn stale_record_findings(
 
     if !Path::new(target).exists() {
         findings.push(Finding::warning(format!(
-            "stale {kind} record: target '{target}' no longer exists (overlay '{overlay}')"
+            "stale {kind} record: target {} no longer exists (overlay {})",
+            style::path(target),
+            style::overlay(overlay)
         )));
     }
 
     // Legacy records prove a target existed, but cannot prove membership in this collection.
     if check_overlay && repo.get(overlay).is_err() {
         findings.push(Finding::warning(format!(
-            "stale {kind} record: overlay '{overlay}' no longer found (target '{target}')"
+            "stale {kind} record: overlay {} no longer found (target {})",
+            style::overlay(overlay),
+            style::path(target)
         )));
     }
 

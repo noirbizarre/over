@@ -11,7 +11,6 @@ use crate::exec::Context;
 use crate::overlays::Repository;
 use crate::ui;
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 #[derive(Args, Debug)]
 pub struct Params {
@@ -120,9 +119,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     if checkout_entries.is_empty() {
         bail!(
-            "overlay '{}' is not checkout-materialized (no `checkout` materialization rule \
+            "overlay {} is not checkout-materialized (no `checkout` materialization rule \
              applies) — nothing for `over commit` to do",
-            overlay.name,
+            style::overlay(&overlay.name).for_stderr(),
         );
     }
 
@@ -132,7 +131,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         style::heading("Overlay"),
         style::overlay(&overlay.name),
         style::white_b("->"),
-        style::path(short_path(&target.to_string_lossy())),
+        style::path(target.display()),
     ))
     .ok();
 
@@ -185,9 +184,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             })
         {
             bail!(
-                "path '{}' is outside overlay '{}'",
-                path.display(),
-                overlay.name
+                "path {} is outside overlay {}",
+                style::path(path.display()).for_stderr(),
+                style::overlay(&overlay.name).for_stderr()
             );
         }
     }
@@ -262,12 +261,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         commit::commit_entries_prepared(&owned_entries, &options, Some(snapshot), Some(reverse))
             .await?
     };
-    ui::info(format!(
-        "  {} {}",
-        short_path(&target.to_string_lossy()),
-        outcome
-    ))
-    .ok();
+    ui::info(format!("  {} {}", style::path(target.display()), outcome)).ok();
     needs_attention |= outcome.needs_attention();
 
     if needs_attention {
@@ -294,7 +288,7 @@ fn resolve_message(args: &Params, target: &std::path::Path) -> Result<Option<Str
     }
     let input = ui::message_input(&format!(
         "Commit message for {}",
-        short_path(&target.to_string_lossy())
+        style::path(target.display()).for_stderr()
     ))
     .map_err(|e| anyhow!("commit message prompt cancelled: {}", e))?;
     Ok(if input.trim().is_empty() {

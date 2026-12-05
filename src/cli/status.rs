@@ -171,7 +171,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                         if args.short {
                             write_short_failure(
                                 &snapshot.configuration.name,
-                                &[render_health_error(error)],
+                                &[render_health_error(error, true)],
                             )?;
                         }
                         failed += 1;
@@ -182,7 +182,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                 if overlays.len() == 1 {
                     return Err(error);
                 }
-                let message = format!("{}\n  {error}\n", check_failed_heading());
+                let message = format!("{}\n  {error}\n", check_failed_heading(args.short));
                 if args.short {
                     write_diagnostic(&message)?;
                 } else {
@@ -257,10 +257,13 @@ fn change_path(path: &std::path::Path) -> String {
 fn short_failures(report: &Report) -> Vec<String> {
     let mut messages = Vec::new();
     for failure in &report.inspection_failures {
-        let detail = render_inspection_detail(&failure.detail);
+        let detail = render_inspection_detail(&failure.detail, true);
         messages.push(match &failure.entry {
             // Short diagnostics identify the claim without exposing its source path.
-            Some(entry) => format!("{}: {detail}", style::overlay(claim_owner(entry))),
+            Some(entry) => format!(
+                "{}: {detail}",
+                diagnostic_style(style::overlay(claim_owner(entry)), true)
+            ),
             None => detail,
         });
     }
@@ -271,8 +274,8 @@ fn short_failures(report: &Report) -> Vec<String> {
     {
         messages.push(format!(
             "{} ({}): cannot inspect Git configuration",
-            style::overlay(&issue.overlay),
-            style::path(issue.repository.display())
+            diagnostic_style(style::overlay(&issue.overlay), true),
+            diagnostic_style(style::path(issue.repository.display()), true)
         ));
     }
     messages
@@ -282,15 +285,32 @@ fn issue_heading(label: &str) -> String {
     format!("{} {}", style::red("✘"), style::yellow(label))
 }
 
-fn check_failed_heading() -> String {
-    issue_heading("Check failed")
+fn diagnostic_style<T>(label: console::StyledObject<T>, short: bool) -> console::StyledObject<T> {
+    if short {
+        // Porcelain diagnostics should stay plain in a pipe, even with forced color.
+        label.for_stderr().force_styling(
+            std::io::stderr().is_terminal()
+                && std::env::var_os("NO_COLOR").is_none()
+                && console::colors_enabled_stderr(),
+        )
+    } else {
+        label
+    }
+}
+
+fn check_failed_heading(short: bool) -> String {
+    format!(
+        "{} {}",
+        diagnostic_style(style::red("✘"), short),
+        diagnostic_style(style::yellow("Check failed"), short)
+    )
 }
 
 fn write_short_failure(overlay: &str, details: &[String]) -> Result<()> {
     let mut lines = vec![format!(
         "{} {}",
-        check_failed_heading(),
-        style::overlay(overlay)
+        check_failed_heading(true),
+        diagnostic_style(style::overlay(overlay), true)
     )];
     lines.extend(details.iter().map(|detail| format!("  {detail}")));
     write_diagnostic(&(lines.join("\n") + "\n"))
@@ -307,24 +327,25 @@ fn write_diagnostic(message: &str) -> Result<()> {
     Ok(())
 }
 
-fn render_health_error(error: &anyhow::Error) -> String {
-    error
-        .downcast_ref::<InspectionDetail>()
-        .map_or_else(|| error.to_string(), render_inspection_detail)
+fn render_health_error(error: &anyhow::Error, short: bool) -> String {
+    error.downcast_ref::<InspectionDetail>().map_or_else(
+        || error.to_string(),
+        |detail| render_inspection_detail(detail, short),
+    )
 }
 
-fn render_inspection_detail(detail: &InspectionDetail) -> String {
+fn render_inspection_detail(detail: &InspectionDetail, short: bool) -> String {
     match detail {
         InspectionDetail::Message(message) => message.clone(),
         InspectionDetail::SourceGit { overlay } => format!(
             "Could not inspect source Git changes for {}",
-            style::overlay(overlay)
+            diagnostic_style(style::overlay(overlay), short)
         ),
         InspectionDetail::ProtectedDestination {
             path,
             links_into_source,
         } => InspectionDetail::describe_protected_destination(
-            style::path(path.display()),
+            diagnostic_style(style::path(path.display()), short),
             *links_into_source,
         ),
     }
@@ -472,12 +493,7 @@ fn render_field(field: &Field, indent: usize, lines: &mut Vec<String>) {
     let annotation = field
         .annotation
         .as_ref()
-        .map(|value| {
-            format!(
-                " {}",
-                style::annotation(format!("({})", crate::utils::short_paths(value)))
-            )
-        })
+        .map(|value| format!(" {}", style::annotation(format!("({value})"))))
         .unwrap_or_default();
     let values = field
         .values
@@ -596,9 +612,9 @@ fn render_overlay(snapshot: &OverlayReport, verbose: bool) -> String {
                 }
             }
             if !report.inspection_failures.is_empty() {
-                lines.push(format!("  {}", check_failed_heading()));
+                lines.push(format!("  {}", check_failed_heading(false)));
                 for failure in &report.inspection_failures {
-                    let detail = render_inspection_detail(&failure.detail);
+                    let detail = render_inspection_detail(&failure.detail, false);
                     if let Some(entry) = &failure.entry {
                         lines.push(format!("    {}", claim_label(entry)));
                         lines.push(format!("      {detail}"));
@@ -620,8 +636,8 @@ fn render_overlay(snapshot: &OverlayReport, verbose: bool) -> String {
         }
         Err(error) => {
             lines.push(format!("{reconciliation} {}", style::yellow("Incomplete")));
-            lines.push(format!("  {}", check_failed_heading()));
-            lines.push(format!("    {}", render_health_error(error)));
+            lines.push(format!("  {}", check_failed_heading(false)));
+            lines.push(format!("    {}", render_health_error(error, false)));
         }
     }
     lines.push(String::new());

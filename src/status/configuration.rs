@@ -11,7 +11,6 @@ use crate::actions::git::{association, config::GitRepoConfig};
 use crate::desired::{DesiredTree, Provenance};
 use crate::git_exclude;
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 /// Severity is independent of a command's exit threshold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,8 +38,61 @@ pub struct Issue {
     pub severity: Severity,
     pub kind: Kind,
     pub message: String,
+    detail: Detail,
     /// Distinguish redacted keys without keeping credentials in diagnostic text.
     pub subject_id: Option<git2::Oid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Detail {
+    None,
+    Missing(PathBuf),
+    Tracked(PathBuf),
+    Malformed,
+    Inspection,
+    Config { state: &'static str, key: String },
+}
+
+impl Detail {
+    fn render(&self, severity: style::Severity) -> String {
+        let (glyph, heading, subject) = match self {
+            Self::None => return String::new(),
+            Self::Missing(path) => (
+                emojis::crossmark().to_string(),
+                "exclude missing:".into(),
+                style::path(path.display()).to_string(),
+            ),
+            Self::Tracked(path) => (
+                emojis::LOCK.to_string(),
+                "tracked:".into(),
+                style::path(path.display()).to_string(),
+            ),
+            Self::Malformed => (
+                emojis::crossmark().to_string(),
+                "exclude malformed:".into(),
+                format!(
+                    "{} (run over doctor --fix)",
+                    style::path(".git/info/exclude")
+                ),
+            ),
+            Self::Inspection => (
+                emojis::crossmark().to_string(),
+                "cannot inspect Git configuration".into(),
+                String::new(),
+            ),
+            Self::Config { state, key } => (
+                emojis::crossmark().to_string(),
+                format!("config {state}:"),
+                style::key(key).to_string(),
+            ),
+        };
+        let heading = style::severity(heading, severity);
+        if subject.is_empty() {
+            format!("{glyph} {heading}")
+        } else {
+            format!("{glyph} {heading} {subject}")
+        }
+    }
 }
 
 pub fn repository_root(common: &Path) -> PathBuf {
@@ -76,14 +128,23 @@ fn inspect_protection(desired: &DesiredTree) -> Result<Vec<Issue>> {
             kind: Kind::Exclusion,
             subject_id: None,
             message: String::new(),
+            detail: Detail::None,
         };
-        for (kind, label, paths) in [
-            (Kind::Exclusion, "✘ exclude missing", diagnosis.missing),
-            (Kind::Tracked, "🔒 tracked", diagnosis.tracked),
+        for (kind, detail, paths) in [
+            (
+                Kind::Exclusion,
+                Detail::Missing as fn(PathBuf) -> Detail,
+                diagnosis.missing,
+            ),
+            (Kind::Tracked, Detail::Tracked, diagnosis.tracked),
         ] {
             for path in paths {
                 issues.insert(Issue {
-                    message: format!("{label}: {}", path.display()),
+                    message: match kind {
+                        Kind::Tracked => format!("🔒 tracked: {}", path.display()),
+                        _ => format!("✘ exclude missing: {}", path.display()),
+                    },
+                    detail: detail(path),
                     kind,
                     ..base.clone()
                 });
@@ -95,6 +156,7 @@ fn inspect_protection(desired: &DesiredTree) -> Result<Vec<Issue>> {
                 severity: Severity::Error,
                 kind: Kind::Malformed,
                 message: "✘ exclude malformed: .git/info/exclude (run over doctor --fix)".into(),
+                detail: Detail::Malformed,
                 ..base
             });
         }
@@ -122,6 +184,7 @@ fn inspect_repositories(desired: &DesiredTree) -> BTreeSet<Issue> {
                         kind: Kind::Inspection,
                         subject_id: None,
                         message: "✘ cannot inspect Git configuration".into(),
+                        detail: Detail::Inspection,
                     });
                 }
             }
@@ -197,11 +260,15 @@ fn compare(
                 "incorrect"
             };
             issues.push(Issue {
+                message: format!("✘ config {label}: {}", display_key(&key)),
                 subject_id: Some(git2::Oid::hash_object(
                     git2::ObjectType::Blob,
                     key.as_bytes(),
                 )?),
-                message: format!("✘ config {label}: {}", display_key(&key)),
+                detail: Detail::Config {
+                    state: label,
+                    key: display_key(&key),
+                },
                 ..base.clone()
             });
         }
@@ -244,6 +311,7 @@ pub fn inspect_repository(
         kind: Kind::Configuration,
         subject_id: None,
         message: String::new(),
+        detail: Detail::None,
     };
     let mut expected = BTreeMap::new();
     if !config.url.is_empty() {
@@ -397,13 +465,17 @@ fn check_association(repo: &Repository, overlay: &str, base: &Issue, issues: &mu
     if issues.iter().any(|issue| {
         issue.repository == base.repository
             && issue.worktree == base.worktree
-            && issue.message.ends_with(": over.overlay")
+            && matches!(&issue.detail, Detail::Config { key, .. } if key == "over.overlay")
     }) {
         return;
     }
     issues.push(Issue {
         kind: Kind::Association,
         message: format!("✘ config {label}: over.overlay"),
+        detail: Detail::Config {
+            state: label,
+            key: "over.overlay".into(),
+        },
         ..base.clone()
     });
 }
@@ -426,10 +498,7 @@ pub fn grouped(issues: &[Issue]) -> String {
             lines.push(format!("  {}", style::overlay(overlay)));
             previous = Some(overlay);
         }
-        lines.push(format!(
-            "    {}",
-            style::repository(short_path(&repository.to_string_lossy()))
-        ));
+        lines.push(format!("    {}", style::repository(repository.display())));
         let mut previous_worktree = None;
         for issue in issues {
             let indent = if let Some(worktree) = &issue.worktree {
@@ -453,27 +522,7 @@ pub fn grouped(issues: &[Issue]) -> String {
                 Severity::Warning => style::Severity::Warning,
                 Severity::Error => style::Severity::Error,
             };
-            let (glyph, text) = if let Some(text) = issue.message.strip_prefix("✘ ") {
-                (emojis::crossmark().to_string(), text)
-            } else if let Some(text) = issue.message.strip_prefix("🔒 ") {
-                (emojis::LOCK.to_string(), text)
-            } else {
-                (String::new(), issue.message.as_str())
-            };
-            let detail = if let Some((label, subject)) = text.split_once(": ") {
-                let subject = match issue.kind {
-                    Kind::Configuration | Kind::Association => style::key(subject).to_string(),
-                    Kind::Exclusion | Kind::Tracked => style::path(subject).to_string(),
-                    _ => subject.to_owned(),
-                };
-                format!(
-                    "{} {subject}",
-                    style::severity(format!("{label}:"), severity)
-                )
-            } else {
-                style::severity(text, severity).to_string()
-            };
-            lines.push(format!("{indent}{glyph} {detail}"));
+            lines.push(format!("{indent}{}", issue.detail.render(severity)));
         }
     }
     lines.join("\n")
@@ -606,12 +655,12 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.message == "✘ exclude missing: visible.toml")
+                .any(|issue| issue.detail == Detail::Missing("visible.toml".into()))
         );
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.message == "🔒 tracked: tracked")
+                .any(|issue| issue.detail == Detail::Tracked("tracked".into()))
         );
         assert_eq!(fs::read(repo.path().join("index")).unwrap(), before);
         git_exclude::reconcile_desired(&desired).unwrap();

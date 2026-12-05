@@ -90,9 +90,14 @@ impl Exclusions {
             chain.push(name.clone());
             if let Some(pattern) = self.matching(&name) {
                 bail!(
-                    "overlay '{}' requires skipped overlay '{name}' via {}; matched --skip '{pattern}'; remove the exclusion, select different roots, or use --no-uses for metadata-only dependencies",
-                    overlay.name,
-                    chain.join(" -> ")
+                    "overlay {} requires skipped overlay {} via {}; matched --skip '{pattern}'; remove the exclusion, select different roots, or use --no-uses for metadata-only dependencies",
+                    ui::style::overlay(&overlay.name).for_stderr(),
+                    ui::style::overlay(&name).for_stderr(),
+                    chain
+                        .iter()
+                        .map(|name| ui::style::overlay(name).for_stderr().to_string())
+                        .collect::<Vec<_>>()
+                        .join(" -> ")
                 );
             }
             self.visit(ctx, &ctx.resolved_overlay(&name)?, chain, visited)?;
@@ -103,7 +108,10 @@ impl Exclusions {
 
     pub(crate) fn report(&self) -> Result<()> {
         for name in &self.skipped {
-            ui::info(format!("Skipped overlay '{name}' (--skip)"))?;
+            ui::info(format!(
+                "Skipped overlay {} (--skip)",
+                ui::style::overlay(name)
+            ))?;
         }
         for (index, (pattern, _)) in self.patterns.iter().enumerate() {
             if !self.matched.contains(&index) {

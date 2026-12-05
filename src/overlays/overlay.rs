@@ -633,9 +633,13 @@ impl Overlay {
         if stack.contains(&self.name) {
             stack.push(self.name.clone());
             anyhow::bail!(
-                "Cycle detected: overlay '{}' forms a cycle (path: {})",
-                self.name,
-                stack.join(" -> ")
+                "Cycle detected: overlay {} forms a cycle (path: {})",
+                ui::style::overlay(&self.name).for_stderr(),
+                stack
+                    .iter()
+                    .map(|name| ui::style::overlay(name).for_stderr().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" -> ")
             );
         }
         stack.push(self.name.clone());
@@ -644,9 +648,12 @@ impl Overlay {
             tracing::debug!(overlay = %self.name, "skipping uses (--no-uses)");
         } else {
             for name in self.uses.iter().flatten() {
-                let overlay = ctx
-                    .resolved_overlay(name)
-                    .with_context(|| format!("used overlay '{name}' not found"))?;
+                let overlay = ctx.resolved_overlay(name).with_context(|| {
+                    format!(
+                        "used overlay {} not found",
+                        ui::style::overlay(name).for_stderr()
+                    )
+                })?;
                 if ctx.debug {
                     tracing::debug!(overlay = %overlay.name, "used overlay");
                 }
@@ -784,16 +791,17 @@ async fn resolve_checkout_links(ctx: &Ctx, desired: &DesiredTree) -> Result<Hash
     }
     let mut skipped = HashSet::new();
     for unit in pending {
-        let target = short_path(&unit.2.to_string_lossy());
         let overlay = &unit.0;
-        let question =
-            format!("Replace destination symlinks for checkout '{overlay}' at '{target}'?");
+        let question = format!(
+            "Replace destination symlinks for checkout {} at {}?",
+            ui::style::overlay(overlay).for_stderr(),
+            ui::style::path(unit.2.display()).for_stderr(),
+        );
         let replace = tokio::task::spawn_blocking(move || {
             use choisir::SelectItem;
 
-            ui::prompt::Prompts::default()
+            ui::prompt::Prompts::for_question(&question)
                 .select()
-                .with_prompt(question)
                 .inline()
                 .default(0)
                 .choices([
@@ -806,7 +814,9 @@ async fn resolve_checkout_links(ctx: &Ctx, desired: &DesiredTree) -> Result<Hash
         .await??;
         if !replace {
             ui::info(format!(
-                "Skipped symlink replacement and checkout '{overlay}' at '{target}'"
+                "Skipped symlink replacement and checkout {} at {}",
+                ui::style::overlay(overlay),
+                ui::style::path(unit.2.display()),
             ))?;
             skipped.insert(unit);
         }

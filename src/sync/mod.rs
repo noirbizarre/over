@@ -89,7 +89,7 @@ impl SyncOutcome {
 
 impl fmt::Display for SyncOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let target = short_path(&self.path().to_string_lossy());
+        let target = style::path(self.path().display());
         match self {
             SyncOutcome::Preview { action, .. } => write!(f, "would {action}: {target}"),
             SyncOutcome::UpToDate { .. } => {

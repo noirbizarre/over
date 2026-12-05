@@ -255,7 +255,7 @@ fn initialize_with(
     } else if empty {
         bail!(
             "no checkout at {}; supply a Git source: over init <SOURCE>",
-            destination.display()
+            crate::ui::style::repository(destination.display()).for_stderr()
         );
     }
     finish_initialization(destination, cloned, allow_missing)

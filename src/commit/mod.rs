@@ -183,7 +183,7 @@ impl fmt::Display for CommitOutcome {
                 style::yellow("blocked: conflicting files"),
                 conflicting_files
                     .iter()
-                    .map(|p| p.display().to_string())
+                    .map(|p| style::path(p.display()).to_string())
                     .collect::<Vec<_>>()
                     .join(", "),
             ),

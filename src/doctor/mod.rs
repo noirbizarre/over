@@ -86,7 +86,7 @@ impl Finding {
 
 impl std::fmt::Display for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", crate::utils::short_paths(&self.line))
+        f.write_str(&self.line)
     }
 }
 
@@ -218,8 +218,9 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
             .fixed
             .extend(repair_report.repaired.iter().map(|(path, overlay)| {
                 format!(
-                    "repaired malformed exclude block in '{}' (overlay '{overlay}')",
-                    path.display()
+                    "repaired malformed exclude block in {} (overlay {})",
+                    crate::ui::style::path(path.display()),
+                    crate::ui::style::overlay(overlay)
                 )
             }));
     }

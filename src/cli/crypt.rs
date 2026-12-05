@@ -236,8 +236,8 @@ pub fn policy_inputs(
         );
         ensure!(
             !candidates.is_empty() || !projected_namespace,
-            "unowned virtual destination '{}'; use over add --crypt --overlay NAME PATH to acquire it",
-            physical.display()
+            "unowned virtual destination {}; use over add --crypt --overlay NAME PATH to acquire it",
+            crate::ui::style::path(physical.display()).for_stderr()
         );
         if let Some(source) = candidates.pop() {
             mapped.insert(source, physical.clone());
@@ -855,7 +855,6 @@ pub(crate) fn acquire_repository_key_policy(
             // The following credential prompt names the selected key without a redundant answer summary.
             .report(false)
             .search(choisir::SearchMode::Typeahead)
-            .with_prompt(&question)
             .items(labels.iter().enumerate())
             .default(0)
             .interact_on_opt(&console::Term::stderr())
@@ -894,7 +893,6 @@ pub(crate) fn acquire_repository_key_policy(
         let prompts = crate::ui::prompt::Prompts::for_question(&question);
         let path: String = prompts
             .input()
-            .with_prompt(&question)
             .allow_empty(true)
             .interact_text_on(&console::Term::stderr())
             .map_err(crate::ui::age::choisir_error)?;

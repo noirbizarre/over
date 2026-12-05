@@ -35,7 +35,6 @@ use crate::desired::{DesiredTree, MaterializationIntent, Provenance};
 use crate::materialize::virtual_checkout::{git, state};
 use crate::ui;
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 /// One managed target discovered from a [`DesiredTree`] (or supplied
 /// directly, e.g. by `over git add`), paired with the name of the overlay
@@ -121,47 +120,48 @@ impl ExcludeDiagnosis {
 
 impl fmt::Display for ExcludeDiagnosis {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let repo = short_path(&self.repo_root.to_string_lossy());
+        let repo = style::repository(self.repo_root.display());
+        let overlay = style::overlay(&self.overlay);
         match self.status {
             ExcludeStatus::Ok => write!(
                 f,
-                "{} {} {} (overlay '{}')",
+                "{} {} {} (overlay {})",
                 emojis::checkmark(),
                 style::white("exclude ok:"),
                 repo,
-                self.overlay,
+                overlay,
             )?,
             ExcludeStatus::Missing => write!(
                 f,
-                "{} {} {} (overlay '{}')",
+                "{} {} {} (overlay {})",
                 emojis::crossmark(),
                 style::white("exclude missing:"),
                 repo,
-                self.overlay,
+                overlay,
             )?,
             ExcludeStatus::Modified => write!(
                 f,
-                "{} {} {} (overlay '{}')",
+                "{} {} {} (overlay {})",
                 emojis::warning(),
                 style::yellow("exclude modified:"),
                 repo,
-                self.overlay,
+                overlay,
             )?,
             ExcludeStatus::Orphaned => write!(
                 f,
-                "{} {} {} (overlay '{}')",
+                "{} {} {} (overlay {})",
                 emojis::TRASH,
                 style::yellow("exclude orphaned:"),
                 repo,
-                self.overlay,
+                overlay,
             )?,
             ExcludeStatus::Malformed => write!(
                 f,
-                "{} {} {} (overlay '{}')",
+                "{} {} {} (overlay {})",
                 emojis::warning(),
                 style::yellow("exclude malformed:"),
                 repo,
-                self.overlay,
+                overlay,
             )?,
         }
 
@@ -171,7 +171,7 @@ impl fmt::Display for ExcludeDiagnosis {
                 "\n    {} {} {}",
                 emojis::LOCK,
                 style::yellow("tracked:"),
-                conflict.path.display(),
+                style::path(conflict.path.display()),
             )?;
         }
 

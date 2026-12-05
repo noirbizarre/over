@@ -125,13 +125,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             let updated: Vec<String> = report
                 .updated
                 .iter()
-                .map(|p| p.display().to_string())
+                .map(|p| style::path(p.display()).to_string())
                 .collect();
             ui::info(format!(
                 "{} {} {}",
                 emojis::checkmark(),
                 style::key("Updated git exclude:"),
-                style::path(updated.join(", ")),
+                updated.join(", "),
             ))
             .ok();
         }
@@ -149,7 +149,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             abs_path
                 .strip_prefix(&workdir)
                 .ok()
-                .map(|rel| rel.display().to_string())
+                .map(|rel| style::path(rel.display()).to_string())
         })
         .collect();
 

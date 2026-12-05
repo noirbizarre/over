@@ -180,7 +180,7 @@ impl Action for EnsureGitRepository {
         let progress = ctx.ui_progress.bar(100);
         progress.update(|pb| {
             pb.set_style(CLONE_PROGRESS_STYLE.clone());
-            pb.set_prefix(crate::utils::short_paths(&self.short_name()));
+            pb.set_prefix(self.short_name());
         });
 
         // For bare repos (worktree mode), repo_path is `path/.git` which is
