@@ -37,6 +37,7 @@ mod unapply;
     about,
     name = crate_name!(),
     long_about = None,
+    disable_help_subcommand = true,
     styles = clap_styles(),
 	// after_help = "over allows you to version your configuration files and workspaces settings",
 )]
@@ -77,108 +78,89 @@ fn interactive_command() -> clap::Command {
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
-    #[clap(subcommand, about = "Manage repository encryption and Git drivers")]
-    Crypt(crypt::Commands),
-    #[clap(subcommand, about = "Manage repository users and their Age keys")]
-    User(crypt::UserCommands),
-    #[clap(subcommand, about = "Manage the repository encryption key")]
-    Key(crypt::KeyCommands),
-    #[clap(about = "Unlock repository files and native secrets")]
-    Unlock(crypt::Unlock),
-    #[clap(about = "Lock repository files and native secrets")]
-    Lock,
-    #[clap(subcommand, about = "Manage repository-local encrypted secrets")]
-    Secret(secret::Commands),
-    #[clap(
-        name = "init",
-        about = "Initialize an Over repository from a Git source"
-    )]
-    Init(init::Params),
-
     #[clap(name = "add", about = "Add files or directories to an overlay")]
     Add(add::Params),
-
-    #[clap(name = "new", about = "Create a new overlay")]
-    New(new::Params),
-
-    #[clap(about = "Edit the root or an explicit overlay descriptor")]
-    Edit(edit::Params),
-
-    #[clap(name = "list", about = "List known overlays", alias = "ls")]
-    List(list::Params),
-
-    #[clap(about = "Print the repository or explicit overlay directory")]
-    Cd(cd::Params),
-
-    #[clap(
-        hide = true,
-        about = "Generate completions and interactive shell helpers"
-    )]
-    Setup(setup::Params),
-
-    #[clap(name = "data", about = "Export resolved overlay data as JSON")]
-    Data(data::Params),
-
     #[clap(name = "apply", about = "Apply a given overlay")]
     Apply(apply::Params),
-
+    #[clap(about = "Print the repository or explicit overlay directory")]
+    Cd(cd::Params),
     #[clap(
-        name = "lint",
-        about = "Check static overlay declarations and source content"
+        name = "commit",
+        about = "Commit staged changes in a checkout-materialized overlay back to its source repository"
     )]
-    Lint(lint::Params),
-
+    Commit(commit::Params),
+    #[clap(name = "completion", about = "Generate shell completion scripts")]
+    Completion(completion::Params),
+    #[clap(subcommand, about = "Manage repository encryption and Git drivers")]
+    Crypt(crypt::Commands),
+    #[clap(name = "data", about = "Export resolved overlay data as JSON")]
+    Data(data::Params),
+    #[clap(name = "diff", about = "Show Git changes for managed overlay paths")]
+    Diff(diff::Params),
     #[clap(
         name = "doctor",
         about = "Summarize global environment and overlay health (use status or lint for details)"
     )]
     Doctor(doctor::Params),
-
-    #[clap(name = "completion", about = "Generate shell completion scripts")]
-    Completion(completion::Params),
-
+    #[clap(about = "Edit the root or an explicit overlay descriptor")]
+    Edit(edit::Params),
+    #[clap(subcommand, about = "Manage git repository overlays")]
+    Git(git::Commands),
+    #[clap(
+        name = "init",
+        about = "Initialize an Over repository from a Git source"
+    )]
+    Init(init::Params),
+    #[clap(subcommand, about = "Manage the repository encryption key")]
+    Key(crypt::KeyCommands),
+    #[clap(
+        name = "lint",
+        about = "Check static overlay declarations and source content"
+    )]
+    Lint(lint::Params),
+    #[clap(name = "list", about = "List known overlays", alias = "ls")]
+    List(list::Params),
+    #[clap(about = "Lock repository files and native secrets")]
+    Lock,
+    #[clap(
+        name = "log",
+        about = "Show the git history behind a checkout-materialized overlay"
+    )]
+    Log(log::Params),
+    #[clap(name = "new", about = "Create a new overlay")]
+    New(new::Params),
+    #[clap(
+        name = "restore",
+        about = "Discard or recover selected virtual-checkout file changes"
+    )]
+    Restore(restore::Params),
+    #[clap(subcommand, about = "Manage repository-local encrypted secrets")]
+    Secret(secret::Commands),
+    #[clap(
+        hide = true,
+        about = "Generate completions and interactive shell helpers"
+    )]
+    Setup(setup::Params),
     #[clap(
         name = "status",
         visible_alias = "show",
         about = "Show resolved overlay configuration, deployment health and Git prerequisites"
     )]
     Status(status::Params),
-
-    #[clap(name = "diff", about = "Show Git changes for managed overlay paths")]
-    Diff(diff::Params),
-
-    #[clap(
-        name = "restore",
-        about = "Discard or recover selected virtual-checkout file changes"
-    )]
-    Restore(restore::Params),
-
     #[clap(
         name = "sync",
         about = "Reconcile virtual checkouts, optionally pulling/pushing the Over source repository"
     )]
     Sync(sync::Params),
-
     #[clap(
         name = "unapply",
         about = "Remove a given overlay's own entries from the target"
     )]
     Unapply(unapply::Params),
-
-    #[clap(
-        name = "commit",
-        about = "Commit staged changes in a checkout-materialized overlay back to its source repository"
-    )]
-    Commit(commit::Params),
-
-    #[clap(
-        name = "log",
-        about = "Show the git history behind a checkout-materialized overlay"
-    )]
-    Log(log::Params),
-
-    #[clap(subcommand, about = "Manage git repository overlays")]
-    Git(git::Commands),
+    #[clap(about = "Unlock repository files and native secrets")]
+    Unlock(crypt::Unlock),
+    #[clap(subcommand, about = "Manage repository users and their Age keys")]
+    User(crypt::UserCommands),
 }
 
 impl CLI {
