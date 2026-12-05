@@ -95,25 +95,27 @@ pub(super) fn chosen(ctx: &Context, name: &str, paths: &[PathBuf]) -> Result<Ove
     Ok(overlay)
 }
 
-pub(super) fn apply(ctx: &Context) -> Result<Overlay> {
+pub(super) fn apply(selection_ctx: &Context, execution_ctx: &Context) -> Result<Overlay> {
     resolve(
-        ctx,
-        crate::selection::select_apply(ctx, None),
+        selection_ctx,
+        crate::selection::select_apply(selection_ctx, None),
         |_| true,
-        |name, _| chosen(ctx, name, &[]),
+        // Only a confirmed choice may elevate to validate its destination mappings.
+        |name, _| chosen(execution_ctx, name, &[]),
     )
 }
 
 pub(super) fn apply_with_exclusions(
-    ctx: &Context,
+    selection_ctx: &Context,
+    execution_ctx: &Context,
     exclusions: &mut Exclusions,
 ) -> Result<Option<Overlay>> {
-    let result = crate::selection::select_apply_with_exclusions(ctx, exclusions);
+    let result = crate::selection::select_apply_with_exclusions(selection_ctx, exclusions);
     resolve(
-        ctx,
+        selection_ctx,
         result,
         |name| !exclusions.excludes(name),
-        |name, _| chosen(ctx, name, &[]).map(Some),
+        |name, _| chosen(execution_ctx, name, &[]).map(Some),
     )
 }
 
