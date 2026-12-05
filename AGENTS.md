@@ -42,12 +42,16 @@ reusable modules.
 
 ## Build/Test
 
-- Full build: `cargo build` (or `mise run build`)
-- Format: `cargo fmt --all` (or `mise run format`)
-- Lint: `cargo clippy --all-targets --all-features -- -Dclippy::all` (or `mise run lint`)
-- Test all: `cargo nextest run` (or `mise run test`)
-- Single test: `cargo nextest run <name::path>` or fallback `cargo test <name>`
-- Coverage: `cargo llvm-cov nextest` (or `mise run cover`)
+- Full build: `mise run build`
+- Format: `mise run format`
+- Lint: `mise run lint`
+- Test all: `mise run test`
+- Single test: `mise run test <name::path>`
+- Coverage: `mise run cover`
+
+Use the mise tasks even in non-interactive shells: a direct `cargo nextest`
+can pick up an older global runner that does not supply the project binary
+paths to tests. For other Cargo commands, use `mise exec -- cargo ...`.
 
 ## Style
 
