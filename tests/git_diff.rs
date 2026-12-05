@@ -21,6 +21,7 @@ fn diff_rejects_incomplete_discovery_instead_of_reporting_success(
     #[values(false, true)] all_malformed: bool,
 ) {
     let fixture = Fixture::new(false);
+    fs::write(fixture.source.join("ov/file"), "changed\n").unwrap();
     if all_malformed {
         fs::remove_dir_all(fixture.source.join("ov")).unwrap();
     }
@@ -43,6 +44,51 @@ fn diff_rejects_incomplete_discovery_instead_of_reporting_success(
         String::from_utf8_lossy(&output.stderr).contains("failed to load overlay"),
         "{output:?}"
     );
+    if !all_malformed {
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("+changed"),
+            "{output:?}"
+        );
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("  scope:"));
+    }
+}
+
+#[rstest]
+fn a_broken_overlay_does_not_hide_another_overlays_diff(#[values(false, true)] all: bool) {
+    let fixture = Fixture::new(false);
+    fs::create_dir_all(fixture.source.join("broken")).unwrap();
+    fs::write(
+        fixture.source.join("broken/over.toml"),
+        "uses = ['missing']\n",
+    )
+    .unwrap();
+    fs::write(fixture.source.join("ov/file"), "changed\n").unwrap();
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut command);
+    command
+        .current_dir(fixture.temp.path())
+        .arg("--home")
+        .arg(&fixture.source)
+        .args(["diff", "--target"])
+        .arg(&fixture.target);
+    if all {
+        command.arg("--all");
+    }
+    let output = command.output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Overlay broken:"),
+        "{output:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("missing"),
+        "{output:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("+changed"),
+        "{output:?}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("  scope:"));
 }
 
 impl Fixture {
