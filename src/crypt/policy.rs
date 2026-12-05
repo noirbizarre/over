@@ -1952,9 +1952,9 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
         let diff_selected = diff_attributes.get(&path).copied().unwrap_or(false);
         let bootstrap = super::access_storage::is_bootstrap_path(&path);
         if diff_selected && bootstrap {
-            findings.push(Diagnostic::Warning(format!("WARNING {}: bootstrap metadata selects the encrypted diff driver; clear its diff attribute", path.display())));
+            findings.push(Diagnostic::Warning(format!("WARNING {}: bootstrap metadata selects the encrypted diff driver; clear its diff attribute", crate::ui::style::path(path.display()))));
         } else if actual && !diff_selected {
-            findings.push(Diagnostic::Warning(format!("WARNING {}: protected path does not select its Over diff driver; review attribute overrides (native entries require diff=over-secret, other protected files diff=over)", path.display())));
+            findings.push(Diagnostic::Warning(format!("WARNING {}: protected path does not select its Over diff driver; review attribute overrides (native entries require diff=over-secret, other protected files diff=over)", crate::ui::style::path(path.display()))));
         }
         let declared = intended.get(&path).copied().unwrap_or(false)
             || path == Path::new(crate::secrets::layout::OLD_PATH)
@@ -1964,13 +1964,13 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
             continue;
         }
         if declared && !actual {
-            findings.push(Diagnostic::Error(format!("ERROR {} policy: effective attributes disable declared protection; resolve nested/global/info attribute overrides before over crypt add", path.display())));
+            findings.push(Diagnostic::Error(format!("ERROR {} policy: effective attributes disable declared protection; resolve nested/global/info attribute overrides before over crypt add", crate::ui::style::path(path.display()))));
         }
         if actual && bootstrap {
-            findings.push(Diagnostic::Error(format!("ERROR {} policy: bootstrap metadata must remain readable without filtering; correct .gitattributes before cloning or locking", path.display())));
+            findings.push(Diagnostic::Error(format!("ERROR {} policy: bootstrap metadata must remain readable without filtering; correct .gitattributes before cloning or locking", crate::ui::style::path(path.display()))));
         }
         if !filter_ok {
-            findings.push(Diagnostic::Error(format!("ERROR {}: required local Over filters missing/incorrect; run over unlock before staging", path.display())));
+            findings.push(Diagnostic::Error(format!("ERROR {}: required local Over filters missing/incorrect; run over unlock before staging", crate::ui::style::path(path.display()))));
         }
         for (location, oid) in [
             ("index", index.get_path(&path, 0).map(|e| e.id)),
@@ -1984,7 +1984,7 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
             if location == "index" && !actual && !declared {
                 findings.push(Diagnostic::Healthy(format!(
                     "{} index: unprotected by current policy; future commits may store plaintext",
-                    path.display()
+                    crate::ui::style::path(path.display())
                 )));
                 continue;
             }
@@ -1998,7 +1998,7 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
                     .as_ref()
                     .is_some_and(|key| blob.content()[10..format::HEADER_LEN] != key.generation)
             {
-                findings.push(Diagnostic::Warning(format!("WARNING {} HEAD: supported ciphertext from an older generation; authentication needs that historical key. Commit the staged rotation to advance current HEAD.", path.display())));
+                findings.push(Diagnostic::Warning(format!("WARNING {} HEAD: supported ciphertext from an older generation; authentication needs that historical key. Commit the staged rotation to advance current HEAD.", crate::ui::style::path(path.display()))));
                 continue;
             }
             let result = format::inspect(blob.content()).and_then(|()| {
@@ -2009,13 +2009,13 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
                 }
             });
             match result {
-                Ok(()) => findings.push(Diagnostic::Healthy(format!("{} {location}: ciphertext ({})", path.display(), if key.is_some() { "authenticated" } else { "authentication unverified while locked" }))),
-                Err(error) => findings.push(Diagnostic::Error(format!("ERROR {} {location}: {error}; plaintext exposure or corrupt protection; restore from a trusted copy, then over crypt add. Current encryption does not erase historical exposure.", path.display()))),
+                Ok(()) => findings.push(Diagnostic::Healthy(format!("{} {location}: ciphertext ({})", crate::ui::style::path(path.display()), if key.is_some() { "authenticated" } else { "authentication unverified while locked" }))),
+                Err(error) => findings.push(Diagnostic::Error(format!("ERROR {} {location}: {error}; plaintext exposure or corrupt protection; restore from a trusted copy, then over crypt add. Current encryption does not erase historical exposure.", crate::ui::style::path(path.display())))),
             }
         }
         findings.push(Diagnostic::Healthy(format!(
             "{} working-tree: {}",
-            path.display(),
+            crate::ui::style::path(path.display()),
             if key.is_some() {
                 "plaintext is expected while unlocked"
             } else {
@@ -2035,7 +2035,7 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
                     .content()
                     .starts_with(format::MAGIC)
             {
-                findings.push(Diagnostic::Warning(format!("WARNING {} history: known plaintext at {oid}; encryption/rotation does not erase old commits, clones, backups or remotes. Review exposure and rotate the underlying secret; history cleanup is separate.", path.display())));
+                findings.push(Diagnostic::Warning(format!("WARNING {} history: known plaintext at {oid}; encryption/rotation does not erase old commits, clones, backups or remotes. Review exposure and rotate the underlying secret; history cleanup is separate.", crate::ui::style::path(path.display()))));
                 break;
             }
         }

@@ -905,3 +905,47 @@ fn effective_worktree_filter_overrides_are_diagnosed_and_prevent_unsafe_lock() {
         b"lifecycle sentinel\n"
     );
 }
+
+#[test]
+fn doctor_colors_protected_paths_in_environment_findings() {
+    let fixture = Fixture::new();
+    fixture.git(&["config", "extensions.worktreeConfig", "true"]);
+    fs::write(
+        fixture.path(".git/config.worktree"),
+        "[filter \"over\"]\n required = false\n process = cat\n",
+    )
+    .unwrap();
+    let run = |colored: bool| {
+        let mut command = fixture.command(cargo_bin("over"));
+        if colored {
+            command.env_remove("NO_COLOR").env("CLICOLOR_FORCE", "1");
+        } else {
+            command.env("NO_COLOR", "1").env_remove("CLICOLOR_FORCE");
+        }
+        let output = command
+            .args([
+                "--home",
+                fixture.root.path().to_str().unwrap(),
+                "doctor",
+                "--target",
+                fixture.root.path().to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let plain = run(false);
+    let colored = run(true);
+    assert!(
+        plain.contains("ERROR protected/token: required local Over filters missing/incorrect"),
+        "{plain}"
+    );
+    assert!(
+        colored.contains(
+            "ERROR \x1b[34mprotected/token\x1b[0m: required local Over filters missing/incorrect"
+        ),
+        "{colored:?}"
+    );
+    assert_eq!(console::strip_ansi_codes(&colored), plain);
+}
