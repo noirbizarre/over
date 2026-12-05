@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0](https://github.com/noirbizarre/over/compare/0.11.4..0.12.0) - 2026-12-05
+
+### 💫 Features
+
+- Accept multiple overlays and paths in `status` and `diff` ([#431](https://github.com/noirbizarre/over/issues/431)) - ([472b4f7](https://github.com/noirbizarre/over/commit/472b4f76e1e36c46ee8ee16c28a8e54159fa1742))
+
+### 🐛 Bug Fixes
+
+- **cli** Alphabetize help commands ([#434](https://github.com/noirbizarre/over/issues/434)) - ([e24ef7e](https://github.com/noirbizarre/over/commit/e24ef7e5a7eef42421554f569e0caca14ef83136))
+- **diff** Continue displaying changes after overlay errors ([#430](https://github.com/noirbizarre/over/issues/430)) - ([103d9d9](https://github.com/noirbizarre/over/commit/103d9d9fb1c80a8001a98b789b98ebccb28930ca))
+- **doctor** Color paths in environment diagnostics ([#433](https://github.com/noirbizarre/over/issues/433)) - ([dc9a88b](https://github.com/noirbizarre/over/commit/dc9a88bdddf8cf8a45dcb2147440539af8d4f255))
+- **lint** Clarify diagnostics and format paths ([#435](https://github.com/noirbizarre/over/issues/435)) - ([bc2ffad](https://github.com/noirbizarre/over/commit/bc2ffad2dc052455bc10d95b85706cc9c9b85926))
+- **status** Preserve partial results and clarify reconciliation ([#426](https://github.com/noirbizarre/over/issues/426)) - ([d2d3263](https://github.com/noirbizarre/over/commit/d2d326315dd643292d1cd6fa2ceae3d021133cf2))
+- **ui** Display conflict choices vertically ([#436](https://github.com/noirbizarre/over/issues/436)) - ([31e79c9](https://github.com/noirbizarre/over/commit/31e79c94f5381dc0fc0c4c5d4aa737f8d4cce1f2))
+- **ui** Simplify checkout replacement prompt ([#429](https://github.com/noirbizarre/over/issues/429)) - ([677c229](https://github.com/noirbizarre/over/commit/677c229cad901a9194219ce879621fe27038e9a9))
+- **ui** Unify path and overlay presentation ([#428](https://github.com/noirbizarre/over/issues/428)) - ([65492ee](https://github.com/noirbizarre/over/commit/65492ee6e943e276f86241969ecd0e4b9812bdd8))
+
+### 📚 Documentation
+
+- Use mise tasks in agent guidance ([#432](https://github.com/noirbizarre/over/issues/432)) - ([02c43d0](https://github.com/noirbizarre/over/commit/02c43d0eeb124a26d8fb8a49a34a8876f9aff6ef))
+
 ## [0.11.4](https://github.com/noirbizarre/over/compare/0.11.3..0.11.4) - 2026-12-05
 
 ### 🐛 Bug Fixes
