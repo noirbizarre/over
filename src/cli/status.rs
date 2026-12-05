@@ -210,7 +210,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
             stdout.write_all(change.short()?.as_bytes())?;
         }
     } else {
-        write_output(&render_changes(&changes)?)?;
+        write_output(&render_changes(&changes))?;
     }
     if failed > 0 {
         return Err(super::StatusReportDisplayed.into());
@@ -218,7 +218,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     Ok(())
 }
 
-fn render_changes(changes: &BTreeSet<AttributedChange>) -> Result<String> {
+fn render_changes(changes: &BTreeSet<AttributedChange>) -> String {
     let mut lines = vec![format!("{} {}", emojis::PENCIL, style::heading("Changes:"))];
     let mut previous = None;
     for row in changes {
@@ -229,10 +229,10 @@ fn render_changes(changes: &BTreeSet<AttributedChange>) -> Result<String> {
         }
         let change = &row.git;
         let path = match &row.destination {
-            Some(path) => style::path(path.display()).to_string(),
+            Some(path) => change_path(path),
             None => format!(
                 "{} (source)",
-                style::path(change.worktree.join(change.git_path()?).display())
+                change_path(&change.worktree.join(&change.path))
             ),
         };
         // Labels remain explicit in human output; short output combines both columns.
@@ -246,7 +246,12 @@ fn render_changes(changes: &BTreeSet<AttributedChange>) -> Result<String> {
         lines.push("  none".into());
     }
     lines.push(String::new());
-    Ok(lines.join("\n"))
+    lines.join("\n")
+}
+
+fn change_path(path: &std::path::Path) -> String {
+    // Git's slash-separated suffixes can produce mixed separators when joined to a Windows path.
+    style::path(crate::overlays::mapping::lexical(path).display()).to_string()
 }
 
 fn short_failures(report: &Report) -> Vec<String> {

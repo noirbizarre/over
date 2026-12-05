@@ -1420,31 +1420,36 @@ fn native_changes_use_resolved_destinations_and_label_source_only_rows() {
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("✏️ Changes:\n  selected:"))
+        .stdout(contains("Changes:\n  selected:"))
         .stdout(contains(format!(
             "A {} (staged)",
-            root.join("mapped/added").display()
+            root.join("mapped").join("added").display()
         )))
         .stdout(contains(format!(
             "D {} (staged)",
-            root.join("mapped/deleted").display()
+            root.join("mapped").join("deleted").display()
         )))
         .stdout(contains(format!(
             "D {} (source) (staged)",
             worktree_identity(&repo)
-                .join("selected/config/deleted.age")
+                .join("selected")
+                .join("config")
+                .join("deleted.age")
                 .display()
         )))
         .stdout(contains(format!(
             "D {} (source) (staged)",
             worktree_identity(&repo)
-                .join("selected/mapped/shadowed")
+                .join("selected")
+                .join("mapped")
+                .join("shadowed")
                 .display()
         )))
         .stdout(contains(format!(
             "M {} (source) (unstaged)",
             worktree_identity(&repo)
-                .join("selected/over.yaml")
+                .join("selected")
+                .join("over.yaml")
                 .display()
         )));
 }
