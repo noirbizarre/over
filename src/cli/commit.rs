@@ -22,7 +22,7 @@ pub struct Params {
 
     #[clap(
         value_name = "PATH",
-        help = "Commit current contents of selected paths (defaults to staged and compatible rendered edits)"
+        help = "Select an overlay name or paths to commit"
     )]
     paths: Vec<PathBuf>,
 
@@ -67,8 +67,28 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
 
     let selection_ctx = ctx.clone();
-    let name = args.name.clone();
-    let selection_paths = args.paths.clone();
+    let mut name = args.name.clone();
+    let mut selection_paths = args.paths.clone();
+    if name.is_none()
+        && let Some(path) = selection_paths.first()
+        && let Some(candidate) = path.to_str()
+        && !candidate.starts_with("./")
+        && path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        let directory = ctx.repository.root.join(path);
+        // Probe only this name so ordinary path inference stays bounded.
+        if crate::overlays::EXTENSIONS
+            .iter()
+            .any(|ext| directory.join(format!("over.{ext}")).is_file())
+            || ctx.repository.declared_overlay_dirs().contains(&directory)
+        {
+            name = Some(candidate.to_owned());
+            selection_paths.remove(0);
+        }
+    }
+    let whole_overlay = name.is_some() && selection_paths.is_empty();
     let selection = tokio::task::spawn_blocking(move || {
         super::selection::commit(&selection_ctx, name.as_deref(), &selection_paths)
     })
@@ -147,7 +167,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             crate::overlays::mapping::ReverseResolution::Absent
         );
     let anchor = if contextual { &cwd } else { &overlay.root };
-    let paths = selection
+    let mut paths = selection
         .paths
         .iter()
         .map(|path| -> Result<_> {
@@ -171,6 +191,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
+    if whole_overlay {
+        // A named overlay captures current contents rather than only staged snapshots.
+        paths.push(overlay.root.clone());
+    }
     for path in &paths {
         if !path.starts_with(&overlay.root)
             && !owned_entries.iter().any(|entry| {
@@ -223,7 +247,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 &rendering,
                 &preflight_overlay,
             )?;
-            reverse.ordinary = commit::ordinary::prepare(&preflight_entries, &preflight_options)?;
+            reverse.ordinary =
+                commit::ordinary::prepare(&preflight_entries, &preflight_options, whole_overlay)?;
             let pending = !reverse.files.is_empty()
                 || !reverse.ordinary.files.is_empty()
                 || commit::pending(&preflight_entries, &preflight_options, &reverse)?;
@@ -308,7 +333,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn commit_paths_are_never_interpreted_as_overlay_names() {
+    fn commit_parser_preserves_paths_after_an_explicit_overlay() {
         let cli = CLI::try_parse_from([
             "over",
             "commit",

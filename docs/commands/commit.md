@@ -14,7 +14,7 @@ into the overlay's own source repository, as a normal git commit.
 Usage: over commit [OPTIONS] [PATH]...
 
 Arguments:
-  [PATH]...  Commit current contents of selected paths (defaults to staged and compatible rendered edits)
+  [PATH]...  Select an overlay name or paths to commit
 
 Options:
       --overlay <NAME>    Select the overlay explicitly
@@ -27,7 +27,11 @@ Options:
   -h, --help               Print help
 ```
 
-When `--overlay` is omitted, infer the overlay from the named paths' recorded
+The first positional operand can name an overlay, as in `over commit work`.
+An overlay name takes precedence over a matching path; use `./work` to select
+the path instead. Further operands restrict the commit to those paths.
+
+When no overlay is named, infer the overlay from the named paths' recorded
 checkout ownership, or from the current source descriptor, Git association, or
 recorded checkout context. Named paths must identify a single overlay; compatible
 ambiguous operands can offer an interactive choice, while paths belonging to
@@ -52,8 +56,10 @@ If a selected file has both staged and unstaged edits, its current target conten
 replace the earlier staged snapshot in this commit. New files without recorded
 checkout ownership must first be acquired with `over add --overlay NAME`.
 For generated files, operands select current rendered edits for conservative
-[reverse patching](#rendered-file-edits). Without operands, all owned staged
-changes and compatible rendered edits are selected. Directory operands select descendants;
+[reverse patching](#rendered-file-edits). Naming an overlay without paths selects
+all its current owned changes and compatible rendered edits. Without an explicit
+overlay or paths, all owned staged changes and compatible rendered edits are selected.
+Directory operands select descendants;
 shell-expanded glob matches are accepted as multiple paths. Quoted wildcard
 expressions are not expanded by `over commit`.
 
@@ -86,8 +92,8 @@ the prompt without committing. Sync-time commit prompts use the same editor.
 For ordinary files in the named overlay's own virtual checkout entries (never a `uses`
 dependency's — that content belongs to a different overlay):
 
-1. With path operands, captures current target contents for the selected owned
-   files. Without operands, selects added/modified/deleted files staged with
+1. With an explicit overlay and no paths, or with path operands, captures current
+   target contents for the selected owned files. Otherwise, selects files staged with
    [`over add`](add.md) in the source repository's Git index.
 2. If a selected file changed both locally and in the source repository, to
    different content, refuses to commit at all — resolve the conflicting
@@ -101,7 +107,7 @@ dependency's — that content belongs to a different overlay):
    creates a normal, single-parent commit on top of the source
    repository's current `HEAD`.
 5. Advances participating checkout checkpoints to the new commit.
-   Unselected target edits remain visible and unchanged. Without path operands,
+   Unselected target edits remain visible and unchanged. Without an explicit overlay or path operands,
    later unstaged edits to staged files also remain outside the commit. Selected source
    working-tree files are brought into agreement with the commit after
    checking that doing so preserves existing source edits.
