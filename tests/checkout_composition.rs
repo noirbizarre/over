@@ -1783,6 +1783,13 @@ fn checkout_replacement_styles_the_overlay_and_paths_without_quotes(#[case] colo
         plain.contains("Replace destination symlinks for checkout apps/ssh at ~?"),
         "{plain}"
     );
+    assert!(plain.lines().any(|line| line.trim() == "> Skip"), "{plain}");
+    assert!(
+        plain.lines().any(|line| line.trim() == "Replace"),
+        "{plain}"
+    );
+    assert!(!plain.contains("Enter confirm"), "{plain}");
+    assert!(!plain.contains("Esc clear/cancel"), "{plain}");
     assert!(
         plain.contains("Skipped symlink replacement and checkout apps/ssh at ~"),
         "{plain}"
