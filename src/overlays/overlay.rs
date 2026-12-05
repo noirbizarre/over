@@ -798,11 +798,14 @@ async fn resolve_checkout_links(ctx: &Ctx, desired: &DesiredTree) -> Result<Hash
             ui::style::path(unit.2.display()).for_stderr(),
         );
         let replace = tokio::task::spawn_blocking(move || {
-            use choisir::SelectItem;
+            use choisir::{ContextPosition, PromptLayout, SelectItem};
 
             ui::prompt::Prompts::for_question(&question)
                 .select()
-                .inline()
+                .layout(PromptLayout {
+                    keybindings_position: ContextPosition::Hidden,
+                    ..Default::default()
+                })
                 .default(0)
                 .choices([
                     SelectItem::new(false, "Skip").shortcut('s'),
