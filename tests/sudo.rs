@@ -405,10 +405,7 @@ fn inaccessible_targets_report_inspection_errors_without_authentication() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        output.contains("cannot check overlay") && output.contains("Check failed"),
-        "{output}"
-    );
+    assert!(output.contains("✘ Check failed\n"), "{output}");
     assert_eq!(fixture.starts(), 0);
 
     let repo = git2::Repository::init(&fixture.target).unwrap();
@@ -459,10 +456,7 @@ fn assert_scaffold_inspection_failure(lint: &Output, status: &Output, blocked_pa
         String::from_utf8_lossy(&status.stdout),
         String::from_utf8_lossy(&status.stderr)
     );
-    assert!(
-        status.contains("cannot check overlay") && status.contains("Check failed"),
-        "{status}"
-    );
+    assert!(status.contains("✘ Check failed\n"), "{status}");
     assert!(!status.contains(blocked_path.as_ref()), "{status}");
     assert!(!status.contains("Permission denied"), "{status}");
 }

@@ -1510,7 +1510,8 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
     let protected_root = fixture.source.canonicalize().unwrap();
 
     let diagnostic = format!(
-        "overlay \"apps/dep\" has a virtual checkout destination {target:?} that overlaps protected source storage; for deployed symlinks, unapply the old layout first"
+        "{} links into protected source storage; unapply the old symlink layout first",
+        target.display()
     );
     fixture
         .command("status")
@@ -1519,10 +1520,9 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
         .args(["--", "apps/main"])
         .assert()
         .code(1)
-        .stdout(contains(format!(
-            "Check failed: cannot check overlay \"apps/main\": {diagnostic}"
-        )))
-        .stderr(contains(&diagnostic));
+        .stdout(contains("✘ Check failed\n    apps/dep ("))
+        .stdout(contains(&diagnostic))
+        .stderr(contains(&diagnostic).not());
     fixture
         .command("status")
         .args(["--short", "--target"])
@@ -1531,7 +1531,7 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
         .assert()
         .code(1)
         .stdout("")
-        .stderr(contains(&diagnostic))
+        .stderr(contains(format!("  apps/dep: {diagnostic}")))
         .stderr(contains(fixture.source.to_string_lossy().as_ref()).not())
         .stderr(contains(protected_root.to_string_lossy().as_ref()).not());
 
@@ -1559,6 +1559,110 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
         );
     assert_eq!(fs::read_link(target).unwrap(), source);
     assert!(!state.exists());
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+fn status_preserves_changes_from_safe_siblings_of_a_blocked_checkout(
+    #[values(false, true)] overlapping: bool,
+) {
+    let fixture = Fixture::new();
+    let source = &fixture.source;
+    let home = &fixture.home;
+    let host = source.join("hosts/laptop/over.yaml");
+    for (name, spec, file) in [
+        (
+            "blocked",
+            "rules: [{path: legacy, target: '~/mapped'}]\n",
+            "legacy/file",
+        ),
+        ("native", "mode: symlink\n", "native.conf"),
+    ] {
+        let app = source.join("apps").join(name);
+        fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
+        fs::write(app.join("over.yaml"), spec).unwrap();
+        fs::write(app.join(file), "original\n").unwrap();
+    }
+    fs::write(&host, "uses: [apps/git, apps/native, apps/blocked]\n").unwrap();
+    let repo = fixture.repo();
+    commit_all(&repo);
+    fixture
+        .command("apply")
+        .args(["apps/git", "--no-prompt", "--target"])
+        .arg(home)
+        .assert()
+        .success();
+    fs::create_dir_all(home.join("mapped")).unwrap();
+    let blocked = source.join("apps/blocked/legacy/file");
+    let blocked_target = home.join("mapped/file");
+    std::os::unix::fs::symlink(&blocked, &blocked_target).unwrap();
+    fs::write(&blocked, "not a native edit\n").unwrap();
+    let native = source.join("apps/native/native.conf");
+    fs::write(&native, "native edit\n").unwrap();
+    let virtual_target = home.join(".gitrc");
+    fs::write(&virtual_target, "target edit\n").unwrap();
+    if overlapping {
+        let colliding = source.join("apps/native/mapped/file");
+        fs::create_dir_all(colliding.parent().unwrap()).unwrap();
+        fs::write(colliding, "competing owner\n").unwrap();
+    }
+    let paths = [
+        fixture.temp.path().join("state/over/virtual_checkout.toml"),
+        repo.path().join("index"),
+        repo.path().join("config"),
+    ];
+    let before = paths.each_ref().map(|path| fs::read(path).unwrap());
+    let full = fixture
+        .command("status")
+        .arg("hosts/laptop")
+        .arg("--target")
+        .arg(home)
+        .assert()
+        .code(1)
+        .stdout(contains("unapply the old symlink layout first"))
+        .stderr("")
+        .get_output()
+        .clone();
+    let output = String::from_utf8(full.stdout).unwrap();
+    let (_, changes) = output.split_once("Changes:\n").unwrap();
+    let expected_short = if overlapping {
+        assert_eq!(changes.trim(), "none", "{output}");
+        String::new()
+    } else {
+        assert!(
+            changes.contains(&format!(
+                "  apps/git:\n    M {} (unstaged)",
+                virtual_target.display()
+            )),
+            "{output}\n{}",
+            String::from_utf8_lossy(&full.stderr)
+        );
+        assert!(
+            changes.contains(&format!(
+                "  apps/native:\n    M {} (unstaged)",
+                home.join("native.conf").display()
+            )),
+            "{output}"
+        );
+        assert!(!changes.contains("apps/blocked"), "{output}");
+        let worktree = serde_json::to_string(&source.canonicalize().unwrap()).unwrap();
+        let target = serde_json::to_string(home).unwrap();
+        format!(
+            " M\t{worktree}\t\"apps/native/native.conf\"\tnull\n M\t{worktree}\t\"apps/git/.gitrc\"\t{target}\n"
+        )
+    };
+    fixture
+        .command("status")
+        .args(["hosts/laptop", "--short", "--target"])
+        .arg(home)
+        .assert()
+        .code(1)
+        .stdout(expected_short);
+    assert_eq!(paths.each_ref().map(|path| fs::read(path).unwrap()), before);
+    assert_eq!(fs::read_link(blocked_target).unwrap(), blocked);
+    assert_eq!(fs::read_to_string(blocked).unwrap(), "not a native edit\n");
+    assert_eq!(fs::read_to_string(native).unwrap(), "native edit\n");
+    assert_eq!(fs::read_to_string(virtual_target).unwrap(), "target edit\n");
 }
 
 #[cfg(unix)]

@@ -89,14 +89,14 @@ fn partial_inspection_rejects_a_fifo_instead_of_waiting_for_a_writer(
     if verb == "unapply" {
         command.arg("--yes");
     }
-    command
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains(if verb == "status" {
-            "could not check status"
-        } else {
-            "unsupported filesystem node"
-        }));
+    let result = command.assert().failure();
+    if verb == "status" {
+        result
+            .stdout(predicates::str::contains("✘ Check failed\n"))
+            .stderr("");
+    } else {
+        result.stderr(predicates::str::contains("unsupported filesystem node"));
+    }
     assert!(fs::symlink_metadata(target.join("settings")).is_ok());
 }
 

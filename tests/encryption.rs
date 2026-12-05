@@ -69,7 +69,7 @@ fn apply_status_and_unapply_share_the_ciphertext_recipe_without_modifying_the_so
         .args(["selected", "--verbose"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("applied:"))
+        .stdout(predicate::str::contains("✔ Applied\n"))
         .stdout(predicate::str::contains("overlay-value-sentinel").not());
     command(&home, &root, "apply")
         .args(["selected", "--no-prompt"])

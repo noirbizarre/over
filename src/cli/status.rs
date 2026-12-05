@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{IsTerminal, Write};
 #[cfg(test)]
 use std::path::Path;
@@ -8,14 +9,16 @@ use clap::Args;
 use dirs::home_dir;
 
 use crate::cli::CLI;
+use crate::desired::{DesiredEntry, Provenance};
 use crate::exec::Context;
 #[cfg(test)]
 use crate::overlays::Overlay;
 use crate::overlays::Repository;
-use crate::status::Counts;
+use crate::status::changes::AttributedChange;
 use crate::status::overlay::{
     CompositionNode, Field, InspectionCache, OverlayReport, ResolvedConfiguration, Value,
 };
+use crate::status::{Counts, InspectionDetail, Report, Status};
 use crate::ui::{self, emojis, style};
 
 #[derive(Args, Clone, Debug)]
@@ -109,7 +112,6 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     let mut healthy = 0;
     let mut unhealthy = 0;
     let mut failed = 0;
-    let mut failures = Vec::new();
     let mut counts = Counts::default();
     let mut git_problems = std::collections::BTreeSet::new();
     let mut cache = InspectionCache::default();
@@ -151,16 +153,13 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                         counts.ahead += current.ahead;
                         counts.behind += current.behind;
                         counts.diverged += current.diverged;
-                        if report
-                            .entries()
-                            .iter()
-                            .any(|entry| report.inspection_failed(&entry.entry.target))
-                        {
-                            // Inspectors retain partial findings, but an incomplete check must fail.
-                            failures.push(format!(
-                                "cannot check overlay '{}': inspect source files, Git configuration/index and checkout association",
-                                snapshot.configuration.name
-                            ));
+                        if report.incomplete() {
+                            if args.short {
+                                write_short_failure(
+                                    &snapshot.configuration.name,
+                                    &short_failures(report),
+                                )?;
+                            }
                             failed += 1;
                         } else if report.needs_attention() {
                             unhealthy += 1;
@@ -169,16 +168,26 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                         }
                     }
                     Err(error) => {
-                        failures.push(error.to_string());
+                        if args.short {
+                            write_short_failure(
+                                &snapshot.configuration.name,
+                                &[render_health_error(error)],
+                            )?;
+                        }
                         failed += 1;
                     }
                 }
             }
             Err(error) => {
-                if !args.short {
-                    write_output(&format!("Check failed: {error}\n"))?;
+                if overlays.len() == 1 {
+                    return Err(error);
                 }
-                failures.push(error.to_string());
+                let message = format!("{}\n  {error}\n", check_failed_heading());
+                if args.short {
+                    write_diagnostic(&message)?;
+                } else {
+                    write_output(&message)?;
+                }
                 failed += 1;
             }
         }
@@ -193,52 +202,43 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     }
     if args.short {
         let mut stdout = std::io::stdout().lock();
-        for change in &changes {
+        for change in changes
+            .into_iter()
+            .map(|row| row.git)
+            .collect::<BTreeSet<_>>()
+        {
             stdout.write_all(change.short()?.as_bytes())?;
         }
     } else {
-        write_output(&render_changes(&changes)?)?;
+        write_output(&render_changes(&changes))?;
     }
     if failed > 0 {
-        return Err(anyhow!(
-            "could not check status for {failed} overlay(s){}",
-            if failures.is_empty() {
-                String::new()
-            } else {
-                format!(": {}", failures.join("; "))
-            }
-        ));
+        return Err(super::StatusReportDisplayed.into());
     }
     Ok(())
 }
 
-fn render_changes(
-    changes: &std::collections::BTreeSet<crate::status::changes::Change>,
-) -> Result<String> {
-    let mut lines = vec![style::heading("Changes:").to_string()];
+fn render_changes(changes: &BTreeSet<AttributedChange>) -> String {
+    let mut lines = vec![format!("{} {}", emojis::PENCIL, style::heading("Changes:"))];
     let mut previous = None;
-    for change in changes {
-        let group = (&change.worktree, &change.target);
-        if previous != Some(group) {
-            let target = change
-                .target
-                .as_ref()
-                .map(|path| format!(" → {}", style::path(path.display())))
-                .unwrap_or_default();
-            lines.push(format!(
-                "  {}{target}",
-                style::path(change.worktree.display())
-            ));
-            previous = Some(group);
+    for row in changes {
+        let group = Some(row.owner.as_str());
+        if previous != group {
+            lines.push(format!("  {}:", style::overlay(&row.owner)));
+            previous = group;
         }
+        let change = &row.git;
+        let path = match &row.destination {
+            Some(path) => change_path(path),
+            None => format!(
+                "{} (source)",
+                change_path(&change.worktree.join(&change.path))
+            ),
+        };
         // Labels remain explicit in human output; short output combines both columns.
         for (label, state) in [("staged", change.staged), ("unstaged", change.unstaged)] {
             if let Some(state) = state {
-                lines.push(format!(
-                    "    {} {} ({label})",
-                    state.symbol(),
-                    style::path(change.git_path()?)
-                ));
+                lines.push(format!("    {} {} ({label})", state.symbol(), path,));
             }
         }
     }
@@ -246,7 +246,131 @@ fn render_changes(
         lines.push("  none".into());
     }
     lines.push(String::new());
-    Ok(lines.join("\n"))
+    lines.join("\n")
+}
+
+fn change_path(path: &std::path::Path) -> String {
+    // Git's slash-separated suffixes can produce mixed separators when joined to a Windows path.
+    style::path(crate::overlays::mapping::lexical(path).display()).to_string()
+}
+
+fn short_failures(report: &Report) -> Vec<String> {
+    let mut messages = Vec::new();
+    for failure in &report.inspection_failures {
+        let detail = render_inspection_detail(&failure.detail);
+        messages.push(match &failure.entry {
+            // Short diagnostics identify the claim without exposing its source path.
+            Some(entry) => format!("{}: {detail}", style::overlay(claim_owner(entry))),
+            None => detail,
+        });
+    }
+    for issue in report
+        .git_configuration()
+        .iter()
+        .filter(|issue| issue.kind == crate::status::configuration::Kind::Inspection)
+    {
+        messages.push(format!(
+            "{} ({}): cannot inspect Git configuration",
+            style::overlay(&issue.overlay),
+            style::path(issue.repository.display())
+        ));
+    }
+    messages
+}
+
+fn issue_heading(label: &str) -> String {
+    format!("{} {}", style::red("✘"), style::yellow(label))
+}
+
+fn check_failed_heading() -> String {
+    issue_heading("Check failed")
+}
+
+fn write_short_failure(overlay: &str, details: &[String]) -> Result<()> {
+    let mut lines = vec![format!(
+        "{} {}",
+        check_failed_heading(),
+        style::overlay(overlay)
+    )];
+    lines.extend(details.iter().map(|detail| format!("  {detail}")));
+    write_diagnostic(&(lines.join("\n") + "\n"))
+}
+
+fn write_diagnostic(message: &str) -> Result<()> {
+    let _pause = ui::progress::pause()?;
+    let mut stderr = std::io::stderr().lock();
+    if !stderr.is_terminal() || std::env::var_os("NO_COLOR").is_some() {
+        stderr.write_all(console::strip_ansi_codes(message).as_bytes())?;
+    } else {
+        stderr.write_all(message.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn render_health_error(error: &anyhow::Error) -> String {
+    error
+        .downcast_ref::<InspectionDetail>()
+        .map_or_else(|| error.to_string(), render_inspection_detail)
+}
+
+fn render_inspection_detail(detail: &InspectionDetail) -> String {
+    match detail {
+        InspectionDetail::Message(message) => message.clone(),
+        InspectionDetail::SourceGit { overlay } => format!(
+            "Could not inspect source Git changes for {}",
+            style::overlay(overlay)
+        ),
+        InspectionDetail::ProtectedDestination {
+            path,
+            links_into_source,
+        } => InspectionDetail::describe_protected_destination(
+            style::path(path.display()),
+            *links_into_source,
+        ),
+    }
+}
+
+fn claim_owner(entry: &DesiredEntry) -> &str {
+    match &entry.provenance {
+        Provenance::Overlay { overlay, .. }
+        | Provenance::Git { overlay, .. }
+        | Provenance::PartialSidecar { overlay, .. }
+        | Provenance::SymlinkSidecar { overlay, .. } => overlay,
+    }
+}
+
+fn claim_label(entry: &DesiredEntry) -> String {
+    let (owner, source) = match &entry.provenance {
+        Provenance::Overlay { overlay, source } => {
+            (overlay, style::path(source.display()).to_string())
+        }
+        Provenance::Git {
+            overlay, repo_key, ..
+        } => (overlay, format!("git[{repo_key}]")),
+        Provenance::PartialSidecar { overlay, config }
+        | Provenance::SymlinkSidecar {
+            overlay, config, ..
+        } => (overlay, style::path(config.display()).to_string()),
+    };
+    format!(
+        "{} ({source} → {})",
+        style::overlay(owner),
+        style::path(entry.target.display())
+    )
+}
+
+fn status_group(status: &Status) -> (u8, &'static str) {
+    match status {
+        Status::Broken => (0, "Broken"),
+        Status::Conflict => (1, "Conflict"),
+        Status::Missing => (2, "Missing"),
+        Status::Modified => (3, "Modified"),
+        Status::Locked => (4, "Locked"),
+        Status::Behind(_) => (5, "Behind"),
+        Status::Ahead(_) => (6, "Ahead"),
+        Status::Diverged { .. } => (7, "Diverged"),
+        Status::Applied => (8, "Applied"),
+    }
 }
 
 #[cfg(test)]
@@ -421,30 +545,65 @@ fn render_overlay(snapshot: &OverlayReport, verbose: bool) -> String {
             render_configuration(dependency, true, &mut lines);
         }
     }
-    lines.push(format!(
+    let reconciliation = format!(
         "{} {}",
         emojis::TRAFFIC_LIGHT,
         style::heading("Reconciliation:")
-    ));
+    );
     match &snapshot.health {
         Ok(report) => {
             lines.push(format!(
-                "  {}: {}",
-                if report.needs_attention() {
+                "{reconciliation} {}: {}",
+                if report.incomplete() {
+                    style::yellow("Incomplete").to_string()
+                } else if report.needs_attention() {
                     style::yellow("Needs attention").to_string()
                 } else {
                     style::green("Fully applied").to_string()
                 },
                 report.counts()
             ));
-            for (entry, details) in report.entries().iter().zip(&snapshot.entry_details) {
+            let mut groups = BTreeMap::<_, Vec<_>>::new();
+            for (entry, reason) in report.entries().iter().zip(&report.reasons) {
                 if verbose || entry.status.needs_attention() {
-                    lines.push(format!("  {entry}"));
-                    if report.inspection_failed(&entry.entry.target) {
-                        lines.push("      Check failed: inspect source files, Git configuration/index and checkout association".into());
+                    groups
+                        .entry(status_group(&entry.status))
+                        .or_default()
+                        .push((entry, reason));
+                }
+            }
+            for ((_, label), rows) in groups {
+                let heading = if rows[0].0.status.needs_attention() {
+                    issue_heading(label)
+                } else {
+                    style::green(format!("✔ {label}")).to_string()
+                };
+                lines.push(format!("  {heading}"));
+                for (entry, reason) in rows {
+                    lines.push(format!("    {}", claim_label(&entry.entry)));
+                    let detail = match &entry.status {
+                        Status::Locked => Some("set OVER_SECRET to verify".into()),
+                        Status::Ahead(n) => Some(format!("{n} ahead")),
+                        Status::Behind(n) => Some(format!("{n} behind")),
+                        Status::Diverged { ahead, behind } => {
+                            Some(format!("{ahead} ahead, {behind} behind"))
+                        }
+                        _ => reason.map(str::to_owned),
+                    };
+                    if let Some(detail) = detail {
+                        lines.push(format!("      {detail}"));
                     }
-                    for field in details {
-                        render_field(field, 6, &mut lines);
+                }
+            }
+            if !report.inspection_failures.is_empty() {
+                lines.push(format!("  {}", check_failed_heading()));
+                for failure in &report.inspection_failures {
+                    let detail = render_inspection_detail(&failure.detail);
+                    if let Some(entry) = &failure.entry {
+                        lines.push(format!("    {}", claim_label(entry)));
+                        lines.push(format!("      {detail}"));
+                    } else {
+                        lines.push(format!("    {detail}"));
                     }
                 }
             }
@@ -459,7 +618,11 @@ fn render_overlay(snapshot: &OverlayReport, verbose: bool) -> String {
                 ));
             }
         }
-        Err(error) => lines.push(format!("  Check failed: {error}")),
+        Err(error) => {
+            lines.push(format!("{reconciliation} {}", style::yellow("Incomplete")));
+            lines.push(format!("  {}", check_failed_heading()));
+            lines.push(format!("    {}", render_health_error(error)));
+        }
     }
     lines.push(String::new());
     lines.join("\n")

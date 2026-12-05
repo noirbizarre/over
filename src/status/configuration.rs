@@ -51,7 +51,19 @@ pub fn repository_root(common: &Path) -> PathBuf {
     }
 }
 
-pub fn inspect(desired: &DesiredTree) -> Result<Vec<Issue>> {
+pub(crate) fn inspect_partial(desired: &DesiredTree, complete: bool) -> (Vec<Issue>, bool) {
+    let protection = if complete {
+        inspect_protection(desired)
+    } else {
+        Ok(Vec::new())
+    };
+    let failed = protection.is_err();
+    let mut issues: BTreeSet<_> = protection.unwrap_or_default().into_iter().collect();
+    issues.extend(inspect_repositories(desired));
+    (issues.into_iter().collect(), failed)
+}
+
+fn inspect_protection(desired: &DesiredTree) -> Result<Vec<Issue>> {
     let mut issues = BTreeSet::new();
     for diagnosis in git_exclude::diagnose_protection(desired)? {
         let root = repository_root(&diagnosis.common_dir);
@@ -87,6 +99,11 @@ pub fn inspect(desired: &DesiredTree) -> Result<Vec<Issue>> {
             });
         }
     }
+    Ok(issues.into_iter().collect())
+}
+
+fn inspect_repositories(desired: &DesiredTree) -> BTreeSet<Issue> {
+    let mut issues = BTreeSet::new();
     for entry in desired.entries() {
         if let Provenance::Git {
             overlay, config, ..
@@ -110,6 +127,12 @@ pub fn inspect(desired: &DesiredTree) -> Result<Vec<Issue>> {
             }
         }
     }
+    issues
+}
+
+pub fn inspect(desired: &DesiredTree) -> Result<Vec<Issue>> {
+    let mut issues: BTreeSet<_> = inspect_protection(desired)?.into_iter().collect();
+    issues.extend(inspect_repositories(desired));
     Ok(issues.into_iter().collect())
 }
 

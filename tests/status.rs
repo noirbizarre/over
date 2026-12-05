@@ -255,7 +255,7 @@ fn doctor_summarizes_mixed_deployment_and_static_health_while_status_keeps_detai
         .arg("conflict")
         .assert()
         .success()
-        .stdout(contains("conflict:"))
+        .stdout(contains("✘ Conflict\n"))
         .stdout(contains("collision"));
 }
 
@@ -285,8 +285,8 @@ fn unapplied_status_resolves_inheritance_composition_mappings_and_rule_provenanc
         .stdout(contains("composition:\n    └─→ selected\n        └─→ base"))
         .stdout(contains("Dependency base:"))
         .stdout(contains("mode: symlink-directory"))
-        .stdout(contains("over.yaml rule 1"))
-        .stdout(contains("overlay: base"))
+        .stdout(contains("rule 1: selected/config"))
+        .stdout(contains("✘ Missing\n    base ("))
         .stdout(contains("\x1b[").not())
         .get_output()
         .clone();
@@ -397,7 +397,7 @@ fn healthy_entries_are_summarized_until_verbose_is_requested() {
         .env("CLICOLOR_FORCE", "1")
         .assert()
         .success()
-        .stdout(contains("Reconciliation:\n  Fully applied: 2 applied"))
+        .stdout(contains("Reconciliation: Fully applied: ✔ 2 applied"))
         .stdout(contains("composition:\n    └─→ selected\n"))
         .stdout(contains("source:").count(1))
         .stdout(contains("\x1b[").not());
@@ -405,7 +405,8 @@ fn healthy_entries_are_summarized_until_verbose_is_requested() {
         .args(["selected", "--verbose"])
         .assert()
         .success()
-        .stdout(contains("overlay: selected"))
+        .stdout(contains("✔ Applied\n    selected ("))
+        .stdout(contains("overlay: selected").not())
         .stdout(contains("\x1b[").not());
 }
 
@@ -570,7 +571,10 @@ fn status_checks_overlay_files_and_mount_configuration_without_reading_mount_con
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("M selected/project/managed.txt (unstaged)"))
+        .stdout(contains(format!(
+            "M {} (unstaged)",
+            mounted.join("managed.txt").display()
+        )))
         .stdout(contains("repository.txt").not());
     assert_eq!(fs::read_to_string(&calls).unwrap(), "x");
     fs::write(&calls, "").unwrap();
@@ -589,7 +593,10 @@ fn status_checks_overlay_files_and_mount_configuration_without_reading_mount_con
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("D selected/overlay.txt (unstaged)"));
+        .stdout(contains(format!(
+            "D {} (unstaged)",
+            root.join("overlay.txt").display()
+        )));
     fs::write(root.join("overlay.txt"), "overlay\n").unwrap();
 
     mounted_repo
@@ -608,7 +615,11 @@ fn status_checks_overlay_files_and_mount_configuration_without_reading_mount_con
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains(format!("missing: {}", mounted.display())));
+        .stdout(contains("✘ Missing\n"))
+        .stdout(contains(format!(
+            "selected (git[project] → {})",
+            mounted.display()
+        )));
 }
 
 #[test]
@@ -674,7 +685,10 @@ fn index_only_overlay_additions_remain_visible_after_target_discovery_is_disable
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("A selected/new (staged)"))
+        .stdout(contains(format!(
+            "A {} (staged)",
+            root.join("new").display()
+        )))
         .stdout(contains("new (unstaged)").not());
     fs::write(root.join("new"), "edited after staging\n").unwrap();
     command(&source, &root, "status")
@@ -682,8 +696,14 @@ fn index_only_overlay_additions_remain_visible_after_target_discovery_is_disable
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("A selected/new (staged)"))
-        .stdout(contains("M selected/new (unstaged)"));
+        .stdout(contains(format!(
+            "A {} (staged)",
+            root.join("new").display()
+        )))
+        .stdout(contains(format!(
+            "M {} (unstaged)",
+            root.join("new").display()
+        )));
 }
 
 struct CheckoutFixture {
@@ -809,7 +829,16 @@ fn root_declared_repositories_report_provisioning_without_repository_content(
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains(if worktrees { "broken:" } else { "missing:" }))
+        .stdout(contains(if worktrees {
+            "✘ Broken\n"
+        } else {
+            "✘ Missing\n"
+        }))
+        .stdout(if worktrees {
+            contains("worktree registration or destination is inconsistent")
+        } else {
+            contains("git[")
+        })
         .stderr("");
 }
 
@@ -834,15 +863,42 @@ fn failed_entry_inspections_fail_status_with_sanitized_diagnostics(#[case] short
     let output = cmd
         .assert()
         .code(1)
-        .stderr(contains("could not check status"))
         .stderr(contains(missing_base).not())
         .get_output()
         .clone();
     if short {
         assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("✘ Check failed selected"));
     } else {
-        assert!(String::from_utf8_lossy(&output.stdout).contains("Check failed:"));
+        assert!(output.stderr.is_empty());
+        let output = String::from_utf8_lossy(&output.stdout);
+        assert!(output.contains("Reconciliation: Incomplete:"));
+        assert!(output.contains("✘ Check failed\n"));
+        assert!(!output.contains("✘ Broken"));
+        assert!(!output.contains("host Git protection"));
     }
+}
+
+#[test]
+fn missing_checkout_setup_does_not_imply_a_legacy_symlink() {
+    let fixture = CheckoutFixture::new();
+    fs::remove_file(fixture.temp.path().join("state/over/virtual_checkout.toml")).unwrap();
+    assert!(
+        fs::symlink_metadata(fixture.root.join("file"))
+            .unwrap()
+            .is_file()
+    );
+
+    fixture
+        .command("status")
+        .arg("selected")
+        .assert()
+        .success()
+        .stdout(contains("✘ Broken\n"))
+        .stdout(contains(
+            "Checkout setup is missing. Run `over apply` for this overlay.",
+        ))
+        .stdout(contains("links into protected source storage").not());
 }
 
 #[test]
@@ -851,16 +907,16 @@ fn unclassified_checkout_health_errors_remain_generic_in_debug_status() {
     let state = fixture.temp.path().join("state/over/virtual_checkout.toml");
     let sentinel = "PRIVATE_CHECKOUT_STATE_SENTINEL";
     fs::write(&state, format!("checkouts = [{sentinel}\n")).unwrap();
-    let generic = "cannot check overlay 'selected': inspect source files, Git configuration/index and checkout association";
+    let generic = "Could not inspect source files, Git configuration/index, or checkout state";
 
     fixture
         .command("status")
         .args(["--debug", "selected"])
         .assert()
         .code(1)
-        .stdout(contains(format!("Check failed: {generic}")))
+        .stdout(contains(format!("✘ Check failed\n    {generic}")))
         .stdout(contains(sentinel).not())
-        .stderr(contains(generic))
+        .stderr(contains(generic).not())
         .stderr(contains(sentinel).not());
 }
 
@@ -880,8 +936,8 @@ fn findings_only_status_succeeds_for_all_selected_overlays_and_short_output() {
         .arg("--all")
         .assert()
         .success()
-        .stdout(contains("missing:"))
-        .stdout(contains("conflict:"))
+        .stdout(contains("✘ Missing\n"))
+        .stdout(contains("✘ Conflict\n"))
         .stdout(contains("2 need attention, 0 could not be checked"))
         .stderr("");
     command(&source, &root, "status")
@@ -956,7 +1012,10 @@ fn adding_a_file_reports_staging_only_in_the_final_changes_section() {
         .success()
         .stdout(contains("Fully applied"))
         .stdout(contains("Needs attention").not())
-        .stdout(contains("A selected/new file (staged)"))
+        .stdout(contains(format!(
+            "A {} (staged)",
+            fixture.root.join("new file").display()
+        )))
         .get_output()
         .stdout
         .clone();
@@ -1102,7 +1161,7 @@ fn source_updates_remain_actionable_independently_of_staging() {
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("behind:"))
+        .stdout(contains("✘ Behind\n"))
         .stdout(contains("Changes:"));
     fs::write(fixture.root.join("file"), "independent\n").unwrap();
     fixture
@@ -1110,7 +1169,7 @@ fn source_updates_remain_actionable_independently_of_staging() {
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("conflict:"));
+        .stdout(contains("✘ Conflict\n"));
     // Converged bytes need no content reconciliation even while the recorded base is older.
     fs::write(fixture.root.join("file"), "upstream\n").unwrap();
     fixture
@@ -1148,7 +1207,15 @@ fn all_overlay_changes_follow_the_overall_summary_without_duplicating_dependenci
         .clone();
     let output = String::from_utf8(output).unwrap();
     assert!(output.find("Overall:").unwrap() < output.find("Changes:").unwrap());
-    assert_eq!(output.matches("M selected/file (unstaged)").count(), 1);
+    assert_eq!(
+        output
+            .matches(&format!(
+                "M {} (unstaged)",
+                fixture.root.join("file").display()
+            ))
+            .count(),
+        1
+    );
     fixture
         .command("status")
         .args(["--all", "-s"])
@@ -1314,6 +1381,107 @@ fn short_source_status_distinguishes_index_and_worktree_changes_without_unrelate
         .success()
         .stdout(format!(
             "MM\t{}\t\"selected/file\"\tnull\n",
+            serde_json::to_string(&worktree_identity(&repo)).unwrap()
+        ));
+}
+
+#[test]
+fn native_changes_use_resolved_destinations_and_label_source_only_rows() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let root = temp.path().join("home");
+    let selected = source.join("selected");
+    fs::create_dir_all(selected.join("config")).unwrap();
+    fs::create_dir_all(selected.join("mapped")).unwrap();
+    let descriptor = selected.join("over.yaml");
+    let rules = "mode: symlink\nrules: [{path: config, target: '~/mapped'}]\n";
+    fs::write(&descriptor, rules).unwrap();
+    fs::write(selected.join("config/deleted"), "tracked\n").unwrap();
+    fs::write(selected.join("config/deleted.age"), "encrypted fixture\n").unwrap();
+    fs::write(selected.join("mapped/shadowed"), "tracked\n").unwrap();
+    let repo = git2::Repository::init(&source).unwrap();
+    commit_all(&repo);
+
+    fs::write(&descriptor, format!("{rules}# changed\n")).unwrap();
+    fs::write(selected.join("config/added"), "new\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("selected/config/added")).unwrap();
+    for path in ["config/deleted", "config/deleted.age", "mapped/shadowed"] {
+        fs::remove_file(selected.join(path)).unwrap();
+        index
+            .remove_path(&Path::new("selected").join(path))
+            .unwrap();
+    }
+    fs::remove_dir(selected.join("mapped")).unwrap();
+    fs::remove_file(selected.join("config/added")).unwrap();
+    index.write().unwrap();
+
+    command(&source, &root, "status")
+        .arg("selected")
+        .assert()
+        .success()
+        .stdout(contains("Changes:\n  selected:"))
+        .stdout(contains(format!(
+            "A {} (staged)",
+            root.join("mapped").join("added").display()
+        )))
+        .stdout(contains(format!(
+            "D {} (staged)",
+            root.join("mapped").join("deleted").display()
+        )))
+        .stdout(contains(format!(
+            "D {} (source) (staged)",
+            worktree_identity(&repo)
+                .join("selected")
+                .join("config")
+                .join("deleted.age")
+                .display()
+        )))
+        .stdout(contains(format!(
+            "D {} (source) (staged)",
+            worktree_identity(&repo)
+                .join("selected")
+                .join("mapped")
+                .join("shadowed")
+                .display()
+        )))
+        .stdout(contains(format!(
+            "M {} (source) (unstaged)",
+            worktree_identity(&repo)
+                .join("selected")
+                .join("over.yaml")
+                .display()
+        )));
+}
+
+#[cfg(unix)]
+#[test]
+fn native_git_failure_keeps_rows_from_other_members_of_the_same_worktree() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let root = temp.path().join("home");
+    for name in ["bad", "good", "selected"] {
+        fs::create_dir_all(source.join(name)).unwrap();
+    }
+    fs::write(source.join("selected/over.yaml"), "uses: [bad, good]\n").unwrap();
+    fs::write(source.join("bad/file"), "original\n").unwrap();
+    fs::write(source.join("good/file"), "original\n").unwrap();
+    let repo = git2::Repository::init(&source).unwrap();
+    commit_all(&repo);
+    let mut index = repo.index().unwrap();
+    let mut entry = index.get_path(Path::new("bad/file"), 0).unwrap();
+    entry.path = b"bad/invalid-\xff".to_vec();
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+    fs::write(source.join("good/file"), "local edit\n").unwrap();
+
+    command(&source, &root, "status")
+        .args(["selected", "--short"])
+        .assert()
+        .code(1)
+        .stderr(contains("Could not inspect source Git changes for bad"))
+        .stdout(format!(
+            " M\t{}\t\"good/file\"\tnull\n",
             serde_json::to_string(&worktree_identity(&repo)).unwrap()
         ));
 }

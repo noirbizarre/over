@@ -103,11 +103,18 @@ pub(crate) fn inspect_runtime(entry: &DesiredEntry) -> Result<Status> {
 }
 
 /// Reporting treats every declared repository as a provisioned resource, not owned content.
+#[cfg(test)]
 pub(crate) fn inspect_reporting(entry: &DesiredEntry) -> Result<Status> {
+    Ok(inspect_reporting_with_reason(entry)?.0)
+}
+
+pub(crate) fn inspect_reporting_with_reason(
+    entry: &DesiredEntry,
+) -> Result<(Status, Option<&'static str>)> {
     let Provenance::Git { config, .. } = &entry.provenance else {
         unreachable!()
     };
-    inspect_declared(&entry.target, config)
+    inspect_declared_with_reason(&entry.target, config)
 }
 
 /// Full git working-tree content status (dirty/ahead/behind/diverged/
@@ -177,35 +184,55 @@ pub(crate) fn inspect_content(entry: &DesiredEntry) -> Result<Status> {
 /// without `over status`/`over diff` treating it as something needing
 /// attention.
 fn inspect_declared(target: &Path, config: &GitRepoConfig) -> Result<Status> {
+    Ok(inspect_declared_with_reason(target, config)?.0)
+}
+
+fn inspect_declared_with_reason(
+    target: &Path,
+    config: &GitRepoConfig,
+) -> Result<(Status, Option<&'static str>)> {
     let is_bare = config.worktree || config.worktrees.is_some();
     if !is_bare {
         if !target.exists() {
-            return Ok(Status::Missing);
+            return Ok((Status::Missing, None));
         }
         let repo = match Repository::open(target) {
             Ok(r) => r,
-            Err(_) => return Ok(Status::Broken),
+            Err(_) => return Ok((Status::Broken, Some("cannot open Git repository"))),
         };
-        return declared_ref_status(&repo, config, true);
+        let status = declared_ref_status(&repo, config, true)?;
+        let reason = match status {
+            Status::Broken => Some("cannot read pinned checkout HEAD"),
+            Status::Conflict => Some("HEAD does not match the declared revision"),
+            _ => None,
+        };
+        return Ok((status, reason));
     }
 
     let bare_path = target.join(".git");
     if !bare_path.exists() {
-        return Ok(Status::Missing);
+        return Ok((Status::Missing, None));
     }
     let repo = match Repository::open_bare(&bare_path) {
         Ok(r) => r,
-        Err(_) => return Ok(Status::Broken),
+        Err(_) => return Ok((Status::Broken, Some("cannot open bare Git repository"))),
     };
 
     match declared_worktrees_status(&repo, target, config)? {
-        crate::actions::git::WorktreePresence::Missing => return Ok(Status::Missing),
-        crate::actions::git::WorktreePresence::Broken => return Ok(Status::Broken),
+        crate::actions::git::WorktreePresence::Missing => {
+            return Ok((Status::Missing, Some("a declared worktree is absent")));
+        }
+        crate::actions::git::WorktreePresence::Broken => {
+            return Ok((
+                Status::Broken,
+                Some("worktree registration or destination is inconsistent"),
+            ));
+        }
         crate::actions::git::WorktreePresence::Valid => {}
     }
     // Bare repos never checkout a tag/rev (`actions::git::checkout_ref` is
     // only ever called for non-bare repos) — `check_ref: false`.
-    declared_ref_status(&repo, config, false)
+    Ok((declared_ref_status(&repo, config, false)?, None))
 }
 
 fn declared_worktrees_status(
