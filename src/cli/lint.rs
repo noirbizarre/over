@@ -146,7 +146,14 @@ mod tests {
             result.grouped().to_string(),
         ] {
             let rendered = console::strip_ansi_codes(&rendered);
-            assert!(rendered.contains("~/source/over.toml"));
+            assert!(
+                rendered.contains(
+                    &std::path::Path::new("~")
+                        .join("source/over.toml")
+                        .display()
+                        .to_string()
+                )
+            );
             assert!(
                 rendered.contains(
                     &std::path::Path::new("~")

@@ -34,7 +34,7 @@ fn short_path_in(path: &str, home: Option<&Path>) -> String {
         if suffix.as_os_str().is_empty() {
             "~".to_string()
         } else {
-            format!("~/{}", suffix.display())
+            format!("~{}{}", std::path::MAIN_SEPARATOR, suffix.display())
         }
     } else {
         path.to_string()
@@ -127,7 +127,7 @@ mod tests {
     fn home_names_with_spaces_and_unicode_are_matched_as_a_whole() {
         assert_eq!(
             short_path_in("/home/文 件/a", Some(Path::new("/home/文 件"))),
-            "~/a"
+            format!("~{}a", std::path::MAIN_SEPARATOR)
         );
     }
 
@@ -135,14 +135,14 @@ mod tests {
     #[test]
     fn native_windows_paths_are_abbreviated() {
         let home = Path::new(r"C:\Users\alice");
-        assert_eq!(short_path_in(r"C:\Users\alice\a", Some(home)), "~/a");
+        assert_eq!(short_path_in(r"C:\Users\alice\a", Some(home)), r"~\a");
     }
 
     #[test]
     fn a_home_with_a_trailing_separator_keeps_the_child_separator() {
         assert_eq!(
             short_path_in("/home/alice/a", Some(Path::new("/home/alice/"))),
-            "~/a"
+            format!("~{}a", std::path::MAIN_SEPARATOR)
         );
     }
 
