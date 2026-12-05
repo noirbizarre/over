@@ -183,10 +183,11 @@ pub(crate) struct NativeCache {
     changes: BTreeMap<PathBuf, BTreeMap<PathBuf, Option<Change>>>,
 }
 
-pub(crate) fn collect_native_changes(
+pub(crate) fn collect_native_changes_scoped(
     desired: &DesiredTree,
     cache: &mut NativeCache,
     human: bool,
+    selection: Option<&crate::reporting::Paths>,
 ) -> Result<(Vec<AttributedChange>, Vec<String>)> {
     let virtual_sources = desired
         .entries()
@@ -293,6 +294,27 @@ pub(crate) fn collect_native_changes(
                 });
                 if virtual_content {
                     continue;
+                }
+                if let Some(selection) = selection {
+                    let logical = relative.strip_prefix(managed).ok();
+                    let source_path = logical.map(|path| source.overlay.root.join(path));
+                    let destination = source_path
+                        .as_ref()
+                        .and_then(|path| {
+                            desired
+                                .entries()
+                                .iter()
+                                .find_map(|entry| match &entry.provenance {
+                                    Provenance::Overlay { source, .. } if source == path => {
+                                        Some(entry.target.clone())
+                                    }
+                                    _ => None,
+                                })
+                        })
+                        .or_else(|| logical.map(|path| source.routing.target_for(path)));
+                    if !selection.matches(source_path.as_deref(), destination.as_deref()) {
+                        continue;
+                    }
                 }
                 paths.insert(relative.to_path_buf());
             }
@@ -470,7 +492,7 @@ mod tests {
     use crate::desired::MaterializationIntent;
 
     fn native_changes(desired: &DesiredTree, cache: &mut NativeCache) -> Result<Vec<Change>> {
-        let (rows, failures) = collect_native_changes(desired, cache, false)?;
+        let (rows, failures) = collect_native_changes_scoped(desired, cache, false, None)?;
         ensure!(failures.is_empty(), "{failures:?}");
         Ok(rows.into_iter().map(|row| row.git).collect())
     }

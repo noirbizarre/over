@@ -154,6 +154,18 @@ impl OverlayReport {
         cache: &mut InspectionCache,
         mode: InspectionMode,
     ) -> Result<Self> {
+        Self::inspect_mode_scoped(repo, root, overlay, no_uses, cache, mode, None)
+    }
+
+    pub(crate) fn inspect_mode_scoped(
+        repo: &Repository,
+        root: &Path,
+        overlay: &Overlay,
+        no_uses: bool,
+        cache: &mut InspectionCache,
+        mode: InspectionMode,
+        paths: Option<&crate::reporting::Paths>,
+    ) -> Result<Self> {
         let ctx = Context::builder()
             .read_only(true)
             .root(root.to_path_buf())
@@ -175,7 +187,7 @@ impl OverlayReport {
             .map_err(|_| anyhow!("cannot resolve target for overlay '{}'", overlay.name))?;
         let ctx =
             ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
-        Self::inspect_with_cache(ctx, overlay, cache, mode)
+        Self::inspect_with_cache(ctx, overlay, cache, mode, paths)
             .map_err(|_| anyhow!("cannot inspect overlay '{}'", overlay.name))
     }
 
@@ -185,6 +197,7 @@ impl OverlayReport {
             overlay,
             &mut InspectionCache::default(),
             InspectionMode::Full,
+            None,
         )
     }
 
@@ -193,6 +206,7 @@ impl OverlayReport {
         overlay: &Overlay,
         cache: &mut InspectionCache,
         mode: InspectionMode,
+        paths: Option<&crate::reporting::Paths>,
     ) -> Result<Self> {
         let mut ordered = Vec::new();
         let composition = compose(
@@ -228,11 +242,27 @@ impl OverlayReport {
             operations_skipped: ctx.no_uses,
         });
         let mut changes = Vec::new();
-        let health = DesiredTree::build_reporting(&ctx, overlay).and_then(|built| {
-            let desired = built.desired;
-            if built.ownership_unverified {
+        let health = DesiredTree::build_reporting_scoped(&ctx, overlay, paths).and_then(|built| {
+            let mut exclusions = built.exclusions;
+            let desired = if let Some(paths) = paths {
+                let mut selected = BTreeMap::new();
+                let mut next = 0;
+                for (index, entry) in built.desired.entries().iter().enumerate() {
+                    if paths.entry(entry) {
+                        if let Some(error) = exclusions.remove(&index) {
+                            selected.insert(next, error);
+                        }
+                        next += 1;
+                    }
+                }
+                exclusions = selected;
+                built.desired.filter_entries(|entry| paths.entry(entry))
+            } else {
+                built.desired
+            };
+            if built.ownership_unverified && !exclusions.is_empty() {
                 let mut report = Report::default();
-                for (index, error) in built.exclusions {
+                for (index, error) in exclusions {
                     report.fail_with(
                         Some(&desired.entries()[index]),
                         InspectionDetail::from_error(&error),
@@ -246,10 +276,11 @@ impl OverlayReport {
             }
             let mut change_failures = Vec::new();
             if mode != InspectionMode::Health {
-                match changes::collect_native_changes(
+                match changes::collect_native_changes_scoped(
                     &desired,
                     &mut cache.native,
-                    mode == InspectionMode::Full,
+                    matches!(mode, InspectionMode::Full | InspectionMode::ShortPaths),
+                    paths,
                 ) {
                     Ok((rows, failures)) => {
                         changes.extend(rows);
@@ -270,11 +301,17 @@ impl OverlayReport {
             }
             let mut report = Report::build_reporting(
                 &desired,
-                built.exclusions,
-                mode != InspectionMode::Short,
+                exclusions,
+                !matches!(mode, InspectionMode::Short | InspectionMode::ShortPaths),
                 |entry| {
                     let key = super::identity::ClaimIdentity::new(entry);
-                    let inspection = if let Some(inspection) = cache.virtual_checkouts.get(&key) {
+                    let inspection = if let Some(paths) = paths {
+                        virtual_checkout::inspect_tracked_scoped(
+                            entry,
+                            &mut cache.snapshots,
+                            paths,
+                        )?
+                    } else if let Some(inspection) = cache.virtual_checkouts.get(&key) {
                         inspection.clone()
                     } else {
                         let inspection =
@@ -316,6 +353,7 @@ pub(crate) enum InspectionMode {
     Full,
     Health,
     Short,
+    ShortPaths,
 }
 
 fn compose(

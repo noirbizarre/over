@@ -96,12 +96,26 @@ fn compatible_candidates(constraints: &[BTreeSet<String>]) -> BTreeSet<String> {
 
 /// Infer from paths (or captured cwd when empty). Ambiguity is never absence.
 pub fn infer_selection(ctx: &Context, paths: &[PathBuf]) -> Result<Option<InferredOverlay>> {
-    infer_selection_with_exclusions(ctx, paths, None, &mut false, false)
+    infer_selection_with_exclusions(ctx, paths, None, &mut false, false, true)
+}
+
+pub(crate) fn infer_reporting_path(ctx: &Context, path: &Path) -> Result<Option<Overlay>> {
+    Ok(
+        infer_selection_with_exclusions(
+            ctx,
+            &[path.to_path_buf()],
+            None,
+            &mut false,
+            false,
+            false,
+        )?
+        .map(|selection| selection.overlay),
+    )
 }
 
 pub(crate) fn infer_history(ctx: &Context) -> Result<Option<Overlay>> {
     Ok(
-        infer_selection_with_exclusions(ctx, &[], None, &mut false, true)?
+        infer_selection_with_exclusions(ctx, &[], None, &mut false, true, true)?
             .map(|selection| selection.overlay),
     )
 }
@@ -112,6 +126,7 @@ fn infer_selection_with_exclusions(
     mut exclusions: Option<&mut Exclusions>,
     excluded_context: &mut bool,
     history: bool,
+    association: bool,
 ) -> Result<Option<InferredOverlay>> {
     let paths = if paths.is_empty() {
         vec![ctx.absolute_path(Path::new("."))?]
@@ -128,7 +143,7 @@ fn infer_selection_with_exclusions(
     let mut constraints = Vec::new();
     let mut ambiguity = None;
     for path in &paths {
-        if let Some(name) = git_association(path)? {
+        if association && let Some(name) = git_association(path)? {
             if let Some(policy) = exclusions.as_deref_mut()
                 && policy.excludes(&ctx.repository.canonical_name(&name)?)
             {
@@ -715,9 +730,14 @@ pub(crate) fn select_apply_with_exclusions(
     exclusions: &mut Exclusions,
 ) -> Result<Option<Overlay>> {
     let mut excluded_context = false;
-    if let Some(selection) =
-        infer_selection_with_exclusions(ctx, &[], Some(exclusions), &mut excluded_context, false)?
-    {
+    if let Some(selection) = infer_selection_with_exclusions(
+        ctx,
+        &[],
+        Some(exclusions),
+        &mut excluded_context,
+        false,
+        true,
+    )? {
         return Ok(Some(selection.overlay));
     }
     if excluded_context {

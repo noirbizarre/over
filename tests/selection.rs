@@ -772,6 +772,328 @@ fn reporting_commands_infer_in_context_and_all_bypasses_ambiguity() {
         .success();
 }
 
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn reporting_accepts_multiple_explicit_overlays(#[case] command: &str) {
+    let fixture = Fixture::new();
+    for name in ["one", "two"] {
+        fixture.overlay(name, "target = '~'");
+    }
+    let output = fixture
+        .command(command, &fixture.path("outside"))
+        .args(["one", "two", "--target"])
+        .arg(&fixture.ctx.root)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    if command == "status" {
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("Overlay one"), "{text}");
+        assert!(text.contains("Overlay two"), "{text}");
+    } else {
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("one"), "{text}");
+        assert!(text.contains("two"), "{text}");
+    }
+}
+
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn reporting_paths_filter_files_and_combine_with_explicit_overlays(#[case] command: &str) {
+    let fixture = Fixture::new();
+    for name in ["one", "two"] {
+        fixture.overlay(name, &format!("target = '~/{name}'"));
+        for file in ["selected", "other"] {
+            fixture
+                .temp
+                .child(format!("repo/{name}/{file}"))
+                .write_str(&format!("before {name} {file}\n"))
+                .unwrap();
+        }
+        let repo = git2::Repository::init(fixture.path(&format!("repo/{name}"))).unwrap();
+        let mut index = repo.index().unwrap();
+        for file in ["selected", "other"] {
+            index.add_path(Path::new(file)).unwrap();
+        }
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+        repo.commit(Some("HEAD"), &signature, &signature, "Initial", &tree, &[])
+            .unwrap();
+        for file in ["selected", "other"] {
+            fixture
+                .temp
+                .child(format!("repo/{name}/{file}"))
+                .write_str(&format!("after {name} {file}\n"))
+                .unwrap();
+        }
+    }
+    let output = fixture
+        .command(command, &fixture.path("outside"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg(fixture.path("home/one/selected"))
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("selected"), "{text}");
+    assert!(!text.contains("other"), "{text}");
+    assert!(!text.contains("two"), "{text}");
+
+    if command == "status" {
+        let output = fixture
+            .command(command, &fixture.path("outside"))
+            .arg("--target")
+            .arg(&fixture.ctx.root)
+            .arg("--short")
+            .arg(fixture.path("home/one/selected"))
+            .arg(fixture.path("home/two/selected"))
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("one"), "{text}");
+        assert!(text.contains("two"), "{text}");
+        assert!(!text.contains("other"), "{text}");
+    }
+
+    let output = fixture
+        .command(command, &fixture.path("outside"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg("two")
+        .arg(fixture.path("repo/one/selected"))
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("one"), "{text}");
+    assert!(text.contains("two"), "{text}");
+    assert!(text.contains("other"), "{text}");
+
+    let output = fixture
+        .command(command, &fixture.path("outside"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg("--all")
+        .arg(fixture.path("home/one"))
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("selected"), "{text}");
+    assert!(text.contains("other"), "{text}");
+    assert!(!text.contains("two"), "{text}");
+
+    fixture
+        .command(command, &fixture.path("outside"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg("not-a-managed-path")
+        .assert()
+        .failure()
+        .stderr(contains("no managed files match"));
+}
+
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn reporting_paths_follow_routed_destinations(#[case] command: &str) {
+    let fixture = Fixture::new();
+    fixture.overlay(
+        "one",
+        "target = '~/base'\n[[rules]]\npath = 'config'\ntarget = '../mapped'",
+    );
+    for file in ["selected", "other"] {
+        fixture
+            .temp
+            .child(format!("repo/one/config/{file}"))
+            .write_str("before\n")
+            .unwrap();
+    }
+    let repo = git2::Repository::init(fixture.path("repo/one")).unwrap();
+    let mut index = repo.index().unwrap();
+    for file in ["config/selected", "config/other"] {
+        index.add_path(Path::new(file)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "Initial", &tree, &[])
+        .unwrap();
+    for file in ["selected", "other"] {
+        fixture
+            .temp
+            .child(format!("repo/one/config/{file}"))
+            .write_str("after\n")
+            .unwrap();
+    }
+    let output = fixture
+        .command(command, &fixture.path("outside"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg(fixture.path("repo/mapped/selected"))
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("selected"), "{text}");
+    assert!(!text.contains("other"), "{text}");
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn file_operands_ignore_unrelated_and_dependent_overlay_failures(#[case] command: &str) {
+    let fixture = Fixture::new();
+    fixture.overlay(
+        "owner",
+        "target = '~'\n[[rules]]\npath = 'other'\nmode = 'checkout'",
+    );
+    fixture.overlay("chosen", "target = '~/chosen'");
+    fixture.overlay(
+        "consumer",
+        "target = '~/consumer'\nuses = ['owner', 'missing']",
+    );
+    fixture.overlay("broken", "target = [");
+    fixture
+        .temp
+        .child("repo/owner/selected")
+        .write_str("before\n")
+        .unwrap();
+    fixture
+        .temp
+        .child("repo/owner/other")
+        .write_str("before\n")
+        .unwrap();
+    let repo = git2::Repository::init(fixture.path("repo/owner")).unwrap();
+    let mut index = repo.index().unwrap();
+    for path in ["selected", "other"] {
+        index.add_path(Path::new(path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "Initial", &tree, &[])
+        .unwrap();
+    fixture
+        .temp
+        .child("repo/owner/selected")
+        .write_str("selected change\n")
+        .unwrap();
+    fixture
+        .temp
+        .child("repo/owner/other")
+        .write_str("other change\n")
+        .unwrap();
+    std::os::unix::fs::symlink(
+        fixture.path("repo/owner/selected"),
+        fixture.path("home/selected"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(fixture.path("repo/owner/other"), fixture.path("home/other"))
+        .unwrap();
+    let output = fixture
+        .command(command, &fixture.path("outside"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg(fixture.path("home/selected"))
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("selected"), "{text}");
+    assert!(!text.contains("other"), "{text}");
+    assert!(!text.contains("consumer"), "{text}");
+    assert!(!text.contains("broken"), "{text}");
+    if command == "status" {
+        assert!(!text.contains("Configuration:"), "{text}");
+        assert!(!text.contains("Reconciliation:"), "{text}");
+        let output = fixture
+            .command(command, &fixture.path("outside"))
+            .arg("--target")
+            .arg(&fixture.ctx.root)
+            .arg("chosen")
+            .arg(fixture.path("home/selected"))
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let text = String::from_utf8_lossy(&output);
+        assert!(text.contains("Overlay chosen"), "{text}");
+        assert!(!text.contains("Overlay owner"), "{text}");
+        assert!(text.contains("selected"), "{text}");
+    }
+}
+
+#[test]
+fn a_relative_path_prefix_disambiguates_an_overlay_name() {
+    let fixture = Fixture::new();
+    fixture.overlay("one", "target = '~/unrelated'");
+    fixture.overlay(
+        "two",
+        &format!("target = '{}'", fixture.path("outside/one").display()),
+    );
+    fixture
+        .temp
+        .child("repo/two/file")
+        .write_str("managed")
+        .unwrap();
+    fixture.temp.child("outside/one").create_dir_all().unwrap();
+    for (operand, selected, excluded) in [("one", "one", "two"), ("./one", "two", "one")] {
+        let output = fixture
+            .command("status", &fixture.path("outside"))
+            .arg("--target")
+            .arg(&fixture.ctx.root)
+            .arg(operand)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let text = String::from_utf8_lossy(&output);
+        if operand == "one" {
+            assert!(text.contains(&format!("Overlay {selected}")), "{text}");
+        } else {
+            assert!(text.contains("Changes:"), "{text}");
+            assert!(!text.contains("Overlay two"), "{text}");
+        }
+        assert!(!text.contains(&format!("Overlay {excluded}")), "{text}");
+    }
+}
+
 #[test]
 fn the_environment_target_reaches_contextual_selection_before_the_default() {
     let fixture = Fixture::new();

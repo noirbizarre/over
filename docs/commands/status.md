@@ -5,10 +5,10 @@ the overlay has ever been applied. `over show` is a compatibility alias with
 the same options, output, and exit status.
 
 ```text
-Usage: over status [OPTIONS] [NAME]
+Usage: over status [OPTIONS] [OVERLAY_OR_PATH]...
 
 Arguments:
-  [NAME]  Name of the overlay to check (infer active context, then host_overlay, then all overlays)
+  [OVERLAY_OR_PATH]...  Check overlays or matching source/target paths
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
@@ -32,11 +32,23 @@ Explicit `NAME` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data). Each target resolves
 its own metadata separately. `--no-uses` skips dependency entries, not their data.
 
+Supply multiple overlay names, source paths, or destination paths. File paths select
+the matching file; directories select their managed descendants. Relative paths
+are resolved from the current directory. Names and paths are combined: named
+overlays are shown in full, and paths add matching files from other overlays.
+Path operands show only matching changes; configuration and reconciliation are
+shown only for explicitly named overlays.
+An exact overlay name takes precedence over a path; use `./` or an absolute path
+to choose a path with the same spelling. Unmatched operands are errors. `--all`
+may be combined with paths but not with overlay names.
+
 ## Example
 
 ```sh
 over status hosts/laptop
 over status hosts/laptop --verbose
+over status hosts/laptop apps/editor
+over status ./config/editor
 over status --all
 over status --short
 ```
@@ -119,9 +131,8 @@ Only positive hook-event counts are shown; scopes with no hooks are omitted.
   and Git configuration drift do not cause failure.
 - Invalid command-line arguments use the argument parser's error exit status (`2`).
 
-Multiple selections receive individual reports and an overall summary, including
-failed checks. Entry counts are summed per overlay report; a shared dependency
-may therefore contribute to several reports. A failure in one overlay does not
+Multiple selections produce one consolidated report, including failed checks.
+Equivalent entries from shared dependencies are counted once. A failure in one overlay does not
 prevent checking other discoverable overlays. Within a resolved composition,
 independent checks and changes are retained when one member cannot be inspected.
 Host Git protection checks require a complete deployment inventory for the

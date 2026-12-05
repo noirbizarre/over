@@ -68,12 +68,24 @@ impl DesiredTree {
     }
 
     /// Reporting validates Git content through tracked inventories, not an unrelated source walk.
+    #[cfg(test)]
     pub(crate) fn build_reporting(ctx: &exec::Context, overlay: &Overlay) -> Result<ReportingTree> {
+        Self::build_reporting_scoped(ctx, overlay, None)
+    }
+
+    pub(crate) fn build_reporting_scoped(
+        ctx: &exec::Context,
+        overlay: &Overlay,
+        paths: Option<&crate::reporting::Paths>,
+    ) -> Result<ReportingTree> {
         use crate::materialize::virtual_checkout::{metadata, safety};
         let tree = Self::build_roots(ctx, std::slice::from_ref(overlay), EntryPurpose::Reporting)?;
         let mut exclusions = BTreeMap::new();
         for (index, entry) in tree.entries.iter().enumerate() {
-            let checked = safety::validate_entry(entry).and_then(|()| {
+            if paths.is_some_and(|paths| !paths.entry(entry)) {
+                continue;
+            }
+            let checked = safety::validate_entry_scoped(entry, paths).and_then(|()| {
                 if entry.intent.is_virtual_checkout() {
                     metadata::validate(entry)?;
                 }

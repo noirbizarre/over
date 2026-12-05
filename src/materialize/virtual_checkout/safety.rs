@@ -203,16 +203,31 @@ fn resolve(path: &Path, access: &Access, follow_leaf: bool) -> Result<PathBuf> {
 }
 
 pub(crate) fn validate_entry(entry: &DesiredEntry) -> Result<()> {
+    validate_entry_scoped(entry, None)
+}
+
+pub(crate) fn validate_entry_scoped(
+    entry: &DesiredEntry,
+    selection: Option<&crate::reporting::Paths>,
+) -> Result<()> {
     if !entry.intent.is_virtual_checkout() {
         return Ok(());
     }
     let record = super::state::record_for_entry(entry)?;
-    validate_entry_with_record(entry, record.as_ref())
+    validate_entry_with_record_scoped(entry, record.as_ref(), selection)
 }
 
 pub(crate) fn validate_entry_with_record(
     entry: &DesiredEntry,
     record: Option<&VirtualCheckoutRecord>,
+) -> Result<()> {
+    validate_entry_with_record_scoped(entry, record, None)
+}
+
+pub(crate) fn validate_entry_with_record_scoped(
+    entry: &DesiredEntry,
+    record: Option<&VirtualCheckoutRecord>,
+    selection: Option<&crate::reporting::Paths>,
 ) -> Result<()> {
     let Provenance::Overlay { source, .. } = &entry.provenance else {
         anyhow::bail!("virtual checkout lacks an overlay source");
@@ -264,6 +279,14 @@ pub(crate) fn validate_entry_with_record(
         }
     } else {
         collect_ordinary_paths(&repo, &managed, &scope, record, &mut paths)?;
+    }
+    if let Some(selection) = selection {
+        paths.retain(|relative| {
+            selection.matches(
+                Some(&source.join(relative)),
+                Some(&entry.target.join(relative)),
+            )
+        });
     }
     protection.validate_projected_paths(&entry.target, &paths, &scope.access, Some(&scope))
 }

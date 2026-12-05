@@ -8,10 +8,10 @@ For virtual checkouts, use [`over restore`](restore.md) after inspection to disc
 selected unstaged changes, unstage files, or recover a historical version.
 
 ```text
-Usage: over diff [OPTIONS] [NAME]
+Usage: over diff [OPTIONS] [OVERLAY_OR_PATH]...
 
 Arguments:
-  [NAME]  Name of the overlay to check (infer active context, then host_overlay, then all overlays)
+  [OVERLAY_OR_PATH]...  Diff overlays or matching source/target paths
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
@@ -35,6 +35,18 @@ or default. Ambiguous source mappings within an overlay remain errors.
 Explicit `NAME` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data). Each target resolves
 its own metadata separately. `--no-uses` skips dependency entries, not their data.
+
+Supply multiple overlay names, source paths, or destination paths. File paths select
+the matching file; directories select their managed descendants. Relative paths
+are resolved from the current directory. Names and paths are combined: named
+overlays are diffed in full, and paths add matching files from other overlays.
+Selected changes are combined into one diff; compatible scopes in the same
+repository are presented together.
+Path operands inspect their owning overlays rather than their dependent overlays;
+unrelated overlay failures do not appear in the diff.
+An exact overlay name takes precedence over a path; use `./` or an absolute path
+to choose a path with the same spelling. Unmatched operands are errors. `--all`
+may be combined with paths but not with overlay names.
 
 `--all` selects overlays; `--all-changes` selects both change views. The
 `--staged` and `--all-changes` options are mutually exclusive.

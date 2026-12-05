@@ -66,6 +66,14 @@ pub(crate) fn verify(
     entry: &crate::desired::DesiredEntry,
     record: &VirtualCheckoutRecord,
 ) -> Result<()> {
+    verify_scoped(entry, record, None)
+}
+
+pub(crate) fn verify_scoped(
+    entry: &crate::desired::DesiredEntry,
+    record: &VirtualCheckoutRecord,
+    paths: Option<&crate::reporting::Paths>,
+) -> Result<()> {
     let crate::desired::Provenance::Overlay { overlay, source } = &entry.provenance else {
         anyhow::bail!("virtual checkout has no overlay source");
     };
@@ -81,7 +89,7 @@ pub(crate) fn verify(
         "checkout association at '{}' differs from its source or mapping scope; unapply with the old configuration before changing mappings",
         entry.target.display()
     );
-    super::safety::validate_entry_with_record(entry, Some(record))?;
+    super::safety::validate_entry_with_record_scoped(entry, Some(record), paths)?;
     Ok(())
 }
 

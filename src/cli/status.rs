@@ -18,15 +18,16 @@ use crate::status::changes::AttributedChange;
 use crate::status::overlay::{
     CompositionNode, Field, InspectionCache, OverlayReport, ResolvedConfiguration, Value,
 };
-use crate::status::{Counts, InspectionDetail, Report, Status};
+use crate::status::{InspectionDetail, Report, Status};
 use crate::ui::{self, emojis, style};
 
 #[derive(Args, Clone, Debug)]
 pub struct Params {
     #[clap(
-        help = "Name of the overlay to check (infer active context, then host_overlay, then all overlays)"
+        value_name = "OVERLAY_OR_PATH",
+        help = "Check overlays or matching source/target paths (defaults to active context, host_overlay, or all overlays)"
     )]
-    name: Option<String>,
+    name: Vec<String>,
 
     #[clap(
         short = 'r',
@@ -43,7 +44,6 @@ pub struct Params {
     #[clap(
         long,
         short,
-        conflicts_with = "name",
         help = "Check every overlay, retaining configured host_overlay data"
     )]
     all: bool,
@@ -81,12 +81,29 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
         .or_else(home_dir)
         .ok_or_else(|| anyhow!("could not determine home directory"))?;
 
-    let overlays = match (&args.name, args.all) {
-        (Some(name), _) => vec![repo.get(name).map_err(|error| anyhow!("{error}"))],
-        (None, true) => repo
+    let (names, paths) = crate::reporting::operands(&repo, &args.name)?;
+    anyhow::ensure!(
+        !args.all || names.is_empty(),
+        "--all cannot be combined with overlay names"
+    );
+    let overlays = match (args.name.is_empty(), args.all) {
+        (false, _) if !paths.is_empty() => {
+            let mut selected = paths.owners(&repo, &root)?;
+            for name in &names {
+                if !selected.iter().any(|overlay| &overlay.name == name) {
+                    selected.push(repo.get(name)?);
+                }
+            }
+            selected.into_iter().map(Ok).collect()
+        }
+        (false, _) => names
+            .iter()
+            .map(|name| repo.get(name).map_err(|error| anyhow!("{error}")))
+            .collect(),
+        (true, true) => repo
             .inspect_overlays()
             .map_err(|error| anyhow!("{error}"))?,
-        (None, false) => {
+        (true, false) => {
             let ctx = Context::builder()
                 .read_only(true)
                 .root(root.clone())
@@ -103,72 +120,95 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     };
 
     if overlays.is_empty() {
+        paths.check()?;
         if !args.short {
             ui::info("No overlays found.")?;
         }
         return Ok(());
     }
 
-    let mut healthy = 0;
-    let mut unhealthy = 0;
     let mut failed = 0;
-    let mut counts = Counts::default();
-    let mut git_problems = std::collections::BTreeSet::new();
     let mut cache = InspectionCache::default();
     let mut changes = std::collections::BTreeSet::new();
+    let mut snapshots = Vec::new();
+    let mut errors = Vec::new();
     for overlay in &overlays {
         let snapshot = overlay
             .as_ref()
             .map_err(|error| anyhow!("{error}"))
             .and_then(|overlay| {
-                OverlayReport::inspect_mode(
+                let path_only = !paths.is_empty() && !names.contains(&overlay.name);
+                OverlayReport::inspect_mode_scoped(
                     &repo,
                     &root,
                     overlay,
-                    args.no_uses,
+                    args.no_uses || path_only,
                     &mut cache,
-                    if args.short {
+                    if path_only || (args.short && !paths.is_empty()) {
+                        crate::status::overlay::InspectionMode::ShortPaths
+                    } else if args.short {
                         crate::status::overlay::InspectionMode::Short
                     } else {
                         crate::status::overlay::InspectionMode::Full
                     },
+                    path_only.then_some(&paths),
                 )
             });
         match snapshot {
-            Ok(snapshot) => {
-                if !args.short {
-                    write_output(&render_overlay(&snapshot, verbose))?;
+            Ok(mut snapshot) => {
+                if !paths.is_empty() {
+                    let mut relevant = snapshot.health.is_err();
+                    if let Ok(report) = &snapshot.health {
+                        for entry in report.entries() {
+                            relevant |= paths.entry(&entry.entry);
+                        }
+                        for failure in &report.inspection_failures {
+                            if let Some(entry) = &failure.entry {
+                                relevant |= paths.entry(entry);
+                            }
+                        }
+                    }
+                    for row in &snapshot.changes {
+                        relevant |= paths.matches(
+                            Some(&row.git.worktree.join(&row.git.path)),
+                            row.destination.as_deref(),
+                        );
+                    }
+                    if !names.contains(&snapshot.configuration.name) {
+                        if !relevant {
+                            continue;
+                        }
+                        if let Ok(report) = &mut snapshot.health {
+                            report.retain_reporting_paths(&paths);
+                        }
+                        snapshot.changes.retain(|row| {
+                            paths.matches(
+                                Some(&row.git.worktree.join(&row.git.path)),
+                                row.destination.as_deref(),
+                            )
+                        });
+                    }
                 }
-                changes.extend(snapshot.changes);
+                changes.extend(std::mem::take(&mut snapshot.changes));
                 match &snapshot.health {
                     Ok(report) => {
-                        let current = report.counts();
-                        git_problems.extend(report.git_configuration().iter().cloned());
-                        counts.applied += current.applied;
-                        counts.locked += current.locked;
-                        counts.missing += current.missing;
-                        counts.modified += current.modified;
-                        counts.broken += current.broken;
-                        counts.conflict += current.conflict;
-                        counts.ahead += current.ahead;
-                        counts.behind += current.behind;
-                        counts.diverged += current.diverged;
                         if report.incomplete() {
-                            if args.short {
+                            if args.short
+                                || (!paths.is_empty()
+                                    && !names.contains(&snapshot.configuration.name))
+                            {
                                 write_short_failure(
                                     &snapshot.configuration.name,
                                     &short_failures(report),
                                 )?;
                             }
                             failed += 1;
-                        } else if report.needs_attention() {
-                            unhealthy += 1;
-                        } else {
-                            healthy += 1;
                         }
                     }
                     Err(error) => {
-                        if args.short {
+                        if args.short
+                            || (!paths.is_empty() && !names.contains(&snapshot.configuration.name))
+                        {
                             write_short_failure(
                                 &snapshot.configuration.name,
                                 &[render_health_error(error, true)],
@@ -177,28 +217,29 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                         failed += 1;
                     }
                 }
+                if paths.is_empty() || names.contains(&snapshot.configuration.name) {
+                    snapshots.push(snapshot);
+                }
             }
             Err(error) => {
                 if overlays.len() == 1 {
                     return Err(error);
                 }
-                let message = format!("{}\n  {error}\n", check_failed_heading(args.short));
                 if args.short {
-                    write_diagnostic(&message)?;
+                    write_diagnostic(&format!("{}\n  {error}\n", check_failed_heading(true)))?;
                 } else {
-                    write_output(&message)?;
+                    errors.push(error.to_string());
                 }
                 failed += 1;
             }
         }
     }
-    if !args.short && overlays.len() > 1 {
-        let git_problems = git_problems.len();
-        write_output(&format!(
-            "{} {} overlays; {healthy} fully applied, {unhealthy} need attention, {failed} could not be checked\n  {counts}\n  {git_problems} unique Git configuration problem(s)\n  Entry counts are summed per overlay, including shared dependencies.",
-            style::heading("Overall:"),
-            overlays.len()
-        ))?;
+    if !args.short {
+        if snapshots.len() == 1 && errors.is_empty() {
+            write_output(&render_overlay(&snapshots[0], verbose))?;
+        } else if !snapshots.is_empty() || !errors.is_empty() {
+            write_output(&render_consolidated(&snapshots, &errors, verbose))?;
+        }
     }
     if args.short {
         let mut stdout = std::io::stdout().lock();
@@ -212,6 +253,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     } else {
         write_output(&render_changes(&changes))?;
     }
+    paths.check()?;
     if failed > 0 {
         return Err(super::StatusReportDisplayed.into());
     }
@@ -561,12 +603,65 @@ fn render_overlay(snapshot: &OverlayReport, verbose: bool) -> String {
             render_configuration(dependency, true, &mut lines);
         }
     }
+    render_health(&snapshot.health, verbose, &mut lines);
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn render_consolidated(snapshots: &[OverlayReport], errors: &[String], verbose: bool) -> String {
+    let mut lines = vec![
+        format!("{} {}", emojis::PACKAGE, style::heading("Overlays:")),
+        format!("{} {}", emojis::TOOLS, style::heading("Configuration:")),
+    ];
+    let mut combined = Report::default();
+    for snapshot in snapshots {
+        lines.push(format!(
+            "  {} {}:",
+            style::heading("Overlay"),
+            style::overlay(&snapshot.configuration.name)
+        ));
+        let mut fields = Vec::new();
+        render_configuration(&snapshot.configuration, verbose, &mut fields);
+        lines.extend(fields.into_iter().map(|line| format!("  {line}")));
+        if verbose {
+            for dependency in &snapshot.dependencies {
+                lines.push(format!(
+                    "  {} {}:",
+                    style::heading("Dependency"),
+                    style::overlay(&dependency.name)
+                ));
+                let mut fields = Vec::new();
+                render_configuration(dependency, true, &mut fields);
+                lines.extend(fields.into_iter().map(|line| format!("  {line}")));
+            }
+        }
+        match &snapshot.health {
+            Ok(report) => combined.merge(report),
+            Err(error) => combined.fail(
+                None,
+                format!(
+                    "{}: {}",
+                    snapshot.configuration.name,
+                    render_health_error(error, false)
+                ),
+            ),
+        }
+    }
+    for error in errors {
+        combined.fail(None, error.clone());
+    }
+    render_health(&Ok(combined), verbose, &mut lines);
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn render_health(health: &Result<Report>, verbose: bool, lines: &mut Vec<String>) {
     let reconciliation = format!(
         "{} {}",
         emojis::TRAFFIC_LIGHT,
         style::heading("Reconciliation:")
     );
-    match &snapshot.health {
+    match health {
         Ok(report) => {
             lines.push(format!(
                 "{reconciliation} {}: {}",
@@ -640,8 +735,6 @@ fn render_overlay(snapshot: &OverlayReport, verbose: bool) -> String {
             lines.push(format!("    {}", render_health_error(error, false)));
         }
     }
-    lines.push(String::new());
-    lines.join("\n")
 }
 
 fn write_output(output: &str) -> Result<()> {
@@ -669,7 +762,7 @@ mod tests {
 
     fn params(name: Option<&str>, root: PathBuf) -> Params {
         Params {
-            name: name.map(String::from),
+            name: name.into_iter().map(String::from).collect(),
             root: Some(root),
             no_uses: false,
             all: false,

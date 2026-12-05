@@ -15,6 +15,325 @@ struct Fixture {
     target: PathBuf,
 }
 
+#[cfg(unix)]
+#[test]
+fn progress_stays_hidden_while_an_external_diff_owns_the_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new(false);
+    fs::write(fixture.source.join("ov/file"), "changed\n").unwrap();
+    let driver = fixture.temp.path().join("slow-diff");
+    fs::write(
+        &driver,
+        "#!/bin/sh\nprintf 'DIFF-START\\n'\nsleep 0.4\nprintf 'DIFF-END\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = Command::new("python3");
+    fixture.environment(&mut command);
+    let output = command
+        .env("GIT_EXTERNAL_DIFF", &driver)
+        .env("TERM", "xterm")
+        .args(["-c", include_str!("fixtures/age-pty.py"), "[]"])
+        .arg(assert_cmd::cargo::cargo_bin!("over"))
+        .arg("--home")
+        .arg(&fixture.source)
+        .args(["diff", "ov", "--target"])
+        .arg(&fixture.target)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let transcript = String::from_utf8_lossy(&output.stdout);
+    let between = transcript
+        .split_once("DIFF-START")
+        .unwrap()
+        .1
+        .split_once("DIFF-END")
+        .unwrap()
+        .0;
+    assert!(!between.contains("Comparing overlay files"), "{transcript}");
+}
+
+#[test]
+fn multiple_overlays_in_one_repository_produce_one_combined_diff() {
+    let fixture = Fixture::new(false);
+    fs::create_dir_all(fixture.source.join("second")).unwrap();
+    fs::write(
+        fixture.source.join("second/over.toml"),
+        "target = '~/second'\n",
+    )
+    .unwrap();
+    fs::write(fixture.source.join("second/file"), "second before\n").unwrap();
+    fixture.commit();
+    fs::write(fixture.source.join("ov/file"), "first after\n").unwrap();
+    fs::write(fixture.source.join("second/file"), "second after\n").unwrap();
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut command);
+    let output = checked(
+        command
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .args(["diff", "ov", "second", "--target"])
+            .arg(&fixture.target)
+            .output()
+            .unwrap(),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.contains("+first after"), "{stdout}");
+    assert!(stdout.contains("+second after"), "{stdout}");
+    assert_eq!(stderr.matches("Diff — overlays").count(), 1, "{stderr}");
+    assert!(!stderr.contains("Overlay ov — repository"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn reporting_accepts_paths_through_a_directory_alias(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    let changed = if checkout {
+        fixture.target.join("file")
+    } else {
+        fixture.source.join("ov/file")
+    };
+    fs::write(changed, "alias change\n").unwrap();
+    let alias = fixture.temp.path().join("alias");
+    std::os::unix::fs::symlink(&fixture.target, &alias).unwrap();
+    for subcommand in ["status", "diff"] {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        fixture.environment(&mut command);
+        let output = checked(
+            command
+                .current_dir(fixture.temp.path())
+                .arg("--home")
+                .arg(&fixture.source)
+                .arg(subcommand)
+                .arg("--target")
+                .arg(&fixture.target)
+                .arg(alias.join("file"))
+                .output()
+                .unwrap(),
+        );
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("file"), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn a_checkout_file_selection_ignores_an_unrelated_unsafe_sibling(#[case] command: &str) {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.target.join("file"), "selected change\n").unwrap();
+    fs::remove_file(fixture.target.join("deleted")).unwrap();
+    std::os::unix::fs::symlink(
+        fixture.source.join("ov/deleted"),
+        fixture.target.join("deleted"),
+    )
+    .unwrap();
+    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut process);
+    let output = checked(
+        process
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .arg(command)
+            .arg("--target")
+            .arg(&fixture.target)
+            .arg(fixture.target.join("file"))
+            .output()
+            .unwrap(),
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("file"), "{text}");
+    assert!(!text.contains("deleted"), "{text}");
+    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut process);
+    let output = process
+        .current_dir(fixture.temp.path())
+        .arg("--home")
+        .arg(&fixture.source)
+        .arg(command)
+        .arg("--target")
+        .arg(&fixture.target)
+        .arg(fixture.target.join("deleted"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn a_generated_checkout_selection_ignores_an_unrelated_unsafe_sibling(#[case] command: &str) {
+    let fixture = Fixture::new(true);
+    fixture.over("unapply", &[]);
+    fs::write(
+        fixture.source.join("ov/over.toml"),
+        "mode = 'checkout'\n[[rules]]\npath = '*.jinja'\ntemplate = true\nstrip_extension = true\n",
+    )
+    .unwrap();
+    fs::write(fixture.source.join("ov/generated.jinja"), "generated\n").unwrap();
+    fixture.commit();
+    fixture.over("apply", &["--no-prompt"]);
+    fs::write(fixture.target.join("file"), "selected change\n").unwrap();
+    fs::remove_file(fixture.target.join("deleted")).unwrap();
+    std::os::unix::fs::symlink(
+        fixture.source.join("ov/deleted"),
+        fixture.target.join("deleted"),
+    )
+    .unwrap();
+    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut process);
+    let output = checked(
+        process
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .arg(command)
+            .arg("--target")
+            .arg(&fixture.target)
+            .arg(fixture.target.join("file"))
+            .output()
+            .unwrap(),
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("file"), "{text}");
+    assert!(!text.contains("deleted"), "{text}");
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn file_operands_scope_status_and_diff_for_links_and_checkouts(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    let file = if checkout {
+        fixture.target.join("file")
+    } else {
+        fixture.source.join("ov/file")
+    };
+    let deleted = if checkout {
+        fixture.target.join("deleted")
+    } else {
+        fixture.source.join("ov/deleted")
+    };
+    fs::write(file, "selected change\n").unwrap();
+    fs::remove_file(deleted).unwrap();
+    for subcommand in ["status", "diff"] {
+        for selected in [fixture.target.join("file"), fixture.source.join("ov/file")] {
+            let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+            fixture.environment(&mut command);
+            let output = checked(
+                command
+                    .current_dir(fixture.temp.path())
+                    .arg("--home")
+                    .arg(&fixture.source)
+                    .arg(subcommand)
+                    .arg("--target")
+                    .arg(&fixture.target)
+                    .arg(selected)
+                    .output()
+                    .unwrap(),
+            );
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(text.contains("file"), "{text}");
+            assert!(!text.contains("deleted"), "{text}");
+        }
+    }
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn clean_and_deleted_checkout_paths_remain_selectable(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    let deleted = if checkout {
+        fixture.target.join("deleted")
+    } else {
+        fixture.source.join("ov/deleted")
+    };
+    fs::remove_file(deleted).unwrap();
+    for subcommand in ["status", "diff"] {
+        for path in [fixture.target.join("file"), fixture.target.join("deleted")] {
+            let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+            fixture.environment(&mut command);
+            checked(
+                command
+                    .current_dir(fixture.temp.path())
+                    .arg("--home")
+                    .arg(&fixture.source)
+                    .arg(subcommand)
+                    .arg("--target")
+                    .arg(&fixture.target)
+                    .arg(path)
+                    .output()
+                    .unwrap(),
+            );
+        }
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        fixture.environment(&mut command);
+        let output = command
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .arg(subcommand)
+            .arg("--target")
+            .arg(&fixture.target)
+            .arg(fixture.target.join("does-not-exist"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("no managed files match"));
+    }
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn staged_diff_paths_do_not_include_other_staged_files(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    fs::write(fixture.source.join("ov/file"), "selected staged\n").unwrap();
+    fs::write(fixture.source.join("ov/deleted"), "other staged\n").unwrap();
+    fixture.git(&["add", "ov/file", "ov/deleted"]);
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut command);
+    let output = checked(
+        command
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .args(["diff", "--staged", "--target"])
+            .arg(&fixture.target)
+            .arg(fixture.target.join("file"))
+            .output()
+            .unwrap(),
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("selected staged"), "{text}");
+    assert!(!text.contains("other staged"), "{text}");
+}
+
 #[rstest]
 fn diff_rejects_incomplete_discovery_instead_of_reporting_success(
     #[values(false, true)] all: bool,

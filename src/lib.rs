@@ -20,6 +20,7 @@ pub mod lint;
 pub mod materialize;
 pub mod overlays;
 pub mod plan;
+pub(crate) mod reporting;
 pub mod restore;
 pub mod secrets;
 pub mod selection;

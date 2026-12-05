@@ -446,6 +446,68 @@ impl Report {
         &self.entries
     }
 
+    pub(crate) fn merge(&mut self, other: &Self) {
+        let mut identities: std::collections::BTreeSet<_> = self
+            .entries
+            .iter()
+            .map(|entry| identity::ClaimIdentity::new(&entry.entry))
+            .collect();
+        for (entry, reason) in other.entries.iter().zip(&other.reasons) {
+            if identities.insert(identity::ClaimIdentity::new(&entry.entry)) {
+                self.entries.push(entry.clone());
+                self.reasons.push(*reason);
+            }
+        }
+        let mut issues: std::collections::BTreeSet<_> =
+            self.git_configuration.iter().cloned().collect();
+        issues.extend(other.git_configuration.iter().cloned());
+        self.git_configuration = issues.into_iter().collect();
+        let mut failures: std::collections::BTreeSet<_> = self
+            .inspection_failures
+            .iter()
+            .map(|failure| {
+                format!(
+                    "{:?}:{:?}",
+                    failure.entry.as_ref().map(identity::ClaimIdentity::new),
+                    failure.detail
+                )
+            })
+            .collect();
+        for failure in &other.inspection_failures {
+            let key = format!(
+                "{:?}:{:?}",
+                failure.entry.as_ref().map(identity::ClaimIdentity::new),
+                failure.detail
+            );
+            if failures.insert(key) {
+                self.inspection_failures.push(failure.clone());
+            }
+        }
+    }
+
+    pub(crate) fn retain_reporting_paths(&mut self, paths: &crate::reporting::Paths) {
+        let mut reasons = self.reasons.iter();
+        let mut kept_reasons = Vec::new();
+        self.entries.retain(|entry| {
+            let reason = reasons.next().copied().flatten();
+            let keep = paths.entry(&entry.entry);
+            if keep {
+                kept_reasons.push(reason);
+            }
+            keep
+        });
+        self.reasons = kept_reasons;
+        self.inspection_failures.retain(|failure| {
+            failure
+                .entry
+                .as_ref()
+                .is_none_or(|entry| paths.entry(entry))
+        });
+        // Repository-wide configuration cannot be attributed to an individual file.
+        self.git_configuration
+            .retain(|issue| issue.kind == configuration::Kind::Inspection);
+    }
+
     pub fn git_configuration(&self) -> &[configuration::Issue] {
         &self.git_configuration
     }

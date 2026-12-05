@@ -13,7 +13,7 @@
 //! target changes implicitly, never overwrite a dirty/conflicting file).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use git2::Oid;
@@ -27,7 +27,7 @@ use super::Status;
 /// Aggregate [`Status`] for a virtual checkout entry — see the module doc
 /// for the 3-way comparison this reduces to a single value from.
 pub(crate) fn inspect(entry: &DesiredEntry) -> Result<Status> {
-    Ok(inspect_with_details(entry, false, &mut Snapshots::default())?.status)
+    Ok(inspect_with_details(entry, false, &mut Snapshots::default(), None)?.status)
 }
 
 #[derive(Clone)]
@@ -51,13 +51,22 @@ pub(crate) fn inspect_tracked_cached(
 ) -> Result<Inspection> {
     // Destructive/sync callers retain broader discovery in inspect; reporting
     // must never make an untracked target addition look safe to remove.
-    inspect_with_details(entry, true, snapshots)
+    inspect_with_details(entry, true, snapshots, None)
+}
+
+pub(crate) fn inspect_tracked_scoped(
+    entry: &DesiredEntry,
+    snapshots: &mut Snapshots,
+    paths: &crate::reporting::Paths,
+) -> Result<Inspection> {
+    inspect_with_details(entry, true, snapshots, Some(paths))
 }
 
 fn inspect_with_details(
     entry: &DesiredEntry,
     tracked_only: bool,
     snapshots: &mut Snapshots,
+    selection: Option<&crate::reporting::Paths>,
 ) -> Result<Inspection> {
     if snapshots.state.is_none() {
         snapshots.state = Some(state::state_file()?.inspect_blocking()?);
@@ -128,15 +137,24 @@ fn inspect_with_details(
         );
     };
 
-    state::verify(entry, &record)?;
+    state::verify_scoped(entry, &record, selection)?;
     if record.generated.is_some() || entry.intent.checkout_scope().rendered.is_some() {
-        return crate::materialize::virtual_checkout::generated::inspection(
+        return crate::materialize::virtual_checkout::generated::inspection_scoped(
             entry,
             &record,
             tracked_only,
+            selection,
         );
     }
     let scope = entry.intent.checkout_scope();
+    let selected = |relative: &Path| {
+        selection.is_none_or(|selection| {
+            selection.matches(
+                Some(&source.join(relative)),
+                Some(&entry.target.join(relative)),
+            )
+        })
+    };
     let (repo, managed_path) = git::discover_source(source)?;
     let key = repo.path().to_path_buf();
     if !snapshots.indices.contains_key(&key) {
@@ -150,27 +168,32 @@ fn inspect_with_details(
             && let Some(relative) = git::relative_index_path(&indexed.path, &managed_path)?
             && scope.owns_source(&relative)
             && scope.owns_target(&relative)
+            && selected(&relative)
         {
             unmerged.insert(relative.to_path_buf());
         }
     }
 
     let base_tree = git::base_tree(&repo, Some(&record.base_oid))?;
-    let base_entries =
+    let mut base_entries =
         git::scoped_entries_with_index(&repo, &base_tree, &managed_path, &scope, index_snapshot)?;
+    base_entries.retain(|path, _| selected(path));
 
     let head_tree = git::base_tree(&repo, None)?;
-    let head_entries = if head_tree.id() == base_tree.id() {
+    let mut head_entries = if head_tree.id() == base_tree.id() {
         base_entries.clone()
     } else {
         git::scoped_entries_with_index(&repo, &head_tree, &managed_path, &scope, index_snapshot)?
     };
+    head_entries.retain(|path, _| selected(path));
 
     let mut converged = false;
     let (local_changes, unstaged) = if tracked_only {
-        let index = indexed_entries_from(index_snapshot, &managed_path, &scope, false)?;
+        let mut index = indexed_entries_from(index_snapshot, &managed_path, &scope, false)?;
         // Reserved paths select target files for inspection but supply no staged baseline.
-        let owned = indexed_entries_from(index_snapshot, &managed_path, &scope, true)?;
+        let mut owned = indexed_entries_from(index_snapshot, &managed_path, &scope, true)?;
+        index.retain(|path, _| selected(path));
+        owned.retain(|path, _| selected(path));
         // The union preserves staged additions and historical deletions without
         // traversing unrelated working trees nested beneath the checkout.
         let local = git::tracked_target_entries(
@@ -201,7 +224,8 @@ fn inspect_with_details(
     let source_drifted = head_entries != base_entries;
 
     let staged = if tracked_only {
-        let index = indexed_entries_from(index_snapshot, &managed_path, &scope, false)?;
+        let mut index = indexed_entries_from(index_snapshot, &managed_path, &scope, false)?;
+        index.retain(|path, _| selected(path));
         git::entry_changes(&head_entries, &index)
     } else {
         git::staged_changes(&repo, &managed_path, &scope)?
