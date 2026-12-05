@@ -295,6 +295,7 @@ impl Report {
                             Provenance::Overlay { source, .. } => source,
                             _ => unreachable!(),
                         };
+                        let physical_source = mapping::physical(source)?;
                         for comparison in &mut comparisons {
                             let generated = comparison
                                 .baseline
@@ -319,7 +320,10 @@ impl Report {
                                 let relative = if generated {
                                     Some(path.as_path())
                                 } else {
-                                    absolute_source.strip_prefix(source).ok()
+                                    absolute_source
+                                        .strip_prefix(source)
+                                        .or_else(|_| absolute_source.strip_prefix(&physical_source))
+                                        .ok()
                                 };
                                 let target = relative.map(|relative| entry.target.join(relative));
                                 paths.matches(Some(&absolute_source), target.as_deref())

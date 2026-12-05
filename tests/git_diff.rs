@@ -15,6 +15,73 @@ struct Fixture {
     target: PathBuf,
 }
 
+#[test]
+fn multiple_overlays_in_one_repository_produce_one_combined_diff() {
+    let fixture = Fixture::new(false);
+    fs::create_dir_all(fixture.source.join("second")).unwrap();
+    fs::write(
+        fixture.source.join("second/over.toml"),
+        "target = '~/second'\n",
+    )
+    .unwrap();
+    fs::write(fixture.source.join("second/file"), "second before\n").unwrap();
+    fixture.commit();
+    fs::write(fixture.source.join("ov/file"), "first after\n").unwrap();
+    fs::write(fixture.source.join("second/file"), "second after\n").unwrap();
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut command);
+    let output = checked(
+        command
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .args(["diff", "ov", "second", "--target"])
+            .arg(&fixture.target)
+            .output()
+            .unwrap(),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.contains("+first after"), "{stdout}");
+    assert!(stdout.contains("+second after"), "{stdout}");
+    assert_eq!(stderr.matches("Diff — overlays").count(), 1, "{stderr}");
+    assert!(!stderr.contains("Overlay ov — repository"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn reporting_accepts_paths_through_a_directory_alias(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    let changed = if checkout {
+        fixture.target.join("file")
+    } else {
+        fixture.source.join("ov/file")
+    };
+    fs::write(changed, "alias change\n").unwrap();
+    let alias = fixture.temp.path().join("alias");
+    std::os::unix::fs::symlink(&fixture.target, &alias).unwrap();
+    for subcommand in ["status", "diff"] {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        fixture.environment(&mut command);
+        let output = checked(
+            command
+                .current_dir(fixture.temp.path())
+                .arg("--home")
+                .arg(&fixture.source)
+                .arg(subcommand)
+                .arg("--target")
+                .arg(&fixture.target)
+                .arg(alias.join("file"))
+                .output()
+                .unwrap(),
+        );
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("file"), "{text}");
+    }
+}
+
 #[rstest]
 #[case(false)]
 #[case(true)]

@@ -40,6 +40,8 @@ Supply multiple overlay names, source paths, or destination paths. File paths se
 the matching file; directories select their managed descendants. Relative paths
 are resolved from the current directory. Names and paths are combined: named
 overlays are diffed in full, and paths add matching files from other overlays.
+Selected changes are combined into one diff; compatible scopes in the same
+repository are presented together.
 An exact overlay name takes precedence over a path; use `./` or an absolute path
 to choose a path with the same spelling. Unmatched operands are errors. `--all`
 may be combined with paths but not with overlay names.

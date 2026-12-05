@@ -129,9 +129,8 @@ Only positive hook-event counts are shown; scopes with no hooks are omitted.
   and Git configuration drift do not cause failure.
 - Invalid command-line arguments use the argument parser's error exit status (`2`).
 
-Multiple selections receive individual reports and an overall summary, including
-failed checks. Entry counts are summed per overlay report; a shared dependency
-may therefore contribute to several reports. A failure in one overlay does not
+Multiple selections produce one consolidated report, including failed checks.
+Equivalent entries from shared dependencies are counted once. A failure in one overlay does not
 prevent checking other discoverable overlays. Within a resolved composition,
 independent checks and changes are retained when one member cannot be inspected.
 Host Git protection checks require a complete deployment inventory for the

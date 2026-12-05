@@ -446,6 +446,45 @@ impl Report {
         &self.entries
     }
 
+    pub(crate) fn merge(&mut self, other: &Self) {
+        let mut identities: std::collections::BTreeSet<_> = self
+            .entries
+            .iter()
+            .map(|entry| identity::ClaimIdentity::new(&entry.entry))
+            .collect();
+        for (entry, reason) in other.entries.iter().zip(&other.reasons) {
+            if identities.insert(identity::ClaimIdentity::new(&entry.entry)) {
+                self.entries.push(entry.clone());
+                self.reasons.push(*reason);
+            }
+        }
+        let mut issues: std::collections::BTreeSet<_> =
+            self.git_configuration.iter().cloned().collect();
+        issues.extend(other.git_configuration.iter().cloned());
+        self.git_configuration = issues.into_iter().collect();
+        let mut failures: std::collections::BTreeSet<_> = self
+            .inspection_failures
+            .iter()
+            .map(|failure| {
+                format!(
+                    "{:?}:{:?}",
+                    failure.entry.as_ref().map(identity::ClaimIdentity::new),
+                    failure.detail
+                )
+            })
+            .collect();
+        for failure in &other.inspection_failures {
+            let key = format!(
+                "{:?}:{:?}",
+                failure.entry.as_ref().map(identity::ClaimIdentity::new),
+                failure.detail
+            );
+            if failures.insert(key) {
+                self.inspection_failures.push(failure.clone());
+            }
+        }
+    }
+
     pub(crate) fn retain_reporting_paths(&mut self, paths: &crate::reporting::Paths) {
         let mut reasons = self.reasons.iter();
         let mut kept_reasons = Vec::new();

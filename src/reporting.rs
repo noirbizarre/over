@@ -9,6 +9,16 @@ use anyhow::{Result, ensure};
 use crate::desired::{DesiredEntry, MaterializationIntent, Provenance};
 use crate::overlays::{Repository, mapping};
 
+fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
+    if let Ok(relative) = path.strip_prefix(base) {
+        return Some(relative.to_path_buf());
+    }
+    // Resolve parent aliases without dereferencing a managed link at the leaf.
+    let path = mapping::location(path).ok()?;
+    let base = mapping::location(base).ok()?;
+    path.strip_prefix(base).ok().map(Path::to_path_buf)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Paths {
     paths: Vec<PathBuf>,
@@ -27,7 +37,7 @@ impl Paths {
             if [source, target]
                 .into_iter()
                 .flatten()
-                .any(|path| mapping::lexical(path).starts_with(selected))
+                .any(|path| relative_to(&mapping::lexical(path), selected).is_some())
             {
                 matched[index] = true;
                 any = true;
@@ -67,16 +77,14 @@ impl Paths {
             let mut matched = self.matched.lock().expect("reporting path lock poisoned");
             let mut any = false;
             for (index, selected) in self.paths.iter().enumerate() {
-                let relative = selected
-                    .strip_prefix(&entry.target)
-                    .ok()
-                    .or_else(|| source.and_then(|source| selected.strip_prefix(source).ok()));
+                let relative = relative_to(selected, &entry.target)
+                    .or_else(|| source.and_then(|source| relative_to(selected, source)));
                 if let Some(relative) = relative {
-                    let source_path = source.map(|source| source.join(relative));
-                    let target_path = entry.target.join(relative);
+                    let source_path = source.map(|source| source.join(&relative));
+                    let target_path = entry.target.join(&relative);
                     let owned = !entry.intent.is_virtual_checkout()
                         || entry.intent.checkout_scope().owns_target_kind(
-                            relative,
+                            &relative,
                             target_path.is_dir()
                                 || source_path.as_ref().is_some_and(|path| path.is_dir()),
                         );
@@ -106,16 +114,15 @@ impl Paths {
     pub fn directory_subpaths(&self, source: &Path, target: &Path, config: &Path) -> Vec<PathBuf> {
         let mut result = BTreeSet::new();
         for selected in &self.paths {
-            if source.starts_with(selected)
-                || target.starts_with(selected)
-                || config.starts_with(selected)
+            if relative_to(source, selected).is_some()
+                || relative_to(target, selected).is_some()
+                || relative_to(config, selected).is_some()
             {
                 result.insert(PathBuf::new());
-            } else if let Ok(relative) = selected
-                .strip_prefix(source)
-                .or_else(|_| selected.strip_prefix(target))
+            } else if let Some(relative) =
+                relative_to(selected, source).or_else(|| relative_to(selected, target))
             {
-                result.insert(relative.to_path_buf());
+                result.insert(relative);
             }
         }
         result.into_iter().collect()

@@ -356,7 +356,7 @@ fn composition_preserves_nested_edges_and_marks_shared_subtrees_without_reexpand
 }
 
 #[test]
-fn all_overlays_reports_valid_health_and_configuration_failures_before_its_summary() {
+fn all_overlays_combines_health_and_configuration_failures_in_one_report() {
     let temp = TempDir::new().unwrap();
     let source = temp.path().join("source");
     let root = temp.path().join("home");
@@ -374,9 +374,7 @@ fn all_overlays_reports_valid_health_and_configuration_failures_before_its_summa
         .stdout(contains("Overlay applied"))
         .stdout(contains("Overlay missing"))
         .stdout(contains("failed to load overlay"))
-        .stdout(contains(
-            "Overall: 3 overlays; 1 fully applied, 1 need attention, 1 could not be checked",
-        ));
+        .stdout(contains("Reconciliation: Incomplete:").count(1));
 }
 
 #[test]
@@ -938,7 +936,7 @@ fn findings_only_status_succeeds_for_all_selected_overlays_and_short_output() {
         .success()
         .stdout(contains("✘ Missing\n"))
         .stdout(contains("✘ Conflict\n"))
-        .stdout(contains("2 need attention, 0 could not be checked"))
+        .stdout(contains("Reconciliation: Needs attention:").count(1))
         .stderr("");
     command(&source, &root, "status")
         .args(["--all", "--short"])
@@ -1181,7 +1179,7 @@ fn source_updates_remain_actionable_independently_of_staging() {
 }
 
 #[test]
-fn all_overlay_changes_follow_the_overall_summary_without_duplicating_dependencies() {
+fn all_overlay_changes_follow_one_reconciliation_without_duplicating_dependencies() {
     let fixture = CheckoutFixture::new();
     for name in ["alpha", "beta"] {
         fs::create_dir_all(fixture.source.join(name)).unwrap();
@@ -1206,7 +1204,8 @@ fn all_overlay_changes_follow_the_overall_summary_without_duplicating_dependenci
         .stdout
         .clone();
     let output = String::from_utf8(output).unwrap();
-    assert!(output.find("Overall:").unwrap() < output.find("Changes:").unwrap());
+    assert!(output.find("Reconciliation:").unwrap() < output.find("Changes:").unwrap());
+    assert_eq!(output.matches("Reconciliation:").count(), 1);
     assert_eq!(
         output
             .matches(&format!(
@@ -1216,6 +1215,21 @@ fn all_overlay_changes_follow_the_overall_summary_without_duplicating_dependenci
             .count(),
         1
     );
+    let verbose = fixture
+        .command("status")
+        .args(["--all", "--verbose"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let verbose = String::from_utf8(verbose).unwrap();
+    let shared_claim = format!(
+        "selected ({} → {})",
+        fixture.source.join("selected").display(),
+        fixture.root.display()
+    );
+    assert_eq!(verbose.matches(&shared_claim).count(), 1, "{verbose}");
     fixture
         .command("status")
         .args(["--all", "-s"])

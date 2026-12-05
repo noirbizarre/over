@@ -104,9 +104,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     } else {
         vec![View::Unstaged]
     };
-    let mut seen = std::collections::BTreeSet::new();
-    let mut linked_paths = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
-    let mut tree_paths = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+    let multiple = overlays.len() > 1;
+    let mut comparisons = std::collections::BTreeMap::new();
+    let mut owners = std::collections::BTreeSet::new();
     let mut failures = 0;
     for overlay in overlays {
         let overlay = match overlay {
@@ -143,35 +143,43 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         for diagnostic in &report.diagnostics {
             ui::warn(diagnostic)?;
         }
-        for mut comparison in report.comparisons {
-            if comparison.trees.is_none()
-                && let Some(paths) =
-                    linked_paths.get(&(comparison.repository.clone(), comparison.view))
-            {
-                comparison.scope.retain(|path| !paths.contains(path));
-            }
-            if let Some(trees) = comparison.trees
-                && let Some(paths) =
-                    tree_paths.get(&(comparison.repository.clone(), comparison.view, trees))
-            {
-                comparison.scope.retain(|path| !paths.contains(path));
-            }
+        for comparison in report.comparisons {
             if comparison.scope.is_empty() {
                 continue;
             }
-            // Dependencies can occur in several selected roots; never launch a tool twice.
+            owners.insert(overlay.name.clone());
+            // Only comparisons sharing the same Git baseline can use one invocation.
             let key = (
+                comparison.view != View::Staged,
                 comparison.repository.clone(),
-                comparison.scope.clone(),
                 comparison.view,
                 comparison.trees,
+                comparison.baseline.clone(),
             );
-            if seen.contains(&key) {
-                continue;
-            }
+            comparisons
+                .entry(key)
+                .and_modify(
+                    |(_, existing): &mut (String, crate::actions::git::diff::Comparison)| {
+                        existing.scope.extend(comparison.scope.iter().cloned());
+                        existing.scope.sort();
+                        existing.scope.dedup();
+                    },
+                )
+                .or_insert((overlay.name.clone(), comparison));
+        }
+    }
+
+    if multiple && !comparisons.is_empty() {
+        ui::warn(format!(
+            "Diff — overlays {}",
+            owners.into_iter().collect::<Vec<_>>().join(", ")
+        ))?;
+    }
+    for (_, (overlay, comparison)) in comparisons {
+        if !multiple {
             ui::warn(format!(
                 "Overlay {} — repository {} — {}{}",
-                crate::ui::style::overlay(&overlay.name).for_stderr(),
+                crate::ui::style::overlay(&overlay).for_stderr(),
                 crate::ui::style::repository(comparison.repository.display()).for_stderr(),
                 if comparison.view == View::Staged {
                     "staged"
@@ -184,23 +192,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                     .map(|base| format!(" ({base})"))
                     .unwrap_or_default()
             ))?;
-            if let Err(error) = comparison.present(args.difftool).await {
-                ui::warn(format!("Overlay {}: {error:#}", overlay.name))?;
-                failures += 1;
-                continue;
-            }
-            if comparison.trees.is_none() {
-                linked_paths
-                    .entry((comparison.repository.clone(), comparison.view))
-                    .or_default()
-                    .extend(comparison.scope.iter().cloned());
-            } else if let Some(trees) = comparison.trees {
-                tree_paths
-                    .entry((comparison.repository.clone(), comparison.view, trees))
-                    .or_default()
-                    .extend(comparison.scope.iter().cloned());
-            }
-            seen.insert(key);
+        }
+        if let Err(error) = comparison.present(args.difftool).await {
+            ui::warn(format!("Overlay {overlay}: {error:#}"))?;
+            failures += 1;
         }
     }
 
