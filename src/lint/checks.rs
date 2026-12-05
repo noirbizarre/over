@@ -421,17 +421,26 @@ fn check_terminal_rules_with_boundaries(
             }
             for candidate in candidates {
                 if candidate.is_file() && rule.mode != Some(MaterializationKind::Symlink) {
+                    let message =
+                        |selector: &dyn std::fmt::Display, descriptor: &dyn std::fmt::Display| {
+                            format!(
+                                "rule {} ({selector}) in {descriptor} selects a file, but {} requires a directory",
+                                index + 1,
+                                rule.mode.expect("mode-filtered rule")
+                            )
+                        };
                     diagnostics.push(
                         Diagnostic::error(
                             &overlay.name,
-                            format!(
-                                "rule {} ('{}') in {} selects a file, but {} requires a directory",
-                                index + 1,
-                                rule.path,
-                                scope.descriptor.display(),
-                                rule.mode.expect("mode-filtered rule")
+                            message(
+                                &format_args!("'{}'", rule.path),
+                                &scope.descriptor.display(),
                             ),
                         )
+                        .with_human_message(message(
+                            &crate::ui::style::path(&rule.path),
+                            &crate::ui::style::path(scope.descriptor.display()),
+                        ))
                         .with_file(scope.descriptor.to_string_lossy().into_owned())
                         .with_hint("select the containing directory or use mode: symlink"),
                     );

@@ -12,10 +12,9 @@ pub use log::{display_error, info, init_tracing, literal, warn};
 
 /// Give longer commit questions their own line without manually managing editor redraws.
 pub(crate) fn message_input(question: &str) -> anyhow::Result<String> {
-    let prompts = prompt::Prompts::default();
+    let prompts = prompt::Prompts::for_input_below(question);
     Ok(prompts
         .input::<String>()
-        .with_prompt(question)
         .layout(choisir::PromptLayout {
             input_position: choisir::InputPosition::Below,
             ..Default::default()

@@ -37,7 +37,7 @@ impl CredentialContext {
             Self::Secrets { names, batch } => format!(
                 "{description} ({} {})",
                 if *batch { "secrets" } else { "secret" },
-                super::style::yellow(names).for_stderr()
+                super::style::yellow(super::style::label(names)).for_stderr()
             ),
             Self::Unlock => format!(
                 "{description} ({})",
@@ -63,31 +63,35 @@ impl Default for Prompts {
 }
 
 impl Prompts {
+    pub(crate) fn for_overlay_selection() -> Self {
+        Self {
+            theme: super::style::dialog_theme().on_select_item(|base, writer, label, active| {
+                // Choisir can add its own search highlighting before the item hook.
+                let label = console::style(label).cyan().for_stderr().to_string();
+                base.format_select_prompt_item(writer, &label, active)
+            }),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn for_question(question: &str) -> Self {
-        // Choisir sanitizes logical questions; only theme hooks may introduce trusted colors.
-        let styled: String = console::AnsiCodeIterator::new(question)
-            .map(|(text, escape)| {
-                if escape {
-                    // Retain our semantic foreground colors, never cursor controls from a path.
-                    match text {
-                        "\x1b[33m" | "\x1b[34m" | "\x1b[0m" => text.to_owned(),
-                        _ => String::new(),
-                    }
-                } else {
-                    text.chars()
-                        .map(|c| if c.is_control() { ' ' } else { c })
-                        .collect()
-                }
-            })
-            .collect();
-        let styled = crate::utils::short_paths(&styled);
-        let plain = console::strip_ansi_codes(&styled).into_owned();
-        let restore = move |text: &str| text.replacen(&plain, &styled, 1);
-        let select = restore.clone();
-        let select_selection = restore.clone();
-        let input = restore.clone();
-        let input_selection = restore.clone();
-        let confirm = restore.clone();
+        Self::with_heading(question, false)
+    }
+
+    pub(crate) fn for_input_below(question: &str) -> Self {
+        Self::with_heading(question, true)
+    }
+
+    fn with_heading(question: &str, input_below: bool) -> Self {
+        // Leave the logical question empty. Choisir owns the suffix (including the
+        // confirmation boundary); the theme supplies the already composed heading.
+        let question = question.to_owned();
+        let heading = move |suffix: &str| format!("{question}{suffix}");
+        let select = heading.clone();
+        let select_selection = heading.clone();
+        let input = heading.clone();
+        let input_selection = heading.clone();
+        let confirm = heading.clone();
         Self {
             theme: super::style::dialog_theme()
                 .on_select_prompt(move |base, writer, prompt| {
@@ -101,7 +105,12 @@ impl Prompts {
                     )
                 })
                 .on_input_prompt(move |base, writer, prompt, default| {
-                    base.format_input_prompt(writer, &input(prompt), default)
+                    let mut heading = input(prompt);
+                    // An empty logical question does not trigger Choisir's line break.
+                    if input_below && !heading.ends_with('\n') {
+                        heading.push('\n');
+                    }
+                    base.format_input_prompt(writer, &heading, default)
                 })
                 .on_input_selection(move |base, writer, prompt, selection| {
                     base.format_input_prompt_selection(writer, &input_selection(prompt), selection)
@@ -110,22 +119,19 @@ impl Prompts {
                     base.format_confirm_prompt(writer, &confirm(prompt), default)
                 })
                 .on_confirm_selection(move |base, writer, prompt, selection| {
-                    base.format_confirm_prompt_selection(writer, &restore(prompt), selection)
+                    base.format_confirm_prompt_selection(writer, &heading(prompt), selection)
                 }),
             ..Self::default()
         }
     }
 
     pub(crate) fn input<T>(&self) -> Input<'_, T> {
-        Input::with_theme(&self.theme)
-            .display_text(&super::style::display_text)
-            .prompt_session(&self.session)
+        Input::with_theme(&self.theme).prompt_session(&self.session)
     }
 
     pub(crate) fn select<T>(&self) -> Select<'_, T> {
         Select::new()
             .with_theme(&self.theme)
-            .display_text(&super::style::display_text)
             .prompt_session(&self.session)
             .page_navigation(true)
             // Choisir leaves j/k as query text whenever a caller enables search.
@@ -135,7 +141,6 @@ impl Prompts {
     pub(crate) fn multi_select<T>(&self) -> MultiSelect<'_, T> {
         MultiSelect::new()
             .with_theme(&self.theme)
-            .display_text(&super::style::display_text)
             .prompt_session(&self.session)
             .page_navigation(true)
             .vim_navigation(true)
@@ -143,7 +148,6 @@ impl Prompts {
 
     pub(crate) fn confirm(&self) -> Confirm<'_> {
         Confirm::with_theme(&self.theme)
-            .display_text(&super::style::display_text)
             .prompt_session(&self.session)
             .layout(PromptLayout {
                 confirm_position: ConfirmPosition::Below,
@@ -164,21 +168,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn question_colors_survive_widget_sanitization_without_replaying_cursor_controls() {
-        let question = "Remove secret \x1b[33mtoken\x1b[0m from \x1b[34m/repo\x1b[0m?\x1b[2J";
-        let prompts = Prompts::for_question(question);
+    fn themed_questions_keep_label_colors_without_replaying_label_controls() {
+        let question = format!(
+            "Remove {} from {}?",
+            super::super::style::overlay("apps/demo\x1b[2J")
+                .for_stderr()
+                .force_styling(true),
+            super::super::style::path("/repo")
+                .for_stderr()
+                .force_styling(true),
+        );
+        let prompts = Prompts::for_question(&question);
         let mut session = ScriptSession::new([Key::Enter]);
         assert!(
             !prompts
                 .confirm()
-                .with_prompt(question)
                 .default(false)
                 .interact_with_session(&mut session)
                 .unwrap()
         );
         let transcript = session.transcript();
         let rows = transcript[0].frames()[0].rows().join("\n");
-        assert!(rows.contains("\x1b[33mtoken\x1b["), "{rows:?}");
+        assert!(rows.contains("\x1b[36mapps/demo\x1b["), "{rows:?}");
         assert!(rows.contains("\x1b[34m/repo\x1b["), "{rows:?}");
         assert!(!rows.contains("\x1b[2J"));
         session.assert_finished().unwrap();
@@ -283,6 +294,10 @@ mod tests {
             .input::<String>()
             .with_prompt("Identity")
             .default(path.clone())
+            .display_text(&|role, value| match role {
+                choisir::theme::DisplayRole::DefaultPreview => crate::utils::short_path(value),
+                _ => value.to_owned(),
+            })
             .layout(PromptLayout {
                 input_default_display: mode,
                 input_position: InputPosition::Below,
@@ -310,6 +325,10 @@ mod tests {
             .select()
             .with_prompt("Pick a source")
             .search(SearchMode::Typeahead)
+            .display_text(&|role, value| match role {
+                choisir::theme::DisplayRole::OptionLabel => crate::utils::short_path(value),
+                _ => value.to_owned(),
+            })
             .items([(7, label), (9, "Unrelated".to_owned())])
             .report(false)
             .interact_with_session(&mut session)

@@ -20,7 +20,7 @@ impl Callbacks {
 
     fn label(&self, description: &str) -> String {
         // Sanitize plugin text before adding our trusted terminal styling.
-        self.context.label(&safe(description))
+        self.context.label(&super::style::label(&safe(description)))
     }
 }
 
@@ -99,7 +99,6 @@ impl age::Callbacks for Callbacks {
         let selection = {
             prompts
                 .select()
-                .with_prompt(&question)
                 .items(labels.iter().enumerate())
                 .default(1)
                 .interact_opt()
@@ -120,7 +119,6 @@ impl age::Callbacks for Callbacks {
         let prompts = Prompts::for_question(&question);
         prompts
             .input()
-            .with_prompt(&question)
             .interact_text()
             .map_err(|error| diagnostic(choisir_error(error)))
             .ok()

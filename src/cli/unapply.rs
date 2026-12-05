@@ -13,7 +13,6 @@ use crate::overlays::Repository;
 use crate::ui;
 use crate::ui::{emojis, style};
 use crate::unapply::{Outcome, Report};
-use crate::utils::short_path;
 
 #[derive(Args, Debug)]
 pub struct Params {
@@ -114,7 +113,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         }),
         style::overlay(&overlay.name),
         style::white_b("->"),
-        style::path(short_path(&target.to_string_lossy())),
+        style::path(target.display()),
     ))
     .ok();
     ui::info(format!("  {}", report.counts())).ok();
@@ -128,9 +127,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     if !ctx.dry_run {
         let message = format!(
-            "Remove overlay {:?}'s materializations from {}?",
-            overlay.name,
-            target.display()
+            "Remove materializations from {} for overlay {}?",
+            style::path(target.display()).for_stderr(),
+            style::overlay(&overlay.name).for_stderr(),
         );
         let yes = args.yes;
         let no_prompt = args.no_prompt;
@@ -171,8 +170,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     {
         git_exclude::unreconcile_desired(&desired).with_context(|| {
             format!(
-                "failed to remove git excludes for overlay '{}'",
-                overlay.name
+                "failed to remove git excludes for overlay {}",
+                style::overlay(&overlay.name).for_stderr()
             )
         })?;
     }

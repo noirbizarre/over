@@ -1709,7 +1709,24 @@ const REPLACE_PROMPT: &str = "Replace destination symlinks for checkout";
 
 #[cfg(unix)]
 fn interactive_apply(fixture: &Fixture, args: &[&str], steps: serde_json::Value) -> (bool, String) {
-    let output = std::process::Command::new("python3")
+    let (ok, transcript) = interactive_apply_transcript(fixture, args, steps, false);
+    (ok, console::strip_ansi_codes(&transcript).into_owned())
+}
+
+#[cfg(unix)]
+fn interactive_apply_transcript(
+    fixture: &Fixture,
+    args: &[&str],
+    steps: serde_json::Value,
+    colored: bool,
+) -> (bool, String) {
+    let mut command = std::process::Command::new("python3");
+    if colored {
+        command.env_remove("NO_COLOR").env("CLICOLOR_FORCE", "1");
+    } else {
+        command.env("NO_COLOR", "1").env_remove("CLICOLOR_FORCE");
+    }
+    let output = command
         .current_dir(fixture.temp.path())
         .args(["-c", include_str!("fixtures/age-pty.py")])
         .arg(steps.to_string())
@@ -1726,7 +1743,6 @@ fn interactive_apply(fixture: &Fixture, args: &[&str], steps: serde_json::Value)
         .env("GIT_CONFIG_GLOBAL", fixture.temp.path().join("gitconfig"))
         .env("OVER_TEST_PTY_RAW_INPUT", "1")
         .env("OVER_TEST_PTY_SPLIT_STDOUT", "1")
-        .env("NO_COLOR", "1")
         .env("TERM", "xterm")
         .output()
         .unwrap();
@@ -1735,12 +1751,55 @@ fn interactive_apply(fixture: &Fixture, args: &[&str], steps: serde_json::Value)
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let transcript = console::strip_ansi_codes(&transcript).into_owned();
     assert!(
         !matches!(output.status.code(), Some(124 | 125)),
         "{transcript}"
     );
     (output.status.success(), transcript)
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+#[case(false)]
+#[case(true)]
+fn checkout_replacement_styles_the_overlay_and_paths_without_quotes(#[case] colored: bool) {
+    let fixture = legacy_deployment();
+    let target = fixture.home.join(".env.d/ssh");
+    fs::remove_file(&target).unwrap();
+    std::os::unix::fs::symlink("other file", &target).unwrap();
+    let (ok, transcript) = interactive_apply_transcript(
+        &fixture,
+        &["apps/ssh"],
+        serde_json::json!([[REPLACE_PROMPT, "\r"]]),
+        colored,
+    );
+    assert!(ok, "{transcript}");
+    let plain = console::strip_ansi_codes(&transcript);
+    assert!(
+        plain.contains("Destination symlink ~/.env.d/ssh (payload other file)"),
+        "{plain}"
+    );
+    assert!(
+        plain.contains("Replace destination symlinks for checkout apps/ssh at ~?"),
+        "{plain}"
+    );
+    assert!(
+        plain.contains("Skipped symlink replacement and checkout apps/ssh at ~"),
+        "{plain}"
+    );
+    for label in [
+        "\x1b[34m~/.env.d/ssh\x1b[",
+        "\x1b[34mother file\x1b[",
+        "\x1b[36mapps/ssh\x1b[",
+        "\x1b[34m~\x1b[",
+    ] {
+        assert_eq!(
+            transcript.contains(label),
+            colored,
+            "missing or unexpected {label:?}: {transcript:?}"
+        );
+    }
+    assert_eq!(fs::read_link(target).unwrap(), Path::new("other file"));
 }
 
 #[cfg(unix)]
@@ -1789,7 +1848,7 @@ fn a_non_exact_link_prompts_even_with_migration_opt_in_and_skip_leaves_the_unit_
         interactive_apply(&fixture, &args, serde_json::json!([[REPLACE_PROMPT, "\r"]]));
     assert!(ok, "{transcript}");
     assert!(
-        transcript.contains("Skipped symlink replacement and checkout 'apps/ssh'"),
+        transcript.contains("Skipped symlink replacement and checkout apps/ssh at "),
         "{transcript}"
     );
     assert_eq!(fs::read_link(&target).unwrap(), Path::new("other"));

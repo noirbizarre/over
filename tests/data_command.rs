@@ -372,7 +372,7 @@ fn diagnostic_flags_do_not_contaminate_json_stdout(#[case] flag: &str) -> TestRe
 
 #[rstest]
 #[case("{}", None, "{}", "cannot infer an overlay")]
-#[case("{}", Some("missing"), "{}", "overlay 'missing' not found")]
+#[case("{}", Some("missing"), "{}", "overlay missing not found")]
 #[case("host_overlay: missing", None, "{}", "host_overlay")]
 #[case("host_overlay: missing", Some("selected"), "{}", "host_overlay")]
 #[case(
@@ -388,12 +388,7 @@ fn diagnostic_flags_do_not_contaminate_json_stdout(#[case] flag: &str) -> TestRe
     "invalid repository root config"
 )]
 #[case("[invalid", None, "{}", "repository root config")]
-#[case(
-    "{}",
-    Some("selected"),
-    "[invalid",
-    "failed to load overlay 'selected'"
-)]
+#[case("{}", Some("selected"), "[invalid", "failed to load overlay selected")]
 #[case("{}", Some("selected"), "data: []", "`data` must be a mapping")]
 #[case("{}", Some("selected"), "uses: [missing]", "data dependency 'missing'")]
 #[case(

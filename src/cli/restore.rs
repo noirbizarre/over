@@ -82,8 +82,15 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             .await??;
     if !args.dry_run {
         let message = format!(
-            "Restore {paths:?} for overlay {:?} from {} to {} (selected changes may be lost and files deleted)?",
-            overlay.name,
+            "Restore {} for overlay {} from {} to {} (selected changes may be lost and files deleted)?",
+            paths
+                .iter()
+                .map(|path| crate::ui::style::path(path.display())
+                    .for_stderr()
+                    .to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            crate::ui::style::overlay(&overlay.name).for_stderr(),
             args.source.as_deref().unwrap_or(if args.staged {
                 "HEAD"
             } else {

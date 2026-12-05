@@ -261,14 +261,14 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
             params.set_origin,
             io::stdin().is_terminal() && io::stderr().is_terminal(),
             || {
-                let prompts = Prompts::default();
                 let prompt = format!(
                     "Set origin from {} to {}?",
-                    crate::utils::short_path(result.origin.as_deref().unwrap_or("<missing>")),
-                    crate::utils::short_path(result.canonical.as_deref().unwrap_or("<missing>"))
+                    ui::style::repository(result.origin.as_deref().unwrap_or("<missing>"))
+                        .for_stderr(),
+                    ui::style::repository(result.canonical.as_deref().unwrap_or("<missing>"))
+                        .for_stderr(),
                 );
-                prompts.confirm()
-                    .with_prompt(prompt)
+                Prompts::for_question(&prompt).confirm()
                     .default(false)
                     .interact()
                     .context("origin confirmation failed; use --set-origin for non-interactive initialization")
@@ -346,7 +346,7 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
         } else {
             "Validated existing"
         },
-        result.destination.display()
+        ui::style::repository(result.destination.display())
     ))?;
     if params.source.is_some() && !result.cloned {
         ui::info("Existing checkout reused; source was not cloned or fetched")?;
@@ -361,7 +361,7 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
     if skip_hooks {
         ui::info(format!(
             "Next: over --home {} unlock",
-            result.destination.display()
+            shell_words::quote(&result.destination.to_string_lossy())
         ))?;
     } else {
         ui::info("Next: over apply [NAME]")?;

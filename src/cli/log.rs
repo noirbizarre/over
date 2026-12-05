@@ -145,7 +145,12 @@ fn resolve_scope(
     if let Some(name) = name {
         let overlay = repo.get(name)?;
         return checkout_scope(repo, root, &overlay)
-            .with_context(|| format!("overlay '{name}' is not checkout-materialized"))
+            .with_context(|| {
+                format!(
+                    "overlay {} is not checkout-materialized",
+                    style::overlay(name).for_stderr()
+                )
+            })
             .map(|(git_repo, managed_path)| {
                 (
                     git_repo,
@@ -242,8 +247,12 @@ fn resolve_scope(
 }
 
 fn repository_scope(repo: &Repository) -> Result<(GitRepository, Vec<HistoryScope>, HistoryLabel)> {
-    let git_repo = GitRepository::discover(&repo.root)
-        .with_context(|| format!("'{}' is not inside a git repository", repo.root.display()))?;
+    let git_repo = GitRepository::discover(&repo.root).with_context(|| {
+        format!(
+            "{} is not inside a git repository",
+            style::path(repo.root.display()).for_stderr()
+        )
+    })?;
     Ok((
         git_repo,
         vec![HistoryScope {
@@ -842,7 +851,7 @@ mod tests {
         let error = resolve_scope(&repository, tmp.path(), Some("main"))
             .err()
             .unwrap();
-        assert!(format!("{error:#}").contains("failed to load overlay 'main'"));
+        assert!(format!("{error:#}").contains("failed to load overlay main"));
         args.name = Some("missing".into());
         assert_eq!(
             select_input(&repository, &args).unwrap(),

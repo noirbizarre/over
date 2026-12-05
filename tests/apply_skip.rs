@@ -63,8 +63,8 @@ fn repeatable_exclusions_filter_canonical_roots_before_loading_or_planning(#[cas
     let output = command
         .assert()
         .success()
-        .stdout(contains("Skipped overlay 'neovim'"))
-        .stdout(contains("Skipped overlay 'workspace/private'"))
+        .stdout(contains("Skipped overlay neovim"))
+        .stdout(contains("Skipped overlay workspace/private"))
         .get_output()
         .clone();
     assert!(!String::from_utf8_lossy(&output.stderr).contains("matched no overlay"));
@@ -132,7 +132,7 @@ fn a_shared_skipped_dependency_is_not_reincluded_even_when_named_as_a_root() {
         .assert()
         .failure()
         .stderr(contains("one -> private"))
-        .stdout(contains("Skipped overlay 'private'"));
+        .stdout(contains("Skipped overlay private"));
     assert!(!fixture.0.child("target/one").path().exists());
     assert!(!fixture.0.child("target/two").path().exists());
 }
@@ -161,7 +161,7 @@ fn transitive_conflicts_fail_before_any_roots_content_or_files_are_prepared(#[ca
         .args(["--skip", "workspace/*"])
         .assert()
         .failure()
-        .stderr(contains("requires skipped overlay 'workspace/private'"))
+        .stderr(contains("requires skipped overlay workspace/private"))
         .stderr(contains("app -> tools -> workspace/private"))
         .stderr(contains("--no-uses"));
     assert!(!fixture.0.child("target/file").path().exists());
@@ -185,7 +185,7 @@ fn no_uses_keeps_skipped_dependency_metadata_without_preparing_its_content_or_gi
         .args(["base", "private", "--no-uses", "--skip", "private"])
         .assert()
         .success()
-        .stdout(contains("Skipped overlay 'private'"));
+        .stdout(contains("Skipped overlay private"));
     let contents = std::fs::read_to_string(fixture.0.child("target/file")).unwrap();
     assert!(contents.starts_with("available|"), "{contents}");
     assert!(!fixture.0.child("target/private").path().exists());
@@ -207,7 +207,7 @@ fn target_inference_excludes_private_content_before_preparing_candidate_trees() 
         .args(["--skip", "private"])
         .assert()
         .success()
-        .stdout(contains("Skipped overlay 'private'"));
+        .stdout(contains("Skipped overlay private"));
     assert!(fixture.0.child("target/file").path().exists());
     assert!(!fixture.0.child("target/broken").path().exists());
 }
@@ -227,7 +227,7 @@ fn target_inference_keeps_a_relevant_dependency_conflict_instead_of_hiding_it() 
         .args(["--skip", "private"])
         .assert()
         .failure()
-        .stderr(contains("requires skipped overlay 'private'"));
+        .stderr(contains("requires skipped overlay private"));
     assert!(!fixture.0.child("target/file").path().exists());
 }
 
@@ -246,7 +246,7 @@ fn a_blocked_candidate_cannot_silently_lose_sibling_evidence_to_another_root() {
         .assert()
         .failure()
         .stderr(contains("cannot safely infer an overlay"))
-        .stderr(contains("requires skipped overlay 'private'"))
+        .stderr(contains("requires skipped overlay private"))
         .stderr(contains("specify NAME explicitly"));
     assert!(!fixture.0.child("target/first").path().exists());
     assert!(!fixture.0.child("target/second").path().exists());

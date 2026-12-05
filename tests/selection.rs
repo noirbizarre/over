@@ -675,7 +675,7 @@ fn broken_source_context_reports_its_configuration_instead_of_falling_back() {
     let error = selection::select(&fixture.ctx, None, &[fixture.path("repo/broken")], true)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("cannot resolve overlay 'broken'"), "{error}");
+    assert!(error.contains("cannot resolve overlay broken"), "{error}");
 }
 
 #[rstest]
@@ -704,7 +704,7 @@ fn broken_contextual_configuration_never_activates_an_unrelated_default(#[case] 
     let error = selection::select(&fixture.ctx, None, &[fixture.path(path)], true)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("cannot resolve overlay 'one'"), "{error}");
+    assert!(error.contains("cannot resolve overlay one"), "{error}");
     fixture
         .command("apply", &fixture.path(path))
         .arg("--target")
@@ -712,7 +712,7 @@ fn broken_contextual_configuration_never_activates_an_unrelated_default(#[case] 
         .args(["--dry-run", "--no-prompt"])
         .assert()
         .failure()
-        .stderr(contains("cannot resolve overlay 'one'"));
+        .stderr(contains("cannot resolve overlay one"));
     assert!(!fixture.path("home/two").exists());
 }
 

@@ -533,9 +533,9 @@ fn resolve_conflict_with(
     anyhow::ensure!(
         !source_location.starts_with(&target_location)
             && !target_location.starts_with(&source_location),
-        "refusing conflict replacement with overlapping source '{}' and target '{}'",
-        source.display(),
-        target.display()
+        "refusing conflict replacement with overlapping source {} and target {}",
+        style::path(source.display()).for_stderr(),
+        style::path(target.display()).for_stderr()
     );
     ensure_unprotected_target(target)?;
     if ctx.force {
@@ -544,9 +544,9 @@ fn resolve_conflict_with(
     }
     if ctx.no_prompt {
         anyhow::bail!(
-            "{} conflict: '{}' already exists (use --force to overwrite or run interactively to choose)",
+            "{} conflict: {} already exists (use --force to overwrite or run interactively to choose)",
             if is_dir { "directory" } else { "file" },
-            target.display()
+            style::path(target.display()).for_stderr()
         );
     }
     // Interactive prompt loop
@@ -609,8 +609,8 @@ pub(crate) fn ensure_unprotected_target(target: &Path) -> Result<()> {
             !has_git
                 && crate::materialize::virtual_checkout::state::record_for_blocking(target)?
                     .is_none(),
-            "protected checkout at '{}'; use its checkout migration/unapply workflow",
-            target.display()
+            "protected checkout at {}; use its checkout migration/unapply workflow",
+            style::path(target.display()).for_stderr()
         );
         // Recursive overwrite must also preserve checkout units nested beneath it.
         for entry in fs::read_dir(target)? {
@@ -938,22 +938,19 @@ impl Action for EnsureDir {
                     if !ctx.force {
                         anyhow::ensure!(
                             !ctx.no_prompt,
-                            "directory conflict at '{}' (use --force to replace)",
-                            path.display()
+                            "directory conflict at {} (use --force to replace)",
+                            style::path(path.display()).for_stderr()
                         );
-                        let prompts = Prompts::default();
-                        let overwrite = prompts
-                            .confirm()
-                            .with_prompt(format!(
-                                "Replace directory scaffold conflict at '{}' ?",
-                                path.display()
-                            ))
-                            .default(false)
-                            .interact()?;
+                        let question = format!(
+                            "Replace directory scaffold conflict at {}?",
+                            style::path(path.display()).for_stderr()
+                        );
+                        let prompts = Prompts::for_question(&question);
+                        let overwrite = prompts.confirm().default(false).interact()?;
                         anyhow::ensure!(
                             overwrite,
-                            "directory conflict declined at '{}'",
-                            path.display()
+                            "directory conflict declined at {}",
+                            style::path(path.display()).for_stderr()
                         );
                     }
                     remove_target(&path)?;
@@ -989,7 +986,7 @@ impl fmt::Display for SetPermissions {
             "{} {} {} ({})",
             emojis::LOCK,
             style::white("set permissions:"),
-            short_path(&self.path.to_string_lossy()),
+            style::path(self.path.display()),
             self.mode,
         )
     }

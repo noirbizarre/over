@@ -17,7 +17,6 @@ pub(crate) fn confirm_removal(message: &str, yes: bool, no_prompt: bool) -> Resu
             let prompts = crate::ui::prompt::Prompts::for_question(message);
             prompts
                 .confirm()
-                .with_prompt(message)
                 .default(false)
                 .interact()
                 .context("could not read removal confirmation")
@@ -105,7 +104,10 @@ pub(crate) fn resolve_inputs_with_missing(
                 expanded
             };
             if !allow_missing && !abs.exists() {
-                bail!("{} does not exist", abs.display());
+                bail!(
+                    "{} does not exist",
+                    crate::ui::style::path(abs.display()).for_stderr()
+                );
             }
             resolved.push(abs);
         }

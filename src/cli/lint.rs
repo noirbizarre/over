@@ -133,7 +133,12 @@ mod tests {
             diagnostics: vec![
                 Diagnostic::warning("selected", &message)
                     .with_file(&descriptor)
-                    .with_hint(&hint),
+                    .with_hint(&hint)
+                    .with_human_message(format!(
+                        "conflict at {}",
+                        style::path(home.join("target/file").display())
+                    ))
+                    .with_human_hint(format!("edit {}", style::path(&descriptor))),
             ],
         };
         for rendered in [
@@ -141,7 +146,14 @@ mod tests {
             result.grouped().to_string(),
         ] {
             let rendered = console::strip_ansi_codes(&rendered);
-            assert!(rendered.contains("~/source/over.toml"));
+            assert!(
+                rendered.contains(
+                    &std::path::Path::new("~")
+                        .join("source/over.toml")
+                        .display()
+                        .to_string()
+                )
+            );
             assert!(
                 rendered.contains(
                     &std::path::Path::new("~")

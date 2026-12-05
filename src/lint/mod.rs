@@ -44,6 +44,11 @@ pub struct Diagnostic {
     pub hint: Option<String>,
     /// Descriptor file where the issue was found (relative to overlay dir).
     pub file: Option<String>,
+    /// Optional terminal wording composed from known fields at the finding site.
+    #[serde(skip)]
+    human_message: Option<String>,
+    #[serde(skip)]
+    human_hint: Option<String>,
 }
 
 impl Diagnostic {
@@ -54,6 +59,8 @@ impl Diagnostic {
             message: message.into(),
             hint: None,
             file: None,
+            human_message: None,
+            human_hint: None,
         }
     }
 
@@ -64,6 +71,8 @@ impl Diagnostic {
             message: message.into(),
             hint: None,
             file: None,
+            human_message: None,
+            human_hint: None,
         }
     }
 
@@ -81,6 +90,16 @@ impl Diagnostic {
 }
 
 impl Diagnostic {
+    pub(crate) fn with_human_message(mut self, message: String) -> Self {
+        self.human_message = Some(message);
+        self
+    }
+
+    pub(crate) fn with_human_hint(mut self, hint: String) -> Self {
+        self.human_hint = Some(hint);
+        self
+    }
+
     // Share severity, file and hint formatting between grouped lint output and
     // doctor's standalone findings, which still need their overlay identity.
     fn fmt_finding(&self, f: &mut fmt::Formatter<'_>, standalone: bool) -> fmt::Result {
@@ -99,7 +118,10 @@ impl Diagnostic {
         write!(
             f,
             ": {}",
-            highlight_inline(&self.message, console::colors_enabled()).replace('\n', "\n  ")
+            self.human_message
+                .clone()
+                .unwrap_or_else(|| highlight_inline(&self.message, console::colors_enabled()))
+                .replace('\n', "\n  ")
         )?;
 
         if let Some(file) = self.file.as_ref().filter(|_| standalone) {
@@ -128,7 +150,10 @@ impl Diagnostic {
                 f,
                 "\n  {} {}",
                 console::style("=").dim(),
-                highlight_inline(hint, console::colors_enabled()).replace('\n', "\n  ")
+                self.human_hint
+                    .clone()
+                    .unwrap_or_else(|| highlight_inline(hint, console::colors_enabled()))
+                    .replace('\n', "\n  ")
             )?;
         }
 
@@ -139,8 +164,7 @@ impl Diagnostic {
 fn highlight_inline(text: &str, colors: bool) -> String {
     // Diagnostics retain lightweight inline-code markup for machine consumers;
     // only the human renderer interprets it, including upstream parser messages.
-    crate::utils::short_paths(text)
-        .split('`')
+    text.split('`')
         .enumerate()
         .map(|(index, span)| {
             if index % 2 == 0 {
@@ -644,11 +668,13 @@ fn lint_overlay_inner(
         .filter(|component| *component != std::path::Component::CurDir)
         .collect();
     let dir = repo.root.join(&relative);
-    anyhow::ensure!(
-        dir.is_dir(),
-        "overlay '{name}' not found (no such directory: {})",
-        dir.display()
-    );
+    if !dir.is_dir() {
+        return Err(crate::ui::log::MissingOverlay {
+            name: name.to_owned(),
+            directory: dir,
+        }
+        .into());
+    }
     let name = dir
         .strip_prefix(&repo.root)?
         .to_str()
@@ -759,15 +785,27 @@ fn lint_dirs(
                     // excluded; parsing it here would defeat `--no-uses`.
                 } else if all_names.contains(dep) {
                     // Discovered but somehow not in either set (shouldn't happen, defensive)
-                    diagnostics.push(Diagnostic::error(
-                        name,
-                        format!("uses overlay \"{dep}\" which could not be loaded"),
-                    ));
+                    diagnostics.push(
+                        Diagnostic::error(
+                            name,
+                            format!("uses overlay \"{dep}\" which could not be loaded"),
+                        )
+                        .with_human_message(format!(
+                            "uses overlay {} which could not be loaded",
+                            style::overlay(dep)
+                        )),
+                    );
                 } else {
-                    diagnostics.push(Diagnostic::error(
-                        name,
-                        format!("uses references non-existent overlay \"{dep}\""),
-                    ));
+                    diagnostics.push(
+                        Diagnostic::error(
+                            name,
+                            format!("uses references non-existent overlay \"{dep}\""),
+                        )
+                        .with_human_message(format!(
+                            "uses references non-existent overlay {}",
+                            style::overlay(dep)
+                        )),
+                    );
                 }
             }
         }
@@ -920,7 +958,15 @@ fn dependency_warnings(
                                 "depends on overlay \"{cause}\" which has configuration errors"
                             ),
                         )
-                        .with_hint(format!("fix the errors in \"{cause}\" first")),
+                        .with_hint(format!("fix the errors in \"{cause}\" first"))
+                        .with_human_message(format!(
+                            "depends on overlay {} which has configuration errors",
+                            style::overlay(cause)
+                        ))
+                        .with_human_hint(format!(
+                            "fix the errors in {} first",
+                            style::overlay(cause)
+                        )),
                     );
                     pending.push(consumer);
                 }

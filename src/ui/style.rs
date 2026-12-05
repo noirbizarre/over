@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::LazyLock;
 
-use choisir::theme::{DisplayRole, MinimalTheme, ThemeDecorator};
+use choisir::theme::{MinimalTheme, ThemeDecorator};
 use clap::builder::styling;
 use console::{StyledObject, style};
 
@@ -48,13 +48,26 @@ pub fn key<D>(value: D) -> StyledObject<D> {
     style(value).white().bold()
 }
 pub fn path<D: fmt::Display>(value: D) -> StyledObject<String> {
-    style(crate::utils::short_path(&value.to_string())).blue()
+    style(label(&crate::utils::short_path(&value.to_string()))).blue()
 }
-pub fn overlay<D>(value: D) -> StyledObject<D> {
-    cyan(value)
+pub fn overlay<D: fmt::Display>(value: D) -> StyledObject<String> {
+    let value = value.to_string();
+    cyan(if value.is_empty() {
+        ".".into()
+    } else {
+        label(&value)
+    })
 }
 pub fn repository<D: fmt::Display>(value: D) -> StyledObject<String> {
-    style(crate::utils::short_path(&value.to_string())).blue()
+    path(value)
+}
+
+/// Treat a terminal label as data before adding any trusted styling.
+pub(crate) fn label(value: &str) -> String {
+    console::strip_ansi_codes(value)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 pub fn mode<D>(value: D) -> StyledObject<D> {
     style(value)
@@ -80,26 +93,11 @@ pub fn severity<D>(value: D, severity: Severity) -> StyledObject<D> {
 
 static DIALOG_BASE: LazyLock<MinimalTheme> = LazyLock::new(MinimalTheme::default);
 
-/// Direct Dialoguer passwords need their own display hooks; choisir transforms logical text separately.
 pub fn dialog_theme() -> ThemeDecorator<'static> {
-    ThemeDecorator::new(&*DIALOG_BASE)
-        .on_password_prompt(|base, writer, prompt| {
-            base.format_password_prompt(writer, &crate::utils::short_paths(prompt))
-        })
-        .on_password_selection(|base, writer, prompt| {
-            // A fixed marker confirms input without disclosing the credential's length.
-            base.format_input_prompt_selection(writer, &crate::utils::short_paths(prompt), "***")
-        })
-}
-
-pub(crate) fn display_text(role: DisplayRole, text: &str) -> String {
-    match role {
-        DisplayRole::Question
-        | DisplayRole::OptionLabel
-        | DisplayRole::DefaultPreview
-        | DisplayRole::AcceptedAnswer => crate::utils::short_paths(text),
-        _ => text.to_owned(),
-    }
+    ThemeDecorator::new(&*DIALOG_BASE).on_password_selection(|base, writer, prompt| {
+        // A fixed marker confirms input without disclosing the credential's length.
+        base.format_input_prompt_selection(writer, prompt, "***")
+    })
 }
 
 pub fn clap_styles() -> styling::Styles {

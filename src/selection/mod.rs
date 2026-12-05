@@ -136,7 +136,7 @@ fn infer_selection_with_exclusions(
                 return Ok(None);
             }
             let overlay = ctx.repository.get(&name).with_context(|| {
-                format!("over.overlay references unavailable overlay '{name}'; specify an overlay explicitly or fix the repository config")
+                format!("over.overlay references unavailable overlay {}; specify an overlay explicitly or fix the repository config", crate::ui::style::overlay(&name).for_stderr())
             })?;
             selected.insert(overlay.name.clone(), overlay);
             continue;
@@ -154,8 +154,8 @@ fn infer_selection_with_exclusions(
             .collect::<Vec<_>>();
         if sources.len() > 1 {
             ambiguity = Some(format!(
-                "ambiguous source overlay for '{}'; specify NAME or --overlay NAME explicitly",
-                path.display()
+                "ambiguous source overlay for {}; specify NAME or --overlay NAME explicitly",
+                crate::ui::style::path(path.display()).for_stderr()
             ));
             constraints.push(
                 sources
@@ -197,7 +197,11 @@ fn infer_selection_with_exclusions(
                 Ok(overlay)
             })()
             .with_context(|| {
-                format!("cannot resolve overlay '{name}' owning {}", path.display())
+                format!(
+                    "cannot resolve overlay {} owning {}",
+                    crate::ui::style::overlay(&name).for_stderr(),
+                    crate::ui::style::path(path.display()).for_stderr()
+                )
             })?;
             selected.insert(overlay.name.clone(), overlay);
             continue;
@@ -271,12 +275,15 @@ fn infer_selection_with_exclusions(
                             if paths_inside_source(path, directory)? {
                                 return Err(error).with_context(|| {
                                     format!(
-                                        "cannot resolve overlay '{}' owning {}",
-                                        directory
-                                            .strip_prefix(&ctx.repository.root)
-                                            .unwrap_or(directory)
-                                            .display(),
-                                        path.display()
+                                        "cannot resolve overlay {} owning {}",
+                                        crate::ui::style::overlay(
+                                            directory
+                                                .strip_prefix(&ctx.repository.root)
+                                                .unwrap_or(directory)
+                                                .display()
+                                        )
+                                        .for_stderr(),
+                                        crate::ui::style::path(path.display()).for_stderr()
                                     )
                                 });
                             }
@@ -323,9 +330,9 @@ fn infer_selection_with_exclusions(
                     // An explicit name avoids preparing this blocked candidate's content.
                     if let Err(error) = &candidate.tree {
                         bail!(
-                            "cannot safely infer an overlay for '{}': candidate '{}' has a deployment conflict: {error:#}; specify NAME explicitly to disambiguate",
-                            path.display(),
-                            candidate.overlay.name
+                            "cannot safely infer an overlay for {}: candidate {} has a deployment conflict: {error:#}; specify NAME explicitly to disambiguate",
+                            crate::ui::style::path(path.display()).for_stderr(),
+                            crate::ui::style::overlay(&candidate.overlay.name).for_stderr()
                         );
                     }
                 }
@@ -339,9 +346,12 @@ fn infer_selection_with_exclusions(
             constraints.push(tier.keys().cloned().collect());
             if tier.len() > 1 {
                 ambiguity = Some(format!(
-                    "ambiguous overlay for '{}': {}; specify NAME or --overlay NAME explicitly",
-                    path.display(),
-                    tier.keys().cloned().collect::<Vec<_>>().join(", ")
+                    "ambiguous overlay for {}: {}; specify NAME or --overlay NAME explicitly",
+                    crate::ui::style::path(path.display()).for_stderr(),
+                    tier.keys()
+                        .map(|name| crate::ui::style::overlay(name).for_stderr().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ));
                 // Inspect later operands before offering a choice, so ambiguity cannot hide conflicting ownership.
                 continue;
@@ -359,8 +369,9 @@ fn infer_selection_with_exclusions(
                 }
                 if let Err(error) = &candidate.tree {
                     return Err(anyhow!(
-                        "cannot resolve overlay '{name}' for '{}': {error:#}",
-                        path.display()
+                        "cannot resolve overlay {} for {}: {error:#}",
+                        crate::ui::style::overlay(&name).for_stderr(),
+                        crate::ui::style::path(path.display()).for_stderr()
                     ));
                 }
                 selected.insert(name, candidate.overlay.clone());

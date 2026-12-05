@@ -34,7 +34,6 @@ use crate::plan::actual::{self, ActualState};
 use crate::ui;
 use crate::ui::prompt::Prompts;
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 use super::fs::remove_target;
 
@@ -455,21 +454,20 @@ pub(crate) fn authorize_structural_conflict(ctx: &Ctx, target: &Path) -> Result<
     }
     if ctx.no_prompt {
         anyhow::bail!(
-            "partial-file conflict: '{}' is a directory or symlink, not a plain file \
+            "partial-file conflict: {} is a directory or symlink, not a plain file \
              (use --force to replace it or run interactively to choose)",
-            target.display()
+            style::path(target.display()).for_stderr()
         );
     }
     // No "loop back and ask again" choice exists here (unlike the block-
     // level conflict below, which has "Diff") — a single prompt suffices.
-    let prompts = Prompts::default();
     let prompt = format!(
         "Conflict: {} exists and isn't a plain file",
-        style::path(short_path(&target.to_string_lossy())),
+        style::path(target.display()).for_stderr(),
     );
+    let prompts = Prompts::for_question(&prompt);
     let selection = prompts
         .select()
-        .with_prompt(prompt)
         .with_help("Overwrite replaces the existing entry with a plain file")
         .inline()
         .default(0)
@@ -515,22 +513,21 @@ pub(crate) fn resolve_block_conflict(
     }
     if ctx.no_prompt {
         anyhow::bail!(
-            "partial-file conflict: managed block '{}' in '{}' doesn't match the overlay's \
+            "partial-file conflict: managed block '{}' in {} doesn't match the overlay's \
              content (use --force to overwrite or run interactively to choose)",
             marker,
-            target.display()
+            style::path(target.display()).for_stderr()
         );
     }
-    let prompts = Prompts::default();
+    let prompt = format!(
+        "Conflict: managed block '{}' in {} doesn't match",
+        style::label(marker),
+        style::path(target.display()).for_stderr(),
+    );
+    let prompts = Prompts::for_question(&prompt);
     loop {
-        let prompt = format!(
-            "Conflict: managed block '{}' in {} doesn't match",
-            marker,
-            style::path(short_path(&target.to_string_lossy())),
-        );
         let selection = prompts
             .select()
-            .with_prompt(prompt)
             .with_help(
                 "Overwrite replaces the managed block; Diff previews differences before choosing",
             )
@@ -599,7 +596,7 @@ impl fmt::Display for EnsurePartialBlock {
             "{} {} {} ({})",
             emojis::BLOCK,
             style::white("partial block:"),
-            short_path(&self.target.to_string_lossy()),
+            style::path(self.target.display()),
             self.marker,
         )
     }

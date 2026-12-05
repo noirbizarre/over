@@ -46,12 +46,21 @@ pub(super) fn resolve<T>(
     names.sort();
     names.dedup();
     ensure!(!names.is_empty(), "{error}; no selectable overlays found");
-    let prompts = crate::ui::prompt::Prompts::default();
+    let prompts = crate::ui::prompt::Prompts::for_overlay_selection();
     let name = prompts
         .select()
         .with_prompt("Choose an overlay")
         .search(SearchMode::Typeahead)
-        .items(names.into_iter().map(|name| (name.clone(), name)))
+        // The widget's plain accepted summary would repeat the label without its role.
+        .report(false)
+        .items(names.into_iter().map(|name| {
+            let label = if name.is_empty() {
+                ".".to_owned()
+            } else {
+                name.clone()
+            };
+            (name, label)
+        }))
         .interact()
         .context("overlay selection cancelled or unavailable")?;
     selected(&name, required.absolute_paths)

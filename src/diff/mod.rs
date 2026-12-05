@@ -47,7 +47,6 @@ use crate::plan::actual;
 use crate::plan::{ActualState, Operation, Plan};
 use crate::status::{self, Status};
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 pub use content::{ContentDiff, DiffLine, LineTag};
 
@@ -110,7 +109,7 @@ impl fmt::Display for VirtualCheckoutFileChange {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let path = format!(
             "{} ({})",
-            self.path.display(),
+            style::path(self.path.display()),
             if self.staged { "staged" } else { "unstaged" }
         );
         match self.kind {
@@ -149,7 +148,7 @@ impl DiffEntry {
 
 impl fmt::Display for DiffEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let target = short_path(&self.entry.target.to_string_lossy());
+        let target = style::path(self.entry.target.display());
         match &self.change {
             Change::Unchanged => write!(
                 f,

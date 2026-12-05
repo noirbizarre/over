@@ -29,7 +29,6 @@ use crate::plan::actual::{self, ActualState};
 use crate::plan::{Operation, Plan};
 use crate::status::{self, Status};
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 /// What happened (or would happen) to a single [`DesiredEntry`] when
 /// reconciling it back toward "nothing". Its own taxonomy, not a reuse of
@@ -105,7 +104,7 @@ pub struct EntryOutcome {
 
 impl fmt::Display for EntryOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let target = short_path(&self.entry.target.to_string_lossy());
+        let target = style::path(self.entry.target.display());
         match &self.outcome {
             Outcome::NeedsUnlock => {
                 write!(f, "locked: {target} (retained; unlock to verify ownership)")

@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::utils::short_path;
-
 /// What actually exists at a [`super::PlanStep`]'s target path right now,
 /// independent of what [`crate::desired::DesiredEntry`] says should be
 /// there. [`inspect`] is read-only — the "actual filesystem state" half of
@@ -39,7 +37,7 @@ impl fmt::Display for ActualState {
                 write!(
                     f,
                     "a symlink to {}",
-                    short_path(&points_to.to_string_lossy())
+                    crate::ui::style::path(points_to.display())
                 )
             }
         }

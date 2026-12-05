@@ -173,8 +173,8 @@ impl Observation {
     pub(crate) fn verify_committed(&self, expected: Option<&(Oid, i32)>) -> Result<()> {
         ensure!(
             expected == Some(&self.committed),
-            "committed payload for '{}' changed since migration planning",
-            self.payload.display()
+            "committed payload for {} changed since migration planning",
+            crate::ui::style::path(self.payload.display()).for_stderr()
         );
         Ok(())
     }
@@ -187,9 +187,9 @@ impl Observation {
     ) -> Result<()> {
         if !self.exact {
             return crate::ui::info(format!(
-                "Destination symlink '{}' (payload {:?}) is not an exact legacy link; replacing it installs the committed file and leaves its referent untouched",
-                destination.display(),
-                self.payload,
+                "Destination symlink {} (payload {}) is not an exact legacy link; replacing it installs the committed file and leaves its referent untouched",
+                crate::ui::style::path(destination.display()),
+                crate::ui::style::path(self.payload.display()),
             ));
         }
         let bytes = crate::crypt::policy::materialized_blob(repo, logical, self.committed.0)?;
@@ -236,13 +236,16 @@ impl Observation {
             }
             Err(error) => {
                 return Err(error).with_context(|| {
-                    format!("inspect migration source '{}'", self.payload.display())
+                    format!(
+                        "inspect migration source {}",
+                        crate::ui::style::path(self.payload.display()).for_stderr()
+                    )
                 });
             }
         };
         crate::ui::info(format!(
-            "Convert legacy symlink '{}' to committed file ({difference}; source will be left intact)",
-            destination.display()
+            "Convert legacy symlink {} to committed file ({difference}; source will be left intact)",
+            crate::ui::style::path(destination.display())
         ))?;
         Ok(())
     }

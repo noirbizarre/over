@@ -12,7 +12,6 @@ use crate::overlays::{Overlay, Repository, SyncConfig};
 use crate::sync::{self, SyncOptions, SyncOutcome};
 use crate::ui;
 use crate::ui::{emojis, style};
-use crate::utils::short_path;
 
 #[derive(Args, Debug)]
 pub struct Params {
@@ -319,7 +318,7 @@ fn report_sync_overlay(
         style::heading("Overlay"),
         style::overlay(&overlay.name),
         style::white_b("->"),
-        style::path(short_path(&target.to_string_lossy())),
+        style::path(target.display()),
     ))
     .ok();
     // Unconditional summary (mirrors `status::Report::counts()`), so a

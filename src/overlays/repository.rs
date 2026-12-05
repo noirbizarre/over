@@ -273,21 +273,26 @@ impl Repository {
         let root = super::mapping::lexical(&root);
         anyhow::ensure!(
             root.starts_with(&self.root),
-            "overlay '{name}' is outside repository {}",
-            self.root.display()
+            "overlay {} is outside repository {}",
+            crate::ui::style::overlay(name).for_stderr(),
+            crate::ui::style::repository(self.root.display()).for_stderr()
         );
         anyhow::ensure!(
             !root.starts_with(self.root.join(".over")),
             ".over is reserved repository administration"
         );
         if !root.exists() {
-            anyhow::bail!(
-                "overlay '{}' not found (no such directory: {})",
-                name,
-                root.display()
-            );
+            return Err(crate::ui::log::MissingOverlay {
+                name: name.to_owned(),
+                directory: root,
+            }
+            .into());
         }
-        anyhow::ensure!(root.is_dir(), "overlay '{name}' must be a directory");
+        anyhow::ensure!(
+            root.is_dir(),
+            "overlay {} must be a directory",
+            crate::ui::style::overlay(name).for_stderr()
+        );
         Ok(root)
     }
 
@@ -302,8 +307,12 @@ impl Repository {
         {
             return Ok(overlay.clone());
         }
-        let overlay = Overlay::new(self, &root)
-            .with_context(|| format!("failed to load overlay '{}'", name))?;
+        let overlay = Overlay::new(self, &root).with_context(|| {
+            format!(
+                "failed to load overlay {}",
+                crate::ui::style::overlay(name).for_stderr()
+            )
+        })?;
         if let Some(cache) = &self.loaded {
             cache
                 .lock()
@@ -382,9 +391,12 @@ impl Repository {
         let state = exec::templates::TemplateContext::new(&base)?;
         let name = exec::templates::render_path(&raw, &state)
             .context("failed to render host_overlay template")?;
-        let overlay = self
-            .get(&name)
-            .with_context(|| format!("configured host_overlay '{name}' not found"))?;
+        let overlay = self.get(&name).with_context(|| {
+            format!(
+                "configured host_overlay {} not found",
+                crate::ui::style::overlay(name).for_stderr()
+            )
+        })?;
         Ok(Some(overlay))
     }
 
@@ -478,7 +490,12 @@ impl Repository {
             .add_source(super::paths::ScopedSource(values))
             .build()?
             .try_deserialize()
-            .with_context(|| format!("invalid repository root config '{}'", basename.display()))
+            .with_context(|| {
+                format!(
+                    "invalid repository root config {}",
+                    crate::ui::style::path(basename.display()).for_stderr()
+                )
+            })
     }
 
     /// Keep readable root declarations available to lint even if another field

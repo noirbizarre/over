@@ -75,7 +75,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // Check the overlay does not already exist
     let descriptor = overlay_root.join(format!("{}.{}", BASENAME, format.extension()));
     if descriptor.exists() && !args.force {
-        bail!("overlay already exists at {}", overlay_root.display());
+        bail!(
+            "overlay already exists at {}",
+            style::path(overlay_root.display()).for_stderr()
+        );
     }
 
     let ctx = Context::builder()
@@ -90,10 +93,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     if cli.debug {
         tracing::debug!(
-            overlay_root = %overlay_root.display(),
-            descriptor = %descriptor.display(),
-            target = %target_str,
-            resolved = %resolved_target.display(),
+            overlay_root = %style::repository(overlay_root.display()).for_stderr(),
+            descriptor = %style::path(descriptor.display()).for_stderr(),
+            target = %style::path(&target_str).for_stderr(),
+            resolved = %style::path(resolved_target.display()).for_stderr(),
             format = %format,
             "creating new overlay",
         );
@@ -164,9 +167,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     ui::info(format!(
         "{} {} {} {}{}",
         style::heading("Overlay"),
-        style::path(&path),
+        style::overlay(repo.canonical_name(&path)?),
         style::white_b("created targeting"),
-        style::path(&target_str),
+        style::path(resolved_target.display()),
         if files_to_absorb.is_empty() {
             String::new()
         } else {

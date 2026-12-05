@@ -63,7 +63,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let home = cli.resolve_home()?;
     let repo = Repository::new(home.clone());
     if cli.debug {
-        tracing::debug!(?repo, "repository");
+        tracing::debug!(root = %style::repository(repo.root.display()).for_stderr(), "repository");
     }
 
     let ctx = Context::builder()
@@ -193,8 +193,8 @@ pub(crate) async fn ingest(
                 ui::warn(format!(
                     "{} {} {}: {}",
                     emojis::crossmark().for_stderr(),
-                    style::heading("Failed to add to overlay"),
-                    style::overlay(&overlay.name),
+                    style::heading("Failed to add to overlay").for_stderr(),
+                    style::overlay(&overlay.name).for_stderr(),
                     e,
                 ))
                 .ok();
@@ -223,14 +223,18 @@ fn add_symlink(
     }
     let default_target = imported_symlink_target(symlink_path, &overlay.root, ctx)?;
 
-    let prompts = Prompts::default();
+    let question = format!(
+        "Target for {}",
+        style::path(symlink_path.display()).for_stderr()
+    );
+    let prompts = Prompts::for_question(&question);
     let target: String = prompts
         .input()
-        .with_prompt(format!(
-            "Target for {}",
-            style::path(symlink_path.display())
-        ))
         .default(default_target)
+        .display_text(&|role, value| match role {
+            choisir::theme::DisplayRole::DefaultPreview => crate::utils::short_path(value),
+            _ => value.to_owned(),
+        })
         .layout(PromptLayout {
             // Keep abbreviated hints separate from the original path accepted on Enter.
             input_default_display: DefaultDisplay::Hint,
