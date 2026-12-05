@@ -433,8 +433,9 @@ are preserved, including for missing source paths. Shadowed destinations cannot
 identify their former source paths.
 
 Multiple overlays or multiple valid rule/source explanations are ambiguous;
-Over does not choose by specificity or use a default to break a tie. Naming an
-overlay does not resolve a source-path ambiguity inside it. See
+Over does not choose by specificity. For overlay-identity ties, `status`, `show`,
+and `diff` can fall back to the configured host. Neither that fallback nor naming
+an overlay resolves a source-path ambiguity inside it. See
 [contextual selection](../usage/selection.md) for evidence priorities.
 
 ### Materialization mode
