@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::Args;
 use serde::Serialize;
 
@@ -66,12 +66,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
 
     if result.has_errors() {
-        let errors = result.error_count();
-        bail!(
-            "lint found {} error{}",
-            errors,
-            if errors == 1 { "" } else { "s" },
-        );
+        return Err(super::StatusReportDisplayed.into());
     }
 
     Ok(())
@@ -95,7 +90,7 @@ fn print_human(result: &LintResult) {
         parts.push(format!(
             "{}",
             style::red(format!(
-                "{errors} error{}",
+                "✘ {errors} error{}",
                 if errors == 1 { "" } else { "s" }
             ))
         ));
@@ -104,7 +99,7 @@ fn print_human(result: &LintResult) {
         parts.push(format!(
             "{}",
             style::yellow(format!(
-                "{warnings} warning{}",
+                "⚠ {warnings} warning{}",
                 if warnings == 1 { "" } else { "s" }
             ))
         ));

@@ -104,8 +104,14 @@ impl Diagnostic {
     // doctor's standalone findings, which still need their overlay identity.
     fn fmt_finding(&self, f: &mut fmt::Formatter<'_>, standalone: bool) -> fmt::Result {
         let severity_label = match self.severity {
-            Severity::Error => style::red("error"),
-            Severity::Warning => style::yellow("warning"),
+            Severity::Error => {
+                format!("{} {}", crate::ui::emojis::crossmark(), style::red("error"))
+            }
+            Severity::Warning => format!(
+                "{} {}",
+                crate::ui::emojis::warning(),
+                style::yellow("warning")
+            ),
         };
         write!(f, "{severity_label}")?;
         if standalone {
@@ -149,7 +155,7 @@ impl Diagnostic {
             write!(
                 f,
                 "\n  {} {}",
-                console::style("=").dim(),
+                console::style("⤷").dim(),
                 self.human_hint
                     .clone()
                     .unwrap_or_else(|| highlight_inline(hint, console::colors_enabled()))
@@ -878,9 +884,7 @@ fn lint_dirs(
                     diagnostics.extend(ownership::check(&root, &tree, &mut seen));
                 }
                 Err(error) => {
-                    let message = format!("{error:#}");
-                    diagnostics.push(Diagnostic::error(&root, format!("cannot resolve desired ownership: {message}"))
-                            .with_hint("fix the named declaration or provide missing template data/defaults; destinations use the current machine and --target"));
+                    diagnostics.push(ownership::resolution_error(&root, &error));
                 }
             }
         }
@@ -1690,7 +1694,7 @@ mod tests {
         let rendered = console::strip_ansi_codes(&result.grouped().to_string()).into_owned();
         assert_eq!(
             rendered,
-            ".\n  over.toml\n    error: root error\n      = repair root\n\na\n  warning: first warning\n  warning: second warning\n\nz\n  error: last error\n"
+            ".\n  over.toml\n    ✘ error: root error\n      ⤷ repair root\n\na\n  ⚠ warning: first warning\n  ⚠ warning: second warning\n\nz\n  ✘ error: last error\n"
         );
         assert!(
             console::strip_ansi_codes(&result.diagnostics[1].to_string())
@@ -1713,7 +1717,7 @@ mod tests {
         let rendered = result.grouped().to_string();
         assert_eq!(
             console::strip_ansi_codes(&rendered),
-            "a\n  warning: whole overlay\n  over.toml\n    error: second\n  over.yaml\n    error: first\n    warning: third\n      = repair\n      more details\n"
+            "a\n  ⚠ warning: whole overlay\n  over.toml\n    ✘ error: second\n  over.yaml\n    ✘ error: first\n    ⚠ warning: third\n      ⤷ repair\n      more details\n"
         );
         assert_eq!(result.diagnostics[0].file.as_deref(), Some("over.yaml"));
         let standalone = result.diagnostics[0].to_string();

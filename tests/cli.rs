@@ -700,7 +700,7 @@ fn unknown_keys_do_not_hide_invalid_recognized_settings() -> TestResult {
         .args(["lint", "selected"])
         .assert()
         .failure()
-        .stdout(contains("1 error, 1 warning"));
+        .stdout(contains("✘ 1 error, ⚠ 1 warning"));
     Ok(())
 }
 
@@ -1162,10 +1162,10 @@ fn lint_groups_transitive_dependency_warnings_under_alphabetical_headings() -> T
         .assert()
         .failure()
         .get_output()
-        .stdout
         .clone();
-    let stdout = String::from_utf8(output)?;
-    assert!(stdout.contains("1 error, 2 warnings found"), "{stdout}");
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(stdout.contains("✘ 1 error, ⚠ 2 warnings found"), "{stdout}");
     let headings: Vec<_> = stdout
         .lines()
         .filter(|line| ["alpha", "middle", "zulu"].contains(line))
@@ -1173,13 +1173,13 @@ fn lint_groups_transitive_dependency_warnings_under_alphabetical_headings() -> T
     assert_eq!(headings, ["alpha", "middle", "zulu"]);
     for name in ["alpha", "middle"] {
         assert!(
-            stdout.contains(&format!("{name}\n  warning: depends on overlay zulu")),
+            stdout.contains(&format!("{name}\n  ⚠ warning: depends on overlay zulu")),
             "{stdout}"
         );
     }
-    assert!(stdout.contains("zulu\n  error:"), "{stdout}");
+    assert!(stdout.contains("zulu\n  ✘ error:"), "{stdout}");
     assert!(
-        stdout.contains("    = fix the errors in zulu first"),
+        stdout.contains("    ⤷ fix the errors in zulu first"),
         "{stdout}"
     );
     Command::cargo_bin("over")?

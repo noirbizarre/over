@@ -33,7 +33,7 @@ fn error_frame(error: &(dyn std::error::Error + 'static)) -> String {
             super::style::path(missing.directory.display()).for_stderr(),
         )
     } else {
-        error.to_string()
+        super::style::paths_in_error(&error.to_string(), true)
     }
 }
 

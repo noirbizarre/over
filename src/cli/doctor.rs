@@ -172,7 +172,7 @@ fn print_summary(report: &Report) {
         parts.push(format!(
             "{}",
             style::red(format!(
-                "{errors} error{}",
+                "✘ {errors} error{}",
                 if errors == 1 { "" } else { "s" }
             ))
         ));
@@ -181,7 +181,7 @@ fn print_summary(report: &Report) {
         parts.push(format!(
             "{}",
             style::yellow(format!(
-                "{warnings} warning{}",
+                "⚠ {warnings} warning{}",
                 if warnings == 1 { "" } else { "s" }
             ))
         ));

@@ -62,6 +62,55 @@ pub fn repository<D: fmt::Display>(value: D) -> StyledObject<String> {
     path(value)
 }
 
+// Error contexts often quote filesystem paths before they reach the UI.
+// Only recognize absolute paths delimited by quotes, leaving other text intact.
+pub(crate) fn paths_in_error(text: &str, stderr: bool) -> String {
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('\'') {
+        result.push_str(&rest[..start]);
+        rest = &rest[start + 1..];
+        let Some(end) = rest.find('\'') else {
+            result.push('\'');
+            result.push_str(rest);
+            return result;
+        };
+        let value = &rest[..end];
+        if std::path::Path::new(value).is_absolute() {
+            let styled = path(value);
+            if stderr {
+                result.push_str(&styled.for_stderr().to_string());
+            } else {
+                result.push_str(&styled.to_string());
+            }
+        } else {
+            result.push('\'');
+            result.push_str(value);
+            result.push('\'');
+        }
+        rest = &rest[end + 1..];
+    }
+    result.push_str(rest);
+    result
+}
+
+#[cfg(test)]
+mod path_error_tests {
+    #[test]
+    fn quoted_absolute_paths_are_abbreviated_without_changing_other_quoted_text() {
+        let home = dirs::home_dir().unwrap();
+        let input = format!("failed '{}' for 'value'", home.join("a file").display());
+        let output = super::paths_in_error(&input, false);
+        assert_eq!(
+            console::strip_ansi_codes(&output),
+            format!(
+                "failed {} for 'value'",
+                std::path::Path::new("~").join("a file").display()
+            )
+        );
+    }
+}
+
 /// Treat a terminal label as data before adding any trusted styling.
 pub(crate) fn label(value: &str) -> String {
     console::strip_ansi_codes(value)
