@@ -42,6 +42,8 @@ are resolved from the current directory. Names and paths are combined: named
 overlays are diffed in full, and paths add matching files from other overlays.
 Selected changes are combined into one diff; compatible scopes in the same
 repository are presented together.
+Path operands inspect their owning overlays rather than their dependent overlays;
+unrelated overlay failures do not appear in the diff.
 An exact overlay name takes precedence over a path; use `./` or an absolute path
 to choose a path with the same spelling. Unmatched operands are errors. `--all`
 may be combined with paths but not with overlay names.

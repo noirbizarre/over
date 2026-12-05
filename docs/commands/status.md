@@ -36,6 +36,8 @@ Supply multiple overlay names, source paths, or destination paths. File paths se
 the matching file; directories select their managed descendants. Relative paths
 are resolved from the current directory. Names and paths are combined: named
 overlays are shown in full, and paths add matching files from other overlays.
+Path operands show only matching changes; configuration and reconciliation are
+shown only for explicitly named overlays.
 An exact overlay name takes precedence over a path; use `./` or an absolute path
 to choose a path with the same spelling. Unmatched operands are errors. `--all`
 may be combined with paths but not with overlay names.

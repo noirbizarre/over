@@ -357,6 +357,14 @@ pub(crate) fn analyze(
     entry: &DesiredEntry,
     record: Option<&state::VirtualCheckoutRecord>,
 ) -> Result<Analysis> {
+    analyze_scoped(entry, record, None)
+}
+
+pub(crate) fn analyze_scoped(
+    entry: &DesiredEntry,
+    record: Option<&state::VirtualCheckoutRecord>,
+    selection: Option<&crate::reporting::Paths>,
+) -> Result<Analysis> {
     let (_, root) = source(entry)?;
     let (repo, managed) = git::discover_source(root)?;
     let generated = record.and_then(|record| record.generated.as_ref());
@@ -453,7 +461,7 @@ pub(crate) fn analyze(
         metadata_updates: BTreeSet::new(),
         conflicts: BTreeMap::new(),
     };
-    let paths: BTreeSet<_> = analysis
+    let mut paths: BTreeSet<_> = analysis
         .base
         .keys()
         .chain(analysis.desired.keys())
@@ -465,6 +473,19 @@ pub(crate) fn analyze(
         )
         .cloned()
         .collect();
+    if let Some(selection) = selection {
+        paths.retain(|path| {
+            let source = analysis
+                .desired
+                .get(path)
+                .or_else(|| analysis.base.get(path))
+                .map(|file| file.source.clone())
+                .unwrap_or_else(|| root.join(path));
+            selection.matches(Some(&source), Some(&entry.target.join(path)))
+        });
+        analysis.base.retain(|path, _| paths.contains(path));
+        analysis.desired.retain(|path, _| paths.contains(path));
+    }
     super::safety::SourceProtection::new(&repo)?.validate_paths(
         &entry.target,
         &paths,
@@ -677,7 +698,7 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
     // conflict is insufficient for callers deciding whether sync may continue.
     let outcome = ReconcileOutcome {
         prospective_changes: if dry_run {
-            let inspection = inspect_analysis(entry, &analysis, true, true)?;
+            let inspection = inspect_analysis(entry, &analysis, true, true, None)?;
             let generated = generated_paths(entry)?;
             let ordinary_changes = |changes: Vec<git::FileChange>| {
                 changes
@@ -1082,8 +1103,17 @@ pub(crate) fn inspection(
     record: &state::VirtualCheckoutRecord,
     tracked: bool,
 ) -> Result<crate::status::virtual_checkout::Inspection> {
-    let analysis = analyze(entry, Some(record))?;
-    inspect_analysis(entry, &analysis, tracked, false)
+    inspection_scoped(entry, record, tracked, None)
+}
+
+pub(crate) fn inspection_scoped(
+    entry: &DesiredEntry,
+    record: &state::VirtualCheckoutRecord,
+    tracked: bool,
+    selection: Option<&crate::reporting::Paths>,
+) -> Result<crate::status::virtual_checkout::Inspection> {
+    let analysis = analyze_scoped(entry, Some(record), selection)?;
+    inspect_analysis(entry, &analysis, tracked, false, selection)
 }
 
 fn inspect_analysis(
@@ -1091,6 +1121,7 @@ fn inspect_analysis(
     analysis: &Analysis,
     tracked: bool,
     prospective: bool,
+    selection: Option<&crate::reporting::Paths>,
 ) -> Result<crate::status::virtual_checkout::Inspection> {
     let hashes = |inventory: &RenderedInventory| {
         inventory
@@ -1104,7 +1135,18 @@ fn inspect_analysis(
     let (_, root) = source(entry)?;
     let (repo, managed) = git::discover_source(root)?;
     let scope = entry.intent.checkout_scope();
-    let staged = git::staged_changes(&repo, &managed, &scope)?;
+    let selected = |path: &Path| {
+        selection.is_none_or(|selection| {
+            let source = analysis
+                .desired
+                .get(path)
+                .or_else(|| analysis.base.get(path))
+                .map(|file| file.source.clone())
+                .unwrap_or_else(|| root.join(path));
+            selection.matches(Some(&source), Some(&entry.target.join(path)))
+        })
+    };
+    let staged = git::staged_changes_selected(&repo, &managed, &scope, &selected)?;
     let index = repo.index()?;
     let generated_paths = generated_paths(entry)?;
     let mut ordinary_paths: BTreeSet<_> = analysis
@@ -1125,6 +1167,7 @@ fn inspect_analysis(
             && !git::is_overlay_metadata(&path)
             && !generated_paths.contains(&path)
             && git::is_supported_mode(item.mode)
+            && selected(&path)
         {
             ordinary_paths.insert(path);
         }

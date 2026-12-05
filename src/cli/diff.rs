@@ -73,7 +73,15 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         "--all cannot be combined with overlay names"
     );
     let overlays = match (args.name.is_empty(), args.all) {
-        (false, _) if !paths.is_empty() => repo.inspect_overlays()?,
+        (false, _) if !paths.is_empty() => {
+            let mut selected = paths.owners(&repo, &root)?;
+            for name in &names {
+                if !selected.iter().any(|overlay| &overlay.name == name) {
+                    selected.push(repo.get(name)?);
+                }
+            }
+            selected.into_iter().map(Ok).collect()
+        }
         (false, _) => names.iter().map(|name| repo.get(name)).collect(),
         (true, true) => repo.inspect_overlays()?,
         (true, false) => {
@@ -105,6 +113,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         vec![View::Unstaged]
     };
     let multiple = overlays.len() > 1;
+    let path_only = !paths.is_empty() && names.is_empty();
     let mut comparisons = std::collections::BTreeMap::new();
     let mut owners = std::collections::BTreeSet::new();
     let mut failures = 0;
@@ -121,7 +130,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             &repo,
             &root,
             &overlay,
-            args.no_uses,
+            args.no_uses || (!paths.is_empty() && !names.contains(&overlay.name)),
             views.clone(),
             if paths.is_empty() {
                 None
@@ -169,14 +178,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         }
     }
 
-    if multiple && !comparisons.is_empty() {
+    if multiple && !path_only && !comparisons.is_empty() {
         ui::warn(format!(
             "Diff — overlays {}",
             owners.into_iter().collect::<Vec<_>>().join(", ")
         ))?;
     }
     for (_, (overlay, comparison)) in comparisons {
-        if !multiple {
+        if !multiple && !path_only {
             ui::warn(format!(
                 "Overlay {} — repository {} — {}{}",
                 crate::ui::style::overlay(&overlay).for_stderr(),
@@ -232,7 +241,19 @@ async fn build_overlay_diff(
     // overlay pulls in, exactly like `status` and `Overlay::apply` do.
     let overlay = overlay.clone();
     tokio::task::spawn_blocking(move || {
-        let desired = DesiredTree::build(&ctx, &overlay)?;
+        let desired = if paths.is_some() && !full {
+            let built = DesiredTree::build_reporting_scoped(&ctx, &overlay, paths.as_ref())?;
+            if let Some(paths) = &paths {
+                for (index, error) in built.exclusions {
+                    if paths.entry(&built.desired.entries()[index]) {
+                        return Err(error);
+                    }
+                }
+            }
+            built.desired
+        } else {
+            DesiredTree::build(&ctx, &overlay)?
+        };
         if let Some(paths) = paths {
             let scoped = Report::build_scoped(&desired, &views, Some(&paths))?;
             if !full {

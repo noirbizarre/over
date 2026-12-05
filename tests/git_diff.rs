@@ -82,6 +82,100 @@ fn reporting_accepts_paths_through_a_directory_alias(#[case] checkout: bool) {
     }
 }
 
+#[cfg(unix)]
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn a_checkout_file_selection_ignores_an_unrelated_unsafe_sibling(#[case] command: &str) {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.target.join("file"), "selected change\n").unwrap();
+    fs::remove_file(fixture.target.join("deleted")).unwrap();
+    std::os::unix::fs::symlink(
+        fixture.source.join("ov/deleted"),
+        fixture.target.join("deleted"),
+    )
+    .unwrap();
+    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut process);
+    let output = checked(
+        process
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .arg(command)
+            .arg("--target")
+            .arg(&fixture.target)
+            .arg(fixture.target.join("file"))
+            .output()
+            .unwrap(),
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("file"), "{text}");
+    assert!(!text.contains("deleted"), "{text}");
+    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut process);
+    let output = process
+        .current_dir(fixture.temp.path())
+        .arg("--home")
+        .arg(&fixture.source)
+        .arg(command)
+        .arg("--target")
+        .arg(&fixture.target)
+        .arg(fixture.target.join("deleted"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn a_generated_checkout_selection_ignores_an_unrelated_unsafe_sibling(#[case] command: &str) {
+    let fixture = Fixture::new(true);
+    fixture.over("unapply", &[]);
+    fs::write(
+        fixture.source.join("ov/over.toml"),
+        "mode = 'checkout'\n[[rules]]\npath = '*.jinja'\ntemplate = true\nstrip_extension = true\n",
+    )
+    .unwrap();
+    fs::write(fixture.source.join("ov/generated.jinja"), "generated\n").unwrap();
+    fixture.commit();
+    fixture.over("apply", &["--no-prompt"]);
+    fs::write(fixture.target.join("file"), "selected change\n").unwrap();
+    fs::remove_file(fixture.target.join("deleted")).unwrap();
+    std::os::unix::fs::symlink(
+        fixture.source.join("ov/deleted"),
+        fixture.target.join("deleted"),
+    )
+    .unwrap();
+    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut process);
+    let output = checked(
+        process
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .arg(command)
+            .arg("--target")
+            .arg(&fixture.target)
+            .arg(fixture.target.join("file"))
+            .output()
+            .unwrap(),
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("file"), "{text}");
+    assert!(!text.contains("deleted"), "{text}");
+}
+
 #[rstest]
 #[case(false)]
 #[case(true)]

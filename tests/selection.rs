@@ -966,6 +966,98 @@ fn reporting_paths_follow_routed_destinations(#[case] command: &str) {
     assert!(!text.contains("other"), "{text}");
 }
 
+#[cfg(unix)]
+#[rstest]
+#[case("status")]
+#[case("diff")]
+fn file_operands_ignore_unrelated_and_dependent_overlay_failures(#[case] command: &str) {
+    let fixture = Fixture::new();
+    fixture.overlay(
+        "owner",
+        "target = '~'\n[[rules]]\npath = 'other'\nmode = 'checkout'",
+    );
+    fixture.overlay("chosen", "target = '~/chosen'");
+    fixture.overlay(
+        "consumer",
+        "target = '~/consumer'\nuses = ['owner', 'missing']",
+    );
+    fixture.overlay("broken", "target = [");
+    fixture
+        .temp
+        .child("repo/owner/selected")
+        .write_str("before\n")
+        .unwrap();
+    fixture
+        .temp
+        .child("repo/owner/other")
+        .write_str("before\n")
+        .unwrap();
+    let repo = git2::Repository::init(fixture.path("repo/owner")).unwrap();
+    let mut index = repo.index().unwrap();
+    for path in ["selected", "other"] {
+        index.add_path(Path::new(path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "Initial", &tree, &[])
+        .unwrap();
+    fixture
+        .temp
+        .child("repo/owner/selected")
+        .write_str("selected change\n")
+        .unwrap();
+    fixture
+        .temp
+        .child("repo/owner/other")
+        .write_str("other change\n")
+        .unwrap();
+    std::os::unix::fs::symlink(
+        fixture.path("repo/owner/selected"),
+        fixture.path("home/selected"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(fixture.path("repo/owner/other"), fixture.path("home/other"))
+        .unwrap();
+    let output = fixture
+        .command(command, &fixture.path("outside"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg(fixture.path("home/selected"))
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("selected"), "{text}");
+    assert!(!text.contains("other"), "{text}");
+    assert!(!text.contains("consumer"), "{text}");
+    assert!(!text.contains("broken"), "{text}");
+    if command == "status" {
+        assert!(!text.contains("Configuration:"), "{text}");
+        assert!(!text.contains("Reconciliation:"), "{text}");
+        let output = fixture
+            .command(command, &fixture.path("outside"))
+            .arg("--target")
+            .arg(&fixture.ctx.root)
+            .arg("chosen")
+            .arg(fixture.path("home/selected"))
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let text = String::from_utf8_lossy(&output);
+        assert!(text.contains("Overlay chosen"), "{text}");
+        assert!(!text.contains("Overlay owner"), "{text}");
+        assert!(text.contains("selected"), "{text}");
+    }
+}
+
 #[test]
 fn a_relative_path_prefix_disambiguates_an_overlay_name() {
     let fixture = Fixture::new();
@@ -992,7 +1084,12 @@ fn a_relative_path_prefix_disambiguates_an_overlay_name() {
             .stdout
             .clone();
         let text = String::from_utf8_lossy(&output);
-        assert!(text.contains(&format!("Overlay {selected}")), "{text}");
+        if operand == "one" {
+            assert!(text.contains(&format!("Overlay {selected}")), "{text}");
+        } else {
+            assert!(text.contains("Changes:"), "{text}");
+            assert!(!text.contains("Overlay two"), "{text}");
+        }
         assert!(!text.contains(&format!("Overlay {excluded}")), "{text}");
     }
 }

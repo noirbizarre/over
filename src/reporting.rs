@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, ensure};
 
 use crate::desired::{DesiredEntry, MaterializationIntent, Provenance};
-use crate::overlays::{Repository, mapping};
+use crate::overlays::{Overlay, Repository, mapping};
 
 fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
     if let Ok(relative) = path.strip_prefix(base) {
@@ -19,6 +19,30 @@ fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
     path.strip_prefix(base).ok().map(Path::to_path_buf)
 }
 
+fn source_owner(repo: &Repository, source: &Path) -> Result<Option<String>> {
+    let root = mapping::physical(&repo.root)?;
+    let Some(relative) = relative_to(source, &root) else {
+        return Ok(None);
+    };
+    let mut directory = if source.is_dir() {
+        relative
+    } else {
+        relative.parent().unwrap_or(Path::new("")).to_path_buf()
+    };
+    while !directory.as_os_str().is_empty() {
+        let candidate = root.join(&directory);
+        if crate::overlays::EXTENSIONS.iter().any(|extension| {
+            candidate
+                .join(format!("{}.{}", crate::overlays::BASENAME, extension))
+                .is_file()
+        }) {
+            return Ok(Some(repo.canonical_name(&directory.to_string_lossy())?));
+        }
+        directory.pop();
+    }
+    Ok(None)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Paths {
     paths: Vec<PathBuf>,
@@ -28,6 +52,73 @@ pub(crate) struct Paths {
 impl Paths {
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty()
+    }
+
+    pub fn owners(&self, repo: &Repository, root: &Path) -> Result<Vec<Overlay>> {
+        let mut names = BTreeSet::new();
+        let mut state = None;
+        for selected in &self.paths {
+            let mut found = false;
+            let mut candidates = vec![selected.clone()];
+            if selected.is_dir() {
+                for entry in walkdir::WalkDir::new(selected).min_depth(1) {
+                    let entry = entry?;
+                    if entry.file_type().is_symlink() {
+                        candidates.push(entry.path().to_path_buf());
+                    }
+                }
+            }
+            for candidate in candidates {
+                let source = match std::fs::canonicalize(&candidate) {
+                    Ok(path) => path,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        if let Ok(link) = std::fs::read_link(&candidate) {
+                            mapping::absolute(
+                                &candidate.parent().unwrap_or(Path::new(".")).join(link),
+                            )?
+                        } else {
+                            candidate.clone()
+                        }
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                if let Some(name) = source_owner(repo, &source)? {
+                    names.insert(name);
+                    found = true;
+                }
+            }
+            if !found || selected.is_dir() {
+                if state.is_none() {
+                    state = Some(
+                        crate::materialize::virtual_checkout::state::state_file()?
+                            .inspect_blocking()?,
+                    );
+                }
+                for (key, record) in &state.as_ref().expect("state initialized above").checkouts {
+                    let target = crate::materialize::virtual_checkout::state::target_for_key(key)?;
+                    let selected_within = relative_to(selected, &target);
+                    if selected_within.as_ref().is_some_and(|relative| {
+                        record.scope.owns_target_kind(relative, selected.is_dir())
+                    }) || (selected.is_dir() && relative_to(&target, selected).is_some())
+                    {
+                        names.insert(record.overlay.clone());
+                        found = true;
+                    }
+                }
+            }
+            if !found {
+                let ctx = crate::exec::Context::builder()
+                    .read_only(true)
+                    .root(root.to_path_buf())
+                    .repository(repo.clone())
+                    .no_uses(true)
+                    .build();
+                if let Some(overlay) = crate::selection::infer_reporting_path(&ctx, selected)? {
+                    names.insert(overlay.name);
+                }
+            }
+        }
+        names.into_iter().map(|name| repo.get(&name)).collect()
     }
 
     pub fn matches(&self, source: Option<&Path>, target: Option<&Path>) -> bool {
@@ -140,20 +231,13 @@ pub(crate) fn operands(
         // Preserve the established missing-overlay diagnostic when the repository itself is absent.
         repo.get(&operands[0])?;
     }
-    let names = repo
-        .overlay_dirs(true)?
-        .into_iter()
-        .map(|directory| {
-            repo.canonical_name(&directory.strip_prefix(&repo.root)?.to_string_lossy())
-        })
-        .collect::<Result<BTreeSet<_>>>()?;
     let mut selected = BTreeSet::new();
     let mut paths = Vec::new();
     for operand in operands {
         if !matches!(
             Path::new(operand).components().next(),
             Some(std::path::Component::CurDir | std::path::Component::ParentDir)
-        ) && (names.contains(operand) || repo.root.join(operand).is_dir())
+        ) && repo.root.join(operand).is_dir()
             && !Path::new(operand).is_absolute()
         {
             selected.insert(repo.canonical_name(operand)?);

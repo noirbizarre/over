@@ -87,9 +87,15 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
         "--all cannot be combined with overlay names"
     );
     let overlays = match (args.name.is_empty(), args.all) {
-        (false, _) if !paths.is_empty() => repo
-            .inspect_overlays()
-            .map_err(|error| anyhow!("{error}"))?,
+        (false, _) if !paths.is_empty() => {
+            let mut selected = paths.owners(&repo, &root)?;
+            for name in &names {
+                if !selected.iter().any(|overlay| &overlay.name == name) {
+                    selected.push(repo.get(name)?);
+                }
+            }
+            selected.into_iter().map(Ok).collect()
+        }
         (false, _) => names
             .iter()
             .map(|name| repo.get(name).map_err(|error| anyhow!("{error}")))
@@ -131,28 +137,35 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
             .as_ref()
             .map_err(|error| anyhow!("{error}"))
             .and_then(|overlay| {
-                OverlayReport::inspect_mode(
+                let path_only = !paths.is_empty() && !names.contains(&overlay.name);
+                OverlayReport::inspect_mode_scoped(
                     &repo,
                     &root,
                     overlay,
-                    args.no_uses,
+                    args.no_uses || path_only,
                     &mut cache,
-                    if args.short && !paths.is_empty() {
+                    if path_only || (args.short && !paths.is_empty()) {
                         crate::status::overlay::InspectionMode::ShortPaths
                     } else if args.short {
                         crate::status::overlay::InspectionMode::Short
                     } else {
                         crate::status::overlay::InspectionMode::Full
                     },
+                    path_only.then_some(&paths),
                 )
             });
         match snapshot {
             Ok(mut snapshot) => {
                 if !paths.is_empty() {
-                    let mut relevant = false;
+                    let mut relevant = snapshot.health.is_err();
                     if let Ok(report) = &snapshot.health {
                         for entry in report.entries() {
                             relevant |= paths.entry(&entry.entry);
+                        }
+                        for failure in &report.inspection_failures {
+                            if let Some(entry) = &failure.entry {
+                                relevant |= paths.entry(entry);
+                            }
                         }
                     }
                     for row in &snapshot.changes {
@@ -180,7 +193,10 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                 match &snapshot.health {
                     Ok(report) => {
                         if report.incomplete() {
-                            if args.short {
+                            if args.short
+                                || (!paths.is_empty()
+                                    && !names.contains(&snapshot.configuration.name))
+                            {
                                 write_short_failure(
                                     &snapshot.configuration.name,
                                     &short_failures(report),
@@ -190,7 +206,9 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                         }
                     }
                     Err(error) => {
-                        if args.short {
+                        if args.short
+                            || (!paths.is_empty() && !names.contains(&snapshot.configuration.name))
+                        {
                             write_short_failure(
                                 &snapshot.configuration.name,
                                 &[render_health_error(error, true)],
@@ -199,7 +217,9 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                         failed += 1;
                     }
                 }
-                snapshots.push(snapshot);
+                if paths.is_empty() || names.contains(&snapshot.configuration.name) {
+                    snapshots.push(snapshot);
+                }
             }
             Err(error) => {
                 if overlays.len() == 1 {

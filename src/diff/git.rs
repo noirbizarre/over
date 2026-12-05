@@ -287,8 +287,8 @@ impl Report {
                         ));
                         continue;
                     };
-                    state::verify(entry, &record)?;
-                    let mut comparisons = virtual_comparisons(entry, &record, views)?;
+                    state::verify_scoped(entry, &record, paths)?;
+                    let mut comparisons = virtual_comparisons(entry, &record, views, paths)?;
                     if let Some(paths) = paths {
                         let checkout_scope = entry.intent.checkout_scope();
                         let source = match &entry.provenance {
@@ -482,19 +482,21 @@ fn virtual_comparisons(
     entry: &DesiredEntry,
     record: &state::VirtualCheckoutRecord,
     views: &[View],
+    selection: Option<&crate::reporting::Paths>,
 ) -> Result<Vec<Comparison>> {
     if record.generated.is_some() || entry.intent.checkout_scope().rendered.is_some() {
-        let mut comparisons = generated_comparisons(entry, record, views)?;
-        comparisons.extend(source_virtual_comparisons(entry, record, views)?);
+        let mut comparisons = generated_comparisons(entry, record, views, selection)?;
+        comparisons.extend(source_virtual_comparisons(entry, record, views, selection)?);
         return Ok(comparisons);
     }
-    source_virtual_comparisons(entry, record, views)
+    source_virtual_comparisons(entry, record, views, selection)
 }
 
 fn source_virtual_comparisons(
     entry: &DesiredEntry,
     record: &state::VirtualCheckoutRecord,
     views: &[View],
+    selection: Option<&crate::reporting::Paths>,
 ) -> Result<Vec<Comparison>> {
     let Provenance::Overlay { source, .. } = &entry.provenance else {
         anyhow::bail!("virtual checkout has no source");
@@ -522,6 +524,12 @@ fn source_virtual_comparisons(
             !generated_destinations.contains(relative)
                 && scope.owns_source(relative)
                 && !vc::is_overlay_metadata(relative)
+                && selection.is_none_or(|selection| {
+                    selection.matches(
+                        Some(&source.join(relative)),
+                        Some(&entry.target.join(relative)),
+                    )
+                })
         })
     };
     base_entries.retain(|path, _| owns(path));
@@ -589,7 +597,7 @@ fn source_virtual_comparisons(
             );
             let mut candidates = paths.clone();
             candidates.extend(
-                target_files(&entry.target, &scope, &entry.access)?
+                target_files_scoped(&entry.target, &scope, &entry.access, selection, source)?
                     .into_iter()
                     .map(|path| managed.join(path)),
             );
@@ -652,6 +660,7 @@ fn generated_comparisons(
     entry: &DesiredEntry,
     record: &state::VirtualCheckoutRecord,
     views: &[View],
+    selection: Option<&crate::reporting::Paths>,
 ) -> Result<Vec<Comparison>> {
     if !views.contains(&View::Unstaged) {
         return Ok(Vec::new());
@@ -660,7 +669,11 @@ fn generated_comparisons(
         unreachable!()
     };
     let (repo, _) = vc::discover_source(source)?;
-    let analysis = crate::materialize::virtual_checkout::generated::analyze(entry, Some(record))?;
+    let analysis = crate::materialize::virtual_checkout::generated::analyze_scoped(
+        entry,
+        Some(record),
+        selection,
+    )?;
     let mut comparisons = Vec::new();
     for (label, right) in [("local", &analysis.local), ("desired", &analysis.desired)] {
         let scratch = Scratch::new(&repo)?;
@@ -714,16 +727,33 @@ fn generated_comparisons(
     Ok(comparisons)
 }
 
+#[cfg(test)]
 fn target_files(
     root: &Path,
     scope: &CheckoutScope,
     access: &crate::target_fs::Access,
+) -> Result<Vec<PathBuf>> {
+    target_files_scoped(root, scope, access, None, root)
+}
+
+fn target_files_scoped(
+    root: &Path,
+    scope: &CheckoutScope,
+    access: &crate::target_fs::Access,
+    selection: Option<&crate::reporting::Paths>,
+    source: &Path,
 ) -> Result<Vec<PathBuf>> {
     let mut scope = scope.clone();
     // The entry carries invocation/rule access; legacy scopes may still have default access.
     *scope.access = access.clone();
     let mut files = Vec::new();
     for (path, metadata) in vc::walk_owned_target_entries(root, &scope)? {
+        let relative = path.strip_prefix(root)?;
+        if selection
+            .is_some_and(|selection| !selection.matches(Some(&source.join(relative)), Some(&path)))
+        {
+            continue;
+        }
         // Following a newly added link would include content outside ownership;
         // silently dropping it would disguise an unsupported target change.
         ensure!(
