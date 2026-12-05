@@ -4,7 +4,7 @@ use std::fs::{self, create_dir_all};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use choisir::{Select, SelectItem};
+use choisir::{ContextPosition, PromptLayout, Select, SelectItem};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -91,12 +91,10 @@ fn conflict_menu<'a>(
     prompts
         .select()
         .with_prompt(prompt)
-        .with_help(if source_read_only {
-            "Diff previews differences before choosing"
-        } else {
-            "Absorb adopts the target into the overlay; Diff previews differences before choosing"
+        .layout(PromptLayout {
+            keybindings_position: ContextPosition::Hidden,
+            ..Default::default()
         })
-        .inline()
         .default(0)
         .choices(
             ConflictChoice::ALL
