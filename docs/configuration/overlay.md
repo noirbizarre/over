@@ -626,7 +626,7 @@ routing. A detailed entry requires `url` and supports:
 | --- | --- |
 | `branch`, `tag`, `rev` | Select a branch, tag, or commit; choose the intended revision form |
 | `recurse_submodules` | Clone submodules; default `false` |
-| `worktree` | Bare repository with worktrees; implied by a `worktrees` map unless explicitly set |
+| `worktree` | Enable bare/worktree provisioning and an automatic default worktree; defaults to `true` when `worktrees` is present |
 | `per_worktree_config` | Enable worktree config; defaults to the effective worktree setting |
 | `worktrees` | Map names to branch strings or `{branch, config}` objects |
 | `remotes` | Extra named remotes with required `url`, optional `fetch`, `push`, `tagopt`, and extra string settings |
@@ -634,7 +634,10 @@ routing. A detailed entry requires `url` and supports:
 | `config_ignore` | Key globs excluded from unmanaged config import/diff candidates |
 | `worktree_config` | Bare repository's worktree-level configuration |
 
-For worktree mode, the default branch worktree is created automatically.
+In worktree mode, the default branch worktree is created automatically when
+`worktree` is enabled. A `worktrees` map still enables bare/worktree provisioning
+when `worktree: false`, but suppresses that automatic worktree and changes the
+default for `per_worktree_config`. See the [Git reference](reference.md#git).
 Per-worktree config manages `core.bare = false` and `extensions.worktreeConfig`
 in `.git/config`, and `core.bare = true` in `.git/config.worktree`.
 
