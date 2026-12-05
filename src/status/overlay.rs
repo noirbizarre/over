@@ -249,7 +249,7 @@ impl OverlayReport {
                 match changes::collect_native_changes(
                     &desired,
                     &mut cache.native,
-                    mode == InspectionMode::Full,
+                    matches!(mode, InspectionMode::Full | InspectionMode::ShortPaths),
                 ) {
                     Ok((rows, failures)) => {
                         changes.extend(rows);
@@ -271,7 +271,7 @@ impl OverlayReport {
             let mut report = Report::build_reporting(
                 &desired,
                 built.exclusions,
-                mode != InspectionMode::Short,
+                !matches!(mode, InspectionMode::Short | InspectionMode::ShortPaths),
                 |entry| {
                     let key = super::identity::ClaimIdentity::new(entry);
                     let inspection = if let Some(inspection) = cache.virtual_checkouts.get(&key) {
@@ -316,6 +316,7 @@ pub(crate) enum InspectionMode {
     Full,
     Health,
     Short,
+    ShortPaths,
 }
 
 fn compose(

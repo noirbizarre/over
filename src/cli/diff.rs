@@ -15,9 +15,10 @@ use crate::ui;
 #[derive(Args, Debug)]
 pub struct Params {
     #[clap(
-        help = "Name of the overlay to check (infer active context, then host_overlay, then all overlays)"
+        value_name = "OVERLAY_OR_PATH",
+        help = "Diff overlays or matching source/target paths (defaults to active context, host_overlay, or all overlays)"
     )]
-    name: Option<String>,
+    name: Vec<String>,
 
     #[clap(
         short = 'r',
@@ -34,7 +35,6 @@ pub struct Params {
     #[clap(
         long,
         short,
-        conflicts_with = "name",
         help = "Diff every overlay, retaining configured host_overlay data"
     )]
     all: bool,
@@ -67,10 +67,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .or_else(home_dir)
         .ok_or_else(|| anyhow!("could not determine home directory"))?;
 
-    let overlays = match (&args.name, args.all) {
-        (Some(name), _) => vec![Ok(repo.get(name)?)],
-        (None, true) => repo.inspect_overlays()?,
-        (None, false) => {
+    let (names, paths) = crate::reporting::operands(&repo, &args.name)?;
+    anyhow::ensure!(
+        !args.all || names.is_empty(),
+        "--all cannot be combined with overlay names"
+    );
+    let overlays = match (args.name.is_empty(), args.all) {
+        (false, _) if !paths.is_empty() => repo.inspect_overlays()?,
+        (false, _) => names.iter().map(|name| repo.get(name)).collect(),
+        (true, true) => repo.inspect_overlays()?,
+        (true, false) => {
             let ctx = Context::builder()
                 .read_only(true)
                 .root(root.clone())
@@ -86,6 +92,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     };
 
     if overlays.is_empty() {
+        paths.check()?;
         ui::info("No overlays found.").ok();
         return Ok(());
     }
@@ -99,6 +106,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     };
     let mut seen = std::collections::BTreeSet::new();
     let mut linked_paths = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+    let mut tree_paths = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
     let mut failures = 0;
     for overlay in overlays {
         let overlay = match overlay {
@@ -109,15 +117,28 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 continue;
             }
         };
-        let report =
-            match build_overlay_diff(&repo, &root, &overlay, args.no_uses, views.clone()).await {
-                Ok(report) => report,
-                Err(error) => {
-                    ui::warn(format!("Overlay {}: {error:#}", overlay.name))?;
-                    failures += 1;
-                    continue;
-                }
-            };
+        let report = match build_overlay_diff(
+            &repo,
+            &root,
+            &overlay,
+            args.no_uses,
+            views.clone(),
+            if paths.is_empty() {
+                None
+            } else {
+                Some(paths.clone())
+            },
+            names.contains(&overlay.name),
+        )
+        .await
+        {
+            Ok(report) => report,
+            Err(error) => {
+                ui::warn(format!("Overlay {}: {error:#}", overlay.name))?;
+                failures += 1;
+                continue;
+            }
+        };
         let _pause = ui::progress::pause()?;
         for diagnostic in &report.diagnostics {
             ui::warn(diagnostic)?;
@@ -126,6 +147,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             if comparison.trees.is_none()
                 && let Some(paths) =
                     linked_paths.get(&(comparison.repository.clone(), comparison.view))
+            {
+                comparison.scope.retain(|path| !paths.contains(path));
+            }
+            if let Some(trees) = comparison.trees
+                && let Some(paths) =
+                    tree_paths.get(&(comparison.repository.clone(), comparison.view, trees))
             {
                 comparison.scope.retain(|path| !paths.contains(path));
             }
@@ -167,11 +194,17 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                     .entry((comparison.repository.clone(), comparison.view))
                     .or_default()
                     .extend(comparison.scope.iter().cloned());
+            } else if let Some(trees) = comparison.trees {
+                tree_paths
+                    .entry((comparison.repository.clone(), comparison.view, trees))
+                    .or_default()
+                    .extend(comparison.scope.iter().cloned());
             }
             seen.insert(key);
         }
     }
 
+    paths.check()?;
     if failures > 0 {
         return Err(anyhow!(
             "diff failed for {failures} overlay or comparison(s)"
@@ -186,6 +219,8 @@ async fn build_overlay_diff(
     overlay: &Overlay,
     no_uses: bool,
     views: Vec<View>,
+    paths: Option<crate::reporting::Paths>,
+    full: bool,
 ) -> Result<Report> {
     let ctx = Context::builder()
         .read_only(true)
@@ -203,6 +238,12 @@ async fn build_overlay_diff(
     let overlay = overlay.clone();
     tokio::task::spawn_blocking(move || {
         let desired = DesiredTree::build(&ctx, &overlay)?;
+        if let Some(paths) = paths {
+            let scoped = Report::build_scoped(&desired, &views, Some(&paths))?;
+            if !full {
+                return Ok(scoped);
+            }
+        }
         Report::build(&desired, &views)
     })
     .await?
@@ -223,7 +264,7 @@ mod tests {
 
     fn params(name: Option<&str>, root: PathBuf) -> Params {
         Params {
-            name: name.map(String::from),
+            name: name.into_iter().map(String::from).collect(),
             root: Some(root),
             no_uses: false,
             all: false,

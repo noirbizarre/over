@@ -180,9 +180,8 @@ impl Comparison {
             command.arg("--cached");
         }
         command.arg("--");
-        if self.trees.is_none() {
-            command.args(&self.scope);
-        }
+        // Tree comparisons can contain additional owned files outside a requested path.
+        command.args(&self.scope);
         Ok(command)
     }
 

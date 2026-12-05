@@ -16,6 +16,121 @@ struct Fixture {
 }
 
 #[rstest]
+#[case(false)]
+#[case(true)]
+fn file_operands_scope_status_and_diff_for_links_and_checkouts(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    let file = if checkout {
+        fixture.target.join("file")
+    } else {
+        fixture.source.join("ov/file")
+    };
+    let deleted = if checkout {
+        fixture.target.join("deleted")
+    } else {
+        fixture.source.join("ov/deleted")
+    };
+    fs::write(file, "selected change\n").unwrap();
+    fs::remove_file(deleted).unwrap();
+    for subcommand in ["status", "diff"] {
+        for selected in [fixture.target.join("file"), fixture.source.join("ov/file")] {
+            let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+            fixture.environment(&mut command);
+            let output = checked(
+                command
+                    .current_dir(fixture.temp.path())
+                    .arg("--home")
+                    .arg(&fixture.source)
+                    .arg(subcommand)
+                    .arg("--target")
+                    .arg(&fixture.target)
+                    .arg(selected)
+                    .output()
+                    .unwrap(),
+            );
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(text.contains("file"), "{text}");
+            assert!(!text.contains("deleted"), "{text}");
+        }
+    }
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn clean_and_deleted_checkout_paths_remain_selectable(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    let deleted = if checkout {
+        fixture.target.join("deleted")
+    } else {
+        fixture.source.join("ov/deleted")
+    };
+    fs::remove_file(deleted).unwrap();
+    for subcommand in ["status", "diff"] {
+        for path in [fixture.target.join("file"), fixture.target.join("deleted")] {
+            let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+            fixture.environment(&mut command);
+            checked(
+                command
+                    .current_dir(fixture.temp.path())
+                    .arg("--home")
+                    .arg(&fixture.source)
+                    .arg(subcommand)
+                    .arg("--target")
+                    .arg(&fixture.target)
+                    .arg(path)
+                    .output()
+                    .unwrap(),
+            );
+        }
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        fixture.environment(&mut command);
+        let output = command
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .arg(subcommand)
+            .arg("--target")
+            .arg(&fixture.target)
+            .arg(fixture.target.join("does-not-exist"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("no managed files match"));
+    }
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn staged_diff_paths_do_not_include_other_staged_files(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    fs::write(fixture.source.join("ov/file"), "selected staged\n").unwrap();
+    fs::write(fixture.source.join("ov/deleted"), "other staged\n").unwrap();
+    fixture.git(&["add", "ov/file", "ov/deleted"]);
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut command);
+    let output = checked(
+        command
+            .current_dir(fixture.temp.path())
+            .arg("--home")
+            .arg(&fixture.source)
+            .args(["diff", "--staged", "--target"])
+            .arg(&fixture.target)
+            .arg(fixture.target.join("file"))
+            .output()
+            .unwrap(),
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("selected staged"), "{text}");
+    assert!(!text.contains("other staged"), "{text}");
+}
+
+#[rstest]
 fn diff_rejects_incomplete_discovery_instead_of_reporting_success(
     #[values(false, true)] all: bool,
     #[values(false, true)] all_malformed: bool,

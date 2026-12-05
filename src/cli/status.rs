@@ -24,9 +24,10 @@ use crate::ui::{self, emojis, style};
 #[derive(Args, Clone, Debug)]
 pub struct Params {
     #[clap(
-        help = "Name of the overlay to check (infer active context, then host_overlay, then all overlays)"
+        value_name = "OVERLAY_OR_PATH",
+        help = "Check overlays or matching source/target paths (defaults to active context, host_overlay, or all overlays)"
     )]
-    name: Option<String>,
+    name: Vec<String>,
 
     #[clap(
         short = 'r',
@@ -43,7 +44,6 @@ pub struct Params {
     #[clap(
         long,
         short,
-        conflicts_with = "name",
         help = "Check every overlay, retaining configured host_overlay data"
     )]
     all: bool,
@@ -81,12 +81,23 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
         .or_else(home_dir)
         .ok_or_else(|| anyhow!("could not determine home directory"))?;
 
-    let overlays = match (&args.name, args.all) {
-        (Some(name), _) => vec![repo.get(name).map_err(|error| anyhow!("{error}"))],
-        (None, true) => repo
+    let (names, paths) = crate::reporting::operands(&repo, &args.name)?;
+    anyhow::ensure!(
+        !args.all || names.is_empty(),
+        "--all cannot be combined with overlay names"
+    );
+    let overlays = match (args.name.is_empty(), args.all) {
+        (false, _) if !paths.is_empty() => repo
             .inspect_overlays()
             .map_err(|error| anyhow!("{error}"))?,
-        (None, false) => {
+        (false, _) => names
+            .iter()
+            .map(|name| repo.get(name).map_err(|error| anyhow!("{error}")))
+            .collect(),
+        (true, true) => repo
+            .inspect_overlays()
+            .map_err(|error| anyhow!("{error}"))?,
+        (true, false) => {
             let ctx = Context::builder()
                 .read_only(true)
                 .root(root.clone())
@@ -103,6 +114,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     };
 
     if overlays.is_empty() {
+        paths.check()?;
         if !args.short {
             ui::info("No overlays found.")?;
         }
@@ -112,6 +124,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     let mut healthy = 0;
     let mut unhealthy = 0;
     let mut failed = 0;
+    let mut selected_count = 0;
     let mut counts = Counts::default();
     let mut git_problems = std::collections::BTreeSet::new();
     let mut cache = InspectionCache::default();
@@ -127,7 +140,9 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                     overlay,
                     args.no_uses,
                     &mut cache,
-                    if args.short {
+                    if args.short && !paths.is_empty() {
+                        crate::status::overlay::InspectionMode::ShortPaths
+                    } else if args.short {
                         crate::status::overlay::InspectionMode::Short
                     } else {
                         crate::status::overlay::InspectionMode::Full
@@ -135,7 +150,36 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                 )
             });
         match snapshot {
-            Ok(snapshot) => {
+            Ok(mut snapshot) => {
+                if !paths.is_empty() {
+                    let mut relevant = false;
+                    if let Ok(report) = &snapshot.health {
+                        for entry in report.entries() {
+                            relevant |= paths.entry(&entry.entry);
+                        }
+                    }
+                    for row in &snapshot.changes {
+                        relevant |= paths.matches(
+                            Some(&row.git.worktree.join(&row.git.path)),
+                            row.destination.as_deref(),
+                        );
+                    }
+                    if !names.contains(&snapshot.configuration.name) {
+                        if !relevant {
+                            continue;
+                        }
+                        if let Ok(report) = &mut snapshot.health {
+                            report.retain_reporting_paths(&paths);
+                        }
+                        snapshot.changes.retain(|row| {
+                            paths.matches(
+                                Some(&row.git.worktree.join(&row.git.path)),
+                                row.destination.as_deref(),
+                            )
+                        });
+                    }
+                }
+                selected_count += 1;
                 if !args.short {
                     write_output(&render_overlay(&snapshot, verbose))?;
                 }
@@ -179,6 +223,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
                 }
             }
             Err(error) => {
+                selected_count += 1;
                 if overlays.len() == 1 {
                     return Err(error);
                 }
@@ -192,12 +237,12 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
             }
         }
     }
-    if !args.short && overlays.len() > 1 {
+    if !args.short && selected_count > 1 {
         let git_problems = git_problems.len();
         write_output(&format!(
             "{} {} overlays; {healthy} fully applied, {unhealthy} need attention, {failed} could not be checked\n  {counts}\n  {git_problems} unique Git configuration problem(s)\n  Entry counts are summed per overlay, including shared dependencies.",
             style::heading("Overall:"),
-            overlays.len()
+            selected_count
         ))?;
     }
     if args.short {
@@ -212,6 +257,7 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     } else {
         write_output(&render_changes(&changes))?;
     }
+    paths.check()?;
     if failed > 0 {
         return Err(super::StatusReportDisplayed.into());
     }
@@ -669,7 +715,7 @@ mod tests {
 
     fn params(name: Option<&str>, root: PathBuf) -> Params {
         Params {
-            name: name.map(String::from),
+            name: name.into_iter().map(String::from).collect(),
             root: Some(root),
             no_uses: false,
             all: false,

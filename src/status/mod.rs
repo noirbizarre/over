@@ -446,6 +446,29 @@ impl Report {
         &self.entries
     }
 
+    pub(crate) fn retain_reporting_paths(&mut self, paths: &crate::reporting::Paths) {
+        let mut reasons = self.reasons.iter();
+        let mut kept_reasons = Vec::new();
+        self.entries.retain(|entry| {
+            let reason = reasons.next().copied().flatten();
+            let keep = paths.entry(&entry.entry);
+            if keep {
+                kept_reasons.push(reason);
+            }
+            keep
+        });
+        self.reasons = kept_reasons;
+        self.inspection_failures.retain(|failure| {
+            failure
+                .entry
+                .as_ref()
+                .is_none_or(|entry| paths.entry(entry))
+        });
+        // Repository-wide configuration cannot be attributed to an individual file.
+        self.git_configuration
+            .retain(|issue| issue.kind == configuration::Kind::Inspection);
+    }
+
     pub fn git_configuration(&self) -> &[configuration::Issue] {
         &self.git_configuration
     }

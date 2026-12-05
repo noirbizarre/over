@@ -30,6 +30,14 @@ pub(crate) struct Report {
 
 impl Report {
     pub fn build(desired: &DesiredTree, views: &[View]) -> Result<Self> {
+        Self::build_scoped(desired, views, None)
+    }
+
+    pub(crate) fn build_scoped(
+        desired: &DesiredTree,
+        views: &[View],
+        paths: Option<&crate::reporting::Paths>,
+    ) -> Result<Self> {
         let mut report = Self::default();
         let mut linked: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
         for selection in &desired.sources {
@@ -37,11 +45,16 @@ impl Report {
             let repo = match Repository::discover(&overlay.root) {
                 Ok(repo) => repo,
                 Err(error) if error.code() == git2::ErrorCode::NotFound => {
-                    report.diagnostics.push(format!(
-                        "{}: no Git repository for source {}",
-                        overlay.name,
-                        overlay.root.display()
-                    ));
+                    if paths.is_none() || desired.entries().iter().any(|entry| {
+                        matches!(&entry.provenance, Provenance::Overlay { overlay: owner, .. } if owner == &overlay.name)
+                            && paths.is_some_and(|paths| paths.entry(entry))
+                    }) {
+                        report.diagnostics.push(format!(
+                            "{}: no Git repository for source {}",
+                            overlay.name,
+                            overlay.root.display()
+                        ));
+                    }
                     continue;
                 }
                 Err(error) => return Err(error.into()),
@@ -118,6 +131,9 @@ impl Report {
                 if selection.routing.logical_path_for(&target)? != relative {
                     continue;
                 }
+                if paths.is_some_and(|paths| !paths.matches(Some(&source), Some(&target))) {
+                    continue;
+                }
                 if !source.exists() {
                     let logical = terminal.map(|(path, _)| path).unwrap_or(relative);
                     report.link_diagnostic(
@@ -134,16 +150,17 @@ impl Report {
             }
         }
 
-        let checkout_state = if desired
-            .entries()
-            .iter()
-            .any(|entry| entry.intent.is_virtual_checkout())
-        {
+        let checkout_state = if desired.entries().iter().any(|entry| {
+            entry.intent.is_virtual_checkout() && paths.is_none_or(|paths| paths.entry(entry))
+        }) {
             Some(state::state_file()?.inspect_blocking()?)
         } else {
             None
         };
         for entry in desired.entries() {
+            if paths.is_some_and(|paths| !paths.entry(entry)) {
+                continue;
+            }
             match &entry.intent {
                 MaterializationIntent::RenderedFile(file) => {
                     if views.contains(&View::Unstaged) {
@@ -231,6 +248,20 @@ impl Report {
                                 } else {
                                     path
                                 };
+                                let scopes = if let (
+                                    Some(paths),
+                                    MaterializationIntent::SymlinkDirectory { .. },
+                                    Provenance::SymlinkSidecar { config, .. },
+                                ) = (paths, &entry.intent, &entry.provenance)
+                                {
+                                    paths
+                                        .directory_subpaths(source, &entry.target, config)
+                                        .into_iter()
+                                        .map(|relative| path.join(relative))
+                                        .collect::<Vec<_>>()
+                                } else {
+                                    vec![path]
+                                };
                                 linked
                                     .entry(
                                         repo.workdir()
@@ -238,7 +269,7 @@ impl Report {
                                             .to_path_buf(),
                                     )
                                     .or_default()
-                                    .insert(path);
+                                    .extend(scopes);
                             }
                             Err(error) => report
                                 .diagnostics
@@ -257,9 +288,45 @@ impl Report {
                         continue;
                     };
                     state::verify(entry, &record)?;
-                    report
-                        .comparisons
-                        .extend(virtual_comparisons(entry, &record, views)?);
+                    let mut comparisons = virtual_comparisons(entry, &record, views)?;
+                    if let Some(paths) = paths {
+                        let checkout_scope = entry.intent.checkout_scope();
+                        let source = match &entry.provenance {
+                            Provenance::Overlay { source, .. } => source,
+                            _ => unreachable!(),
+                        };
+                        for comparison in &mut comparisons {
+                            let generated = comparison
+                                .baseline
+                                .as_deref()
+                                .is_some_and(|label| label.starts_with("recorded base generated"));
+                            comparison.scope.retain(|path| {
+                                let absolute_source = if generated {
+                                    checkout_scope
+                                        .rendered
+                                        .as_ref()
+                                        .and_then(|inventory| inventory.get(path))
+                                        .map(|file| file.source.clone())
+                                        .or_else(|| {
+                                            record.generated.as_ref().and_then(|generated| {
+                                                generated.sources.get(path).cloned()
+                                            })
+                                        })
+                                        .unwrap_or_else(|| source.join(path))
+                                } else {
+                                    comparison.repository.join(path)
+                                };
+                                let relative = if generated {
+                                    Some(path.as_path())
+                                } else {
+                                    absolute_source.strip_prefix(source).ok()
+                                };
+                                let target = relative.map(|relative| entry.target.join(relative));
+                                paths.matches(Some(&absolute_source), target.as_deref())
+                            });
+                        }
+                    }
+                    report.comparisons.extend(comparisons);
                 }
                 MaterializationIntent::PartialFile { .. } => {
                     // Partial ownership is a managed block, never a whole-file Git snapshot.
