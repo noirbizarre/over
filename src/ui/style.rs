@@ -103,7 +103,10 @@ mod path_error_tests {
         let output = super::paths_in_error(&input, false);
         assert_eq!(
             console::strip_ansi_codes(&output),
-            "failed ~/a file for 'value'"
+            format!(
+                "failed {} for 'value'",
+                std::path::Path::new("~").join("a file").display()
+            )
         );
     }
 }
