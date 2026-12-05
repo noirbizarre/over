@@ -43,6 +43,7 @@ pub(crate) struct SourceSelection {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EntryPurpose {
+    Apply,
     Deployment,
     Reporting,
     History,
@@ -56,24 +57,28 @@ impl DesiredTree {
     /// reads the filesystem (to resolve `.link.*` sidecar targets and detect
     /// directory-vs-file symlink targets) and never writes anything.
     pub fn build(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
-        Self::build_mode(ctx, overlay, false)
+        Self::build_roots(ctx, std::slice::from_ref(overlay), EntryPurpose::Deployment)
     }
 
     /// Reporting validates Git content through tracked inventories, not an unrelated source walk.
     pub(crate) fn build_reporting(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
-        Self::build_mode(ctx, overlay, true)
-    }
-
-    fn build_mode(ctx: &exec::Context, overlay: &Overlay, reporting: bool) -> Result<Self> {
-        Self::build_roots(ctx, std::slice::from_ref(overlay), reporting)
+        Self::build_roots(ctx, std::slice::from_ref(overlay), EntryPurpose::Reporting)
     }
 
     /// Compose explicit roots as one flat union, deduplicating shared dependencies.
     pub fn build_many(ctx: &exec::Context, overlays: &[Overlay]) -> Result<Self> {
-        Self::build_roots(ctx, overlays, false)
+        Self::build_roots(ctx, overlays, EntryPurpose::Deployment)
     }
 
-    fn build_roots(ctx: &exec::Context, overlays: &[Overlay], reporting: bool) -> Result<Self> {
+    pub(crate) fn build_apply(ctx: &exec::Context, overlays: &[Overlay]) -> Result<Self> {
+        Self::build_roots(ctx, overlays, EntryPurpose::Apply)
+    }
+
+    fn build_roots(
+        ctx: &exec::Context,
+        overlays: &[Overlay],
+        purpose: EntryPurpose,
+    ) -> Result<Self> {
         let prepared = ctx.prepare_rendering_many(overlays)?;
         let ctx = prepared.as_ref();
         let mut entries = Vec::new();
@@ -89,7 +94,7 @@ impl DesiredTree {
                 &mut stack,
                 &mut entries,
                 &mut sources,
-                reporting,
+                purpose,
             )?;
         }
         // Canonical, deterministic ordering — useful for #109 diff and tests.
@@ -107,6 +112,10 @@ impl DesiredTree {
     /// which need every `uses` dependency's entries too.
     pub fn build_own(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
         Self::build_own_for(ctx, overlay, EntryPurpose::Deployment)
+    }
+
+    pub(crate) fn build_apply_own(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
+        Self::build_own_for(ctx, overlay, EntryPurpose::Apply)
     }
 
     /// Resolve ownership for history without validating or acquiring deployment access.
@@ -132,6 +141,10 @@ impl DesiredTree {
 
     pub fn entries(&self) -> &[DesiredEntry] {
         &self.entries
+    }
+
+    pub(crate) fn retain_entries(&mut self, keep: impl FnMut(&DesiredEntry) -> bool) {
+        self.entries.retain(keep);
     }
 
     /// Reconstruct checkout ownership from Git names, never from untracked directories.
@@ -405,7 +418,7 @@ fn build_inner(
     stack: &mut Vec<String>,
     entries: &mut Vec<DesiredEntry>,
     sources: &mut Vec<SourceSelection>,
-    reporting: bool,
+    purpose: EntryPurpose,
 ) -> Result<()> {
     // Already fully processed via another dependency path — skip silently.
     if visited.contains(&overlay.name) {
@@ -433,7 +446,7 @@ fn build_inner(
                     .resolved_overlay(name)
                     .with_context(|| format!("used overlay '{}' not found", name))?;
                 let sub_ctx = ctx.with_overlay(used.clone());
-                build_inner(&sub_ctx, &used, visited, stack, entries, sources, reporting)?;
+                build_inner(&sub_ctx, &used, visited, stack, entries, sources, purpose)?;
             }
         }
     }
@@ -441,15 +454,7 @@ fn build_inner(
     // Preserve every claim: uses is a flat union, so traversal order must
     // never silently choose a winner for conflicting target ownership.
     entries.extend(collect_own_entries(
-        ctx,
-        overlay,
-        &target,
-        sources,
-        if reporting {
-            EntryPurpose::Reporting
-        } else {
-            EntryPurpose::Deployment
-        },
+        ctx, overlay, &target, sources, purpose,
     )?);
 
     stack.pop();
@@ -536,7 +541,7 @@ fn collect_own_entries(
             return Ok(entries);
         }
         attach_rendered_checkouts(ctx, overlay, &mut entries)?;
-        validate_checkout_sources(ctx, &mut entries)?;
+        validate_checkout_sources(ctx, &mut entries, purpose)?;
         if ctx.source_read_only {
             crate::materialize::ephemeral::lower(ctx, overlay, &mut entries)?;
         }
@@ -602,17 +607,21 @@ fn collect_own_entries(
         return Ok(entries);
     }
     attach_rendered_checkouts(ctx, overlay, &mut entries)?;
-    validate_checkout_sources(ctx, &mut entries)?;
+    validate_checkout_sources(ctx, &mut entries, purpose)?;
     if ctx.source_read_only {
         crate::materialize::ephemeral::lower(ctx, overlay, &mut entries)?;
     }
     Ok(entries)
 }
 
-fn validate_checkout_sources(ctx: &exec::Context, entries: &mut [DesiredEntry]) -> Result<()> {
+fn validate_checkout_sources(
+    ctx: &exec::Context,
+    entries: &mut [DesiredEntry],
+    purpose: EntryPurpose,
+) -> Result<()> {
     use crate::materialize::virtual_checkout::{legacy, safety};
     for entry in entries {
-        if ctx.migrate_legacy_symlinks {
+        if discovers_checkout_links(ctx, purpose) {
             legacy::attach(entry)?;
             if entry.intent.is_virtual_checkout() {
                 crate::materialize::virtual_checkout::metadata::validate(entry)?;
@@ -629,6 +638,10 @@ fn validate_checkout_sources(ctx: &exec::Context, entries: &mut [DesiredEntry]) 
         })?;
     }
     Ok(())
+}
+
+fn discovers_checkout_links(ctx: &exec::Context, purpose: EntryPurpose) -> bool {
+    purpose == EntryPurpose::Apply && !ctx.source_read_only
 }
 
 fn attach_source_policy(entries: &mut [DesiredEntry], policy: &Arc<SourcePolicy>) {
@@ -903,7 +916,7 @@ fn finalize_entries(
             scope.access = Box::new(entry.access.clone());
             scope.declared_git = declared_git.clone();
             entry.intent = MaterializationIntent::ScopedVirtualCheckout(scope);
-            if !ctx.migrate_legacy_symlinks {
+            if !discovers_checkout_links(ctx, purpose) {
                 crate::materialize::virtual_checkout::metadata::validate(entry)?;
             }
         }

@@ -352,23 +352,55 @@ pub(super) fn has_conflicts(entry: &DesiredEntry) -> Result<bool> {
     )
 }
 
-pub(crate) fn preview_migrations(entry: &DesiredEntry) -> Result<()> {
+/// Assess the unit and report all links before the caller asks for replacement consent.
+pub(crate) fn preflight_symlink_replacements(ctx: &Context, entry: &DesiredEntry) -> Result<bool> {
+    use std::io::IsTerminal;
+
     let scope = entry.intent.checkout_scope();
     let Some(links) = &scope.legacy_links else {
-        return Ok(());
+        return Ok(false);
     };
     let Provenance::Overlay { source, .. } = &entry.provenance else {
         unreachable!();
     };
     let initial = Initial::assess(source, &entry.target, &scope)?;
+    let mut needs_confirmation = false;
     for (relative, link) in links.iter() {
-        link.report(
-            &initial.repo,
-            &initial.managed.join(relative),
-            &entry.target.join(relative),
-        )?;
+        let destination = entry.target.join(relative);
+        let group = initial.groups.iter().find(|group| &group.path == relative);
+        let Some(group) = group else {
+            anyhow::bail!(
+                "symlink '{}' changed during apply preflight",
+                destination.display()
+            );
+        };
+        validate_group(&entry.target, group, &scope, false)?;
+        let needs_consent = !link.is_exact() || !ctx.migrate_legacy_symlinks;
+        if needs_consent && !ctx.dry_run {
+            if ctx.no_prompt || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal()
+            {
+                if link.is_exact() {
+                    anyhow::bail!(
+                        "legacy symlink conflict at '{}'; run interactively or use --migrate-legacy-symlinks",
+                        destination.display()
+                    );
+                }
+                anyhow::bail!(
+                    "symlink conflict at '{}': not an exact legacy link; run interactively to choose Skip or Replace",
+                    destination.display()
+                );
+            }
+            needs_confirmation = true;
+        }
+        link.report(&initial.repo, &initial.managed.join(relative), &destination)?;
+        if needs_consent && ctx.dry_run {
+            crate::ui::info(format!(
+                "Would ask whether to replace '{}' (default: Skip)",
+                destination.display()
+            ))?;
+        }
     }
-    Ok(())
+    Ok(needs_confirmation)
 }
 
 // Check ancestors of holes too: replacing `a` must not delete a mapping at `a/b`.
