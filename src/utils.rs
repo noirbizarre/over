@@ -101,7 +101,7 @@ mod tests {
 
     #[rstest]
     #[case("/home/alice", "~")]
-    #[case("/home/alice/.config", "~/.config")]
+    #[case("/home/alice/.config", &format!("~{}.config", std::path::MAIN_SEPARATOR))]
     #[case("/home/alice-other/file", "/home/alice-other/file")]
     #[case("/backup/home/alice/file", "/backup/home/alice/file")]
     #[case("/tmp/file", "/tmp/file")]
@@ -157,7 +157,7 @@ mod tests {
 
     #[rstest]
     #[case::home_dir(&home(), "~")]
-    #[case::home_dir_with_path(&format!("{}/.config", home()), "~/.config")]
+    #[case::home_dir_with_path(&format!("{}/.config", home()), &format!("~{}.config", std::path::MAIN_SEPARATOR))]
     #[case::outside_home("/tmp", "/tmp")]
     fn short_path_replaces_home_directory_with_tilde(#[case] path: &str, #[case] expected: &str) {
         assert_eq!(short_path(path), expected.to_string());
@@ -189,7 +189,10 @@ mod tests {
         let h = home();
         let path = format!("{}/a/b/c/d/e/f.txt", h);
         let result = short_path(&path);
-        assert_eq!(result, "~/a/b/c/d/e/f.txt");
+        assert_eq!(
+            result,
+            format!("~{}a/b/c/d/e/f.txt", std::path::MAIN_SEPARATOR)
+        );
     }
 
     #[test]
