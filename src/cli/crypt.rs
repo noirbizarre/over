@@ -13,6 +13,19 @@ pub enum Commands {
         #[arg(required = true)]
         paths: Vec<String>,
     },
+    /// Render an authenticated native-secret patch for Git
+    Diff { args: Vec<std::ffi::OsString> },
+    /// Run the repository encryption filter
+    #[command(subcommand)]
+    Filter(FilterCommand),
+    /// Run the long-lived Git encryption filter
+    FilterProcess,
+    /// Inspect canonical policy and protected stored content
+    List,
+    /// Migrate legacy Age files and native secrets explicitly
+    Migrate,
+    /// Roll back an interrupted encryption transaction
+    Recover,
     /// Stop protecting paths and explicitly stage their plaintext
     Remove {
         #[arg(required = true)]
@@ -20,21 +33,8 @@ pub enum Commands {
         #[arg(long)]
         yes: bool,
     },
-    /// Inspect canonical policy and protected stored content
-    List,
-    /// Roll back an interrupted encryption transaction
-    Recover,
-    /// Migrate legacy Age files and native secrets explicitly
-    Migrate,
-    /// Run the repository encryption filter
-    #[command(subcommand)]
-    Filter(FilterCommand),
-    /// Run the long-lived Git encryption filter
-    FilterProcess,
     /// Convert an encrypted Git file for diff display
     Textconv { file: PathBuf },
-    /// Render an authenticated native-secret patch for Git
-    Diff { args: Vec<std::ffi::OsString> },
 }
 
 #[derive(Subcommand, Debug)]
@@ -84,27 +84,8 @@ pub struct NewKey {
 
 #[derive(Subcommand, Debug)]
 pub enum UserCommands {
-    /// List repository users and their access keys
-    List {
-        /// Print public user and key metadata as JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Show a repository user's access keys
-    Show {
-        user: String,
-        /// Print public user and key metadata as JSON
-        #[arg(long)]
-        json: bool,
-    },
     /// Create a repository user and their first access key
     Add(NewKey),
-    /// Revoke a user's keys and rotate encryption for current state
-    Revoke {
-        user: String,
-        #[arg(long, help = "Approve revocation without prompting")]
-        yes: bool,
-    },
     /// Delete a repository user who has no access keys
     Delete {
         user: String,
@@ -114,17 +95,29 @@ pub enum UserCommands {
     /// Manage a repository user's named access keys
     #[command(subcommand)]
     Key(UserKeyCommands),
-}
-
-#[derive(Subcommand, Debug)]
-pub enum UserKeyCommands {
-    /// List a repository user's named access keys
+    /// List repository users and their access keys
     List {
+        /// Print public user and key metadata as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke a user's keys and rotate encryption for current state
+    Revoke {
+        user: String,
+        #[arg(long, help = "Approve revocation without prompting")]
+        yes: bool,
+    },
+    /// Show a repository user's access keys
+    Show {
         user: String,
         /// Print public user and key metadata as JSON
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum UserKeyCommands {
     /// Add a named access key for an existing repository user
     Add(NewKey),
     /// Detach a key envelope without rotating encryption or revoking learned access
@@ -136,6 +129,13 @@ pub enum UserKeyCommands {
         key: Option<String>,
         #[arg(long, help = "Approve detachment without prompting")]
         yes: bool,
+    },
+    /// List a repository user's named access keys
+    List {
+        user: String,
+        /// Print public user and key metadata as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Revoke a key and rotate encryption for current state
     Revoke {

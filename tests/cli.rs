@@ -9,6 +9,55 @@ use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+#[rstest]
+#[case::root(vec!["--help"])]
+#[case::implicit_root(vec![])]
+#[case::git(vec!["git", "--help"])]
+#[case::git_config(vec!["git", "config", "--help"])]
+#[case::crypt(vec!["crypt", "--help"])]
+#[case::crypt_filter(vec!["crypt", "filter", "--help"])]
+#[case::user(vec!["user", "--help"])]
+#[case::user_key(vec!["user", "key", "--help"])]
+#[case::key(vec!["key", "--help"])]
+#[case::secret(vec!["secret", "--help"])]
+fn help_lists_commands_alphabetically_without_a_help_subcommand(
+    #[case] args: Vec<&str>,
+) -> TestResult {
+    let output = Command::cargo_bin("over")?
+        .env("NO_COLOR", "1")
+        .env_remove("CLICOLOR_FORCE")
+        .args(&args)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let output = String::from_utf8(output)?;
+    let commands = output
+        .split_once("Commands:\n")
+        .expect("help should list commands")
+        .1
+        .lines()
+        .take_while(|line| !line.trim().is_empty())
+        .map(|line| line.split_whitespace().next().unwrap())
+        .collect::<Vec<_>>();
+    let mut sorted = commands.clone();
+    sorted.sort_unstable();
+    assert!(!commands.is_empty(), "{output}");
+    assert_eq!(commands, sorted, "{args:?}: {output}");
+    assert!(!commands.contains(&"help"), "{output}");
+    assert!(output.contains("--help"), "{output}");
+    Ok(())
+}
+
+#[rstest]
+#[case::root(vec!["help"])]
+#[case::nested(vec!["user", "help"])]
+fn the_help_subcommand_is_not_accepted(#[case] args: Vec<&str>) -> TestResult {
+    Command::cargo_bin("over")?.args(args).assert().failure();
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn missing_overlay_styles_the_name_and_directory_without_decorative_quotes() -> TestResult {

@@ -22,10 +22,10 @@ pub enum Commands {
     Add(Select),
     /// Show changes from declared overlay settings to live repository settings.
     Diff(Diff),
-    /// Set a value in both the overlay and the live repository.
-    Set(Set),
     /// Remove managed settings from the overlay and the live repository.
     Rm(Remove),
+    /// Set a value in both the overlay and the live repository.
+    Set(Set),
 }
 
 #[derive(Args, Clone, Debug)]

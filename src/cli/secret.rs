@@ -15,8 +15,6 @@ pub enum Commands {
         #[arg(long)]
         replace: bool,
     },
-    /// List secret names using the repository unlock state
-    List,
     /// Read committed secrets to stdout, acquiring one invocation-only key if locked
     Get {
         #[arg(required = true, num_args = 1.., value_name = "NAME")]
@@ -27,6 +25,8 @@ pub enum Commands {
         #[command(flatten)]
         credentials: super::crypt::Unlock,
     },
+    /// List secret names using the repository unlock state
+    List,
     /// Remove an encrypted secret
     Remove {
         name: String,
