@@ -5,15 +5,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, ensure};
 
-use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
+use crate::desired::DesiredTree;
 use crate::exec::{Context, Ctx};
 use crate::hooks::Hooks;
-use crate::materialize::virtual_checkout::safety::{
-    ProtectedSourceOverlap, UNAPPLY_LEGACY_SYMLINK_HINT,
-};
 use crate::overlays::{Overlay, Repository};
 
-use super::{Report, changes, virtual_checkout};
+use super::{InspectionDetail, InspectionFailure, Report, changes, virtual_checkout};
 
 /// Values are allowlisted summaries, never serialized configuration or scripts.
 #[derive(Debug, Clone)]
@@ -92,8 +89,7 @@ pub struct OverlayReport {
     pub configuration: ResolvedConfiguration,
     pub dependencies: Vec<ResolvedConfiguration>,
     pub health: Result<Report>,
-    pub entry_details: Vec<Vec<Field>>,
-    pub changes: Vec<changes::Change>,
+    pub(crate) changes: Vec<changes::AttributedChange>,
 }
 
 /// Cache only equivalent resolved claims, not overlay names: dependency targets
@@ -232,65 +228,86 @@ impl OverlayReport {
             operations_skipped: ctx.no_uses,
         });
         let mut changes = Vec::new();
-        let health = DesiredTree::build_reporting(&ctx, overlay).and_then(|desired| {
-            if mode != InspectionMode::Health {
-                changes.extend(changes::native_changes(&desired, &mut cache.native)?);
+        let health = DesiredTree::build_reporting(&ctx, overlay).and_then(|built| {
+            let desired = built.desired;
+            if built.ownership_unverified {
+                let mut report = Report::default();
+                for (index, error) in built.exclusions {
+                    report.fail_with(
+                        Some(&desired.entries()[index]),
+                        InspectionDetail::from_error(&error),
+                    );
+                }
+                report.fail(
+                    None,
+                    "cannot establish target ownership for partial inspection",
+                );
+                return Ok(report);
             }
-            Report::build_reporting(&desired, mode != InspectionMode::Short, |entry| {
-                let key = super::identity::ClaimIdentity::new(entry);
-                let inspection = if let Some(inspection) = cache.virtual_checkouts.get(&key) {
-                    inspection.clone()
-                } else {
-                    let inspection =
-                        virtual_checkout::inspect_tracked_cached(entry, &mut cache.snapshots)?;
-                    cache.virtual_checkouts.insert(key, inspection.clone());
-                    inspection
-                };
-                let status = inspection.status.clone();
-                if mode != InspectionMode::Health {
-                    changes.extend(changes::virtual_changes(entry, &inspection)?);
+            let mut change_failures = Vec::new();
+            if mode != InspectionMode::Health {
+                match changes::collect_native_changes(
+                    &desired,
+                    &mut cache.native,
+                    mode == InspectionMode::Full,
+                ) {
+                    Ok((rows, failures)) => {
+                        changes.extend(rows);
+                        change_failures.extend(failures.into_iter().map(|overlay| {
+                            InspectionFailure {
+                                entry: None,
+                                detail: InspectionDetail::SourceGit { overlay },
+                            }
+                        }));
+                    }
+                    Err(_) => change_failures.push(InspectionFailure {
+                        entry: None,
+                        detail: InspectionDetail::Message(
+                            "Could not inspect source Git changes".into(),
+                        ),
+                    }),
                 }
-                Ok(status)
-            })
-        });
-        let mut entry_details = Vec::new();
-        let health = health
-            .inspect(|report| {
-                for entry in report.entries() {
-                    let details = if mode == InspectionMode::Full {
-                        explain(&entry.entry, &ordered)
+            }
+            let mut report = Report::build_reporting(
+                &desired,
+                built.exclusions,
+                mode != InspectionMode::Short,
+                |entry| {
+                    let key = super::identity::ClaimIdentity::new(entry);
+                    let inspection = if let Some(inspection) = cache.virtual_checkouts.get(&key) {
+                        inspection.clone()
                     } else {
-                        Vec::new()
+                        let inspection =
+                            virtual_checkout::inspect_tracked_cached(entry, &mut cache.snapshots)?;
+                        cache.virtual_checkouts.insert(key, inspection.clone());
+                        inspection
                     };
-                    entry_details.push(details);
-                }
-            })
-            .map_err(|error| health_error(&overlay.name, error));
+                    let status = inspection.status.clone();
+                    if mode != InspectionMode::Health {
+                        match changes::virtual_changes(entry, &inspection) {
+                            Ok(rows) => changes.extend(rows),
+                            Err(_) => change_failures.push(InspectionFailure {
+                                entry: Some(entry.clone()),
+                                detail: InspectionDetail::Message(
+                                    "Could not display virtual checkout changes".into(),
+                                ),
+                            }),
+                        }
+                    }
+                    Ok((status, inspection.reason))
+                },
+            )?;
+            report.inspection_failures.extend(change_failures);
+            Ok(report)
+        });
+        let health = health.map_err(|error| InspectionDetail::from_error(&error).into());
         Ok(Self {
             configuration,
             dependencies: configurations,
             health,
-            entry_details,
             changes,
         })
     }
-}
-
-fn health_error(selected: &str, error: anyhow::Error) -> anyhow::Error {
-    // Report only allowlisted fields, never the source root or the underlying error chain.
-    if let Some(overlap) = error.downcast_ref::<ProtectedSourceOverlap>()
-        && overlap.followed_leaf_alias
-        && let Some(owner) = &overlap.overlay
-    {
-        return anyhow!(
-            "cannot check overlay {selected:?}: overlay {owner:?} has a virtual checkout destination {:?} that overlaps protected source storage{UNAPPLY_LEGACY_SYMLINK_HINT}",
-            overlap.destination
-        );
-    }
-    // Git/parser errors may quote credentials, scripts, or rendered data.
-    anyhow!(
-        "cannot check overlay '{selected}': inspect source files, Git configuration/index and checkout association"
-    )
 }
 
 /// Health and short consumers avoid preparing presentation data they never use.
@@ -608,98 +625,4 @@ fn configuration(ctx: &Ctx, overlay: &Overlay) -> Result<ResolvedConfiguration> 
         details,
         composition: None,
     })
-}
-
-fn explain(entry: &DesiredEntry, overlays: &[Overlay]) -> Vec<Field> {
-    let (owner, source, scope) = match &entry.provenance {
-        Provenance::Overlay { overlay, source } => (overlay, source.display().to_string(), None),
-        Provenance::SymlinkSidecar {
-            overlay,
-            config,
-            resolved,
-            ..
-        } => (
-            overlay,
-            format!("{} (referent: {})", config.display(), resolved.display()),
-            Some(Value::Text("sidecar declaration".into())),
-        ),
-        Provenance::PartialSidecar { overlay, config } => (
-            overlay,
-            config.display().to_string(),
-            Some(Value::Text("sidecar declaration".into())),
-        ),
-        Provenance::Git {
-            overlay, repo_key, ..
-        } => (
-            overlay,
-            repo_key.clone(),
-            Some(Value::Text("Git declaration".into())),
-        ),
-    };
-    let intent = match entry.intent {
-        MaterializationIntent::EphemeralFile(_) => "ephemeral file",
-        MaterializationIntent::RenderedFile(_) => "rendered file",
-        MaterializationIntent::EncryptedFile(_) => "encrypted file",
-        MaterializationIntent::Directory => "directory scaffold",
-        MaterializationIntent::SymlinkFile { .. } => "symlink",
-        MaterializationIntent::SymlinkDirectory { .. } => "symlink-directory",
-        MaterializationIntent::Checkout => "declared Git checkout",
-        MaterializationIntent::VirtualCheckout
-        | MaterializationIntent::ScopedVirtualCheckout(_) => "virtual checkout",
-        MaterializationIntent::PartialFile { .. } => "partial file",
-    };
-    let scope = scope.unwrap_or_else(|| {
-        if matches!(entry.intent, MaterializationIntent::Directory) {
-            return Value::Text("built-in scaffold".into());
-        }
-        let Some(overlay) = overlays.iter().find(|overlay| &overlay.name == owner) else {
-            return Value::Text("built-in default".into());
-        };
-        // Match against the source namespace: mappings must not change rule provenance.
-        let path = Path::new(&source);
-        let is_directory = matches!(
-            entry.intent,
-            MaterializationIntent::SymlinkDirectory { .. }
-                | MaterializationIntent::VirtualCheckout
-                | MaterializationIntent::ScopedVirtualCheckout(_)
-        );
-        overlay
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|scope| {
-                scope
-                    .rules
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, rule)| {
-                        rule.mode.is_some() && scope.matches(rule, path, is_directory)
-                    })
-                    .map(|(index, _)| {
-                        Value::Path(format!("{} rule {}", scope.descriptor.display(), index + 1))
-                    })
-                    .or_else(|| {
-                        scope
-                            .mode
-                            .map(|_| Value::Path(scope.descriptor.display().to_string()))
-                    })
-            })
-            .unwrap_or_else(|| Value::Text("built-in default".into()))
-    });
-    let source = if matches!(entry.provenance, Provenance::Git { .. }) {
-        Value::Repository(source)
-    } else {
-        Value::Path(source)
-    };
-    let mut fields = vec![
-        Field::new("overlay", Value::Overlay(owner.clone())),
-        Field::new("source", source),
-        Field::new("scope", scope),
-        Field::new("mode", Value::Mode(intent.into())),
-    ];
-    if let Some(mode) = entry.permissions {
-        fields.push(Field::new("permissions", Value::Mode(mode.to_string())));
-    }
-    fields
 }

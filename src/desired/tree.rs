@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,6 +41,13 @@ pub(crate) struct SourceSelection {
     pub policy: Arc<SourcePolicy>,
 }
 
+/// Exclusions are indexed by sorted claim, not by their potentially shared targets.
+pub(crate) struct ReportingTree {
+    pub(crate) desired: DesiredTree,
+    pub(crate) exclusions: BTreeMap<usize, anyhow::Error>,
+    pub(crate) ownership_unverified: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EntryPurpose {
     Apply,
@@ -61,8 +68,31 @@ impl DesiredTree {
     }
 
     /// Reporting validates Git content through tracked inventories, not an unrelated source walk.
-    pub(crate) fn build_reporting(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
-        Self::build_roots(ctx, std::slice::from_ref(overlay), EntryPurpose::Reporting)
+    pub(crate) fn build_reporting(ctx: &exec::Context, overlay: &Overlay) -> Result<ReportingTree> {
+        use crate::materialize::virtual_checkout::{metadata, safety};
+        let tree = Self::build_roots(ctx, std::slice::from_ref(overlay), EntryPurpose::Reporting)?;
+        let mut exclusions = BTreeMap::new();
+        for (index, entry) in tree.entries.iter().enumerate() {
+            let checked = safety::validate_entry(entry).and_then(|()| {
+                if entry.intent.is_virtual_checkout() {
+                    metadata::validate(entry)?;
+                }
+                Ok(())
+            });
+            if let Err(mut error) = checked {
+                attribute_overlap(entry, &mut error);
+                exclusions.insert(index, error);
+            }
+        }
+        // An excluded entry still owns its namespace. Do not recover target reads
+        // from a tree whose ownership (including aliases) cannot be established.
+        let ownership_unverified =
+            !exclusions.is_empty() && !super::ownership::check_namespaces(&tree).is_empty();
+        Ok(ReportingTree {
+            desired: tree,
+            exclusions,
+            ownership_unverified,
+        })
     }
 
     /// Compose explicit roots as one flat union, deduplicating shared dependencies.
@@ -541,7 +571,9 @@ fn collect_own_entries(
             return Ok(entries);
         }
         attach_rendered_checkouts(ctx, overlay, &mut entries)?;
-        validate_checkout_sources(ctx, &mut entries, purpose)?;
+        if purpose != EntryPurpose::Reporting {
+            validate_checkout_sources(ctx, &mut entries, purpose)?;
+        }
         if ctx.source_read_only {
             crate::materialize::ephemeral::lower(ctx, overlay, &mut entries)?;
         }
@@ -607,7 +639,9 @@ fn collect_own_entries(
         return Ok(entries);
     }
     attach_rendered_checkouts(ctx, overlay, &mut entries)?;
-    validate_checkout_sources(ctx, &mut entries, purpose)?;
+    if purpose != EntryPurpose::Reporting {
+        validate_checkout_sources(ctx, &mut entries, purpose)?;
+    }
     if ctx.source_read_only {
         crate::materialize::ephemeral::lower(ctx, overlay, &mut entries)?;
     }
@@ -628,16 +662,21 @@ fn validate_checkout_sources(
             }
         }
         safety::validate_entry(entry).map_err(|mut error| {
-            // A dependency can own the obstructed entry even when status selected its parent.
-            if let Provenance::Overlay { overlay, .. } = &entry.provenance
-                && let Some(overlap) = error.downcast_mut::<safety::ProtectedSourceOverlap>()
-            {
-                overlap.overlay = Some(overlay.clone());
-            }
+            attribute_overlap(entry, &mut error);
             error
         })?;
     }
     Ok(())
+}
+
+fn attribute_overlap(entry: &DesiredEntry, error: &mut anyhow::Error) {
+    use crate::materialize::virtual_checkout::safety::ProtectedSourceOverlap;
+    // The dependency can own the obstructed entry even when status selected its parent.
+    if let Provenance::Overlay { overlay, .. } = &entry.provenance
+        && let Some(overlap) = error.downcast_mut::<ProtectedSourceOverlap>()
+    {
+        overlap.overlay = Some(overlay.clone());
+    }
 }
 
 fn discovers_checkout_links(ctx: &exec::Context, purpose: EntryPurpose) -> bool {
@@ -920,7 +959,7 @@ fn finalize_entries(
             scope.access = Box::new(entry.access.clone());
             scope.declared_git = declared_git.clone();
             entry.intent = MaterializationIntent::ScopedVirtualCheckout(scope);
-            if !discovers_checkout_links(ctx, purpose) {
+            if !reporting && !discovers_checkout_links(ctx, purpose) {
                 crate::materialize::virtual_checkout::metadata::validate(entry)?;
             }
         }

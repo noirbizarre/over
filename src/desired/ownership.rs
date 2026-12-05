@@ -153,6 +153,14 @@ pub(crate) fn check(tree: &DesiredTree) -> Vec<OwnershipIssue> {
             message: format!("{error:#}"),
         });
     }
+    diagnostics.extend(check_namespaces(tree));
+    diagnostics
+}
+
+/// Metadata checks are separate in a partial report: enumerating metadata
+/// for an excluded claim would rerun its failed safety validation.
+pub(crate) fn check_namespaces(tree: &DesiredTree) -> Vec<OwnershipIssue> {
+    let mut diagnostics = Vec::new();
     // Resolve parent aliases once per entry, retaining managed symlink leaves as
     // deployment locations rather than accidentally claiming their referents.
     let locations: Vec<_> = tree

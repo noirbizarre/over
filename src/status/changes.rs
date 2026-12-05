@@ -1,6 +1,6 @@
 //! File changes are independent of materialization health.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
@@ -36,6 +36,14 @@ pub struct Change {
     pub path: PathBuf,
     pub staged: Option<FileState>,
     pub unstaged: Option<FileState>,
+}
+
+/// A resolved display claim; the short protocol deduplicates just the Git row.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct AttributedChange {
+    pub owner: String,
+    pub destination: Option<PathBuf>,
+    pub git: Change,
 }
 
 impl Change {
@@ -80,8 +88,14 @@ impl Change {
 pub(crate) fn virtual_changes(
     entry: &DesiredEntry,
     inspection: &super::virtual_checkout::Inspection,
-) -> Result<Vec<Change>> {
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+) -> Result<Vec<AttributedChange>> {
+    if inspection.staged.is_empty()
+        && inspection.unstaged.is_empty()
+        && inspection.unmerged.is_empty()
+    {
+        return Ok(Vec::new());
+    }
+    let Provenance::Overlay { source, overlay } = &entry.provenance else {
         unreachable!()
     };
     let (repo, managed) = git::discover_source(source)?;
@@ -150,7 +164,17 @@ pub(crate) fn virtual_changes(
             },
         );
     }
-    Ok(changes.into_values().collect())
+    changes
+        .into_iter()
+        .map(|(path, git)| {
+            git.short()?;
+            Ok(AttributedChange {
+                owner: overlay.clone(),
+                destination: Some(entry.target.join(path)),
+                git,
+            })
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -159,11 +183,11 @@ pub(crate) struct NativeCache {
     changes: BTreeMap<PathBuf, BTreeMap<PathBuf, Option<Change>>>,
 }
 
-pub(crate) fn native_changes(
+pub(crate) fn collect_native_changes(
     desired: &DesiredTree,
     cache: &mut NativeCache,
-) -> Result<Vec<Change>> {
-    let mut queries = BTreeMap::<PathBuf, std::collections::BTreeSet<PathBuf>>::new();
+    human: bool,
+) -> Result<(Vec<AttributedChange>, Vec<String>)> {
     let virtual_sources = desired
         .entries()
         .iter()
@@ -180,114 +204,189 @@ pub(crate) fn native_changes(
             }
         })
         .collect::<Result<Vec<_>>>()?;
+    let mut changes = Vec::new();
+    let mut failures = Vec::new();
     for source in &desired.sources {
-        let repo = match git2::Repository::discover(&source.overlay.root) {
-            Ok(repo) => repo,
-            Err(error) if error.code() == git2::ErrorCode::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        let Some(worktree) = repo.workdir() else {
-            continue;
-        };
-        let worktree = crate::overlays::mapping::lexical(worktree);
-        // Git resolves source aliases (notably macOS /var); policy retains the declared namespace.
-        let physical_worktree = crate::overlays::mapping::physical(&worktree)?;
-        let physical_source = crate::overlays::mapping::physical(&source.overlay.root)?;
-        let managed = physical_source.strip_prefix(&physical_worktree)?;
-        let descriptors = source
-            .overlay
-            .scopes
-            .iter()
-            .map(|scope| crate::overlays::mapping::physical(&scope.descriptor))
-            .collect::<Result<std::collections::BTreeSet<_>>>()?;
-        let paths = queries.entry(worktree.clone()).or_default();
-        // Index paths include staged additions; HEAD additionally preserves staged deletions.
-        if !cache.candidates.contains_key(&worktree) {
-            let mut candidates = repo
-                .index()?
-                .iter()
-                .map(|entry| entry.path)
-                .collect::<Vec<_>>();
-            match repo.head() {
-                Ok(head) => {
-                    head.peel_to_tree()?
-                        .walk(git2::TreeWalkMode::PreOrder, |root, entry| {
-                            if entry.kind() != Some(git2::ObjectType::Tree) {
-                                let mut path = root.as_bytes().to_vec();
-                                path.extend(entry.name_bytes());
-                                candidates.push(path);
-                            }
-                            git2::TreeWalkResult::Ok
-                        })?;
-                }
-                Err(error)
-                    if matches!(
-                        error.code(),
-                        git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
-                    ) => {}
+        // A bad selection must not turn a sibling's Git paths into cached clean paths.
+        let rows = (|| -> Result<Vec<AttributedChange>> {
+            let repo = match git2::Repository::discover(&source.overlay.root) {
+                Ok(repo) => repo,
+                Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(Vec::new()),
                 Err(error) => return Err(error.into()),
+            };
+            let Some(worktree) = repo.workdir() else {
+                return Ok(Vec::new());
+            };
+            let worktree = crate::overlays::mapping::lexical(worktree);
+            // Git resolves source aliases (notably macOS /var); policy retains the declared namespace.
+            let physical_worktree = crate::overlays::mapping::physical(&worktree)?;
+            let physical_source = crate::overlays::mapping::physical(&source.overlay.root)?;
+            let managed = physical_source.strip_prefix(&physical_worktree)?;
+            let descriptors = source
+                .overlay
+                .scopes
+                .iter()
+                .map(|scope| crate::overlays::mapping::physical(&scope.descriptor))
+                .collect::<Result<std::collections::BTreeSet<_>>>()?;
+            let mut paths = BTreeSet::new();
+            // Index paths include staged additions; HEAD additionally preserves staged deletions.
+            if !cache.candidates.contains_key(&worktree) {
+                let mut candidates = repo
+                    .index()?
+                    .iter()
+                    .map(|entry| entry.path)
+                    .collect::<Vec<_>>();
+                match repo.head() {
+                    Ok(head) => {
+                        head.peel_to_tree()?.walk(
+                            git2::TreeWalkMode::PreOrder,
+                            |root, entry| {
+                                if entry.kind() != Some(git2::ObjectType::Tree) {
+                                    let mut path = root.as_bytes().to_vec();
+                                    path.extend(entry.name_bytes());
+                                    candidates.push(path);
+                                }
+                                git2::TreeWalkResult::Ok
+                            },
+                        )?;
+                    }
+                    Err(error)
+                        if matches!(
+                            error.code(),
+                            git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
+                        ) => {}
+                    Err(error) => return Err(error.into()),
+                }
+                cache.candidates.insert(worktree.clone(), candidates);
             }
-            cache.candidates.insert(worktree.clone(), candidates);
-        }
-        for bytes in &cache.candidates[&worktree] {
-            if std::str::from_utf8(bytes).is_err() {
-                // An unrelated non-text filename must not make a scoped status fail.
-                git::relative_index_path(bytes, managed)?;
-                continue;
+            for bytes in &cache.candidates[&worktree] {
+                if std::str::from_utf8(bytes).is_err() {
+                    // An unrelated non-text filename must not make a scoped status fail.
+                    git::relative_index_path(bytes, managed)?;
+                    continue;
+                }
+                let relative = Path::new(std::str::from_utf8(bytes)?);
+                let absolute = physical_worktree.join(relative);
+                let in_source = relative.strip_prefix(managed).ok().is_some_and(|tail| {
+                    !source
+                        .policy
+                        .is_ignored(&source.overlay.root.join(tail), false)
+                });
+                let descriptor = descriptors.contains(&absolute);
+                // Ancestor ignore inputs affect this overlay even when removed from today's filesystem.
+                let ignore_input = absolute
+                    .file_name()
+                    .is_some_and(|name| name == ".overignore")
+                    && absolute
+                        .parent()
+                        .is_some_and(|parent| physical_source.starts_with(parent));
+                if !(in_source || descriptor || ignore_input) {
+                    continue;
+                }
+                // Virtual content compares against its target, never against source worktree bytes too.
+                let virtual_content = virtual_sources.iter().any(|(source, scope)| {
+                    absolute
+                        .strip_prefix(source)
+                        .ok()
+                        .is_some_and(|path| scope.owns_source(path))
+                        && !crate::overlays::ignore::is_control_file(&absolute)
+                });
+                if virtual_content {
+                    continue;
+                }
+                paths.insert(relative.to_path_buf());
             }
-            let relative = Path::new(std::str::from_utf8(bytes)?);
-            let absolute = physical_worktree.join(relative);
-            let in_source = relative.strip_prefix(managed).ok().is_some_and(|tail| {
-                !source
-                    .policy
-                    .is_ignored(&source.overlay.root.join(tail), false)
-            });
-            let descriptor = descriptors.contains(&absolute);
-            // Ancestor ignore inputs affect this overlay even when removed from today's filesystem.
-            let ignore_input = absolute
-                .file_name()
-                .is_some_and(|name| name == ".overignore")
-                && absolute
-                    .parent()
-                    .is_some_and(|parent| physical_source.starts_with(parent));
-            if !(in_source || descriptor || ignore_input) {
-                continue;
+            let rows = query_native(&repo, &worktree, &paths, cache)?;
+            let live_targets = if human {
+                desired
+                    .entries()
+                    .iter()
+                    .filter_map(|entry| {
+                        let Provenance::Overlay {
+                            overlay,
+                            source: path,
+                        } = &entry.provenance
+                        else {
+                            return None;
+                        };
+                        (overlay == &source.overlay.name && !entry.intent.is_virtual_checkout())
+                            .then_some((path.as_path(), &entry.target))
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            } else {
+                BTreeMap::new()
+            };
+            let mut attributed = Vec::new();
+            for git in rows {
+                let destination = if human {
+                    git.path.strip_prefix(managed).ok().and_then(|logical| {
+                        let path = source.overlay.root.join(logical);
+                        if descriptors.contains(&physical_worktree.join(&git.path))
+                            || !source.policy.includes(&path, false)
+                        {
+                            return None;
+                        }
+                        if let Some(target) = live_targets.get(path.as_path()) {
+                            return Some((*target).clone());
+                        }
+                        // Without a resolved entry, the encrypted storage name is not a deployment path.
+                        if crate::secrets::is_encrypted(logical) {
+                            return None;
+                        }
+                        let properties = crate::overlays::rules::resolve_with_origins(
+                            &source.overlay,
+                            logical,
+                            false,
+                        );
+                        if properties.template || properties.strip_extension {
+                            return None;
+                        }
+                        let target = source.routing.target_for(logical);
+                        match source.routing.reverse(&target) {
+                            Ok(crate::overlays::mapping::ReverseResolution::Unique(route))
+                                if route.source == logical =>
+                            {
+                                Some(target)
+                            }
+                            _ => None,
+                        }
+                    })
+                } else {
+                    None
+                };
+                attributed.push(AttributedChange {
+                    owner: source.overlay.name.clone(),
+                    destination,
+                    git,
+                });
             }
-            // Virtual content compares against its target, never against source worktree bytes too.
-            let virtual_content = virtual_sources.iter().any(|(source, scope)| {
-                absolute
-                    .strip_prefix(source)
-                    .ok()
-                    .is_some_and(|path| scope.owns_source(path))
-                    && !crate::overlays::ignore::is_control_file(&absolute)
-            });
-            if virtual_content {
-                continue;
-            }
-            paths.insert(relative.to_path_buf());
+            Ok(attributed)
+        })();
+        match rows {
+            Ok(rows) => changes.extend(rows),
+            Err(_) => failures.push(source.overlay.name.clone()),
         }
     }
-    let mut changes = Vec::new();
-    for (worktree, paths) in queries {
-        // An empty source selection must not accidentally query the entire enclosing repository.
-        if paths.is_empty() {
-            continue;
-        }
-        let repo = git2::Repository::open(&worktree)?;
-        let known = cache.changes.entry(worktree.clone()).or_default();
-        let pending = paths
-            .iter()
-            .filter(|path| !known.contains_key(*path))
-            .cloned()
-            .collect::<Vec<_>>();
-        if pending.is_empty() {
-            changes.extend(
-                paths
-                    .iter()
-                    .filter_map(|path| known.get(path).and_then(Clone::clone)),
-            );
-            continue;
-        }
+    Ok((changes, failures))
+}
+
+fn query_native(
+    repo: &git2::Repository,
+    worktree: &Path,
+    paths: &BTreeSet<PathBuf>,
+    cache: &mut NativeCache,
+) -> Result<Vec<Change>> {
+    // An empty source selection must not accidentally query the entire enclosing repository.
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let known = cache.changes.entry(worktree.to_path_buf()).or_default();
+    let pending = paths
+        .iter()
+        .filter(|path| !known.contains_key(*path))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !pending.is_empty() {
         let mut opts = git2::StatusOptions::new();
         opts.include_untracked(false)
             .include_ignored(false)
@@ -299,9 +398,10 @@ pub(crate) fn native_changes(
         for path in &pending {
             opts.pathspec(path);
         }
-        for path in &pending {
-            known.insert(path.clone(), None);
-        }
+        let mut batch = pending
+            .into_iter()
+            .map(|path| (path, None))
+            .collect::<BTreeMap<_, _>>();
         let index = repo.index()?;
         for entry in repo.statuses(Some(&mut opts))?.iter() {
             let flags = entry.status();
@@ -325,7 +425,7 @@ pub(crate) fn native_changes(
                 }
             };
             let mut change = Change {
-                worktree: worktree.clone(),
+                worktree: worktree.to_path_buf(),
                 target: None,
                 path: PathBuf::from(std::str::from_utf8(entry.path_bytes())?),
                 staged: state(
@@ -351,15 +451,15 @@ pub(crate) fn native_changes(
                     change.unstaged = Some(FileState::Added);
                 }
             }
-            known.insert(change.path.clone(), Some(change));
+            change.short()?;
+            batch.insert(change.path.clone(), Some(change));
         }
-        changes.extend(
-            paths
-                .iter()
-                .filter_map(|path| known.get(path).and_then(Clone::clone)),
-        );
+        known.extend(batch);
     }
-    Ok(changes)
+    Ok(paths
+        .iter()
+        .filter_map(|path| known.get(path).and_then(Clone::clone))
+        .collect())
 }
 
 #[cfg(test)]
@@ -368,6 +468,12 @@ mod tests {
 
     use super::*;
     use crate::desired::MaterializationIntent;
+
+    fn native_changes(desired: &DesiredTree, cache: &mut NativeCache) -> Result<Vec<Change>> {
+        let (rows, failures) = collect_native_changes(desired, cache, false)?;
+        ensure!(failures.is_empty(), "{failures:?}");
+        Ok(rows.into_iter().map(|row| row.git).collect())
+    }
 
     fn checkout(target: &Path) -> DesiredEntry {
         DesiredEntry {
@@ -405,8 +511,9 @@ mod tests {
             .repository(repository)
             .root(temp.path().join("target"))
             .build();
-        let desired = DesiredTree::build_reporting(&ctx, &overlay).unwrap();
-        (temp, repo, desired)
+        let built = DesiredTree::build_reporting(&ctx, &overlay).unwrap();
+        assert!(built.exclusions.is_empty());
+        (temp, repo, built.desired)
     }
 
     #[test]

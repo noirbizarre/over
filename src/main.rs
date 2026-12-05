@@ -32,6 +32,9 @@ async fn run() -> ExitCode {
         return ExitCode::FAILURE;
     }
     if let Err(err) = result {
+        if err.is::<cli::StatusReportDisplayed>() {
+            return ExitCode::FAILURE;
+        }
         over::ui::display_error(&err);
         let status = err
             .downcast_ref::<over::hooks::HookFailure>()

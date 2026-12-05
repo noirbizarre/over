@@ -21,6 +21,7 @@ pub(crate) struct ProtectedSourceOverlap {
     pub(crate) destination: PathBuf,
     pub(crate) overlay: Option<String>,
     pub(crate) followed_leaf_alias: bool,
+    pub(crate) leaf_alias_into_source: bool,
     protected_root: PathBuf,
 }
 
@@ -145,13 +146,16 @@ impl SourceProtection {
             location.clone()
         };
         let followed_leaf_alias = location != physical;
-        for resolved in [mapping::absolute(path)?, location, physical] {
+        for resolved in [&mapping::absolute(path)?, &location, &physical] {
             for root in &self.roots {
-                if resolved.starts_with(root) || (destructive && root.starts_with(&resolved)) {
+                if resolved.starts_with(root) || (destructive && root.starts_with(resolved)) {
                     return Err(ProtectedSourceOverlap {
                         destination: path.to_path_buf(),
                         overlay: None,
                         followed_leaf_alias,
+                        // An overlap at the link's location alone says nothing about its referent.
+                        leaf_alias_into_source: followed_leaf_alias
+                            && self.roots.iter().any(|root| physical.starts_with(root)),
                         protected_root: root.clone(),
                     }
                     .into());

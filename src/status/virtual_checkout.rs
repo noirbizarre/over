@@ -33,6 +33,7 @@ pub(crate) fn inspect(entry: &DesiredEntry) -> Result<Status> {
 #[derive(Clone)]
 pub(crate) struct Inspection {
     pub status: Status,
+    pub reason: Option<&'static str>,
     pub staged: Vec<FileChange>,
     pub unstaged: Vec<FileChange>,
     pub unmerged: Vec<PathBuf>,
@@ -75,6 +76,8 @@ fn inspect_with_details(
         };
         if let Some(status) = status {
             return Ok(Inspection {
+                reason: (status == Status::Conflict)
+                    .then_some("Expected a checkout directory at the destination"),
                 status,
                 staged: Vec::new(),
                 unstaged: Vec::new(),
@@ -89,20 +92,20 @@ fn inspect_with_details(
         .transpose()?
         .flatten()
     else {
-        // No recorded association: `VirtualCheckoutMaterializer::classify`
-        // would have produced `Create`/`Migrate` for this, never `Noop` —
-        // reachable here only if the target was removed/state lost after
-        // classification (a race, or manual XDG state deletion). Mirror
-        // `status::git::inspect_checkout`'s own `Missing`/`Broken` split.
+        // A shared target directory can already exist before this overlay is
+        // ever applied. Its existence alone does not establish a legacy layout.
+        let missing = matches!(
+            crate::plan::actual::inspect_with(&entry.target, &entry.access.fs)?,
+            crate::plan::ActualState::Missing
+        );
         return Ok(Inspection {
-            status: if !matches!(
-                crate::plan::actual::inspect_with(&entry.target, &entry.access.fs)?,
-                crate::plan::ActualState::Missing
-            ) {
-                Status::Broken
-            } else {
+            status: if missing {
                 Status::Missing
+            } else {
+                Status::Broken
             },
+            reason: (!missing)
+                .then_some("Checkout setup is missing. Run `over apply` for this overlay."),
             staged: Vec::new(),
             unstaged: Vec::new(),
             unmerged: Vec::new(),
@@ -112,6 +115,7 @@ fn inspect_with_details(
     if record.initializing {
         return Ok(Inspection {
             status: Status::Broken,
+            reason: Some("virtual checkout initialization did not finish"),
             staged: Vec::new(),
             unstaged: Vec::new(),
             unmerged: Vec::new(),
@@ -250,6 +254,7 @@ fn inspect_with_details(
         }
     };
     Ok(Inspection {
+        reason: None,
         status,
         staged,
         unstaged,

@@ -22,6 +22,7 @@ pub static PACKAGE: Emoji<'_, '_> = Emoji("📦", "");
 pub static RECYCLE: Emoji<'_, '_> = Emoji("♻️", "");
 pub static TRAFFIC_LIGHT: Emoji<'_, '_> = Emoji("🚦", "");
 pub static TOOLS: Emoji<'_, '_> = Emoji("🛠️", "");
+pub static PENCIL: Emoji<'_, '_> = Emoji("✏️", "");
 pub static THREAD: Emoji<'_, '_> = Emoji("🧵", "");
 pub static GREEN_CIRCLE: Emoji<'_, '_> = Emoji("🟢", "");
 pub static SPARKLE: Emoji<'_, '_> = Emoji("✨", "");

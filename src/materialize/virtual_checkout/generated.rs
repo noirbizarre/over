@@ -1213,6 +1213,7 @@ fn inspect_analysis(
         crate::status::Status::Applied
     };
     Ok(crate::status::virtual_checkout::Inspection {
+        reason: None,
         status,
         staged,
         unstaged,

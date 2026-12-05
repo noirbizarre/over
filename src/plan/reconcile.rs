@@ -154,10 +154,18 @@ fn classify(
     entry: &DesiredEntry,
     registry: &MaterializerRegistry,
 ) -> Result<Operation> {
-    let mut operation = match registry.find(&entry.intent) {
+    let operation = match registry.find(&entry.intent) {
         Some(materializer) => materializer.classify(entry)?,
         None => Operation::Deferred,
     };
+    classify_layout(desired, entry, operation)
+}
+
+fn classify_layout(
+    desired: &DesiredTree,
+    entry: &DesiredEntry,
+    mut operation: Operation,
+) -> Result<Operation> {
     if let crate::desired::Provenance::Git {
         overlay, repo_key, ..
     } = &entry.provenance
@@ -271,15 +279,34 @@ impl Plan {
     /// backend. Children blocked by a replaceable scaffold are deferred until
     /// execution can classify their actual state without following that parent.
     pub fn build(desired: &DesiredTree) -> Result<Self> {
-        Self::build_mode(desired, false)
+        Self::build_executable(desired)
     }
 
-    /// Status supplies its own richer virtual inspector and never executes this plan.
-    pub(crate) fn build_reporting(desired: &DesiredTree) -> Result<Self> {
-        Self::build_mode(desired, true)
+    /// A reporting classification has no execution guards and cannot be executed.
+    pub(crate) fn classify_for_reporting(
+        desired: &DesiredTree,
+        entry: &DesiredEntry,
+        registry: &MaterializerRegistry,
+    ) -> Result<Operation> {
+        if desired.blocking_scaffold(&entry.target)?.is_some() {
+            return Ok(Operation::Deferred);
+        }
+        if entry.intent.is_virtual_checkout() {
+            // The tracked inspector handles content without deployment discovery.
+            return Ok(match metadata_drift(entry)? {
+                Some((current, desired)) => Operation::RepairMetadata { current, desired },
+                None => Operation::Noop,
+            });
+        }
+        if matches!(entry.intent, MaterializationIntent::Checkout) {
+            let operation = crate::materialize::CheckoutMaterializer::classify_layout(entry)?
+                .unwrap_or(Operation::Noop);
+            return classify_layout(desired, entry, operation);
+        }
+        classify(desired, entry, registry)
     }
 
-    fn build_mode(desired: &DesiredTree, reporting: bool) -> Result<Self> {
+    fn build_executable(desired: &DesiredTree) -> Result<Self> {
         let registry = MaterializerRegistry::default();
         let mut steps = Vec::with_capacity(desired.len());
         let mut blocked_by = Vec::with_capacity(desired.len());
@@ -294,15 +321,7 @@ impl Plan {
                 });
                 continue;
             }
-            let operation = if reporting && entry.intent.is_virtual_checkout() {
-                // Materializer classification repeats Git/state reads and can discover untracked targets.
-                match metadata_drift(entry)? {
-                    Some((current, desired)) => Operation::RepairMetadata { current, desired },
-                    None => Operation::Noop,
-                }
-            } else {
-                classify(desired, entry, &registry)?
-            };
+            let operation = classify(desired, entry, &registry)?;
             steps.push(PlanStep {
                 entry: entry.clone(),
                 operation,
@@ -312,7 +331,7 @@ impl Plan {
             .iter()
             .zip(&blocked_by)
             .map(|(step, blocker)| {
-                if reporting || blocker.is_some() {
+                if blocker.is_some() {
                     Ok(None)
                 } else {
                     crate::materialize::disposal::PathGuard::capture_with(
@@ -327,8 +346,7 @@ impl Plan {
         let partial_repair_guards = steps
             .iter()
             .map(|step| {
-                if !reporting
-                    && matches!(step.operation, Operation::Repair { .. })
+                if matches!(step.operation, Operation::Repair { .. })
                     && matches!(step.entry.intent, MaterializationIntent::PartialFile { .. })
                 {
                     crate::target_fs::MetadataGuard::capture(
@@ -344,7 +362,7 @@ impl Plan {
         let metadata_repairs = steps
             .iter()
             .map(|step| {
-                if !reporting && matches!(step.operation, Operation::RepairMetadata { .. }) {
+                if matches!(step.operation, Operation::RepairMetadata { .. }) {
                     snapshot_metadata(&step.entry)
                 } else {
                     Ok(Vec::new())
@@ -368,15 +386,6 @@ impl Plan {
     /// Preserve the build-time obstruction decision instead of probing through it again.
     pub(crate) fn blocker_for_step(&self, index: usize) -> Option<&std::path::Path> {
         self.blocked_by[index].as_deref()
-    }
-
-    pub(crate) fn inspectable_desired(&self) -> DesiredTree {
-        let mut index = 0;
-        self.desired.filter_entries(|_| {
-            let inspectable = self.blocker_for_step(index).is_none();
-            index += 1;
-            inspectable
-        })
     }
 
     pub fn len(&self) -> usize {

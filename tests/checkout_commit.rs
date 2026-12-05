@@ -1125,7 +1125,7 @@ fn stale_checkpoints_recognize_raw_head_targets_and_sync_converges() {
         .assert()
         .success()
         .stdout(contains("Fully applied"))
-        .stdout(contains("⚠ conflict:").not());
+        .stdout(contains("✘ Conflict\n").not());
     fixture
         .command("sync")
         .args(["ov", "--no-prompt", "--target"])

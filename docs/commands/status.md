@@ -74,18 +74,19 @@ tree is visible in both ordinary and verbose output, including with `--no-uses`,
 which skips dependency operations while retaining their metadata.
 Verbose dependency configuration blocks retain unique dependency-first evaluation
 order. Git declarations show configuration and contributing scope on indented
-lines. Entry provenance uses separate overlay, source, scope and mode lines.
+lines. Reconciliation entries show their owner and source → target, with a
+concise reason where available.
 
 The headings are 📦 **Overlay**, 🛠️ **Configuration** and 🚦 **Reconciliation**.
 Overlay names and spinners are cyan; paths and Git repository identities are blue.
 Headings and keys are bold white. Other text uses the default foreground, with
 dimmed scope annotations. Tree connectors and repeated-branch labels are dimmed;
 overlay names retain their semantic color at every nesting level.
-Green, yellow and red are reserved for success, warning and
-error semantics. Nonzero reconciliation counts and entry
-labels share severity colors: applied is green, materialization updates and missing entries
-yellow, and broken entries or conflicts red. Only nonzero categories are shown;
-an empty reconciliation summary reads `no entries`.
+The reconciliation heading includes its summary on the same line. Issue groups
+use a red cross and yellow label; applied entries use a green check. The summary
+uses a green check for applied counts, a yellow warning for warnings, and a red
+cross for errors, with one icon for adjacent counts of the same severity. An
+empty reconciliation summary reads `no entries`.
 
 Unknown-key details are available through [`over lint`](lint.md);
 [`over doctor`](doctor.md) summarizes static and runtime health rather than
@@ -97,9 +98,11 @@ mapping origins name their declaration directory. Git summaries name
 the latest contributing descriptor; individual merged settings can also inherit
 from earlier scopes. Hooks are local to their overlay or repository, not inherited.
 
-Unhealthy paths show their source or sidecar/declaration, owning overlay,
-materialization intent, and responsible rule/scope where available. Healthy paths
-are summarized by default and expanded with `--verbose`.
+Reconciliation groups findings by status, such as **Missing**, **Modified**, **Locked**,
+**Conflict**, **Behind**, or **Broken**. A broken entry has an observed deployment problem,
+such as a dangling link or a virtual checkout with no matching association.
+`Check failed` is separate: the result could not be established. Applied entries
+are summarized by default and listed with `--verbose`.
 
 Scripts, consumer data values, remote URLs and arbitrary Git
 configuration values are omitted. Hooks, including install, are described by
@@ -119,7 +122,13 @@ Only positive hook-event counts are shown; scopes with no hooks are omitted.
 Multiple selections receive individual reports and an overall summary, including
 failed checks. Entry counts are summed per overlay report; a shared dependency
 may therefore contribute to several reports. A failure in one overlay does not
-prevent checking other discoverable overlays.
+prevent checking other discoverable overlays. Within a resolved composition,
+independent checks and changes are retained when one member cannot be inspected.
+Host Git protection checks require a complete deployment inventory for the
+composition and are skipped if an entry cannot be inspected.
+Diagnostics appear once in the report, or on stderr with `--short`.
+If the composition or target ownership cannot be resolved, status reports the
+failure without guessing which targets are safe to inspect.
 
 Status never applies, repairs, installs, runs hooks, fetches, or writes target
 files, Git objects/index/config/excludes, or XDG state/lock files. Virtual-checkout
@@ -138,10 +147,11 @@ content diffs.
 
 ## Changes
 
-One **Changes** section appears last, after all reconciliation reports, Git
-configuration findings and the overall summary. Files are grouped by overlay
-source Git worktree, with a destination for virtual checkouts. Paths are relative
-to that worktree. Each change is labeled `(staged)` or `(unstaged)`; editing a file
+One ✏️ **Changes** section appears last, after the reconciliation reports, Git
+configuration findings and any overall summary. Files are grouped by owning overlay;
+paths show their deployment destination when known. A descriptor, shared input,
+or file without a reliable destination shows its source path with a `(source)` label.
+Each change is labeled `(staged)` or `(unstaged)`; editing a file
 again after staging shows both states. A file successfully added with `over add`
 appears here as staged, without a reconciliation warning.
 
@@ -185,7 +195,8 @@ XY<TAB>JSON(worktree)<TAB>JSON(path)<TAB>JSON(target-or-null)
 - Paths are JSON-quoted strings, so tabs, newlines, quotes and backslashes are
   escaped. Selected non-UTF-8 Git paths fail inspection rather than being rendered
   lossily. There are no ANSI codes, headings, summaries, or blank separator lines.
-- Empty changes produce empty stdout. Diagnostics go to stderr. Reconciliation
+- Empty changes produce empty stdout. Diagnostics go to stderr; any independently
+  collected rows are still printed on stdout if a check fails. Reconciliation
   findings succeed; inspection and output failures still fail.
   Short mode skips Git prerequisite diagnostics and verbose
   configuration preparation, so it does not certify those settings as healthy.

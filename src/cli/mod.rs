@@ -174,6 +174,19 @@ impl CLI {
     }
 }
 
+/// A nonzero status result whose diagnostics have already been displayed.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct StatusReportDisplayed;
+
+impl std::fmt::Display for StatusReportDisplayed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("status check incomplete")
+    }
+}
+
+impl std::error::Error for StatusReportDisplayed {}
+
 pub async fn main() -> Result<()> {
     let args = match CLI::try_parse() {
         Ok(args) => args,

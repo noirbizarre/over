@@ -21,7 +21,7 @@ mod identity;
 pub mod overlay;
 pub(crate) mod virtual_checkout;
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use anyhow::Result;
 
@@ -177,13 +177,29 @@ impl fmt::Display for Counts {
             (self.locked, "locked", Status::Locked),
         ]
         .into_iter()
-        .filter(|(count, _, _)| *count > 0)
-        .map(|(count, label, status)| count_label(count, label, status).to_string())
-        .collect::<Vec<_>>();
-        if categories.is_empty() {
-            return f.write_str("no entries");
+        .filter(|(count, _, _)| *count > 0);
+        let mut previous = None;
+        for (count, label, status) in categories {
+            let severity = status.health_severity();
+            if previous.is_some() {
+                f.write_str(", ")?;
+            }
+            // One icon per run keeps adjacent counts of the same severity readable.
+            if previous != Some(severity) {
+                let icon = match severity {
+                    None => emojis::checkmark(),
+                    Some(configuration::Severity::Warning) => emojis::warning(),
+                    Some(configuration::Severity::Error) => emojis::crossmark(),
+                };
+                write!(f, "{icon} ")?;
+            }
+            write!(f, "{}", count_label(count, label, status))?;
+            previous = Some(severity);
         }
-        f.write_str(&categories.join(", "))
+        if previous.is_none() {
+            f.write_str("no entries")?;
+        }
+        Ok(())
     }
 }
 
@@ -198,8 +214,78 @@ fn count_label(count: usize, label: &str, status: Status) -> console::StyledObje
 pub struct Report {
     entries: Vec<EntryStatus>,
     git_configuration: Vec<configuration::Issue>,
-    inspection_failures: Vec<std::path::PathBuf>,
+    pub(crate) inspection_failures: Vec<InspectionFailure>,
+    pub(crate) reasons: Vec<Option<&'static str>>,
 }
+
+#[derive(Debug, Clone)]
+pub(crate) struct InspectionFailure {
+    pub entry: Option<DesiredEntry>,
+    pub detail: InspectionDetail,
+}
+
+/// Only allowlisted messages and identities reach status output.
+#[derive(Debug, Clone)]
+pub(crate) enum InspectionDetail {
+    Message(String),
+    SourceGit {
+        overlay: String,
+    },
+    ProtectedDestination {
+        path: std::path::PathBuf,
+        links_into_source: bool,
+    },
+}
+
+impl InspectionDetail {
+    pub(crate) fn describe_protected_destination(
+        path: impl fmt::Display,
+        links_into_source: bool,
+    ) -> String {
+        if links_into_source {
+            format!(
+                "{path} links into protected source storage; unapply the old symlink layout first"
+            )
+        } else {
+            format!(
+                "Virtual checkout destination {path} overlaps protected source storage{}",
+                crate::materialize::virtual_checkout::safety::UNAPPLY_LEGACY_SYMLINK_HINT
+            )
+        }
+    }
+
+    pub(crate) fn from_error(error: &anyhow::Error) -> Self {
+        use crate::materialize::virtual_checkout::safety::ProtectedSourceOverlap;
+        if let Some(overlap) = error.downcast_ref::<ProtectedSourceOverlap>()
+            && overlap.followed_leaf_alias
+        {
+            return Self::ProtectedDestination {
+                path: overlap.destination.clone(),
+                links_into_source: overlap.leaf_alias_into_source,
+            };
+        }
+        Self::Message(
+            "Could not inspect source files, Git configuration/index, or checkout state".into(),
+        )
+    }
+}
+
+impl fmt::Display for InspectionDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Message(message) => f.write_str(message),
+            Self::SourceGit { overlay } => {
+                write!(f, "Could not inspect source Git changes for {overlay}")
+            }
+            Self::ProtectedDestination {
+                path,
+                links_into_source,
+            } => Self::describe_protected_destination(path.display(), *links_into_source).fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for InspectionDetail {}
 
 impl Report {
     /// Classify every entry in `desired` — [`Plan::build`] handles
@@ -221,46 +307,71 @@ impl Report {
 
     pub(crate) fn build_with_inspector(
         desired: &DesiredTree,
-        inspect: impl FnMut(&DesiredEntry) -> Result<Status>,
+        mut inspect: impl FnMut(&DesiredEntry) -> Result<Status>,
     ) -> Result<Self> {
-        Self::build_reporting(desired, true, inspect)
+        Self::build_reporting(desired, BTreeMap::new(), true, |entry| {
+            Ok((inspect(entry)?, None))
+        })
     }
 
     pub(crate) fn build_reporting(
         desired: &DesiredTree,
+        mut excluded: BTreeMap<usize, anyhow::Error>,
         configuration: bool,
-        mut inspect: impl FnMut(&DesiredEntry) -> Result<Status>,
+        mut inspect: impl FnMut(&DesiredEntry) -> Result<(Status, Option<&'static str>)>,
     ) -> Result<Self> {
-        // Overlay views retain the inspector's details; other consumers can keep
-        // their existing content-discovery policy without a second status model.
-        let plan = Plan::build_reporting(desired)?;
-        let mut entries = Vec::with_capacity(plan.len());
-        let mut inspection_failures = Vec::new();
-        for (index, step) in plan.steps().iter().enumerate() {
+        let registry = crate::materialize::MaterializerRegistry::default();
+        let mut report = Self::default();
+        let mut inspectable = vec![false; desired.len()];
+        let mut protection_complete = true;
+        for (index, entry) in desired.entries().iter().enumerate() {
+            if let Some(error) = excluded.remove(&index) {
+                protection_complete = false;
+                report.fail_with(Some(entry), InspectionDetail::from_error(&error));
+                continue;
+            }
+            let operation = match Plan::classify_for_reporting(desired, entry, &registry) {
+                Ok(operation) => operation,
+                Err(_) => {
+                    protection_complete = false;
+                    report.fail(Some(entry), "cannot classify deployment");
+                    continue;
+                }
+            };
+            let mut reason = None;
             let inspected = (|| -> Result<Status> {
                 // No intent-specific inspector may read through a blocked ancestor.
-                if plan.blocker_for_step(index).is_some() {
+                if matches!(operation, Operation::Deferred) {
+                    reason = Some("blocked by a parent directory");
                     return Ok(Status::Conflict);
                 }
-                Ok(match (&step.entry.intent, &step.operation) {
+                Ok(match (&entry.intent, &operation) {
                     (_, Operation::NeedsUnlock) => Status::Locked,
                     (MaterializationIntent::Checkout, Operation::Migrate { .. }) => {
+                        reason =
+                            Some("A legacy deployment is in the way of the declared Git checkout");
                         Status::Conflict
                     }
                     (MaterializationIntent::Checkout, Operation::Conflict { .. })
-                        if step.entry.target.is_symlink() =>
+                        if entry.target.is_symlink() =>
                     {
+                        reason = Some("A symlink occupies the declared Git checkout path");
                         Status::Conflict
                     }
-                    (MaterializationIntent::Checkout, _) => git::inspect_reporting(&step.entry)?,
+                    (MaterializationIntent::Checkout, _) => {
+                        let (status, detail) = git::inspect_reporting_with_reason(entry)?;
+                        reason = detail;
+                        status
+                    }
                     (
                         MaterializationIntent::VirtualCheckout
                         | MaterializationIntent::ScopedVirtualCheckout(_),
                         _,
                     ) => {
-                        let status = inspect(&step.entry)?;
+                        let (status, detail) = inspect(entry)?;
+                        reason = detail;
                         if status == Status::Applied
-                            && matches!(step.operation, Operation::RepairMetadata { .. })
+                            && matches!(operation, Operation::RepairMetadata { .. })
                         {
                             Status::Modified
                         } else {
@@ -268,13 +379,19 @@ impl Report {
                         }
                     }
                     (MaterializationIntent::RenderedFile(_), Operation::Create)
-                        if step.entry.target.symlink_metadata().is_ok() =>
+                        if entry.target.symlink_metadata().is_ok() =>
                     {
                         Status::Modified
                     }
                     (_, Operation::Create) => Status::Missing,
                     (_, Operation::Conflict { .. }) => Status::Conflict,
-                    (_, Operation::Noop) => classify_noop_with(&step.entry)?,
+                    (_, Operation::Noop) => {
+                        let status = classify_noop_with(entry)?;
+                        if status == Status::Broken {
+                            reason = Some("link source is missing");
+                        }
+                        status
+                    }
                     // A pending rule-change migration (#129, blocked or not):
                     // target exists and doesn't match desired intent — `status`
                     // has no dedicated vocabulary for "migration pending", but
@@ -293,29 +410,37 @@ impl Report {
                     }
                 })
             })();
-            let status = match inspected {
-                Ok(status) => status,
-                Err(_) => {
-                    // Keep other entries inspectable, but never expose secret-bearing Git errors.
-                    inspection_failures.push(step.entry.target.clone());
-                    Status::Broken
+            match inspected {
+                Ok(status) => {
+                    inspectable[index] = !matches!(operation, Operation::Deferred);
+                    report.entries.push(EntryStatus {
+                        entry: entry.clone(),
+                        status,
+                    });
+                    report.reasons.push(reason);
                 }
-            };
-            entries.push(EntryStatus {
-                entry: step.entry.clone(),
-                status,
-            });
+                Err(_) => {
+                    protection_complete = false;
+                    report.fail(
+                        Some(entry),
+                        "Could not inspect the deployment or its checkout state",
+                    );
+                }
+            }
         }
 
-        Ok(Self {
-            entries,
-            git_configuration: if configuration {
-                configuration::inspect(&plan.inspectable_desired())?
-            } else {
-                Vec::new()
-            },
-            inspection_failures,
-        })
+        if configuration {
+            let mut eligible = inspectable.into_iter();
+            let desired = desired.filter_entries(|_| eligible.next() == Some(true));
+            let (issues, protection_failed) =
+                configuration::inspect_partial(&desired, protection_complete);
+            // A skipped inventory is already explained by the entry failures above.
+            if protection_failed {
+                report.fail(None, "Could not verify host Git protection");
+            }
+            report.git_configuration = issues;
+        }
+        Ok(report)
     }
 
     pub fn entries(&self) -> &[EntryStatus] {
@@ -326,8 +451,23 @@ impl Report {
         &self.git_configuration
     }
 
-    pub fn inspection_failed(&self, target: &std::path::Path) -> bool {
-        self.inspection_failures.iter().any(|path| path == target)
+    pub(crate) fn fail(&mut self, entry: Option<&DesiredEntry>, message: impl Into<String>) {
+        self.fail_with(entry, InspectionDetail::Message(message.into()));
+    }
+
+    pub(crate) fn fail_with(&mut self, entry: Option<&DesiredEntry>, detail: InspectionDetail) {
+        self.inspection_failures.push(InspectionFailure {
+            entry: entry.cloned(),
+            detail,
+        });
+    }
+
+    pub(crate) fn incomplete(&self) -> bool {
+        !self.inspection_failures.is_empty()
+            || self
+                .git_configuration
+                .iter()
+                .any(|issue| issue.kind == configuration::Kind::Inspection)
     }
 
     /// Stable issue identities let doctor count a shared dependency once while
@@ -345,6 +485,16 @@ impl Report {
             let claim = identity::ClaimIdentity::new(&entry.entry);
             issues.push((format!("{claim:?}:{:?}", entry.status), severity));
         }
+        issues.extend(self.inspection_failures.iter().map(|failure| {
+            (
+                format!(
+                    "{:?}:{:?}",
+                    failure.entry.as_ref().map(identity::ClaimIdentity::new),
+                    failure.detail
+                ),
+                configuration::Severity::Error,
+            )
+        }));
         issues.extend(
             self.git_configuration
                 .iter()
@@ -381,6 +531,7 @@ impl Report {
     pub fn needs_attention(&self) -> bool {
         self.entries.iter().any(|e| e.status.needs_attention())
             || !self.git_configuration.is_empty()
+            || self.incomplete()
     }
 }
 
@@ -781,6 +932,7 @@ mod tests {
             ],
             git_configuration: Vec::new(),
             inspection_failures: Vec::new(),
+            reasons: Vec::new(),
         };
         let counts = report.counts();
         assert_eq!(
@@ -999,8 +1151,9 @@ mod tests {
 
     #[rstest::rstest]
     #[case(Counts::default(), "no entries")]
-    #[case(Counts { applied: 2, ..Counts::default() }, "2 applied")]
-    #[case(Counts { broken: 1, conflict: 2, locked: 3, ..Counts::default() }, "1 broken, 2 conflict(s), 3 locked")]
+    #[case(Counts { applied: 2, ..Counts::default() }, "✔ 2 applied")]
+    #[case(Counts { applied: 94, broken: 21, conflict: 1, ..Counts::default() }, "✔ 94 applied, ✘ 21 broken, 1 conflict(s)")]
+    #[case(Counts { broken: 1, conflict: 2, locked: 3, ..Counts::default() }, "✘ 1 broken, 2 conflict(s), ⚠ 3 locked")]
     fn reconciliation_counts_omit_zero_categories_without_dangling_separators(
         #[case] counts: Counts,
         #[case] expected: &str,

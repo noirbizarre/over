@@ -3691,14 +3691,14 @@ fn staged_ordinary_changes_keep_a_generated_checkout_modified() {
 }
 
 #[rstest]
-#[case("unchanged", Some("A app/new (staged)"), None)]
-#[case("edited", Some("A app/new (staged)"), Some("M app/new (unstaged)"))]
-#[case("deleted", Some("A app/new (staged)"), Some("D app/new (unstaged)"))]
-#[case("intent", None, Some("A app/new (unstaged)"))]
+#[case("unchanged", Some('A'), None)]
+#[case("edited", Some('A'), Some('M'))]
+#[case("deleted", Some('A'), Some('D'))]
+#[case("intent", None, Some('A'))]
 fn index_only_ordinary_paths_are_inspected_without_adopting_untracked_siblings(
     #[case] change: &str,
-    #[case] staged: Option<&str>,
-    #[case] unstaged: Option<&str>,
+    #[case] staged: Option<char>,
+    #[case] unstaged: Option<char>,
 ) {
     let fixture = Fixture::new(true);
     fixture.apply();
@@ -3729,11 +3729,18 @@ fn index_only_ordinary_paths_are_inspected_without_adopting_untracked_siblings(
         .stdout
         .clone();
     let status = String::from_utf8(status).unwrap();
+    let path = fixture.target.join("new");
     if let Some(staged) = staged {
-        assert!(status.contains(staged), "{status}");
+        assert!(
+            status.contains(&format!("{staged} {} (staged)", path.display())),
+            "{status}"
+        );
     }
     if let Some(unstaged) = unstaged {
-        assert!(status.contains(unstaged), "{status}");
+        assert!(
+            status.contains(&format!("{unstaged} {} (unstaged)", path.display())),
+            "{status}"
+        );
     } else {
         assert!(!status.contains("new (unstaged)"), "{status}");
     }
@@ -4024,7 +4031,7 @@ fn ordinary_sibling_symlinks_cannot_hide_behind_ignored_filemode_and_matching_bl
         .arg(&fixture.target)
         .assert()
         .failure()
-        .stderr(contains("cannot check overlay 'app'"));
+        .stderr(contains("✘ Check failed app"));
     fixture.sync().arg("--push-only").assert().failure();
     assert_eq!(fs::read_link(&target).unwrap(), referent);
     assert_eq!(

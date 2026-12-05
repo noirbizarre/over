@@ -56,16 +56,9 @@ fn reconstruct_symlink_intent(points_to: &Path) -> MaterializationIntent {
     }
 }
 
-#[async_trait(?Send)]
-impl Materializer for CheckoutMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        matches!(intent, MaterializationIntent::Checkout)
-    }
-
-    /// Reuses `status::git::inspect` verbatim rather than re-deriving
-    /// clean/dirty/ahead/behind/conflict detection — the same read-only
-    /// inspection `over status`/`over diff` already rely on.
-    fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
+impl CheckoutMaterializer {
+    /// Keep legacy layout detection independent of the Git content inspector.
+    pub(crate) fn classify_layout(entry: &DesiredEntry) -> Result<Option<Operation>> {
         let actual = actual::inspect(&entry.target)?;
 
         // A stale symlink here (left by a `SymlinkFile`/`SymlinkDirectory`
@@ -78,11 +71,11 @@ impl Materializer for CheckoutMaterializer {
         // Shape does not prove ownership: later expected-source checks in
         // remove_legacy_materialization must authorize removing the link.
         if let ActualState::Symlink { points_to } = &actual {
-            return Ok(Operation::Migrate {
+            return Ok(Some(Operation::Migrate {
                 from: reconstruct_symlink_intent(points_to),
                 to: MaterializationIntent::Checkout,
                 blocked: None,
-            });
+            }));
         }
 
         // A real, *non-empty* directory with no `.git`: the shape a legacy
@@ -104,7 +97,7 @@ impl Materializer for CheckoutMaterializer {
             && !entry.target.join(".git").exists()
             && fs::read_dir(&entry.target)?.next().is_some()
         {
-            return Ok(if actual::is_symlink_only(&entry.target)? {
+            return Ok(Some(if actual::is_symlink_only(&entry.target)? {
                 Operation::Migrate {
                     from: MaterializationIntent::Directory,
                     to: MaterializationIntent::Checkout,
@@ -114,9 +107,22 @@ impl Materializer for CheckoutMaterializer {
                 Operation::Conflict {
                     current: ActualState::Directory,
                 }
-            });
+            }));
         }
+        Ok(None)
+    }
+}
 
+#[async_trait(?Send)]
+impl Materializer for CheckoutMaterializer {
+    fn handles(&self, intent: &MaterializationIntent) -> bool {
+        matches!(intent, MaterializationIntent::Checkout)
+    }
+
+    fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
+        if let Some(operation) = Self::classify_layout(entry)? {
+            return Ok(operation);
+        }
         Ok(match status::git::inspect(entry)? {
             Status::Missing => Operation::Create,
             // Applied/Modified/Ahead/Behind/Diverged/Broken/Conflict all

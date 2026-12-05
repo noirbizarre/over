@@ -1564,7 +1564,9 @@ fn status_unknown_overlay_fails() -> TestResult {
         .arg(tmp.path())
         .args(["status", "does-not-exist"])
         .assert()
-        .failure();
+        .code(1)
+        .stdout("")
+        .stderr(contains("does-not-exist"));
     Ok(())
 }
 
@@ -3753,7 +3755,10 @@ fn virtual_checkout_status_and_diff_report_local_modification() -> TestResult {
         .success()
         .stdout(contains("Fully applied"))
         .stdout(contains("Changes:"))
-        .stdout(contains("M dotfiles/file.txt (unstaged)"));
+        .stdout(contains(format!(
+            "M {} (unstaged)",
+            root.path().join("file.txt").display()
+        )));
 
     Command::cargo_bin("over")?
         .arg("--home")
