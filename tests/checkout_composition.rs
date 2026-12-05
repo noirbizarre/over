@@ -1082,7 +1082,7 @@ fn reverse_add_and_commit_isolate_siblings_sharing_a_target(#[case] nested: bool
     let head = repo.head().unwrap().peel_to_tree().unwrap();
     let git = head.get_path(Path::new("apps/git/.env.d/git")).unwrap();
     let ssh = head.get_path(Path::new("apps/ssh/.env.d/ssh")).unwrap();
-    assert_eq!(repo.find_blob(git.id()).unwrap().content(), b"staged git");
+    assert_eq!(repo.find_blob(git.id()).unwrap().content(), b"later git");
     assert_eq!(repo.find_blob(ssh.id()).unwrap().content(), b"ssh\n");
     assert_eq!(
         fs::read(fixture.home.join(".env.d/git")).unwrap(),

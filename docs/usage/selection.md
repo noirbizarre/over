@@ -43,7 +43,8 @@ an ambiguous operand is not resolved by another operand. Selection does not
 bypass the operation's path, materialization, or ownership validation. Commands
 without file operands use the invocation directory.
 
-[`commit`](../commands/commit.md) selects from `--overlay`, then named paths'
+[`commit`](../commands/commit.md) selects from `--overlay` or a leading overlay
+name, then named paths'
 recorded checkout ownership, then current-directory context. Named paths must
 identify one overlay; different owners remain an error, while compatible ambiguous
 operands can offer an interactive choice. Its bounded current-directory inference

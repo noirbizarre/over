@@ -116,6 +116,14 @@ impl Fixture {
         .arg(&self.home);
         cmd
     }
+
+    fn inferred_commit_command(&self) -> Command {
+        let mut cmd = self.command("commit");
+        cmd.current_dir(&self.target)
+            .args(["--no-prompt", "--message", "selected", "--target"])
+            .arg(&self.home);
+        cmd
+    }
 }
 
 fn commit_index(repo: &git2::Repository) {
@@ -140,6 +148,100 @@ fn install_hook(fixture: &Fixture, name: &str, body: &str) {
     let path = fixture.source.join(".git/hooks").join(name);
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn naming_an_overlay_commits_all_current_owned_changes(#[case] positional: bool) {
+    let fixture = Fixture::with_paths(&["other", "deleted"]);
+    fixture.apply();
+    fs::write(fixture.target.join("file"), "staged").unwrap();
+    fixture.add();
+    fs::write(fixture.target.join("file"), "current").unwrap();
+    fs::write(fixture.target.join("other"), "unstaged").unwrap();
+    fs::remove_file(fixture.target.join("deleted")).unwrap();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    let mut index = repo.index().unwrap();
+    let sibling = index.get_path(Path::new("sibling"), 0).unwrap();
+    index
+        .add_frombuffer(&sibling, b"unrelated staging")
+        .unwrap();
+    index.write().unwrap();
+    let mut command = fixture.command("commit");
+    if positional {
+        command.arg("ov");
+    } else {
+        command.args(["--overlay", "ov"]);
+    }
+    command
+        .args(["--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    for (path, expected) in [
+        ("ov/file", b"current".as_slice()),
+        ("ov/other", b"unstaged"),
+    ] {
+        assert_eq!(
+            repo.find_blob(tree.get_path(Path::new(path)).unwrap().id())
+                .unwrap()
+                .content(),
+            expected
+        );
+    }
+    assert!(tree.get_path(Path::new("ov/deleted")).is_err());
+    assert_eq!(
+        repo.find_blob(tree.get_path(Path::new("sibling")).unwrap().id())
+            .unwrap()
+            .content(),
+        b"sibling original"
+    );
+    index.read(true).unwrap();
+    assert_eq!(
+        repo.find_blob(index.get_path(Path::new("sibling"), 0).unwrap().id)
+            .unwrap()
+            .content(),
+        b"unrelated staging"
+    );
+}
+
+#[test]
+fn a_matching_overlay_name_takes_precedence_over_a_path_but_dot_slash_selects_the_path() {
+    let fixture = Fixture::with_paths(&["ov", "other"]);
+    fixture.apply();
+    fs::write(fixture.target.join("ov"), "path edit").unwrap();
+    fs::write(fixture.target.join("other"), "other edit").unwrap();
+    fixture
+        .command("commit")
+        .current_dir(&fixture.target)
+        .args(["./ov", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    assert_eq!(
+        repo.find_blob(tree.get_path(Path::new("ov/other")).unwrap().id())
+            .unwrap()
+            .content(),
+        b"original"
+    );
+    fixture
+        .command("commit")
+        .current_dir(&fixture.target)
+        .args(["ov", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    assert_eq!(
+        repo.find_blob(tree.get_path(Path::new("ov/other")).unwrap().id())
+            .unwrap()
+            .content(),
+        b"other edit"
+    );
 }
 
 #[rstest]
@@ -246,7 +348,7 @@ fn selected_commits_tolerate_real_index_cache_refreshes() {
         "pre-commit",
         "GIT_INDEX_FILE=\"$(git rev-parse --absolute-git-dir)/index\" git update-index --index-version 4",
     );
-    fixture.commit_command().assert().success();
+    fixture.inferred_commit_command().assert().success();
     assert_ne!(fs::read(index).unwrap(), before);
     let repo = git2::Repository::open(&fixture.source).unwrap();
     let tree = repo.head().unwrap().peel_to_tree().unwrap();
@@ -452,7 +554,13 @@ fn a_pathless_commit_preserves_edits_made_after_staging() {
     fs::write(fixture.target.join("file"), "staged").unwrap();
     fixture.add();
     fs::write(fixture.target.join("file"), "later edit").unwrap();
-    fixture.commit_command().assert().success();
+    fixture
+        .command("commit")
+        .current_dir(&fixture.target)
+        .args(["--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
     assert_eq!(fs::read(fixture.source.join("ov/file")).unwrap(), b"staged");
     assert_eq!(
         fs::read(fixture.target.join("file")).unwrap(),
@@ -880,7 +988,7 @@ fn intent_to_add_preserves_unstaged_content_and_does_not_publish_empty_files() {
         .success()
         .stdout(contains("unstaged"));
     fixture
-        .commit_command()
+        .inferred_commit_command()
         .assert()
         .success()
         .stdout(contains("nothing to commit"));
@@ -897,7 +1005,7 @@ fn intent_to_add_preserves_unstaged_content_and_does_not_publish_empty_files() {
         .arg(fixture.target.join("file"))
         .assert()
         .success();
-    fixture.commit_command().assert().success();
+    fixture.inferred_commit_command().assert().success();
     let tree = repo.head().unwrap().peel_to_tree().unwrap();
     assert!(tree.get_path(Path::new("ov/new")).is_err());
     assert_eq!(fs::read(fixture.source.join("ov/new")).unwrap(), b"");

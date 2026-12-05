@@ -49,7 +49,11 @@ impl Prepared {
     }
 }
 
-pub(crate) fn prepare(entries: &[DesiredEntry], opts: &CommitOptions) -> Result<Prepared> {
+pub(crate) fn prepare(
+    entries: &[DesiredEntry],
+    opts: &CommitOptions,
+    whole_overlay: bool,
+) -> Result<Prepared> {
     let mut prepared = Prepared::default();
     if opts.paths.is_empty() {
         return Ok(prepared);
@@ -129,10 +133,25 @@ pub(crate) fn prepare(entries: &[DesiredEntry], opts: &CommitOptions) -> Result<
             {
                 continue;
             }
+            let path = managed.join(&relative);
+            if whole_overlay {
+                let old = head
+                    .get_path(&path)
+                    .ok()
+                    .map(|entry| (entry.id(), entry.filemode() as u32));
+                let staged = index.get_path(&path, 0).map(|entry| (entry.id, entry.mode));
+                // Unsupported entries are checked separately against the checkout scope and index.
+                if old
+                    .into_iter()
+                    .chain(staged)
+                    .any(|(_, mode)| !git::is_supported_mode(mode))
+                {
+                    continue;
+                }
+            }
             let selected = source.join(&relative);
             // Even a target reverted to HEAD must suppress its obsolete staged snapshot.
             prepared.selected_sources.insert(selected);
-            let path = managed.join(&relative);
             git::ensure_supported_path(&head, &index, &path)?;
             let old = tracked.get(&relative).copied();
             let indexed = index

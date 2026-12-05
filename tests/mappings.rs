@@ -518,7 +518,7 @@ fn mapped_checkout_defaults_preserve_index_and_exclude_both_routing_namespaces()
 }
 
 #[test]
-fn mapped_checkout_add_stages_snapshots_and_commit_preserves_unstaged_edits() {
+fn named_overlay_commit_records_current_mapped_checkout_contents() {
     let fixture = Fixture::new(true);
     fixture.apply();
     let file = fixture.config.join("file");
@@ -562,12 +562,12 @@ fn mapped_checkout_add_stages_snapshots_and_commit_preserves_unstaged_edits() {
         .unwrap();
     assert_eq!(
         repo.find_blob(committed.id()).unwrap().content(),
-        b"staged\n"
+        b"unstaged\n"
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), "unstaged\n");
     assert_eq!(
         fs::read_to_string(fixture.source.join("workspace/client/config/file")).unwrap(),
-        "staged\n"
+        "unstaged\n"
     );
 }
 
@@ -942,12 +942,12 @@ fn nested_target_rules_partition_checkout_staging_and_commit() {
     fixture.commit();
     assert_eq!(
         fs::read_to_string(fixture.source.join("workspace/client/config/editor/init")).unwrap(),
-        "staged\n"
+        "later edit\n"
     );
     assert_eq!(fs::read_to_string(target).unwrap(), "later edit\n");
     assert_eq!(
         fs::read_to_string(fixture.source.join("workspace/client/config/file")).unwrap(),
-        "config\n"
+        "unstaged config\n"
     );
 }
 
@@ -1082,7 +1082,7 @@ fn deployed_checkout_scopes_cannot_be_silently_changed() {
 }
 
 #[test]
-fn recursive_add_stages_multiple_units_in_one_commit_and_ignores_unselected_edits() {
+fn named_overlay_commit_records_changes_across_multiple_units() {
     let fixture = Fixture::new(true);
     fixture.apply();
     fs::write(fixture.base.join("main/file"), "main staged").unwrap();
@@ -1104,7 +1104,7 @@ fn recursive_add_stages_multiple_units_in_one_commit_and_ignores_unselected_edit
     for (path, expected) in [
         ("main/file", "main staged"),
         ("config/file", "config staged"),
-        ("etc/file", "etc\n"),
+        ("etc/file", "not selected"),
     ] {
         let entry = tree
             .get_path(&Path::new("workspace/client").join(path))
@@ -1387,7 +1387,7 @@ fn sync_advances_source_changes_but_reports_pending_local_edits_as_blocked() {
         .unwrap();
     assert_eq!(
         repo.find_blob(committed.id()).unwrap().content(),
-        b"staged snapshot"
+        b"later unstaged edit"
     );
     assert_eq!(
         fs::read_to_string(first_target).unwrap(),
