@@ -265,14 +265,11 @@ impl Materializer for VirtualCheckoutMaterializer {
             .as_ref()
             .is_some_and(|links| !links.is_empty());
         let mut final_entry = step.entry.clone();
-        let mut final_scope = scope.clone();
-        final_scope.legacy_links = None;
-        if migrating {
-            final_entry.intent = MaterializationIntent::ScopedVirtualCheckout(final_scope);
-        }
         let record = spawn_blocking(move || {
             initial::initialize(&ctx, &target, &overlay, &source, scope, |record| {
                 if migrating {
+                    final_entry.intent =
+                        MaterializationIntent::ScopedVirtualCheckout(record.scope.clone());
                     metadata::apply(&final_entry)?;
                     state::persist_initial_blocking(&target, record.clone())?;
                 }

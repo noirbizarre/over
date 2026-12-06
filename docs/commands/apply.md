@@ -18,7 +18,6 @@ Options:
   -n, --dry-run           Run without applying changes
       --read-only         Apply without source writes or persistent Over state (hooks and Git dependencies still run)
   -f, --force             Overwrite ordinary filesystem conflicts without prompting
-      --migrate-legacy-symlinks  Convert exact legacy file symlinks to projected checkouts
   -v, --verbose           Toggle verbose output
       --discard-checkout  Discard owned real checkouts, including local files and Git history
       --no-prompt         Fail on conflict instead of prompting
@@ -61,15 +60,14 @@ Options:
   conflicting directories. Checkout disposal requires separate confirmation
   or `--discard-checkout`; force alone is insufficient. Ownership and mapping
   boundaries cannot be overridden. See [Safety and recovery](../usage/safety.md).
-- When initializing a projected checkout over existing file symlinks, interactive
-  apply offers **Skip** (Enter or **S**) or **Replace** (**R**). Skip leaves the
-  affected checkout unit untouched so you can retry it. Replace installs committed
-  files at the link paths without touching their referents. For exact legacy links,
-  Over shows whether the source worktree differs from the committed files.
-  `--migrate-legacy-symlinks` preapproves exact links only; other links still require
-  a choice. `--no-prompt` refuses unresolved link conflicts, even with `--force`.
-  Use `--dry-run` to preview without making a choice. Replacement works in shared
-  targets on Unix without sudo and is unavailable with `--read-only`.
+- When initializing a projected checkout over existing file symlinks, choose
+  **Skip**, **Overwrite**, **Absorb**, or **Diff** for each conflict. Overwrite
+  replaces the link with the committed file without changing its referent. Absorb
+  and Diff read the referent; they require a regular file. A skipped file is
+  offered again on the next apply; its checkout remains initializing until all
+  skipped conflicts are resolved. `--force` overwrites
+  without prompting, while `--no-prompt` refuses unresolved conflicts. Replacement
+  works in shared targets on Unix without sudo and is unavailable with `--read-only`.
 - Generated symlink-mode files (templates or extension-stripped outputs) have no
   interactive conflict menu or Absorb/write-back choice. An unmanaged destination
   fails unless `--force` authorizes a non-directory replacement. Directory

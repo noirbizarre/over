@@ -13,7 +13,7 @@ use crate::actions::git::config::{GitRepoConfig, deserialize_git_field};
 use crate::desired::DesiredTree;
 use crate::exec::{self, Ctx};
 use crate::git_exclude;
-use crate::materialize::virtual_checkout::{initial, legacy};
+use crate::materialize::virtual_checkout::legacy;
 use crate::plan::Plan;
 use crate::ui;
 use crate::ui::{emojis, style};
@@ -532,9 +532,7 @@ impl Overlay {
                 }
             }
         }
-        let skipped = resolve_checkout_links(ctx, &desired).await?;
-        let mut publication_tree = desired.clone();
-        omit_skipped_checkouts(&mut publication_tree, &skipped);
+        let publication_tree = desired.clone();
         // Freeze the compatible graph-wide union before any participant publishes;
         // metadata-only and Noop participants still contribute independent fields.
         let mut directory_metadata = crate::plan::DirectoryMetadata::prepare(&publication_tree)?;
@@ -544,7 +542,7 @@ impl Overlay {
             for overlay in &participants {
                 let overlay_ctx = ctx.with_overlay(overlay.clone());
                 overlay
-                    .apply_own(&overlay_ctx, &mut directory_metadata, &desired, &skipped)
+                    .apply_own(&overlay_ctx, &mut directory_metadata, &desired)
                     .await?;
                 applied.push((overlay, overlay.resolve_target(&overlay_ctx)?));
             }
@@ -672,7 +670,6 @@ impl Overlay {
         ctx: &Ctx,
         metadata: &mut crate::plan::DirectoryMetadata,
         composed: &DesiredTree,
-        skipped: &HashSet<legacy::Unit>,
     ) -> Result<()> {
         let target = self.resolve_target(ctx)?;
         // Match plan output's home-relative paths instead of leaking sandbox paths.
@@ -690,9 +687,8 @@ impl Overlay {
         // provisioning so no stale migration deletes a newly cloned repository.
         let ctx_with_target =
             ctx.with_resolved_overlay(self.name.clone(), target.to_string_lossy().to_string());
-        let mut desired = DesiredTree::build_apply_own(&ctx_with_target, self)?;
+        let desired = DesiredTree::build_apply_own(&ctx_with_target, self)?;
         verify_checkout_links(composed, &desired, Some(&self.name))?;
-        omit_skipped_checkouts(&mut desired, skipped);
         let mut plan = Plan::build(&desired)?;
         if ctx.verbose || ctx.dry_run {
             ui::info(format!("{plan}")).ok();
@@ -733,8 +729,7 @@ impl Overlay {
         // it only ever touches `over`'s own marker block, never the
         // repo's tracked state.
         if !ctx.dry_run {
-            let retain_excludes = skipped.iter().any(|(overlay, _, _)| overlay == &self.name);
-            git_exclude::reconcile_applied(&desired, retain_excludes).with_context(|| {
+            git_exclude::reconcile_applied(&desired, false).with_context(|| {
                 format!(
                     "failed to reconcile git excludes for overlay '{}'",
                     self.name
@@ -769,62 +764,6 @@ fn verify_checkout_links(
         "destination symlinks changed since apply preflight; rerun to re-evaluate"
     );
     Ok(())
-}
-
-fn omit_skipped_checkouts(tree: &mut DesiredTree, skipped: &HashSet<legacy::Unit>) {
-    if !skipped.is_empty() {
-        tree.retain_entries(|entry| {
-            legacy::unit(entry).is_none_or(|unit| !skipped.contains(&unit))
-        });
-    }
-}
-
-async fn resolve_checkout_links(ctx: &Ctx, desired: &DesiredTree) -> Result<HashSet<legacy::Unit>> {
-    // Validate all affected units before asking for the first decision.
-    let mut pending = Vec::new();
-    for entry in desired.entries() {
-        if let Some(unit) = legacy::unit(entry)
-            && initial::preflight_symlink_replacements(ctx, entry)?
-        {
-            pending.push(unit);
-        }
-    }
-    let mut skipped = HashSet::new();
-    for unit in pending {
-        let overlay = &unit.0;
-        let question = format!(
-            "Replace destination symlinks for checkout {} at {}?",
-            ui::style::overlay(overlay).for_stderr(),
-            ui::style::path(unit.2.display()).for_stderr(),
-        );
-        let replace = tokio::task::spawn_blocking(move || {
-            use choisir::{ContextPosition, PromptLayout, SelectItem};
-
-            ui::prompt::Prompts::for_question(&question)
-                .select()
-                .layout(PromptLayout {
-                    keybindings_position: ContextPosition::Hidden,
-                    ..Default::default()
-                })
-                .default(0)
-                .choices([
-                    SelectItem::new(false, "Skip").shortcut('s'),
-                    SelectItem::new(true, "Replace").shortcut('r'),
-                ])
-                .interact()
-                .context("symlink replacement prompt failed")
-        })
-        .await??;
-        if !replace {
-            ui::info(format!(
-                "Skipped symlink replacement and checkout {} at {}",
-                ui::style::overlay(overlay),
-                ui::style::path(unit.2.display()),
-            ))?;
-            skipped.insert(unit);
-        }
-    }
-    Ok(skipped)
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use git2::Oid;
 
 use crate::desired::{CheckoutScope, DesiredEntry, MaterializationIntent, Provenance};
@@ -27,7 +27,6 @@ pub(crate) fn unit(entry: &DesiredEntry) -> Option<Unit> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Observation {
     payload: PathBuf,
-    exact: bool,
     committed: (Oid, i32),
     #[cfg(unix)]
     identity: unix::Identity,
@@ -40,7 +39,9 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
     let Some(paths) = &scope.projection else {
         return Ok(());
     };
-    if scope.rendered.is_some() || state::record_for_entry(entry)?.is_some() {
+    if scope.rendered.is_some()
+        || state::record_for_entry(entry)?.is_some_and(|record| !record.initializing)
+    {
         return Ok(());
     }
     let Provenance::Overlay { source, .. } = &entry.provenance else {
@@ -91,7 +92,7 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
         }
         let Some(&version) = committed.as_ref().and_then(|entries| entries.get(path)) else {
             anyhow::bail!(
-                "cannot migrate '{}': no owned committed file to install",
+                "cannot replace '{}': no owned committed file to install",
                 destination.display()
             );
         };
@@ -99,7 +100,7 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
         // roots already incorporate the mapping, and ordinary leaves keep their names.
         ensure!(
             !access.fs.is_privileged(),
-            "legacy symlink migration does not support sudo targets"
+            "symlink replacement does not support sudo targets"
         );
         links.insert(
             path.clone(),
@@ -139,10 +140,9 @@ pub(crate) fn observations(
 
 impl Observation {
     #[cfg(unix)]
-    fn capture(root: &Path, path: &Path, expected: &Path, committed: (Oid, i32)) -> Result<Self> {
+    fn capture(root: &Path, path: &Path, _expected: &Path, committed: (Oid, i32)) -> Result<Self> {
         let (identity, payload) = unix::Identity::capture(root, path)?;
         Ok(Self {
-            exact: payload.as_os_str() == expected.as_os_str(),
             payload,
             committed,
             identity,
@@ -152,10 +152,6 @@ impl Observation {
     #[cfg(not(unix))]
     fn capture(_: &Path, _: &Path, _: &Path, _: (Oid, i32)) -> Result<Self> {
         anyhow::bail!("legacy symlink migration is not supported on this platform");
-    }
-
-    pub(crate) fn is_exact(&self) -> bool {
-        self.exact
     }
 
     #[cfg(unix)]
@@ -173,80 +169,9 @@ impl Observation {
     pub(crate) fn verify_committed(&self, expected: Option<&(Oid, i32)>) -> Result<()> {
         ensure!(
             expected == Some(&self.committed),
-            "committed payload for {} changed since migration planning",
+            "committed payload for {} changed since checkout planning",
             crate::ui::style::path(self.payload.display()).for_stderr()
         );
-        Ok(())
-    }
-
-    pub(crate) fn report(
-        &self,
-        repo: &git2::Repository,
-        logical: &Path,
-        destination: &Path,
-    ) -> Result<()> {
-        if !self.exact {
-            return crate::ui::info(format!(
-                "Destination symlink {} (payload {}) is not an exact legacy link; replacing it installs the committed file and leaves its referent untouched",
-                crate::ui::style::path(destination.display()),
-                crate::ui::style::path(self.payload.display()),
-            ));
-        }
-        let bytes = crate::crypt::policy::materialized_blob(repo, logical, self.committed.0)?;
-        let difference = match self.payload.symlink_metadata() {
-            Ok(metadata) if metadata.is_file() => {
-                use std::io::Read;
-                let mut options = std::fs::OpenOptions::new();
-                options.read(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-                }
-                let mut file = options.open(&self.payload)?;
-                ensure!(
-                    file.metadata()?.is_file(),
-                    "source changed type during migration preview"
-                );
-                let mut worktree = zeroize::Zeroizing::new(Vec::new());
-                file.read_to_end(&mut worktree)?;
-                let content = worktree.as_slice() != bytes.as_slice();
-                #[cfg(unix)]
-                let executable = {
-                    use std::os::unix::fs::PermissionsExt;
-                    (metadata.permissions().mode() & 0o111 != 0) != (self.committed.1 & 0o111 != 0)
-                };
-                #[cfg(not(unix))]
-                let executable = false;
-                match (content, executable) {
-                    (true, true) => "source worktree differs in content and executable mode",
-                    (true, false) => "source worktree content differs",
-                    (false, true) => "source worktree executable mode differs",
-                    (false, false) => "source worktree matches",
-                }
-            }
-            Ok(_) => "source worktree type differs",
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                "source worktree file is missing"
-            }
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!(
-                        "inspect migration source {}",
-                        crate::ui::style::path(self.payload.display()).for_stderr()
-                    )
-                });
-            }
-        };
-        crate::ui::info(format!(
-            "Convert legacy symlink {} to committed file ({difference}; source will be left intact)",
-            crate::ui::style::path(destination.display())
-        ))?;
         Ok(())
     }
 }
@@ -303,7 +228,7 @@ mod unix {
         let relative = path.strip_prefix(root)?;
         let mut dir = open(root, DIRECTORY, Mode::empty()).with_context(|| {
             format!(
-                "legacy symlink migration requires a real checkout directory at '{}'",
+                "symlink replacement requires a real checkout directory at '{}'",
                 root.display()
             )
         })?;
@@ -318,7 +243,7 @@ mod unix {
             // Walk from the real checkout root without following any inner aliases.
             dir = openat(&dir, name, DIRECTORY, Mode::empty()).with_context(|| {
                 format!(
-                    "refusing a symlink or non-directory ancestor of legacy target '{}'",
+                    "refusing a symlink or non-directory ancestor of target '{}'",
                     path.display()
                 )
             })?;
@@ -396,7 +321,10 @@ mod unix {
                 Ok(dir)
             };
             verify().with_context(|| {
-                format!("legacy symlink '{}' changed since planning", path.display())
+                format!(
+                    "destination symlink '{}' changed since planning",
+                    path.display()
+                )
             })
         }
     }
@@ -485,7 +413,7 @@ mod unix {
                     &self.observed.identity.link,
                     &inspect_link(&self.stage, Path::new("old"), &self.observed.payload)?
                 ),
-                "legacy link changed during replacement"
+                "destination symlink changed during replacement"
             );
             after_backup()?;
             // linkat without AT_SYMLINK_FOLLOW never dereferences either leaf and fails on EEXIST.

@@ -91,6 +91,41 @@ fn inventory(path: &Path) -> Result<Inventory> {
     Ok(result)
 }
 
+fn referent_inventory(path: &Path) -> Result<Inventory> {
+    let resolved = fs::canonicalize(path)
+        .with_context(|| format!("cannot read symlink referent '{}'", path.display()))?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A substituted FIFO must not hang conflict resolution.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut file = options.open(&resolved)?;
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file(),
+        "symlink referent '{}' is not a regular file",
+        path.display()
+    );
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            0o100644
+        } else {
+            0o100755
+        }
+    };
+    #[cfg(not(unix))]
+    let mode = 0o100644;
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(BTreeMap::from([(PathBuf::new(), Node::File(bytes, mode))]))
+}
+
 fn inventory_with(path: &Path, access: &crate::target_fs::Access) -> Result<Inventory> {
     let mut result = Inventory::new();
     let mut pending = vec![PathBuf::new()];
@@ -293,7 +328,7 @@ impl Initial {
                 groups.push(Group {
                     path: obstruction,
                     before,
-                    conflict: legacy::observation(scope, path).is_none(),
+                    conflict: true,
                 });
             } else {
                 groups.push(Group {
@@ -350,57 +385,6 @@ pub(super) fn has_conflicts(entry: &DesiredEntry) -> Result<bool> {
             .iter()
             .any(|group| group.conflict),
     )
-}
-
-/// Assess the unit and report all links before the caller asks for replacement consent.
-pub(crate) fn preflight_symlink_replacements(ctx: &Context, entry: &DesiredEntry) -> Result<bool> {
-    use std::io::IsTerminal;
-
-    let scope = entry.intent.checkout_scope();
-    let Some(links) = &scope.legacy_links else {
-        return Ok(false);
-    };
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!();
-    };
-    let initial = Initial::assess(source, &entry.target, &scope)?;
-    let mut needs_confirmation = false;
-    for (relative, link) in links.iter() {
-        let destination = entry.target.join(relative);
-        let group = initial.groups.iter().find(|group| &group.path == relative);
-        let Some(group) = group else {
-            anyhow::bail!(
-                "symlink '{}' changed during apply preflight",
-                destination.display()
-            );
-        };
-        validate_group(&entry.target, group, &scope, false)?;
-        let needs_consent = !link.is_exact() || !ctx.migrate_legacy_symlinks;
-        if needs_consent && !ctx.dry_run {
-            if ctx.no_prompt || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal()
-            {
-                if link.is_exact() {
-                    anyhow::bail!(
-                        "legacy symlink conflict at '{}'; run interactively or use --migrate-legacy-symlinks",
-                        destination.display()
-                    );
-                }
-                anyhow::bail!(
-                    "symlink conflict at '{}': not an exact legacy link; run interactively to choose Skip or Replace",
-                    destination.display()
-                );
-            }
-            needs_confirmation = true;
-        }
-        link.report(&initial.repo, &initial.managed.join(relative), &destination)?;
-        if needs_consent && ctx.dry_run {
-            crate::ui::info(format!(
-                "Would ask whether to replace '{}' (default: Skip)",
-                destination.display()
-            ))?;
-        }
-    }
-    Ok(needs_confirmation)
 }
 
 // Check ancestors of holes too: replacing `a` must not delete a mapping at `a/b`.
@@ -527,7 +511,11 @@ fn initialize_with_finalize(
         .collect::<Result<Vec<_>>>()?;
     let protection = super::safety::SourceProtection::new(&initial.repo)?;
     let mut decisions = Vec::new();
+    let mut referents = BTreeMap::new();
     for group in &initial.groups {
+        // Defer errors until a content-reading choice: dangling links can still be skipped or overwritten.
+        let referent = matches!(group.before.get(Path::new("")), Some(Node::Link(_)))
+            .then(|| referent_inventory(&target.join(&group.path)));
         let mut protected = false;
         for path in initial
             .entries
@@ -561,18 +549,24 @@ fn initialize_with_finalize(
                     !protected,
                     "protected conflicts cannot create plaintext comparison directories; inspect the intended destination explicitly"
                 );
-                ensure!(
-                    !group
-                        .before
-                        .values()
-                        .any(|node| matches!(node, Node::Link(_))),
-                    "cannot diff through a symlink conflict"
-                );
                 validate_group(target, group, &scope, false)?;
                 let comparison = tempfile::tempdir()?;
                 let committed = comparison.path().join("committed");
                 write_inventory(&committed, &initial.committed_group(group)?)?;
-                if scope.access.child(&group.path, false).fs.is_privileged() {
+                if matches!(group.before.get(Path::new("")), Some(Node::Link(_))) {
+                    let existing = comparison.path().join("existing");
+                    let observed = referent
+                        .as_ref()
+                        .unwrap()
+                        .as_ref()
+                        .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+                    ensure!(
+                        referent_inventory(&target.join(&group.path))? == *observed,
+                        "symlink referent changed during conflict resolution"
+                    );
+                    write_inventory(&existing, observed)?;
+                    diff(&committed, &existing)?;
+                } else if scope.access.child(&group.path, false).fs.is_privileged() {
                     let existing = comparison.path().join("existing");
                     write_inventory(&existing, &group.before)?;
                     diff(&committed, &existing)?;
@@ -584,8 +578,28 @@ fn initialize_with_finalize(
         if matches!(choice, ConflictChoice::Overwrite | ConflictChoice::Absorb) && group.conflict {
             validate_group(target, group, &scope, false)?;
         }
+        if choice == ConflictChoice::Absorb
+            && matches!(group.before.get(Path::new("")), Some(Node::Link(_)))
+        {
+            let observed = referent.unwrap()?;
+            ensure!(
+                referent_inventory(&target.join(&group.path))? == observed,
+                "symlink referent changed during conflict resolution"
+            );
+            referents.insert(group.path.clone(), observed);
+        }
         decisions.push(choice);
     }
+    let remaining_links: legacy::Links = initial
+        .groups
+        .iter()
+        .zip(&decisions)
+        .filter(|(_, choice)| **choice == ConflictChoice::Skip)
+        .filter_map(|(group, _)| {
+            legacy::observation(&scope, &group.path).map(|link| (group.path.clone(), link.clone()))
+        })
+        .collect();
+    let incomplete = decisions.contains(&ConflictChoice::Skip);
     guard.verify()?;
     source_guard.verify()?;
     // Prompt callbacks may run arbitrary programs; no previously observed path
@@ -614,9 +628,7 @@ fn initialize_with_finalize(
                     if let Some(link) = legacy::observation(&scope, &group.path) {
                         validate_group(target, group, &scope, false)?;
                         let Some(Node::File(bytes, mode)) = contents.get(Path::new("")) else {
-                            anyhow::bail!(
-                                "legacy symlink migration requires a committed regular file"
-                            );
+                            anyhow::bail!("symlink replacement requires a committed regular file");
                         };
                         migrations.push(legacy::Replacement::prepare(
                             target,
@@ -658,7 +670,8 @@ fn initialize_with_finalize(
                     source_observations.push(source_group);
                     let scratch = crate::actions::git::diff::Scratch::new(&initial.repo)?;
                     let mut contents = BTreeMap::new();
-                    for (relative, node) in &group.before {
+                    let observed = referents.get(&group.path).unwrap_or(&group.before);
+                    for (relative, node) in observed {
                         let node = match node {
                             Node::File(bytes, mode) => {
                                 let path = join_relative(&group.path, relative);
@@ -687,6 +700,19 @@ fn initialize_with_finalize(
                         };
                         contents.insert(relative.clone(), node);
                     }
+                    #[cfg(unix)]
+                    if let Some(link) = legacy::observation(&scope, &group.path) {
+                        let Some(Node::File(bytes, mode)) = observed.get(Path::new("")) else {
+                            anyhow::bail!("symlink referent is not a regular file");
+                        };
+                        migrations.push(legacy::Replacement::prepare(
+                            target,
+                            &group.path,
+                            link,
+                            bytes,
+                            *mode,
+                        )?);
+                    }
                     prepare_update(
                         &mut regular,
                         &mut replacements,
@@ -711,7 +737,7 @@ fn initialize_with_finalize(
     // first target write; a late obstruction must not leave earlier files applied.
     let mut association = VirtualCheckoutRecord {
         generated: None,
-        initializing: false,
+        initializing: incomplete,
         overlay: overlay.into(),
         managed_path: initial.managed.clone(),
         base_oid: initial.base.to_string(),
@@ -764,6 +790,12 @@ fn initialize_with_finalize(
                 )? == group.before,
                 "virtual checkout target changed before initialization"
             );
+            if let Some(referent) = referents.get(&group.path) {
+                ensure!(
+                    referent_inventory(&target.join(&group.path))? == *referent,
+                    "symlink referent changed before initialization"
+                );
+            }
         }
         if scope.projection.is_some() {
             // Reserve before publication so another owner cannot claim a partially installed file.
@@ -783,7 +815,8 @@ fn initialize_with_finalize(
         for migration in &migrations {
             migration.verify_installed()?;
         }
-        association.scope.legacy_links = None;
+        association.scope.legacy_links =
+            (!remaining_links.is_empty()).then(|| std::sync::Arc::new(remaining_links));
         finalize(&association)?;
         Ok(())
     })();
@@ -1148,6 +1181,93 @@ mod tests {
             "keep me"
         );
         assert!(!fixture.target.path().join(".git").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_conflicts_are_decided_individually_and_diff_reads_the_referent() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = Fixture::new(&[("a", "committed a"), ("b", "committed b")]);
+        let referents = tempfile::tempdir().unwrap();
+        let referent = referents.path().join("local");
+        fs::write(&referent, "local").unwrap();
+        symlink(&referent, fixture.target.path().join("a")).unwrap();
+        symlink(&referent, fixture.target.path().join("b")).unwrap();
+        let mut choices = [
+            ConflictChoice::Diff,
+            ConflictChoice::Skip,
+            ConflictChoice::Overwrite,
+        ]
+        .into_iter();
+        initialize_with(
+            &fixture.ctx,
+            fixture.target.path(),
+            "ov",
+            &fixture.source,
+            CheckoutScope::default(),
+            |_, _| Ok(choices.next().unwrap()),
+            |committed, existing| {
+                assert_eq!(fs::read_to_string(committed)?, "committed a");
+                assert_eq!(fs::read_to_string(existing)?, "local");
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(fixture.target.path().join("a").is_symlink());
+        assert_eq!(
+            fs::read_to_string(fixture.target.path().join("b")).unwrap(),
+            "committed b"
+        );
+        assert_eq!(fs::read_to_string(referent).unwrap(), "local");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn absorbing_a_symlink_uses_the_referent_content() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = Fixture::new(&[("file", "committed")]);
+        let referents = tempfile::tempdir().unwrap();
+        let referent = referents.path().join("local");
+        fs::write(&referent, "local").unwrap();
+        symlink(&referent, fixture.target.path().join("file")).unwrap();
+        fixture.run(ConflictChoice::Absorb).unwrap();
+        assert_eq!(
+            fs::read_to_string(fixture.source.join("file")).unwrap(),
+            "local"
+        );
+        assert!(fixture.target.path().join("file").is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changing_a_symlink_referent_during_the_prompt_refuses_absorb() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = Fixture::new(&[("file", "committed")]);
+        let referents = tempfile::tempdir().unwrap();
+        let referent = referents.path().join("local");
+        fs::write(&referent, "before").unwrap();
+        symlink(&referent, fixture.target.path().join("file")).unwrap();
+        let error = initialize_with(
+            &fixture.ctx,
+            fixture.target.path(),
+            "ov",
+            &fixture.source,
+            CheckoutScope::default(),
+            |_, _| {
+                fs::write(&referent, "after")?;
+                Ok(ConflictChoice::Absorb)
+            },
+            |_, _| panic!("no diff"),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("referent changed"));
+        assert_eq!(
+            fs::read_to_string(fixture.source.join("file")).unwrap(),
+            "committed"
+        );
     }
 
     #[rstest]
