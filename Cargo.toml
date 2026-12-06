@@ -173,7 +173,7 @@ rustix = { version = "1", features = ["fs"] }
 # Already used by same-file; std's Windows link count is not stable.
 winapi-util = "0.1"
 # Already transitive via winapi-util; native ACL operations avoid shells in encryption hot paths.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
