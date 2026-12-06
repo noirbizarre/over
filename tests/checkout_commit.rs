@@ -916,7 +916,7 @@ fn interactive_message_input_starts_below_the_question_and_records_edited_text(
     // Raw, prompt-synchronized input exercises choisir's editor rather than the PTY's canonical line discipline.
     let output = Command::new("python3")
         .args(["-c", include_str!("fixtures/age-pty.py")])
-        .arg(serde_json::to_string(&[("Commit message for ", answer)]).unwrap())
+        .arg(serde_json::to_string(&[("Commit message", answer)]).unwrap())
         .arg(assert_cmd::cargo::cargo_bin!("over"))
         .arg("--home")
         .arg(&fixture.source)
@@ -946,7 +946,7 @@ fn interactive_message_input_starts_below_the_question_and_records_edited_text(
     );
     assert!(!transcript.contains("Backspace/Delete"), "{transcript}");
     assert!(!transcript.contains("Enter accept"), "{transcript}");
-    let question = transcript.split_once("Commit message for ").unwrap().1;
+    let question = transcript.split_once("Commit message").unwrap().1;
     let rows: Vec<_> = question.lines().collect();
     let editor = rows
         .iter()
@@ -984,7 +984,7 @@ fn commit_prompt_lists_only_selected_current_and_staged_checkout_files() {
     fs::write(fixture.target.join("reverted"), "original").unwrap();
     let output = Command::new("python3")
         .args(["-c", include_str!("fixtures/age-pty.py")])
-        .arg(serde_json::to_string(&[("Commit message for ", "\u{1b}")]).unwrap())
+        .arg(serde_json::to_string(&[("Commit message", "\u{1b}")]).unwrap())
         .arg(assert_cmd::cargo::cargo_bin!("over"))
         .arg("--home")
         .arg(&fixture.source)
@@ -1004,12 +1004,24 @@ fn commit_prompt_lists_only_selected_current_and_staged_checkout_files() {
     let output_text = String::from_utf8_lossy(&output.stderr);
     let transcript = console::strip_ansi_codes(&output_text);
     let transcript = transcript.replace(['\n', '\r'], "");
+    assert!(
+        transcript.contains("Changes to be committed:"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("ov:"), "{transcript}");
     for path in ["file", "other"] {
         assert_eq!(
             transcript
                 .matches(&fixture.target.join(path).display().to_string())
                 .count(),
             1,
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains(&format!(
+                "M {} (unstaged)",
+                fixture.target.join(path).display()
+            )),
             "{transcript}"
         );
     }

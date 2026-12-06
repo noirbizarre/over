@@ -496,7 +496,13 @@ async fn commit_virtual_checkout_interactively(
     entry: &DesiredEntry,
     opts: &SyncOptions,
 ) -> Result<SyncOutcome> {
-    commit_virtual_checkout_with_prompt(entry, opts, prompt_virtual_checkout_commit).await
+    commit_virtual_checkout_with_prompt(entry, opts, |files, path| {
+        let crate::desired::Provenance::Overlay { overlay, .. } = &entry.provenance else {
+            anyhow::bail!("virtual checkout has no overlay provenance");
+        };
+        prompt_virtual_checkout_commit(files, path, overlay)
+    })
+    .await
 }
 
 async fn commit_virtual_checkout_with_prompt(
@@ -572,6 +578,7 @@ async fn commit_virtual_checkout_with_prompt(
 fn prompt_virtual_checkout_commit(
     files: &[vc_git::FileChange],
     path: &Path,
+    overlay: &str,
 ) -> Result<Option<String>> {
     let count = files.len();
     let prompts = Prompts::default();
@@ -590,15 +597,17 @@ fn prompt_virtual_checkout_commit(
     if !confirmed {
         return Ok(None);
     }
-    let mut paths: Vec<_> = files.iter().map(|file| path.join(&file.path)).collect();
-    paths.sort();
-    paths.dedup();
-    let files = paths
+    let mut changes: Vec<_> = files
         .iter()
-        .map(|path| format!("  {}", crate::ui::style::path(path.display()).for_stderr()))
-        .collect::<Vec<_>>()
-        .join("\n");
-    crate::ui::message_input(&format!("Commit message\n{files}"))
+        .map(|file| commit::PendingChange {
+            path: path.join(&file.path),
+            kind: file.kind,
+            staged: true,
+        })
+        .collect();
+    changes.sort_by(|a, b| a.path.cmp(&b.path));
+    changes.dedup_by(|a, b| a.path == b.path);
+    crate::ui::message_input(&crate::ui::commit_summary(overlay, &changes))
         .map(Some)
         .map_err(|e| anyhow!("commit message prompt failed: {}", e))
 }
