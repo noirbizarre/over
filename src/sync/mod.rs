@@ -502,7 +502,7 @@ async fn commit_virtual_checkout_interactively(
 async fn commit_virtual_checkout_with_prompt(
     entry: &DesiredEntry,
     opts: &SyncOptions,
-    prompt: impl FnOnce(usize, &Path) -> Result<Option<String>>,
+    prompt: impl FnOnce(&[vc_git::FileChange], &Path) -> Result<Option<String>>,
 ) -> Result<SyncOutcome> {
     let path = entry.target.clone();
     // Consent must refer to the HEAD/index inspected before either prompt can pause execution.
@@ -531,7 +531,7 @@ async fn commit_virtual_checkout_with_prompt(
         });
     }
 
-    let Some(message) = prompt(pending.len(), &path)? else {
+    let Some(message) = prompt(&pending, &path)? else {
         return Ok(SyncOutcome::Blocked {
             path,
             reason: "local changes not committed (declined)".to_string(),
@@ -569,7 +569,11 @@ async fn commit_virtual_checkout_with_prompt(
     }
 }
 
-fn prompt_virtual_checkout_commit(count: usize, path: &Path) -> Result<Option<String>> {
+fn prompt_virtual_checkout_commit(
+    files: &[vc_git::FileChange],
+    path: &Path,
+) -> Result<Option<String>> {
+    let count = files.len();
     let prompts = Prompts::default();
     let confirmed = prompts
         .confirm()
@@ -586,7 +590,15 @@ fn prompt_virtual_checkout_commit(count: usize, path: &Path) -> Result<Option<St
     if !confirmed {
         return Ok(None);
     }
-    crate::ui::message_input("Commit message")
+    let mut paths: Vec<_> = files.iter().map(|file| path.join(&file.path)).collect();
+    paths.sort();
+    paths.dedup();
+    let files = paths
+        .iter()
+        .map(|path| format!("  {}", crate::ui::style::path(path.display()).for_stderr()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    crate::ui::message_input(&format!("Commit message\n{files}"))
         .map(Some)
         .map_err(|e| anyhow!("commit message prompt failed: {}", e))
 }
@@ -992,8 +1004,8 @@ mod tests {
         target.child("a.txt").write_str("approved").unwrap();
         let mut head = repo.head().unwrap().target();
         let result =
-            commit_virtual_checkout_with_prompt(&entry, &SyncOptions::default(), |count, _| {
-                assert_eq!(count, 1);
+            commit_virtual_checkout_with_prompt(&entry, &SyncOptions::default(), |files, _| {
+                assert_eq!(files.len(), 1);
                 if change == "index" {
                     index.add_frombuffer(&selected, b"not approved").unwrap();
                     index.write().unwrap();
