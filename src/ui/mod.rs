@@ -17,6 +17,7 @@ pub(crate) fn message_input(question: &str) -> anyhow::Result<String> {
         .input::<String>()
         .layout(choisir::PromptLayout {
             input_position: choisir::InputPosition::Below,
+            keybindings_position: choisir::ContextPosition::Hidden,
             ..Default::default()
         })
         .allow_empty(true)

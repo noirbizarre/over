@@ -224,7 +224,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let preflight_options = options.clone();
     let preflight_ctx = ctx.clone();
     let preflight_overlay = overlay.clone();
-    let (pending, conflicting_files, snapshot, reverse) =
+    let (pending_paths, conflicting_files, snapshot, reverse) =
         tokio::task::spawn_blocking(move || -> Result<_> {
             let _ownership = crate::materialize::virtual_checkout::state::mutation_guard()?;
             commit::reverse_patch::recover(&preflight_entries)?;
@@ -249,9 +249,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             )?;
             reverse.ordinary =
                 commit::ordinary::prepare(&preflight_entries, &preflight_options, whole_overlay)?;
-            let pending = !reverse.files.is_empty()
-                || !reverse.ordinary.files.is_empty()
-                || commit::pending(&preflight_entries, &preflight_options, &reverse)?;
+            let pending_paths =
+                commit::pending_paths(&preflight_entries, &preflight_options, &reverse)?;
             let conflicts = preflight_entries
                 .iter()
                 .map(|entry| {
@@ -265,12 +264,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 commit::snapshot(&preflight_entries)? == snapshot,
                 "source HEAD or index changed while preparing the commit; retry the command"
             );
-            Ok((pending, conflicts, snapshot, reverse))
+            Ok((pending_paths, conflicts, snapshot, reverse))
         })
         .await??;
     let outcome = if !conflicting_files.is_empty() {
         CommitOutcome::Blocked { conflicting_files }
-    } else if !pending {
+    } else if pending_paths.is_empty() {
         if reverse.conflicts.is_empty() {
             CommitOutcome::NothingToCommit
         } else {
@@ -281,7 +280,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             }
         }
     } else {
-        let message = resolve_message(args, &target)?;
+        let message = resolve_message(args, &target, &pending_paths)?;
         options.message = message;
         commit::commit_entries_prepared(&owned_entries, &options, Some(snapshot), Some(reverse))
             .await?
@@ -304,16 +303,26 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 /// through); otherwise ask interactively, allowing an empty answer to mean
 /// the same "use the default" (never forces the user to type something
 /// just to accept the default).
-fn resolve_message(args: &Params, target: &std::path::Path) -> Result<Option<String>> {
+fn resolve_message(
+    args: &Params,
+    target: &std::path::Path,
+    files: &[PathBuf],
+) -> Result<Option<String>> {
     if let Some(message) = &args.message {
         return Ok(Some(message.clone()));
     }
     if args.no_prompt {
         return Ok(None);
     }
+    let files = files
+        .iter()
+        .map(|path| format!("  {}", style::path(path.display()).for_stderr()))
+        .collect::<Vec<_>>()
+        .join("\n");
     let input = ui::message_input(&format!(
-        "Commit message for {}",
-        style::path(target.display()).for_stderr()
+        "Commit message for {}\n{}",
+        style::path(target.display()).for_stderr(),
+        files
     ))
     .map_err(|e| anyhow!("commit message prompt cancelled: {}", e))?;
     Ok(if input.trim().is_empty() {
