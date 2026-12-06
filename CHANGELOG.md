@@ -4,6 +4,41 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0](https://github.com/noirbizarre/over/compare/0.11.4..0.12.0) - 2026-12-06
+
+### 💫 Features
+
+- Accept multiple overlays and paths in `status` and `diff` ([#431](https://github.com/noirbizarre/over/issues/431)) - ([472b4f7](https://github.com/noirbizarre/over/commit/472b4f76e1e36c46ee8ee16c28a8e54159fa1742))
+
+### 🐛 Bug Fixes
+
+- **apply** Resolve destination symlink conflicts per file ([#439](https://github.com/noirbizarre/over/issues/439)) - ([2e6cc1c](https://github.com/noirbizarre/over/commit/2e6cc1c03f3148139536919d4087492dfb2eed27))
+- **cli** Alphabetize help commands ([#434](https://github.com/noirbizarre/over/issues/434)) - ([e24ef7e](https://github.com/noirbizarre/over/commit/e24ef7e5a7eef42421554f569e0caca14ef83136))
+- **commit** Summarize changes in message prompts ([#441](https://github.com/noirbizarre/over/issues/441)) - ([cb57b42](https://github.com/noirbizarre/over/commit/cb57b42c51e8127635577fa5395f5abd17a34a74))
+- **commit** Show selected files in commit prompt ([#440](https://github.com/noirbizarre/over/issues/440)) - ([9b7e32f](https://github.com/noirbizarre/over/commit/9b7e32f74128913d2b733e3c386cc514527601a4))
+- **commit** Commit all changes when an overlay is named ([#438](https://github.com/noirbizarre/over/issues/438)) - ([be6e1de](https://github.com/noirbizarre/over/commit/be6e1debae24722847588241faa5093c817f74a1))
+- **diff** Continue displaying changes after overlay errors ([#430](https://github.com/noirbizarre/over/issues/430)) - ([103d9d9](https://github.com/noirbizarre/over/commit/103d9d9fb1c80a8001a98b789b98ebccb28930ca))
+- **doctor** Color paths in environment diagnostics ([#433](https://github.com/noirbizarre/over/issues/433)) - ([dc9a88b](https://github.com/noirbizarre/over/commit/dc9a88bdddf8cf8a45dcb2147440539af8d4f255))
+- **lint** Clarify diagnostics and format paths ([#435](https://github.com/noirbizarre/over/issues/435)) - ([bc2ffad](https://github.com/noirbizarre/over/commit/bc2ffad2dc052455bc10d95b85706cc9c9b85926))
+- **status** Preserve partial results and clarify reconciliation ([#426](https://github.com/noirbizarre/over/issues/426)) - ([d2d3263](https://github.com/noirbizarre/over/commit/d2d326315dd643292d1cd6fa2ceae3d021133cf2))
+- **ui** Display conflict choices vertically ([#436](https://github.com/noirbizarre/over/issues/436)) - ([31e79c9](https://github.com/noirbizarre/over/commit/31e79c94f5381dc0fc0c4c5d4aa737f8d4cce1f2))
+- **ui** Simplify checkout replacement prompt ([#429](https://github.com/noirbizarre/over/issues/429)) - ([677c229](https://github.com/noirbizarre/over/commit/677c229cad901a9194219ce879621fe27038e9a9))
+- **ui** Unify path and overlay presentation ([#428](https://github.com/noirbizarre/over/issues/428)) - ([65492ee](https://github.com/noirbizarre/over/commit/65492ee6e943e276f86241969ecd0e4b9812bdd8))
+
+### 📚 Documentation
+
+- Resolve consistency review findings ([#437](https://github.com/noirbizarre/over/issues/437)) - ([22be9ff](https://github.com/noirbizarre/over/commit/22be9ffa397be07ed287ba708b12c85592b310bb))
+- Fix Git reference link - ([d41d4e9](https://github.com/noirbizarre/over/commit/d41d4e9a55116ca52246ba91c9995b2bb10d575c))
+- Clarify scoped recovery journals - ([1ebd761](https://github.com/noirbizarre/over/commit/1ebd761f708cfe46d10f1a24ca50d8ac0edd4a46))
+- Correct typed value module description - ([bbf8842](https://github.com/noirbizarre/over/commit/bbf8842f98c6c8d611c9df75a3545592f1ab187c))
+- Mark path-only templating decision superseded - ([578f855](https://github.com/noirbizarre/over/commit/578f8551a24922bd4db3316064543a11428ebbd8))
+- Clarify worktree provisioning defaults - ([4baadaa](https://github.com/noirbizarre/over/commit/4baadaa55dce0b7c8d0065d7f8f56fbaec8da148))
+- List Flatpak typed template fields - ([a89fabd](https://github.com/noirbizarre/over/commit/a89fabd5884b14adcf96b33e7151d0f1ceecf613))
+- Clarify target inference tie handling - ([8a3c6c6](https://github.com/noirbizarre/over/commit/8a3c6c62692eca9598ae1bd2327dc80dd7f09eec))
+- Clarify template context scopes - ([21d6115](https://github.com/noirbizarre/over/commit/21d611530d3e554d2e3e54053f4fd965ca0174bd))
+- Clarify no-path commit selection - ([354eab1](https://github.com/noirbizarre/over/commit/354eab136fb298eea36dfa555770dff87446f579))
+- Use mise tasks in agent guidance ([#432](https://github.com/noirbizarre/over/issues/432)) - ([02c43d0](https://github.com/noirbizarre/over/commit/02c43d0eeb124a26d8fb8a49a34a8876f9aff6ef))
+
 ## [0.11.4](https://github.com/noirbizarre/over/compare/0.11.3..0.11.4) - 2026-12-05
 
 ### 🐛 Bug Fixes
