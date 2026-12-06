@@ -53,13 +53,26 @@ pub(crate) fn selects(entry: &DesiredEntry, path: &std::path::Path, paths: &[Pat
         })
 }
 
-/// Preflight uses the same path filter as execution, so no-op selections never prompt.
-pub(crate) fn pending(
+/// Preflight uses the same path filter as execution, so the preview matches publication.
+pub(crate) fn pending_paths(
     entries: &[DesiredEntry],
     opts: &CommitOptions,
     reverse: &reverse_patch::Prepared,
-) -> Result<bool> {
-    let mut pending = false;
+) -> Result<Vec<PathBuf>> {
+    let mut paths = std::collections::BTreeSet::new();
+    paths.extend(
+        reverse
+            .ordinary
+            .files
+            .iter()
+            .map(|file| file.target.join(&file.relative)),
+    );
+    paths.extend(
+        reverse
+            .files
+            .iter()
+            .map(|file| file.target.join(&file.destination)),
+    );
     for entry in entries {
         let Provenance::Overlay { source, .. } = &entry.provenance else {
             continue;
@@ -68,19 +81,22 @@ pub(crate) fn pending(
         let scope = entry.intent.checkout_scope();
         let selected = |path: &std::path::Path| selects(entry, path, &opts.paths);
         git::ensure_supported_staged_selected(&repo, &managed, &scope, &selected)?;
-        pending |= git::staged_changes_selected(&repo, &managed, &scope, &selected)?
-            .iter()
-            .any(|change| {
-                !reverse
-                    .selected_sources
-                    .contains(&source.join(&change.path))
-                    && !reverse
-                        .ordinary
+        paths.extend(
+            git::staged_changes_selected(&repo, &managed, &scope, &selected)?
+                .into_iter()
+                .filter(|change| {
+                    !reverse
                         .selected_sources
                         .contains(&source.join(&change.path))
-            });
+                        && !reverse
+                            .ordinary
+                            .selected_sources
+                            .contains(&source.join(&change.path))
+                })
+                .map(|change| entry.target.join(change.path)),
+        );
     }
-    Ok(pending)
+    Ok(paths.into_iter().collect())
 }
 
 /// Capture publication inputs before prompting; never publish a silently changed index.

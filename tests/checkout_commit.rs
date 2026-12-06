@@ -924,6 +924,8 @@ fn interactive_message_input_starts_below_the_question_and_records_edited_text(
         .arg(&fixture.home)
         .arg("file")
         .env("XDG_STATE_HOME", fixture.temp.path().join("state"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", fixture.temp.path().join("gitconfig"))
         .env("OVER_TEST_PTY_RAW_INPUT", "1")
         .env("OVER_TEST_PTY_SPLIT_STDOUT", "1")
         .env("NO_COLOR", "1")
@@ -936,6 +938,14 @@ fn interactive_message_input_starts_below_the_question_and_records_edited_text(
     assert_ne!(output.status.code(), Some(124), "{transcript}");
     assert_ne!(output.status.code(), Some(125), "{transcript}");
     assert_eq!(output.status.success(), expected.is_some(), "{transcript}");
+    assert!(
+        transcript
+            .replace(['\n', '\r'], "")
+            .contains(&fixture.target.join("file").display().to_string()),
+        "{transcript}"
+    );
+    assert!(!transcript.contains("Backspace/Delete"), "{transcript}");
+    assert!(!transcript.contains("Enter accept"), "{transcript}");
     let question = transcript.split_once("Commit message for ").unwrap().1;
     let rows: Vec<_> = question.lines().collect();
     let editor = rows
@@ -958,6 +968,56 @@ fn interactive_message_input_starts_below_the_question_and_records_edited_text(
     } else {
         assert_eq!(repo.head().unwrap().target(), head);
         assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
+    }
+}
+
+#[test]
+fn commit_prompt_lists_only_selected_current_and_staged_checkout_files() {
+    let fixture = Fixture::with_paths(&["other", "excluded", "reverted"]);
+    fixture.apply();
+    for path in ["file", "excluded", "reverted"] {
+        fs::write(fixture.target.join(path), "staged").unwrap();
+    }
+    fixture.add();
+    fs::write(fixture.target.join("file"), "current").unwrap();
+    fs::write(fixture.target.join("other"), "current").unwrap();
+    fs::write(fixture.target.join("reverted"), "original").unwrap();
+    let output = Command::new("python3")
+        .args(["-c", include_str!("fixtures/age-pty.py")])
+        .arg(serde_json::to_string(&[("Commit message for ", "\u{1b}")]).unwrap())
+        .arg(assert_cmd::cargo::cargo_bin!("over"))
+        .arg("--home")
+        .arg(&fixture.source)
+        .args(["commit", "--overlay", "ov", "--target"])
+        .arg(&fixture.home)
+        .args(["file", "other", "reverted"])
+        .env("XDG_STATE_HOME", fixture.temp.path().join("state"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", fixture.temp.path().join("gitconfig"))
+        .env("OVER_TEST_PTY_RAW_INPUT", "1")
+        .env("OVER_TEST_PTY_SPLIT_STDOUT", "1")
+        .env("NO_COLOR", "1")
+        .env("TERM", "xterm")
+        .timeout(std::time::Duration::from_secs(25))
+        .output()
+        .unwrap();
+    let output_text = String::from_utf8_lossy(&output.stderr);
+    let transcript = console::strip_ansi_codes(&output_text);
+    let transcript = transcript.replace(['\n', '\r'], "");
+    for path in ["file", "other"] {
+        assert_eq!(
+            transcript
+                .matches(&fixture.target.join(path).display().to_string())
+                .count(),
+            1,
+            "{transcript}"
+        );
+    }
+    for path in ["excluded", "reverted"] {
+        assert!(
+            !transcript.contains(&fixture.target.join(path).display().to_string()),
+            "{transcript}"
+        );
     }
 }
 
