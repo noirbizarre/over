@@ -145,16 +145,6 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         );
     }
 
-    ui::info(format!(
-        "{} {} {} {} {}",
-        emojis::PACKAGE,
-        style::heading("Overlay"),
-        style::overlay(&overlay.name),
-        style::white_b("->"),
-        style::path(target.display()),
-    ))
-    .ok();
-
     let mut needs_attention = false;
     let owned_entries: Vec<_> = checkout_entries.into_iter().cloned().collect();
     let cwd = ctx.absolute_path(std::path::Path::new("."))?;
@@ -250,7 +240,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             reverse.ordinary =
                 commit::ordinary::prepare(&preflight_entries, &preflight_options, whole_overlay)?;
             let pending_paths =
-                commit::pending_paths(&preflight_entries, &preflight_options, &reverse)?;
+                commit::pending_changes(&preflight_entries, &preflight_options, &reverse)?;
             let conflicts = preflight_entries
                 .iter()
                 .map(|entry| {
@@ -267,6 +257,21 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             Ok((pending_paths, conflicts, snapshot, reverse))
         })
         .await??;
+    if args.message.is_some()
+        || args.no_prompt
+        || pending_paths.is_empty()
+        || !conflicting_files.is_empty()
+    {
+        ui::info(format!(
+            "{} {} {} {} {}",
+            emojis::PACKAGE,
+            style::heading("Overlay"),
+            style::overlay(&overlay.name),
+            style::white_b("->"),
+            style::path(target.display()),
+        ))
+        .ok();
+    }
     let outcome = if !conflicting_files.is_empty() {
         CommitOutcome::Blocked { conflicting_files }
     } else if pending_paths.is_empty() {
@@ -280,7 +285,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             }
         }
     } else {
-        let message = resolve_message(args, &target, &pending_paths)?;
+        let message = resolve_message(args, &overlay.name, &pending_paths)?;
         options.message = message;
         commit::commit_entries_prepared(&owned_entries, &options, Some(snapshot), Some(reverse))
             .await?
@@ -305,8 +310,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 /// just to accept the default).
 fn resolve_message(
     args: &Params,
-    target: &std::path::Path,
-    files: &[PathBuf],
+    overlay: &str,
+    files: &[commit::PendingChange],
 ) -> Result<Option<String>> {
     if let Some(message) = &args.message {
         return Ok(Some(message.clone()));
@@ -314,17 +319,8 @@ fn resolve_message(
     if args.no_prompt {
         return Ok(None);
     }
-    let files = files
-        .iter()
-        .map(|path| format!("  {}", style::path(path.display()).for_stderr()))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let input = ui::message_input(&format!(
-        "Commit message for {}\n{}",
-        style::path(target.display()).for_stderr(),
-        files
-    ))
-    .map_err(|e| anyhow!("commit message prompt cancelled: {}", e))?;
+    let input = ui::message_input(&ui::commit_summary(overlay, files))
+        .map_err(|e| anyhow!("commit message prompt cancelled: {}", e))?;
     Ok(if input.trim().is_empty() {
         None
     } else {

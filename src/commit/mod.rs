@@ -53,26 +53,42 @@ pub(crate) fn selects(entry: &DesiredEntry, path: &std::path::Path, paths: &[Pat
         })
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct PendingChange {
+    pub path: PathBuf,
+    pub kind: git::FileChangeKind,
+    pub staged: bool,
+}
+
 /// Preflight uses the same path filter as execution, so the preview matches publication.
-pub(crate) fn pending_paths(
+pub(crate) fn pending_changes(
     entries: &[DesiredEntry],
     opts: &CommitOptions,
     reverse: &reverse_patch::Prepared,
-) -> Result<Vec<PathBuf>> {
-    let mut paths = std::collections::BTreeSet::new();
-    paths.extend(
-        reverse
-            .ordinary
-            .files
-            .iter()
-            .map(|file| file.target.join(&file.relative)),
-    );
-    paths.extend(
-        reverse
-            .files
-            .iter()
-            .map(|file| file.target.join(&file.destination)),
-    );
+) -> Result<Vec<PendingChange>> {
+    let mut paths = std::collections::BTreeMap::new();
+    for file in &reverse.ordinary.files {
+        let path = file.target.join(&file.relative);
+        paths.insert(
+            path.clone(),
+            PendingChange {
+                path,
+                kind: file.kind,
+                staged: false,
+            },
+        );
+    }
+    for file in &reverse.files {
+        let path = file.target.join(&file.destination);
+        paths.insert(
+            path.clone(),
+            PendingChange {
+                path,
+                kind: git::FileChangeKind::Modified,
+                staged: false,
+            },
+        );
+    }
     for entry in entries {
         let Provenance::Overlay { source, .. } = &entry.provenance else {
             continue;
@@ -81,22 +97,27 @@ pub(crate) fn pending_paths(
         let scope = entry.intent.checkout_scope();
         let selected = |path: &std::path::Path| selects(entry, path, &opts.paths);
         git::ensure_supported_staged_selected(&repo, &managed, &scope, &selected)?;
-        paths.extend(
-            git::staged_changes_selected(&repo, &managed, &scope, &selected)?
-                .into_iter()
-                .filter(|change| {
-                    !reverse
+        for change in git::staged_changes_selected(&repo, &managed, &scope, &selected)?
+            .into_iter()
+            .filter(|change| {
+                !reverse
+                    .selected_sources
+                    .contains(&source.join(&change.path))
+                    && !reverse
+                        .ordinary
                         .selected_sources
                         .contains(&source.join(&change.path))
-                        && !reverse
-                            .ordinary
-                            .selected_sources
-                            .contains(&source.join(&change.path))
-                })
-                .map(|change| entry.target.join(change.path)),
-        );
+            })
+        {
+            let path = entry.target.join(change.path);
+            paths.entry(path.clone()).or_insert(PendingChange {
+                path,
+                kind: change.kind,
+                staged: true,
+            });
+        }
     }
-    Ok(paths.into_iter().collect())
+    Ok(paths.into_values().collect())
 }
 
 /// Capture publication inputs before prompting; never publish a silently changed index.

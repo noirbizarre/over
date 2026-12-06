@@ -4349,12 +4349,14 @@ fn sync_can_commit_an_ordinary_sibling_with_consent_without_recording_generated_
     let transcript = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{transcript}");
     assert!(transcript.contains("1 staged file"), "{transcript}");
-    let message_prompt = transcript.split_once("Commit message").unwrap().1;
+    let message_prompt = transcript.split_once("Changes to be committed:").unwrap().1;
     assert!(!message_prompt.contains("Backspace/Delete"), "{transcript}");
     assert!(
         message_prompt.contains(&fixture.target.join("plain").display().to_string()),
         "{transcript}"
     );
+    assert!(message_prompt.contains("app:"), "{transcript}");
+    assert!(message_prompt.contains("(staged)"), "{transcript}");
     assert!(
         !message_prompt.contains(&fixture.target.join("config").display().to_string()),
         "{transcript}"
