@@ -83,11 +83,19 @@ fn conflict_menu<'a>(
     target: &Path,
     source_read_only: bool,
 ) -> Select<'a, ConflictChoice> {
-    let prompt = format!(
-        "Conflict: {} already exists (overlay source: {})",
-        style::path(short_path(&target.to_string_lossy())),
-        style::path(short_path(&source.to_string_lossy())),
-    );
+    let prompt = if let Ok(link) = std::fs::read_link(target) {
+        format!(
+            "Destination symlink {} exists (link to {})",
+            style::path(short_path(&target.to_string_lossy())).for_stderr(),
+            style::path(short_path(&link.to_string_lossy())).for_stderr(),
+        )
+    } else {
+        format!(
+            "Conflict: {} already exists (overlay source: {})",
+            style::path(short_path(&target.to_string_lossy())),
+            style::path(short_path(&source.to_string_lossy())),
+        )
+    };
     prompts
         .select()
         .with_prompt(prompt)

@@ -495,7 +495,7 @@ fn migrating_a_legacy_symlink_directory_to_checkout_preserves_newly_ignored_link
         "target = '~/target'\n[[rules]]\npath = 'app'\nmode = 'checkout'\n",
     );
     let diagnostic = if cfg!(unix) {
-        "legacy symlink conflict"
+        "virtual checkout conflict"
     } else {
         "unapply the old layout first"
     };
@@ -513,7 +513,7 @@ fn migrating_a_legacy_symlink_directory_to_checkout_preserves_newly_ignored_link
     {
         fixture
             .command("apply")
-            .args(["ov", "--migrate-legacy-symlinks", "--no-prompt", "--target"])
+            .args(["ov", "--force", "--no-prompt", "--target"])
             .arg(&fixture.home)
             .assert()
             .success();

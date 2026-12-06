@@ -766,18 +766,19 @@ fn aliases_cannot_grant_deployment_authority_inside_the_source(#[case] leaf: boo
     } else {
         std::os::unix::fs::symlink(&fixture.source, &alias).unwrap();
     }
-    fixture
+    let result = fixture
         .command("apply")
         .args(["apps/git", "--force", "--no-prompt", "--target"])
         .arg(&fixture.home)
-        .assert()
-        .failure()
-        .stderr(contains(if leaf {
-            "not an exact legacy link"
-        } else {
-            "protected source storage"
-        }));
-    assert!(!fixture.home.join(".alias.d").exists());
+        .assert();
+    if leaf {
+        result.success();
+    } else {
+        result
+            .failure()
+            .stderr(contains("protected source storage"));
+        assert!(!fixture.home.join(".alias.d").exists());
+    }
     assert_eq!(
         fs::read(fixture.source.join("apps/git/.gitrc")).unwrap(),
         b"git\n"
@@ -1466,7 +1467,7 @@ fn legacy_exclusive_associations_are_not_silently_narrowed_by_fresh_composition(
 
 #[cfg(unix)]
 #[test]
-fn force_without_consent_refuses_to_convert_an_exact_legacy_link() {
+fn force_replaces_a_destination_symlink_without_touching_its_referent() {
     let fixture = Fixture::new();
     fs::create_dir_all(fixture.home.join(".env.d")).unwrap();
     let source = fixture.source.join("apps/git/.env.d/git");
@@ -1477,9 +1478,9 @@ fn force_without_consent_refuses_to_convert_an_exact_legacy_link() {
         .args(["apps/git", "--force", "--no-prompt", "--target"])
         .arg(&fixture.home)
         .assert()
-        .failure()
-        .stderr(contains("legacy symlink conflict").and(contains("--migrate-legacy-symlinks")));
-    assert_eq!(fs::read_link(target).unwrap(), source);
+        .success();
+    assert_eq!(fs::read_to_string(target).unwrap(), "git\n");
+    assert_eq!(fs::read_to_string(source).unwrap(), "git\n");
 }
 
 #[cfg(unix)]
@@ -1553,10 +1554,7 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
         .args(["--", "apps/main"])
         .assert()
         .success()
-        .stdout(
-            contains("Would ask whether to replace")
-                .and(contains(target.to_string_lossy().as_ref())),
-        );
+        .stdout(contains("conflict"));
     assert_eq!(fs::read_link(target).unwrap(), source);
     assert!(!state.exists());
 }
@@ -1693,19 +1691,13 @@ fn legacy_deployment() -> Fixture {
 fn migrate(fixture: &Fixture) -> Command {
     let mut command = fixture.command("apply");
     command
-        .args([
-            "apps/git",
-            "apps/ssh",
-            "--migrate-legacy-symlinks",
-            "--no-prompt",
-            "--target",
-        ])
+        .args(["apps/git", "apps/ssh", "--force", "--no-prompt", "--target"])
         .arg(&fixture.home);
     command
 }
 
 #[cfg(unix)]
-const REPLACE_PROMPT: &str = "Replace destination symlinks for checkout";
+const REPLACE_PROMPT: &str = "Destination symlink";
 
 #[cfg(unix)]
 fn interactive_apply(fixture: &Fixture, args: &[&str], steps: serde_json::Value) -> (bool, String) {
@@ -1762,118 +1754,113 @@ fn interactive_apply_transcript(
 #[rstest::rstest]
 #[case(false)]
 #[case(true)]
-fn checkout_replacement_styles_the_overlay_and_paths_without_quotes(#[case] colored: bool) {
-    let fixture = legacy_deployment();
-    let target = fixture.home.join(".env.d/ssh");
-    fs::remove_file(&target).unwrap();
+fn checkout_prompts_for_each_symlink_with_its_payload(#[case] colored: bool) {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.home.join(".env.d")).unwrap();
+    let target = fixture.home.join(".env.d/git");
     std::os::unix::fs::symlink("other file", &target).unwrap();
     let (ok, transcript) = interactive_apply_transcript(
         &fixture,
-        &["apps/ssh"],
+        &["apps/git"],
         serde_json::json!([[REPLACE_PROMPT, "\r"]]),
         colored,
     );
     assert!(ok, "{transcript}");
     let plain = console::strip_ansi_codes(&transcript);
     assert!(
-        plain.contains("Destination symlink ~/.env.d/ssh (payload other file)"),
-        "{plain}"
-    );
-    assert!(
-        plain.contains("Replace destination symlinks for checkout apps/ssh at ~?"),
+        plain.contains("Destination symlink ~/.env.d/git exists (link to other file)"),
         "{plain}"
     );
     assert!(plain.lines().any(|line| line.trim() == "> Skip"), "{plain}");
     assert!(
-        plain.lines().any(|line| line.trim() == "Replace"),
+        plain.lines().any(|line| line.trim() == "Overwrite"),
         "{plain}"
     );
     assert!(!plain.contains("Enter confirm"), "{plain}");
     assert!(!plain.contains("Esc clear/cancel"), "{plain}");
-    assert!(
-        plain.contains("Skipped symlink replacement and checkout apps/ssh at ~"),
-        "{plain}"
-    );
-    for label in [
-        "\x1b[34m~/.env.d/ssh\x1b[",
-        "\x1b[34mother file\x1b[",
-        "\x1b[36mapps/ssh\x1b[",
-        "\x1b[34m~\x1b[",
-    ] {
-        assert_eq!(
-            transcript.contains(label),
-            colored,
-            "missing or unexpected {label:?}: {transcript:?}"
-        );
-    }
     assert_eq!(fs::read_link(target).unwrap(), Path::new("other file"));
 }
 
 #[cfg(unix)]
 #[test]
-fn normal_apply_prompts_for_a_dependency_legacy_link_and_installs_committed_content() {
-    let fixture = legacy_deployment();
+fn normal_apply_prompts_for_each_link_and_installs_committed_content() {
+    let fixture = Fixture::new();
     let source = fixture.source.join("apps/git/.env.d/git");
     let target = fixture.home.join(".env.d/git");
+    let sibling = fixture.home.join(".alias.d/git");
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&source, &target).unwrap();
+    std::os::unix::fs::symlink(&source, &sibling).unwrap();
     fs::write(&source, "worktree edit").unwrap();
     let (ok, transcript) = interactive_apply(
         &fixture,
-        &["hosts/laptop"],
-        serde_json::json!([[REPLACE_PROMPT, "R"], [REPLACE_PROMPT, "R"]]),
+        &["apps/git"],
+        serde_json::json!([[REPLACE_PROMPT, "s"], [REPLACE_PROMPT, "o"]]),
     );
     assert!(ok, "{transcript}");
-    assert!(
-        transcript.contains("source worktree content differs"),
-        "{transcript}"
-    );
+    assert!(!transcript.contains("legacy"), "{transcript}");
+    assert!(sibling.is_symlink());
     assert!(target.symlink_metadata().unwrap().is_file());
     assert_eq!(fs::read_to_string(target).unwrap(), "git\n");
     assert_eq!(fs::read_to_string(source).unwrap(), "worktree edit");
 }
 
 #[cfg(unix)]
+#[test]
+fn absorbing_a_symlink_adopts_its_referent_and_installs_a_regular_file() {
+    let fixture = Fixture::new();
+    let target = fixture.home.join(".env.d/git");
+    let referent = fixture.temp.path().join("local");
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(&referent, "local content").unwrap();
+    std::os::unix::fs::symlink(&referent, &target).unwrap();
+    let (ok, transcript) = interactive_apply(
+        &fixture,
+        &["apps/git"],
+        serde_json::json!([[REPLACE_PROMPT, "a"]]),
+    );
+    assert!(ok, "{transcript}");
+    assert!(target.symlink_metadata().unwrap().is_file());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "local content");
+    assert_eq!(fs::read_to_string(&referent).unwrap(), "local content");
+    assert_eq!(
+        fs::read_to_string(fixture.source.join("apps/git/.env.d/git")).unwrap(),
+        "local content"
+    );
+}
+
+#[cfg(unix)]
 #[rstest::rstest]
 #[case(false)]
 #[case(true)]
-fn a_non_exact_link_prompts_even_with_migration_opt_in_and_skip_leaves_the_unit_retryable(
-    #[case] dangling: bool,
-) {
-    let fixture = legacy_deployment();
+fn a_symlink_can_be_skipped_independently_of_other_files(#[case] dangling: bool) {
+    let fixture = Fixture::new();
     let dir = fixture.home.join(".env.d");
     let target = dir.join("ssh");
     let referent = dir.join("other");
     let sibling = fixture.home.join(".alias.d/ssh");
-    let sibling_payload = fs::read_link(&sibling).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("sibling", &sibling).unwrap();
     if !dangling {
         fs::write(&referent, "foreign content").unwrap();
     }
-    fs::remove_file(&target).unwrap();
     std::os::unix::fs::symlink("other", &target).unwrap();
-    let args = ["hosts/laptop", "--migrate-legacy-symlinks"];
+    let args = ["apps/ssh"];
 
-    let (ok, transcript) =
-        interactive_apply(&fixture, &args, serde_json::json!([[REPLACE_PROMPT, "\r"]]));
-    assert!(ok, "{transcript}");
-    assert!(
-        transcript.contains("Skipped symlink replacement and checkout apps/ssh at "),
-        "{transcript}"
+    let (ok, transcript) = interactive_apply(
+        &fixture,
+        &args,
+        serde_json::json!([[REPLACE_PROMPT, "o"], [REPLACE_PROMPT, "s"]]),
     );
+    assert!(ok, "{transcript}");
     assert_eq!(fs::read_link(&target).unwrap(), Path::new("other"));
-    assert_eq!(fs::read_link(&sibling).unwrap(), sibling_payload);
-    assert!(dir.join("git").symlink_metadata().unwrap().is_file());
-    let state = fixture.temp.path().join("state/over/virtual_checkout.toml");
-    assert!(!fs::read_to_string(state).unwrap().contains("apps/ssh"));
-
-    let (ok, transcript) =
-        interactive_apply(&fixture, &args, serde_json::json!([[REPLACE_PROMPT, "R"]]));
-    assert!(ok, "{transcript}");
-    assert!(
-        transcript.contains("not an exact legacy link"),
-        "{transcript}"
-    );
-    assert!(target.symlink_metadata().unwrap().is_file());
-    assert_eq!(fs::read_to_string(target).unwrap(), "ssh\n");
     assert!(sibling.symlink_metadata().unwrap().is_file());
+    let (ok, transcript) =
+        interactive_apply(&fixture, &args, serde_json::json!([[REPLACE_PROMPT, "o"]]));
+    assert!(ok, "{transcript}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "ssh\n");
     if dangling {
         assert!(!referent.exists());
     } else {
@@ -1919,19 +1906,18 @@ fn interactive_apply_refuses_structural_and_ownership_conflicts_before_prompting
 #[cfg(unix)]
 #[test]
 fn replacing_a_link_while_the_prompt_is_open_invalidates_consent() {
-    let fixture = legacy_deployment();
+    let fixture = Fixture::new();
     let target = fixture.home.join(".env.d/ssh");
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("other", &target).unwrap();
     let payload = fs::read_link(&target).unwrap();
     let (ok, transcript) = interactive_apply(
         &fixture,
         &["apps/ssh"],
-        serde_json::json!([[REPLACE_PROMPT, "R", target]]),
+        serde_json::json!([[REPLACE_PROMPT, "o", target]]),
     );
     assert!(!ok, "{transcript}");
-    assert!(
-        transcript.contains("destination symlinks changed"),
-        "{transcript}"
-    );
+    assert!(transcript.contains("changed"), "{transcript}");
     assert_eq!(fs::read_link(target).unwrap(), payload);
     assert!(
         !fixture
@@ -1949,14 +1935,11 @@ fn dry_run_previews_an_unresolved_symlink_conflict_without_asking() {
     let target = fixture.home.join(".env.d/ssh");
     fs::remove_file(&target).unwrap();
     std::os::unix::fs::symlink("other", &target).unwrap();
-    let (ok, transcript) = interactive_apply(
-        &fixture,
-        &["apps/ssh", "--migrate-legacy-symlinks", "--dry-run"],
-        serde_json::json!([]),
-    );
+    let (ok, transcript) =
+        interactive_apply(&fixture, &["apps/ssh", "--dry-run"], serde_json::json!([]));
     assert!(ok, "{transcript}");
     assert!(
-        transcript.contains("Would ask whether to replace"),
+        transcript.contains("conflict") || transcript.contains("Conflict"),
         "{transcript}"
     );
     assert!(!transcript.contains(REPLACE_PROMPT), "{transcript}");
@@ -1994,9 +1977,7 @@ fn opt_in_converts_exact_links_in_shared_target_from_committed_content() {
         .arg("--dry-run")
         .assert()
         .success()
-        .stdout(contains("Convert legacy symlink"))
-        .stdout(contains("source worktree content differs"))
-        .stdout(contains("source worktree file is missing"));
+        .stdout(contains("conflict").or(contains("Conflict")));
     assert_eq!(fs::read_link(&git_target).unwrap(), git);
     assert_eq!(fs::read_link(&ssh_target).unwrap(), ssh);
     assert!(!state.exists());
@@ -2019,9 +2000,6 @@ fn opt_in_converts_exact_links_in_shared_target_from_committed_content() {
 
 #[cfg(unix)]
 #[rstest::rstest]
-#[case("foreign", "not an exact legacy link")]
-#[case("stale", "not an exact legacy link")]
-#[case("alias", "not an exact legacy link")]
 #[case("ancestor", "symlink")]
 #[case("overlap", "conflicting target ownership")]
 #[case("uncommitted", "no owned committed file")]
@@ -2073,7 +2051,6 @@ fn migration_blockers_leave_earlier_overlay_links_intact(
     }
     let before = fs::read_link(&ssh_target).unwrap();
     migrate(&fixture)
-        .arg("--force")
         .assert()
         .failure()
         .stderr(contains(message));

@@ -185,10 +185,6 @@ impl DesiredTree {
         &self.entries
     }
 
-    pub(crate) fn retain_entries(&mut self, keep: impl FnMut(&DesiredEntry) -> bool) {
-        self.entries.retain(keep);
-    }
-
     /// Reconstruct checkout ownership from Git names, never from untracked directories.
     pub(crate) fn build_commit(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
         Self::build_checkout_inventory(ctx, overlay)
@@ -699,11 +695,7 @@ fn attribute_overlap(entry: &DesiredEntry, error: &mut anyhow::Error) {
 }
 
 fn discovers_checkout_links(ctx: &exec::Context, purpose: EntryPurpose) -> bool {
-    // Implicit discovery needs the Unix no-follow writer. On other platforms,
-    // ordinary apply retains strict overlap checks unless migration was explicit.
-    purpose == EntryPurpose::Apply
-        && !ctx.source_read_only
-        && (cfg!(unix) || ctx.migrate_legacy_symlinks)
+    purpose == EntryPurpose::Apply && !ctx.source_read_only && cfg!(unix)
 }
 
 fn attach_source_policy(entries: &mut [DesiredEntry], policy: &Arc<SourcePolicy>) {

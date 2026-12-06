@@ -140,7 +140,6 @@ pub struct Context {
 
     /// Explicitly authorize loss of an owned real checkout's local data/history.
     pub discard_checkout: bool,
-    pub migrate_legacy_symlinks: bool,
 
     /// Disable interactive prompts (fail on conflict)
     pub no_prompt: bool,
@@ -236,7 +235,6 @@ pub struct ContextBuilder {
     verbose: bool,
     force: bool,
     discard_checkout: bool,
-    migrate_legacy_symlinks: bool,
     no_prompt: bool,
     no_uses: bool,
     install: bool,
@@ -307,11 +305,6 @@ impl ContextBuilder {
         self
     }
 
-    pub fn migrate_legacy_symlinks(mut self, v: bool) -> Self {
-        self.migrate_legacy_symlinks = v;
-        self
-    }
-
     pub fn no_uses(mut self, v: bool) -> Self {
         self.no_uses = v;
         self
@@ -374,7 +367,6 @@ impl ContextBuilder {
             verbose: self.verbose,
             force: self.force,
             discard_checkout: self.discard_checkout,
-            migrate_legacy_symlinks: self.migrate_legacy_symlinks,
             no_prompt: self.no_prompt,
             no_uses: self.no_uses,
             install: self.install,
