@@ -527,6 +527,11 @@ use its normal identity stub. Over does not generate, import, or export hardware
 private keys. Use the plugin's own setup tools for device generation, selection,
 PIN and touch policy; no Over-specific device format is involved.
 
+For `age1tag1` and `age1tagpq1` tagged recipients, newly written access envelopes use
+version 2 stanzas. Update the corresponding identity plugin before enrolling or
+rotating these keys: older plugins that only recognize version 1 stanzas cannot
+decrypt the new envelopes.
+
 For [YubiKey](https://github.com/str4d/age-plugin-yubikey):
 
 ```sh

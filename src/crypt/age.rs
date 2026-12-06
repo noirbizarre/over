@@ -19,6 +19,8 @@ fn bounded_read(reader: impl Read, limit: u64) -> Result<Zeroizing<Vec<u8>>> {
     Ok(bytes)
 }
 
+// Existing access keys must remain usable after the age upgrade.
+#[allow(deprecated)]
 pub fn recipient<C: Callbacks>(
     text: &str,
     callbacks: C,
@@ -48,6 +50,8 @@ pub fn recipient<C: Callbacks>(
     Ok((key.to_string(), Box::new(plugin)))
 }
 
+// SSH recipient files remain a supported compatibility input.
+#[allow(deprecated)]
 pub fn recipients_file<C: Callbacks>(path: &Path, callbacks: C) -> Result<Vec<String>> {
     ensure!(
         path != Path::new("-"),
@@ -479,6 +483,7 @@ fn run_cli(arguments: &[&str], input: &[u8], limit: usize) -> Result<Zeroizing<V
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Exercise existing X25519 identities and envelopes.
 mod tests {
     use std::io::Write;
 

@@ -506,6 +506,8 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
             Err(error) if error.code() == git2::ErrorCode::NotFound => (),
             Err(error) => return Err(error.into()),
         }
+        // Generated keys must remain compatible with existing X25519 workflows.
+        #[allow(deprecated)]
         let identity = age::x25519::Identity::generate();
         recipient = Some(identity.to_public().to_string());
         generated = Some((path, identity));

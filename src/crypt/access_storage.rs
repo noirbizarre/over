@@ -540,6 +540,7 @@ pub(crate) fn index(repo: &git2::Repository, index: &git2::Index) -> Result<File
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Fixtures exercise existing X25519 recipients.
 mod tests {
     use super::*;
 

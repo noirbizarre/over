@@ -98,6 +98,7 @@ pub(crate) fn initial_checkout_registry(
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Fixtures exercise existing X25519 recipients.
 mod tests {
     use super::*;
     use std::fs;

@@ -302,6 +302,8 @@ fn collect_entries(
     Ok(())
 }
 
+// Detection must recognize existing non-post-quantum recipient formats.
+#[allow(deprecated)]
 fn usable(key: &access::AccessKey) -> bool {
     let mut payload = key.envelope.as_slice();
     let Ok(envelope) = age::Decryptor::new_buffered(&mut payload) else {
