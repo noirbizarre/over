@@ -1,4 +1,5 @@
 //! CLI contracts for independently versioned access methods and native secrets.
+#![allow(deprecated)] // Exercise compatibility with existing X25519 identities.
 
 use std::fs;
 use std::io::Write as _;

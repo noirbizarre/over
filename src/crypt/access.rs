@@ -1211,6 +1211,7 @@ pub fn filter_commands() -> Result<[(&'static str, String); 3]> {
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Fixtures exercise existing X25519 recipients.
 mod tests {
     use super::*;
 

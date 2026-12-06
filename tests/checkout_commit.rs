@@ -1,4 +1,5 @@
 #![cfg(unix)]
+#![allow(deprecated)] // Fixtures use existing X25519 recipient formats.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};

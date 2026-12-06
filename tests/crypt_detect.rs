@@ -1,4 +1,5 @@
 //! Detection reads committed objects independently of checkout, local policy, and keys.
+#![allow(deprecated)] // Exercise compatibility with existing X25519 identities.
 
 use std::collections::BTreeMap;
 use std::fs;

@@ -1,5 +1,6 @@
 //! Exercise the standard plugin boundary without requiring a hardware device in CI.
 #![cfg(unix)]
+#![allow(deprecated)] // Exercise compatibility with existing X25519 identities.
 
 use std::fs;
 use std::io::{Read, Write};

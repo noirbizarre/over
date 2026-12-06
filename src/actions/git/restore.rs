@@ -440,6 +440,7 @@ fn target_content(
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Fixtures exercise existing X25519 recipients.
 mod tests {
     use std::cell::Cell;
 

@@ -1,4 +1,5 @@
 //! Removal consent must precede every mutation, including implicit commits.
+#![allow(deprecated)] // Fixtures use existing X25519 recipient formats.
 
 use std::collections::BTreeMap;
 use std::fs;
