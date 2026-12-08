@@ -300,7 +300,8 @@ fn execute_blocking(
     if let Some(log) = diagnostic {
         log.event(&format!(
             "status summary overlays={} failed={failed} sudo_suggested={}",
-            overlays.len(), suggest_sudo && !args.sudo
+            overlays.len(),
+            suggest_sudo && !args.sudo
         ))?;
     }
     if suggest_sudo && !args.sudo {

@@ -451,10 +451,13 @@ fn status_sudo_uses_a_single_read_only_helper_for_privileged_checkouts() {
     fixture.commit();
     fixture.command("apply").assert().success();
     fs::write(&fixture.trace, "").unwrap();
+    let log = fixture.temp.path().join("status.log");
 
     let output = fixture
         .command("status")
         .arg("--sudo")
+        .arg("--log-file")
+        .arg(&log)
         .assert()
         .success()
         .get_output()
@@ -463,6 +466,9 @@ fn status_sudo_uses_a_single_read_only_helper_for_privileged_checkouts() {
     let trace = fs::read_to_string(&fixture.trace).unwrap();
     assert_eq!(trace.lines().count(), 1, "{trace}");
     assert!(trace.contains("read-only"), "{trace}");
+    let log = fs::read_to_string(log).unwrap();
+    assert!(log.contains("sudo=true"), "{log}");
+    assert!(log.contains("sudo_suggested=false"), "{log}");
     assert_eq!(
         fs::read_to_string(fixture.target.join("file")).unwrap(),
         "source"
@@ -498,9 +504,12 @@ fn status_warns_once_for_multiple_unreadable_privileged_overlays() {
     for path in [fixture.target.join("file"), other_target.join("file")] {
         fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
     }
+    let log = fixture.temp.path().join("status.log");
     let output = fixture
         .base_command()
         .args(["status", "overlay", "other", "--short"])
+        .arg("--log-file")
+        .arg(&log)
         .assert()
         .failure()
         .get_output()
@@ -509,7 +518,30 @@ fn status_warns_once_for_multiple_unreadable_privileged_overlays() {
     assert_eq!(stderr.matches("over status --sudo").count(), 1, "{stderr}");
     assert_eq!(stderr.matches("permission denied").count(), 2, "{stderr}");
     assert!(output.stdout.is_empty());
+    let log = fs::read_to_string(log).unwrap();
+    assert!(log.contains("sudo=false"), "{log}");
+    assert!(log.contains("sudo_suggested=true"), "{log}");
+    assert!(!log.contains("first") && !log.contains("second"), "{log}");
     assert_eq!(fixture.starts(), 0);
+
+    let status = fixture.base_command();
+    let output = std::process::Command::new("/usr/bin/python3")
+        .args(["-c", include_str!("fixtures/age-pty.py"), "[]"])
+        .arg(status.get_program())
+        .args(status.get_args())
+        .args(["status", "overlay", "other", "--short"])
+        .envs(
+            status
+                .get_envs()
+                .filter_map(|(key, value)| value.map(|value| (key, value))),
+        )
+        .env_remove("NO_COLOR")
+        .env("CLICOLOR_FORCE", "1")
+        .env("TERM", "xterm")
+        .output()
+        .unwrap();
+    let transcript = String::from_utf8_lossy(&output.stdout);
+    assert!(transcript.contains("\x1b[33mwarning:\x1b[0m"), "{output:?}");
 }
 
 #[test]
