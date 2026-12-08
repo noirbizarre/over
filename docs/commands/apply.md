@@ -85,6 +85,10 @@ Options:
   as untracked. Skipped on `--dry-run`; a path already tracked by that
   repository is never excluded. See [`over status`](status.md#git-configuration)
   for missing effective protection, tracked conflicts and malformed markers.
+  Linked worktrees share this file but maintain separate overlay contributions,
+  so applying or unapplying one worktree preserves the others. Older unscoped
+  overlay blocks are retained when migrating because their worktree ownership
+  cannot be determined; remove obsolete patterns from those blocks manually.
 
 ## Consume a read-only source
 
