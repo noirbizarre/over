@@ -493,6 +493,31 @@ identity input goes through stdin, not arguments or temporary plaintext files.
 A classical recovery envelope for the same repository key limits any claim of
 post-quantum protection.
 
+New identities generated with `--identity-output` are post-quantum by default.
+Generation also requires standard `age-keygen` version 1.3 or later on `PATH`;
+use `--x25519` with `--identity-output` to generate a classical identity instead.
+Existing identities and passphrase access remain usable and are not changed by an
+upgrade. A passphrase envelope does not use X25519. Native secrets and protected
+files are encrypted with the symmetric repository key, rather than directly with
+an Age identity.
+
+To migrate an existing X25519 access key, add a PQ key to the same user and
+verify it before revoking the old key:
+
+```sh
+over user key add alice pq --identity-output ~/.config/age/over-alice-pq.txt
+over lock
+over unlock --user alice --key pq --identity ~/.config/age/over-alice-pq.txt
+over user key revoke alice old-key
+```
+
+Replace `old-key` with the existing key's name, shown by `over user key list alice`.
+Adding the PQ key alone leaves the old envelope usable. Revocation rotates the
+repository key and re-encrypts current protected content; retained passphrase
+keys require their passphrases again. Other retained classical envelopes and
+passphrases remain independent ways to unlock. Historical commits and copies are
+not rewritten, so keep old identities as needed for historical recovery.
+
 Duplicate canonical public recipients are rejected so revocation cannot leave the
 same recipient authorized through another key alias. Distinct plugin recipient
 strings can still represent related underlying credentials; Over cannot prove

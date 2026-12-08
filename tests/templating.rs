@@ -663,7 +663,7 @@ impl Fixture {
         self.git(&["config", "user.email", "snapshots@example.invalid"]);
         self.command("user")
             .current_dir(&self.source)
-            .args(["add", "owner", "--identity-output"])
+            .args(["add", "owner", "--x25519", "--identity-output"])
             .arg(self.temp.path().join("identity.age"))
             .assert()
             .success();

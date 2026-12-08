@@ -95,6 +95,33 @@ fn is_native_pq(text: &str) -> bool {
     text.starts_with("age1pq1")
 }
 
+/// Generate a native PQ identity without placing the private key in arguments or temporary files.
+pub fn generate_pq() -> Result<(Zeroizing<Vec<u8>>, String)> {
+    let identity = run_program("age-keygen", &["-pq"], &[], ENVELOPE_LIMIT)
+        .context("native PQ generation requires standard age-keygen >= 1.3 on PATH")?;
+    let text = std::str::from_utf8(&identity).context("invalid age-keygen identity output")?;
+    let mut keys = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    ensure!(
+        keys.next()
+            .is_some_and(|key| key.starts_with("AGE-SECRET-KEY-PQ-1"))
+            && keys.next().is_none(),
+        "age-keygen did not generate a native PQ identity"
+    );
+    // Derivation validates the identity and prevents trusting a mismatched public-key comment.
+    let public = run_program("age-keygen", &["-y"], &identity, ENVELOPE_LIMIT)
+        .context("could not derive a recipient from the generated PQ identity")?;
+    let public = std::str::from_utf8(&public).context("invalid age-keygen recipient output")?;
+    let mut lines = public.lines();
+    let recipient = lines.next().context("missing generated PQ recipient")?;
+    ensure!(
+        is_native_pq(recipient) && lines.next().is_none(),
+        "invalid generated PQ recipient"
+    );
+    Ok((identity, recipient.to_owned()))
+}
+
 pub(crate) fn wrap<C: Callbacks>(
     bytes: &[u8],
     text: &str,
@@ -451,13 +478,22 @@ fn cli(arguments: &[&str], input: &[u8], limit: usize) -> Result<Zeroizing<Vec<u
 }
 
 fn run_cli(arguments: &[&str], input: &[u8], limit: usize) -> Result<Zeroizing<Vec<u8>>> {
-    let mut child = Command::new("age")
+    run_program("age", arguments, input, limit)
+}
+
+fn run_program(
+    program: &str,
+    arguments: &[&str],
+    input: &[u8],
+    limit: usize,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let mut child = Command::new(program)
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("native PQ requires standard age >= 1.3 on PATH")?;
+        .context("native PQ requires standard age and age-keygen >= 1.3 on PATH")?;
     let result = (|| {
         child
             .stdin

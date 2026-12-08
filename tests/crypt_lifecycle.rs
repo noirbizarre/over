@@ -95,6 +95,7 @@ impl Fixture {
             "owner",
             "--identity-output",
             fixture.identity.path().join("key.age").to_str().unwrap(),
+            "--x25519",
         ]);
         fs::create_dir(fixture.path("protected")).unwrap();
         fs::write(fixture.path("protected/token"), b"lifecycle sentinel\n").unwrap();

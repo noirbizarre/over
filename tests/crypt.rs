@@ -164,6 +164,7 @@ fn revocation_rotates_current_files_and_secrets_for_remaining_users_only() {
             "recovery",
             "--identity-output",
             identities.path().join("recovery.age").to_str().unwrap(),
+            "--x25519",
         ],
     );
     fs::write(root.path().join("protected"), b"rotation sentinel").unwrap();
@@ -1494,6 +1495,7 @@ fn detaching_one_key_keeps_the_other_independently_usable_without_rotation() {
             "backup",
             "--identity-output",
             identities.path().join("backup.age").to_str().unwrap(),
+            "--x25519",
         ],
     );
     fs::write(root.path().join("token"), b"detached sentinel").unwrap();
@@ -1543,6 +1545,7 @@ fn generating_a_private_identity_cannot_publish_it_inside_a_working_tree() {
             "unsafe",
             "--identity-output",
             output.to_str().unwrap(),
+            "--x25519",
         ])
         .output()
         .unwrap();
@@ -1565,6 +1568,7 @@ fn one_damaged_envelope_does_not_block_an_independent_trusted_key() {
             "aardvark",
             "--identity-output",
             identities.path().join("alternate.age").to_str().unwrap(),
+            "--x25519",
         ],
     );
     let path = root.path().join(".over/users/aardvark/default");
@@ -1608,6 +1612,7 @@ fn repository() -> (tempfile::TempDir, tempfile::TempDir) {
             "alice",
             "--identity-output",
             identities.path().join("alice.age").to_str().unwrap(),
+            "--x25519",
         ],
     );
     (root, identities)

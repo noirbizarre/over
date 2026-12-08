@@ -308,6 +308,7 @@ impl Fixture {
             name,
             "--identity-output",
             identity.to_str().unwrap(),
+            "--x25519",
         ]));
     }
 
@@ -1839,6 +1840,7 @@ fn failed_initial_signing_publishes_neither_access_nor_an_active_key() {
         "alice",
         "--identity-output",
         fixture.temp.path().join("alice.age").to_str().unwrap(),
+        "--x25519",
     ]);
     assert!(!output.status.success());
     assert!(!fixture.root.join(".over/crypt.json").exists());
@@ -1877,6 +1879,7 @@ fn first_enrollment_ref_failure_rolls_back_every_public_file_and_index() {
         "alice",
         "--identity-output",
         fixture.temp.path().join("alice.age").to_str().unwrap(),
+        "--x25519",
     ]);
     assert!(!output.status.success());
     assert!(!fixture.root.join(".over").exists());
@@ -2015,6 +2018,7 @@ fn interrupted_published_enrollment_or_rotation_finalizes_the_pending_key(#[case
             "alice",
             "--identity-output",
             fixture.temp.path().join("alice.age").to_str().unwrap(),
+            "--x25519",
         ])
     };
     assert!(!output.status.success());
@@ -2095,6 +2099,7 @@ fn access_templates_change_messages_without_committing_the_descriptor() {
         "carol",
         "--identity-output",
         fixture.temp.path().join("carol.age").to_str().unwrap(),
+        "--x25519",
     ]);
     assert!(!output.status.success());
     assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
@@ -2587,7 +2592,8 @@ fn unlock_cannot_install_a_key_for_an_unpublished_enrollment() {
                 "add",
                 "alice",
                 "--identity-output",
-                identity.to_str().unwrap()
+                identity.to_str().unwrap(),
+                "--x25519"
             ])
             .status
             .success()
