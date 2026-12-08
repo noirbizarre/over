@@ -4,8 +4,9 @@ Over checks ownership before changing deployed content. Use `apply --dry-run`,
 `unapply --dry-run`, and `sync --dry-run` to inspect affected paths. A preview
 never asks for conflict, disposal, or commit confirmation, executes hooks,
 updates checkpoints, or writes Git objects, indexes, or refs. Read-only commands
-and dry runs never use sudo, even with cached credentials. They inspect targets
-as the invoking account and report inspection failures for inaccessible paths.
+and dry runs inspect targets as the invoking account and report failures for
+inaccessible paths. The explicit `over status --sudo` option permits read-only
+elevated inspection of sudo-managed targets.
 A preview is a snapshot, not a reservation of those paths.
 
 ## Authorization contract

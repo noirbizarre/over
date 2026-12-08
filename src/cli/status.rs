@@ -50,6 +50,8 @@ pub struct Params {
 
     #[clap(short = 's', long, help = "Show stable staged/unstaged file rows only")]
     short: bool,
+    #[clap(long, help = "Use sudo to inspect privileged targets")]
+    sudo: bool,
 }
 
 #[cfg(test)]
@@ -64,8 +66,8 @@ pub async fn execute_with_diagnostic(
 ) -> Result<()> {
     if let Some(log) = diagnostic {
         log.event(&format!(
-            "status inspection all={} short={} no_uses={}",
-            args.all, args.short, args.no_uses
+            "status inspection all={} short={} no_uses={} sudo={}",
+            args.all, args.short, args.no_uses, args.sudo
         ))?;
     }
     if cli.debug {
@@ -142,7 +144,7 @@ fn execute_blocking(
 
     if overlays.is_empty() {
         if let Some(log) = diagnostic {
-            log.event("status summary overlays=0 failed=0")?;
+            log.event("status summary overlays=0 failed=0 sudo_suggested=false")?;
         }
         paths.check()?;
         if !args.short {
@@ -152,10 +154,11 @@ fn execute_blocking(
     }
 
     let mut failed = 0;
-    let mut cache = InspectionCache::default();
+    let mut cache = InspectionCache::for_status(args.sudo);
     let mut changes = std::collections::BTreeSet::new();
     let mut snapshots = Vec::new();
     let mut errors = Vec::new();
+    let mut suggest_sudo = false;
     for overlay in &overlays {
         let snapshot = overlay
             .as_ref()
@@ -216,6 +219,15 @@ fn execute_blocking(
                 changes.extend(std::mem::take(&mut snapshot.changes));
                 match &snapshot.health {
                     Ok(report) => {
+                        suggest_sudo |= report.inspection_failures.iter().any(|failure| {
+                            matches!(
+                                failure.detail,
+                                InspectionDetail::Filesystem {
+                                    retry_sudo: true,
+                                    ..
+                                }
+                            )
+                        });
                         if report.incomplete() {
                             if args.short
                                 || (!paths.is_empty()
@@ -230,6 +242,13 @@ fn execute_blocking(
                         }
                     }
                     Err(error) => {
+                        suggest_sudo |= matches!(
+                            error.downcast_ref::<InspectionDetail>(),
+                            Some(InspectionDetail::Filesystem {
+                                retry_sudo: true,
+                                ..
+                            })
+                        );
                         if args.short
                             || (!paths.is_empty() && !names.contains(&snapshot.configuration.name))
                         {
@@ -280,8 +299,15 @@ fn execute_blocking(
     paths.check()?;
     if let Some(log) = diagnostic {
         log.event(&format!(
-            "status summary overlays={} failed={failed}",
-            overlays.len()
+            "status summary overlays={} failed={failed} sudo_suggested={}",
+            overlays.len(),
+            suggest_sudo && !args.sudo
+        ))?;
+    }
+    if suggest_sudo && !args.sudo {
+        write_diagnostic(&format!(
+            "{} some privileged targets could not be inspected; rerun with `over status --sudo`.\n",
+            diagnostic_style(style::yellow("warning:"), true),
         ))?;
     }
     if failed > 0 {
@@ -420,6 +446,9 @@ fn render_inspection_detail(detail: &InspectionDetail, short: bool) -> String {
             diagnostic_style(style::path(path.display()), short),
             *links_into_source,
         ),
+        InspectionDetail::Filesystem { path, reason, .. } => {
+            format!("Could not inspect {:?}: {reason}", path)
+        }
     }
 }
 
@@ -797,6 +826,7 @@ mod tests {
             no_uses: false,
             all: false,
             short: false,
+            sudo: false,
         }
     }
 

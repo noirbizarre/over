@@ -99,6 +99,16 @@ pub struct InspectionCache {
     virtual_checkouts: BTreeMap<super::identity::ClaimIdentity, virtual_checkout::Inspection>,
     snapshots: virtual_checkout::Snapshots,
     native: changes::NativeCache,
+    privileged_inspection: bool,
+}
+
+impl InspectionCache {
+    pub(crate) fn for_status(sudo: bool) -> Self {
+        Self {
+            privileged_inspection: sudo,
+            ..Self::default()
+        }
+    }
 }
 
 /// Keep failed dependency identities for lint attribution even when no runtime
@@ -168,6 +178,7 @@ impl OverlayReport {
     ) -> Result<Self> {
         let ctx = Context::builder()
             .read_only(true)
+            .privileged_inspection(cache.privileged_inspection)
             .root(root.to_path_buf())
             .repository(repo.clone())
             .overlay(overlay.clone())

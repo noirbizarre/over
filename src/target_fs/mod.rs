@@ -9,6 +9,19 @@ use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 mod unix;
 
+/// Safe context for reporting filesystem failures without exposing arbitrary error text.
+#[derive(Debug)]
+pub(crate) struct InspectionPath {
+    pub path: PathBuf,
+    pub sudo: bool,
+}
+
+impl std::fmt::Display for InspectionPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "failed to inspect '{}'", self.path.display())
+    }
+}
+
 /// Wire paths preserve Unix filenames which are not UTF-8.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct WirePath(Vec<u8>);
@@ -354,6 +367,7 @@ impl Session {
             sudo,
             no_prompt,
             read_only,
+            privileged_inspection: false,
         }
     }
 
@@ -378,6 +392,7 @@ pub struct TargetFs {
     sudo: bool,
     no_prompt: bool,
     read_only: bool,
+    privileged_inspection: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -416,10 +431,12 @@ impl Access {
         directory: bool,
     ) -> Self {
         let properties = crate::overlays::rules::resolve_with_origins(&overlay, logical, directory);
+        let mut fs =
+            ctx.target_fs
+                .target(properties.sudo, ctx.no_prompt, ctx.dry_run || ctx.read_only);
+        fs.privileged_inspection = ctx.read_only && ctx.privileged_inspection && !ctx.dry_run;
         Self {
-            fs: ctx
-                .target_fs
-                .target(properties.sudo, ctx.no_prompt, ctx.dry_run || ctx.read_only),
+            fs,
             permissions: properties.metadata,
             overlay: Some(overlay),
             logical: logical.to_owned(),
@@ -601,9 +618,15 @@ impl Access {
 }
 
 impl TargetFs {
+    fn inspection_context(&self, path: &Path) -> InspectionPath {
+        InspectionPath {
+            path: path.to_path_buf(),
+            sudo: self.sudo,
+        }
+    }
     fn elevates_reads(&self) -> bool {
-        // Inspections and previews must not authenticate, even for sudo-managed targets.
-        self.sudo && !self.read_only
+        // Only an explicit status opt-in may elevate a read-only inspection.
+        self.sudo && (!self.read_only || self.privileged_inspection)
     }
 
     pub fn is_privileged(&self) -> bool {
@@ -654,8 +677,10 @@ impl TargetFs {
 
     pub fn location(&self, path: &Path) -> Result<PathBuf> {
         if !self.elevates_reads() {
-            crate::desired::ownership::validate_directory_ancestors(path)?;
-            return crate::overlays::mapping::location(path);
+            crate::desired::ownership::validate_directory_ancestors(path)
+                .with_context(|| self.inspection_context(path))?;
+            return crate::overlays::mapping::location(path)
+                .with_context(|| self.inspection_context(path));
         }
         match self.request(Request::Location {
             path: WirePath::new(path),
@@ -730,7 +755,7 @@ impl TargetFs {
 
     pub fn read(&self, path: &Path) -> Result<Vec<u8>> {
         if !self.elevates_reads() {
-            return Ok(std::fs::read(path)?);
+            return std::fs::read(path).with_context(|| self.inspection_context(path));
         }
         match self.request(Request::Read {
             path: WirePath::new(path),
@@ -742,11 +767,12 @@ impl TargetFs {
 
     pub fn metadata(&self, path: &Path, follow: bool) -> Result<std::fs::Metadata> {
         if !self.elevates_reads() {
-            return Ok(if follow {
-                std::fs::metadata(path)?
+            return (if follow {
+                std::fs::metadata(path)
             } else {
-                std::fs::symlink_metadata(path)?
-            });
+                std::fs::symlink_metadata(path)
+            })
+            .with_context(|| self.inspection_context(path));
         }
         #[cfg(unix)]
         {

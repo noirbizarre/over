@@ -115,6 +115,8 @@ pub struct Context {
     pub target_fs: Arc<crate::target_fs::Session>,
     #[serde(skip)]
     pub read_only: bool,
+    #[serde(skip)]
+    pub(crate) privileged_inspection: bool,
     /// Consume source inputs without repository writes or persistent deployment state.
     #[serde(skip)]
     pub source_read_only: bool,
@@ -227,6 +229,7 @@ impl Progress {
 pub struct ContextBuilder {
     source_read_only: bool,
     read_only: bool,
+    privileged_inspection: bool,
     target_fs: Option<Arc<crate::target_fs::Session>>,
     acquire_checkout_paths: bool,
     path_inputs: PathInputs,
@@ -255,6 +258,10 @@ impl ContextBuilder {
     }
     pub fn read_only(mut self, enabled: bool) -> Self {
         self.read_only = enabled;
+        self
+    }
+    pub(crate) fn privileged_inspection(mut self, enabled: bool) -> Self {
+        self.privileged_inspection = enabled;
         self
     }
     pub fn target_fs(mut self, session: Arc<crate::target_fs::Session>) -> Self {
@@ -358,6 +365,7 @@ impl ContextBuilder {
                 .target_fs
                 .unwrap_or_else(crate::target_fs::Session::shared),
             read_only: self.read_only,
+            privileged_inspection: self.privileged_inspection,
             source_read_only: self.source_read_only,
             defer_partials: false,
             path_inputs: self.path_inputs,

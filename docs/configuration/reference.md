@@ -199,10 +199,10 @@ elevated hooks (explicit command-hook sudo or package-manager builtin defaults).
 Valid cached sudo credentials are reused according to
 system sudo policy; Over does not collect passwords. `--no-prompt` uses sudo's
 noninteractive mode, allowing cached/passwordless authorization and failing if
-interaction is required. Read-only commands and dry runs never use sudo, even
-with cached credentials. They inspect targets as the invoking account and report
-inspection failures for inaccessible targets. Previews cannot mutate targets or
-execute hooks.
+interaction is required. Read-only commands and dry runs inspect targets as the
+invoking account and report failures for inaccessible targets. The explicit
+`over status --sudo` option permits elevated reads of sudo-managed targets
+through a read-only helper. Previews cannot mutate targets or execute hooks.
 
 Git, rendering, secrets resolution, source updates, and XDG state/artifacts retain
 the invoking account. Declared Git provisioning cannot use sudo. Newly created

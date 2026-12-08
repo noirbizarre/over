@@ -234,6 +234,11 @@ pub(crate) enum InspectionDetail {
         path: std::path::PathBuf,
         links_into_source: bool,
     },
+    Filesystem {
+        path: std::path::PathBuf,
+        reason: &'static str,
+        retry_sudo: bool,
+    },
 }
 
 impl InspectionDetail {
@@ -263,6 +268,21 @@ impl InspectionDetail {
                 links_into_source: overlap.leaf_alias_into_source,
             };
         }
+        if let Some(path) = error.downcast_ref::<crate::target_fs::InspectionPath>()
+            && let Some(io) = error.downcast_ref::<std::io::Error>()
+        {
+            let reason = match io.kind() {
+                std::io::ErrorKind::PermissionDenied => "permission denied",
+                std::io::ErrorKind::NotFound => "path not found",
+                std::io::ErrorKind::NotADirectory => "a path component is not a directory",
+                _ => "filesystem error",
+            };
+            return Self::Filesystem {
+                path: path.path.clone(),
+                reason,
+                retry_sudo: path.sudo && io.kind() == std::io::ErrorKind::PermissionDenied,
+            };
+        }
         Self::Message(
             "Could not inspect source files, Git configuration/index, or checkout state".into(),
         )
@@ -280,6 +300,9 @@ impl fmt::Display for InspectionDetail {
                 path,
                 links_into_source,
             } => Self::describe_protected_destination(path.display(), *links_into_source).fmt(f),
+            Self::Filesystem { path, reason, .. } => {
+                write!(f, "Could not inspect {:?}: {reason}", path)
+            }
         }
     }
 }
@@ -331,9 +354,9 @@ impl Report {
             }
             let operation = match Plan::classify_for_reporting(desired, entry, &registry) {
                 Ok(operation) => operation,
-                Err(_) => {
+                Err(error) => {
                     protection_complete = false;
-                    report.fail(Some(entry), "cannot classify deployment");
+                    report.fail_with(Some(entry), InspectionDetail::from_error(&error));
                     continue;
                 }
             };
@@ -418,12 +441,9 @@ impl Report {
                     });
                     report.reasons.push(reason);
                 }
-                Err(_) => {
+                Err(error) => {
                     protection_complete = false;
-                    report.fail(
-                        Some(entry),
-                        "Could not inspect the deployment or its checkout state",
-                    );
+                    report.fail_with(Some(entry), InspectionDetail::from_error(&error));
                 }
             }
         }
@@ -672,6 +692,31 @@ mod tests {
     use assert_fs::prelude::*;
     use rstest::rstest;
     use std::fs;
+
+    #[test]
+    fn filesystem_inspection_diagnostics_escape_paths_and_hide_untrusted_errors() {
+        let error = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "SECRET_ERROR_SENTINEL",
+        ))
+        .context(crate::target_fs::InspectionPath {
+            path: "/target/line\n\u{1b}file".into(),
+            sudo: true,
+        });
+        let detail = InspectionDetail::from_error(&error);
+        assert!(matches!(
+            detail,
+            InspectionDetail::Filesystem {
+                retry_sudo: true,
+                ..
+            }
+        ));
+        let output = detail.to_string();
+        assert!(output.contains("permission denied"));
+        assert!(output.contains("\\n"));
+        assert!(!output.contains('\u{1b}'));
+        assert!(!output.contains("SECRET_ERROR_SENTINEL"));
+    }
 
     fn repo_and_root() -> (TempDir, Repository) {
         let td = TempDir::new().unwrap();
