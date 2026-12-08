@@ -65,7 +65,17 @@ pub struct Params {
     install: bool,
 }
 
-pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
+pub async fn execute(
+    cli: &CLI,
+    args: &Params,
+    diagnostic: Option<&ui::diagnostic::Diagnostic>,
+) -> Result<()> {
+    if let Some(log) = diagnostic {
+        log.event(&format!(
+            "apply preparation dry_run={} read_only={} no_uses={} install={}",
+            args.dry_run, args.read_only, args.no_uses, args.install
+        ))?;
+    }
     if cli.debug {
         tracing::debug!(
             dry_run = args.dry_run,
@@ -154,6 +164,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         })
         .await??;
         if let Some((overlays, ctx)) = prepared {
+            if let Some(log) = diagnostic {
+                log.event(&format!("apply execution overlays={}", overlays.len()))?;
+            }
             return Overlay::apply_many(&overlays, &ctx).await;
         }
         ui::info("No overlays to apply after exclusions")?;
@@ -190,6 +203,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
 
     let ctx = ctx.resolve_data_many(&overlays)?;
+
+    if let Some(log) = diagnostic {
+        log.event(&format!("apply execution overlays={}", overlays.len()))?;
+    }
 
     Overlay::apply_many(&overlays, &ctx)
         .await

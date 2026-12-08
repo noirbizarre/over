@@ -58,6 +58,14 @@ pub struct CLI {
     #[clap(long, short, global = true, help = "Toggle verbose output")]
     verbose: bool,
 
+    #[clap(
+        long,
+        global = true,
+        value_name = "PATH",
+        help = "Append operation diagnostics to a private file"
+    )]
+    log_file: Option<PathBuf>,
+
     #[clap(subcommand)]
     cmd: Option<Commands>,
 }
@@ -208,6 +216,21 @@ pub async fn main() -> Result<()> {
 
     crate::ui::init_tracing(args.verbose, args.debug);
 
+    let diagnostic = args
+        .log_file
+        .as_deref()
+        .map(crate::ui::diagnostic::Diagnostic::open)
+        .transpose()?;
+    let command = match &args.cmd {
+        Some(Commands::Apply(_)) => "apply",
+        Some(Commands::Status(_)) => "status",
+        Some(_) => "other",
+        None => "help",
+    };
+    if let Some(log) = &diagnostic {
+        log.event(&format!("run start command={command}"))?;
+    }
+
     let progress_message = match &args.cmd {
         Some(Commands::Apply(_)) => Some("Preparing overlays"),
         Some(Commands::Lint(_)) => Some("Checking overlays"),
@@ -232,76 +255,91 @@ pub async fn main() -> Result<()> {
     };
     let _progress = progress_message.map(crate::ui::progress::Command::start);
 
-    match args.cmd {
-        Some(Commands::Cd(ref opt)) => cd::execute(&args, opt).await?,
-        Some(Commands::Setup(ref opt)) => setup::execute(opt)?,
-        Some(Commands::Crypt(ref command)) => crypt::execute(&args, command)?,
-        Some(Commands::User(ref command)) => crypt::user(&args, command)?,
-        Some(Commands::Key(ref command)) => crypt::key(&args, command)?,
-        Some(Commands::Unlock(ref opt)) => crypt::unlock(&args, opt)?,
-        Some(Commands::Lock) => crypt::lock(&args)?,
-        Some(Commands::Secret(ref command)) => secret::execute(&args, command).await?,
-        Some(Commands::Init(ref opt)) => {
-            init::execute(&args, opt).await?;
-        }
-        Some(Commands::Add(ref opt)) => {
-            add::execute(&args, opt).await?;
-        }
+    let result: Result<()> = async {
+        match args.cmd {
+            Some(Commands::Cd(ref opt)) => cd::execute(&args, opt).await?,
+            Some(Commands::Setup(ref opt)) => setup::execute(opt)?,
+            Some(Commands::Crypt(ref command)) => crypt::execute(&args, command)?,
+            Some(Commands::User(ref command)) => crypt::user(&args, command)?,
+            Some(Commands::Key(ref command)) => crypt::key(&args, command)?,
+            Some(Commands::Unlock(ref opt)) => crypt::unlock(&args, opt)?,
+            Some(Commands::Lock) => crypt::lock(&args)?,
+            Some(Commands::Secret(ref command)) => secret::execute(&args, command).await?,
+            Some(Commands::Init(ref opt)) => {
+                init::execute(&args, opt).await?;
+            }
+            Some(Commands::Add(ref opt)) => {
+                add::execute(&args, opt).await?;
+            }
 
-        Some(Commands::New(ref opt)) => {
-            new::execute(&args, opt).await?;
-        }
-        Some(Commands::Edit(ref opt)) => {
-            edit::execute(&args, opt).await?;
-        }
+            Some(Commands::New(ref opt)) => {
+                new::execute(&args, opt).await?;
+            }
+            Some(Commands::Edit(ref opt)) => {
+                edit::execute(&args, opt).await?;
+            }
 
-        Some(Commands::List(ref opt)) => {
-            list::execute(&args, opt).await?;
+            Some(Commands::List(ref opt)) => {
+                list::execute(&args, opt).await?;
+            }
+            Some(Commands::Apply(ref opt)) => {
+                apply::execute(&args, opt, diagnostic.as_ref()).await?;
+            }
+            Some(Commands::Lint(ref opt)) => {
+                lint::execute(&args, opt).await?;
+            }
+            Some(Commands::Doctor(ref opt)) => {
+                doctor::execute(&args, opt).await?;
+            }
+            Some(Commands::Completion(ref opt)) => {
+                completion::execute(&args, opt).await?;
+            }
+            Some(Commands::Data(ref opt)) => {
+                data::execute(&args, opt).await?;
+            }
+            Some(Commands::Status(ref opt)) => {
+                status::execute_with_diagnostic(&args, opt, diagnostic.as_ref()).await?;
+            }
+            Some(Commands::Diff(ref opt)) => {
+                diff::execute(&args, opt).await?;
+            }
+            Some(Commands::Restore(ref opt)) => {
+                restore::execute(&args, opt).await?;
+            }
+            Some(Commands::Sync(ref opt)) => {
+                sync::execute(&args, opt).await?;
+            }
+            Some(Commands::Unapply(ref opt)) => {
+                unapply::execute(&args, opt).await?;
+            }
+            Some(Commands::Commit(ref opt)) => {
+                commit::execute(&args, opt).await?;
+            }
+            Some(Commands::Log(ref opt)) => {
+                log::execute(&args, opt).await?;
+            }
+            Some(Commands::Git(ref cmd)) => {
+                git::execute(&args, cmd).await?;
+            }
+            None => {
+                print_parser_message(&interactive_command().render_help(), false)?;
+            }
         }
-        Some(Commands::Apply(ref opt)) => {
-            apply::execute(&args, opt).await?;
-        }
-        Some(Commands::Lint(ref opt)) => {
-            lint::execute(&args, opt).await?;
-        }
-        Some(Commands::Doctor(ref opt)) => {
-            doctor::execute(&args, opt).await?;
-        }
-        Some(Commands::Completion(ref opt)) => {
-            completion::execute(&args, opt).await?;
-        }
-        Some(Commands::Data(ref opt)) => {
-            data::execute(&args, opt).await?;
-        }
-        Some(Commands::Status(ref opt)) => {
-            status::execute(&args, opt).await?;
-        }
-        Some(Commands::Diff(ref opt)) => {
-            diff::execute(&args, opt).await?;
-        }
-        Some(Commands::Restore(ref opt)) => {
-            restore::execute(&args, opt).await?;
-        }
-        Some(Commands::Sync(ref opt)) => {
-            sync::execute(&args, opt).await?;
-        }
-        Some(Commands::Unapply(ref opt)) => {
-            unapply::execute(&args, opt).await?;
-        }
-        Some(Commands::Commit(ref opt)) => {
-            commit::execute(&args, opt).await?;
-        }
-        Some(Commands::Log(ref opt)) => {
-            log::execute(&args, opt).await?;
-        }
-        Some(Commands::Git(ref cmd)) => {
-            git::execute(&args, cmd).await?;
-        }
-        None => {
-            print_parser_message(&interactive_command().render_help(), false)?;
+        Ok(())
+    }
+    .await;
+    if let Some(log) = &diagnostic {
+        let outcome = if result.is_ok() { "success" } else { "failure" };
+        if let Err(log_error) = log.event(&format!("run end command={command} outcome={outcome}")) {
+            if let Err(operation_error) = &result
+                && !operation_error.is::<StatusReportDisplayed>()
+            {
+                crate::ui::display_error(operation_error);
+            }
+            return Err(log_error);
         }
     }
-    Ok(())
+    result
 }
 
 fn print_parser_message(message: &clap::builder::StyledStr, stderr: bool) -> Result<()> {

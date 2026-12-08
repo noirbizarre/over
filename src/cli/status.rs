@@ -52,7 +52,22 @@ pub struct Params {
     short: bool,
 }
 
-pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
+#[cfg(test)]
+async fn execute(cli: &CLI, args: &Params) -> Result<()> {
+    execute_with_diagnostic(cli, args, None).await
+}
+
+pub async fn execute_with_diagnostic(
+    cli: &CLI,
+    args: &Params,
+    diagnostic: Option<&ui::diagnostic::Diagnostic>,
+) -> Result<()> {
+    if let Some(log) = diagnostic {
+        log.event(&format!(
+            "status inspection all={} short={} no_uses={}",
+            args.all, args.short, args.no_uses
+        ))?;
+    }
     if cli.debug {
         tracing::debug!(?cli, ?args, "CLI args");
     }
@@ -62,7 +77,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // Keep synchronous Git/filter/filesystem work off the async executor.
     let output = tokio::task::spawn_blocking({
         let args = args.clone();
-        move || execute_blocking(home, verbose, &args)
+        let diagnostic = diagnostic.cloned();
+        move || execute_blocking(home, verbose, &args, diagnostic.as_ref())
     })
     .await?;
     if short {
@@ -71,7 +87,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     output
 }
 
-fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
+fn execute_blocking(
+    home: PathBuf,
+    verbose: bool,
+    args: &Params,
+    diagnostic: Option<&ui::diagnostic::Diagnostic>,
+) -> Result<()> {
     let _pause = args.short.then(ui::progress::pause).transpose()?;
     // Schema diagnostics belong to lint/doctor; status still propagates load errors.
     let repo = Repository::new(home).collecting_warnings().scoped_loading();
@@ -120,6 +141,9 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
     };
 
     if overlays.is_empty() {
+        if let Some(log) = diagnostic {
+            log.event("status summary overlays=0 failed=0")?;
+        }
         paths.check()?;
         if !args.short {
             ui::info("No overlays found.")?;
@@ -254,6 +278,12 @@ fn execute_blocking(home: PathBuf, verbose: bool, args: &Params) -> Result<()> {
         write_output(&render_changes(&changes))?;
     }
     paths.check()?;
+    if let Some(log) = diagnostic {
+        log.event(&format!(
+            "status summary overlays={} failed={failed}",
+            overlays.len()
+        ))?;
+    }
     if failed > 0 {
         return Err(super::StatusReportDisplayed.into());
     }
