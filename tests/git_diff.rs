@@ -598,7 +598,7 @@ fn encrypted_views_use_the_installed_driver_without_mutating_comparison_inputs(
         enroll
             .arg("--home")
             .arg(&fixture.source)
-            .args(["user", "add", "owner", "--identity-output"])
+            .args(["user", "add", "owner", "--x25519", "--identity-output"])
             .arg(fixture.temp.path().join("identity"))
             .output()
             .unwrap(),

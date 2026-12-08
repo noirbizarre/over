@@ -138,6 +138,7 @@ impl Fixture {
             "alice",
             "--name",
             name,
+            "--x25519",
             "--identity-output",
             path.to_str().unwrap(),
         ]);
@@ -675,6 +676,7 @@ fn stale_hints_are_skipped_but_explicit_identity_inputs_do_not_use_other_hints()
         "alice",
         "--name",
         "second",
+        "--x25519",
         "--identity-output",
         second.to_str().unwrap(),
     ]);
@@ -867,6 +869,45 @@ fn unavailable_or_invalid_native_pq_clients_cannot_publish_a_user(
 }
 
 #[rstest]
+#[case("sys.exit(1)")]
+#[case("sys.stdout.write('x' * 17000)")]
+#[case("sys.stdout.write('AGE-SECRET-KEY-1classical\\n')")]
+#[case("sys.stdout.write('AGE-SECRET-KEY-PQ-1invalid\\n')")]
+fn invalid_pq_key_generators_do_not_publish_an_identity_or_access(#[case] action: &str) {
+    let fixture = Fixture::new();
+    let client = fixture.bin.join("age-keygen");
+    fs::write(&client, format!("#!/usr/bin/env python3\nimport sys\nsys.stderr.write('private-error-sentinel')\n{action}\n")).unwrap();
+    fs::set_permissions(client, fs::Permissions::from_mode(0o700)).unwrap();
+    let identity = fixture.directory.path().join("generated");
+    let output = fixture
+        .command(&[
+            "user",
+            "add",
+            "alice",
+            "--identity-output",
+            identity.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-error-sentinel"));
+    assert!(!identity.exists());
+    assert!(!fixture.repo.join(".over/crypt.json").exists());
+    assert!(!fixture.repo.join(".git/over-crypt/key").exists());
+}
+
+#[test]
+fn classical_generation_requires_an_identity_output_path() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .command(&["user", "add", "alice", "--x25519", "--recipient", RECIPIENT])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!fixture.repo.join(".over/crypt.json").exists());
+}
+
+#[rstest]
 #[case(false)]
 #[case(true)]
 #[ignore = "requires OVER_TEST_AGE_BIN pointing to standard age >= 1.3 with sibling age-keygen"]
@@ -876,25 +917,9 @@ fn standard_age_clients_can_rewrap_software_and_native_pq_envelopes(#[case] pq: 
         PathBuf::from(std::env::var_os("OVER_TEST_AGE_BIN").expect("set OVER_TEST_AGE_BIN"));
     std::os::unix::fs::symlink(&client, fixture.bin.join("age")).unwrap();
     let keygen = client.parent().unwrap().join("age-keygen");
+    std::os::unix::fs::symlink(&keygen, fixture.bin.join("age-keygen")).unwrap();
     let identity = fixture.directory.path().join("external-identity");
     if pq {
-        success(
-            Command::new(&keygen)
-                .args(["-pq", "-o"])
-                .arg(&identity)
-                .output()
-                .unwrap(),
-        );
-        let recipient = success(
-            Command::new(&keygen)
-                .arg("-y")
-                .arg(&identity)
-                .output()
-                .unwrap(),
-        );
-        let recipient = String::from_utf8(recipient.stdout).unwrap();
-        fixture.run(&["user", "add", "alice", "--recipient", recipient.trim()]);
-    } else {
         fixture.run(&[
             "user",
             "add",
@@ -902,11 +927,29 @@ fn standard_age_clients_can_rewrap_software_and_native_pq_envelopes(#[case] pq: 
             "--identity-output",
             identity.to_str().unwrap(),
         ]);
+        assert!(
+            fs::read_to_string(&identity)
+                .unwrap()
+                .contains("AGE-SECRET-KEY-PQ-1")
+        );
+        assert_eq!(
+            fs::metadata(&identity).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    } else {
+        fixture.run(&[
+            "user",
+            "add",
+            "alice",
+            "--x25519",
+            "--identity-output",
+            identity.to_str().unwrap(),
+        ]);
     }
     fixture.run(&["lock"]);
     fixture.run(&["unlock", "--identity", identity.to_str().unwrap()]);
     let repo = git2::Repository::open(&fixture.repo).unwrap();
-    let mut registry = access::load(&repo).unwrap();
+    let registry = access::load(&repo).unwrap();
     let envelope = fixture.directory.path().join("envelope.age");
     fs::write(&envelope, &registry.users["alice"]["default"].envelope).unwrap();
     let key = success(
@@ -934,20 +977,122 @@ fn standard_age_clients_can_rewrap_software_and_native_pq_envelopes(#[case] pq: 
         .spawn()
         .unwrap();
     encrypt.stdin.take().unwrap().write_all(&key).unwrap();
-    registry
-        .users
-        .get_mut("alice")
-        .unwrap()
-        .get_mut("default")
-        .unwrap()
-        .envelope = success(encrypt.wait_with_output().unwrap()).stdout;
+    let new_envelope = success(encrypt.wait_with_output().unwrap()).stdout;
     fixture.run(&["lock"]);
-    fs::write(
-        access::metadata_path(&repo).unwrap(),
-        serde_json::to_vec(&registry).unwrap(),
+    let record_path = fixture.repo.join(".over/users/alice/default");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    record["envelope"] = serde_json::json!(new_envelope);
+    fs::write(record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+    fixture.run(&["unlock", "--identity", identity.to_str().unwrap()]);
+}
+
+#[test]
+#[ignore = "requires OVER_TEST_AGE_BIN pointing to standard age >= 1.3 with sibling age-keygen"]
+fn migrating_a_classical_key_preserves_secrets_and_passphrase_recovery() {
+    let fixture = Fixture::new();
+    let client =
+        PathBuf::from(std::env::var_os("OVER_TEST_AGE_BIN").expect("set OVER_TEST_AGE_BIN"));
+    std::os::unix::fs::symlink(&client, fixture.bin.join("age")).unwrap();
+    std::os::unix::fs::symlink(
+        client.parent().unwrap().join("age-keygen"),
+        fixture.bin.join("age-keygen"),
     )
     .unwrap();
-    fixture.run(&["unlock", "--identity", identity.to_str().unwrap()]);
+    let old = fixture.directory.path().join("old");
+    let pq = fixture.directory.path().join("pq");
+    fixture.run(&[
+        "user",
+        "add",
+        "alice",
+        "--x25519",
+        "--identity-output",
+        old.to_str().unwrap(),
+    ]);
+    fixture.add_secret();
+    success(fixture.terminal(
+        &["user", "key", "add", "alice", "recovery", "--passphrase"],
+        &[
+            ("New Age key passphrase", "recovery-sentinel\n"),
+            ("Confirm new Age key passphrase", "recovery-sentinel\n"),
+        ],
+        "success",
+    ));
+    fixture.run(&[
+        "user",
+        "key",
+        "add",
+        "alice",
+        "pq",
+        "--identity-output",
+        pq.to_str().unwrap(),
+    ]);
+    fixture.run(&["lock"]);
+    fixture.run(&[
+        "unlock",
+        "--user",
+        "alice",
+        "--key",
+        "pq",
+        "--identity",
+        pq.to_str().unwrap(),
+    ]);
+    let before = fs::read(fixture.repo.join(".over/secrets/token")).unwrap();
+    success(fixture.terminal(
+        &["user", "key", "revoke", "alice", "default", "--yes"],
+        &[(
+            "Passphrase for retained key alice/recovery",
+            "recovery-sentinel\n",
+        )],
+        "success",
+    ));
+    assert_ne!(
+        before,
+        fs::read(fixture.repo.join(".over/secrets/token")).unwrap()
+    );
+    fixture.run(&["lock"]);
+    assert!(
+        !fixture
+            .command(&["unlock", "--identity", old.to_str().unwrap()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fixture.run(&["unlock", "--identity", pq.to_str().unwrap()]);
+    assert_eq!(
+        fixture
+            .run(&[
+                "--home",
+                fixture.repo.to_str().unwrap(),
+                "secret",
+                "get",
+                "token"
+            ])
+            .stdout,
+        b"value\0\xff\n"
+    );
+    fixture.run(&["lock"]);
+    success(fixture.terminal(
+        &["unlock", "--user", "alice", "--key", "recovery"],
+        &[(
+            "Age key passphrase for alice/recovery",
+            "recovery-sentinel\n",
+        )],
+        "success",
+    ));
+    assert_eq!(
+        fixture
+            .run(&[
+                "--home",
+                fixture.repo.to_str().unwrap(),
+                "secret",
+                "get",
+                "token"
+            ])
+            .stdout,
+        b"value\0\xff\n"
+    );
 }
 
 #[test]
@@ -1375,8 +1520,17 @@ fn cancelling_passphrase_confirmation_cannot_publish_access(#[case] new_user: bo
 }
 
 #[test]
+#[ignore = "requires OVER_TEST_AGE_BIN pointing to standard age >= 1.3 with sibling age-keygen"]
 fn interactive_user_creation_publishes_its_first_generated_key_together() {
     let fixture = Fixture::new();
+    let client =
+        PathBuf::from(std::env::var_os("OVER_TEST_AGE_BIN").expect("set OVER_TEST_AGE_BIN"));
+    std::os::unix::fs::symlink(&client, fixture.bin.join("age")).unwrap();
+    std::os::unix::fs::symlink(
+        client.parent().unwrap().join("age-keygen"),
+        fixture.bin.join("age-keygen"),
+    )
+    .unwrap();
     let identity = fixture.directory.path().join("generated");
     success(fixture.terminal(
         &["user", "add", "alice"],

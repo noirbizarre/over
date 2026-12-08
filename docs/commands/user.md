@@ -30,7 +30,8 @@ Names identify logical access records, not operating-system accounts.
 | `--name-prefix <PREFIX>` | Name imported recipients `PREFIX-1`, `PREFIX-2`, etc. |
 | `-r`, `--recipient <RECIPIENT>` | Wrap for an existing public Age recipient; repeatable |
 | `-R`, `--recipients-file <PATH>` | Import recipients from a standard Age list; repeatable |
-| `--identity-output <PATH>` | Generate a software identity at a new private local path |
+| `--identity-output <PATH>` | Generate a post-quantum software identity at a new private local path |
+| `--x25519` | Generate a classical X25519 identity instead; requires `--identity-output` |
 | `--passphrase` | Wrap with a passphrase entered twice through hidden input |
 
 The positional `NAME` and `--name` are alternatives; both conflict with
@@ -49,6 +50,9 @@ persists an unlocked key. Subsequent access changes need the unlocked repository
 key. Generated identities require an existing parent and nonexistent output path;
 ordinary Git-working-tree storage is rejected. Keep private identities outside
 the working tree and back them up.
+Post-quantum generation and use require standard `age-keygen` and `age` version
+1.3 or later on `PATH`. Use `--x25519` only when a classical identity is needed.
+Existing identity and passphrase access methods are unaffected.
 
 ```sh
 over user add alice --identity-output ~/.config/age/over-alice.txt

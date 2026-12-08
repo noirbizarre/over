@@ -74,9 +74,12 @@ pub struct NewKey {
     /// Import one independently named key per recipient from a standard Age list
     #[arg(short = 'R', long, conflicts_with_all = ["identity_output", "passphrase"])]
     pub recipients_file: Vec<PathBuf>,
-    /// Create a standard software identity at this private local path
+    /// Create a post-quantum software identity at this private local path
     #[arg(long, conflicts_with = "passphrase")]
     pub identity_output: Option<PathBuf>,
+    /// Generate a classical X25519 identity instead of a post-quantum identity
+    #[arg(long, requires = "identity_output")]
+    pub x25519: bool,
     /// Wrap with a passphrase, acquired using hidden input
     #[arg(long, conflicts_with = "recipient")]
     pub passphrase: bool,
@@ -361,6 +364,10 @@ fn passphrase_with_confirmation(
 }
 
 fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> {
+    ensure!(
+        !opt.x25519 || opt.identity_output.is_some(),
+        "--x25519 requires --identity-output"
+    );
     let prompts = crate::ui::prompt::Prompts::default();
     let mut opt = opt.clone();
     // Normalize the compatibility option before applying prompting and import rules.
@@ -506,11 +513,22 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
             Err(error) if error.code() == git2::ErrorCode::NotFound => (),
             Err(error) => return Err(error.into()),
         }
-        // Generated keys must remain compatible with existing X25519 workflows.
-        #[allow(deprecated)]
-        let identity = age::x25519::Identity::generate();
-        recipient = Some(identity.to_public().to_string());
-        generated = Some((path, identity));
+        let (identity, public) = if opt.x25519 {
+            use age::secrecy::ExposeSecret;
+            // Explicit opt-in retains interoperability with classical-only clients.
+            #[allow(deprecated)]
+            let identity = age::x25519::Identity::generate();
+            (
+                zeroize::Zeroizing::new(
+                    format!("{}\n", identity.to_string().expose_secret()).into_bytes(),
+                ),
+                identity.to_public().to_string(),
+            )
+        } else {
+            crate::crypt::age::generate_pq()?
+        };
+        recipient = Some(public.clone());
+        generated = Some((path, identity, public));
     } else if opt.passphrase {
         // Catch enrollment typos before granting access with an unusable passphrase.
         password = Some(passphrase_with_confirmation(
@@ -522,8 +540,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
         )?);
     }
     // Publish a generated identity before granting access; a failure leaves recovery material.
-    if let Some((path, identity)) = &generated {
-        use age::secrecy::ExposeSecret;
+    if let Some((path, identity, _)) = &generated {
         use std::io::Write;
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -535,7 +552,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
         let mut file = options.open(path)?;
         #[cfg(windows)]
         access::windows_acl(path, true)?;
-        writeln!(file, "{}", identity.to_string().expose_secret())?;
+        file.write_all(identity)?;
         file.sync_all()?;
     }
     let entries: Vec<_> = if recipients.len() > 1 {
@@ -570,8 +587,8 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
             eprintln!("Added key {}/{name}", opt.user);
         }
     }
-    if let Some((path, identity)) = generated
-        && access::remember_identity(repo, &identity.to_public().to_string(), path).is_err()
+    if let Some((path, _, public)) = generated
+        && access::remember_identity(repo, &public, path).is_err()
     {
         // Optional hint persistence happens after the complete user/key has been published.
         eprintln!(

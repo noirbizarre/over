@@ -65,7 +65,7 @@ def main():
         git("commit", "-qm", "fixture")
         git("config", "user.name", "Image tests")
         git("config", "user.email", "image@example.invalid")
-        container("--home", "/dotfiles", "user", "add", "owner", "--identity-output", "/home/over/identity.age")
+        container("--home", "/dotfiles", "user", "add", "owner", "--x25519", "--identity-output", "/home/over/identity.age")
         container("--home", "/dotfiles", "crypt", "add", "app/plain")
         git("add", ".")
         git("commit", "-qm", "protected source")

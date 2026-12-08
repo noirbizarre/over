@@ -91,7 +91,7 @@ impl Fixture {
 
     fn protect(&self) {
         self.command()
-            .args(["user", "add", "owner", "--identity-output"])
+            .args(["user", "add", "owner", "--x25519", "--identity-output"])
             .arg(self.temp.path().join("identity.age"))
             .assert()
             .success();

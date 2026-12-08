@@ -107,6 +107,7 @@ impl Fixture {
                 "alice",
                 "--identity-output",
                 fixture.identity.to_str().unwrap(),
+                "--x25519",
             ])));
         }
         fs::write(fixture.source.join("token"), PLAINTEXT).unwrap();

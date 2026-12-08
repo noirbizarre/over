@@ -45,6 +45,7 @@ fn repository() -> (tempfile::TempDir, tempfile::TempDir) {
             "alice",
             "--identity-output",
             identities.path().join("alice.age").to_str().unwrap(),
+            "--x25519",
         ],
     );
     assert!(
