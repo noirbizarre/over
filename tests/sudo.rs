@@ -413,6 +413,12 @@ fn inaccessible_targets_report_inspection_errors_without_authentication() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.contains("✘ Check failed\n"), "{output}");
+    assert!(
+        output.contains(&path.to_string_lossy().to_string()),
+        "{output}"
+    );
+    assert!(output.contains("permission denied"), "{output}");
+    assert_eq!(output.matches("over status --sudo").count(), 1, "{output}");
     assert_eq!(fixture.starts(), 0);
 
     let repo = git2::Repository::init(&fixture.target).unwrap();
@@ -435,6 +441,148 @@ fn inaccessible_targets_report_inspection_errors_without_authentication() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("inspect"), "{stderr}");
     assert_eq!(fixture.starts(), 0);
+}
+
+#[test]
+fn status_sudo_uses_a_single_read_only_helper_for_privileged_checkouts() {
+    let fixture = Fixture::new();
+    fixture.config(json!({"sudo": true, "mode": "checkout", "target": fixture.target}));
+    fs::write(fixture.source.join("overlay/file"), "source").unwrap();
+    fixture.commit();
+    fixture.command("apply").assert().success();
+    fs::write(&fixture.trace, "").unwrap();
+
+    let output = fixture
+        .command("status")
+        .arg("--sudo")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("over status --sudo"));
+    let trace = fs::read_to_string(&fixture.trace).unwrap();
+    assert_eq!(trace.lines().count(), 1, "{trace}");
+    assert!(trace.contains("read-only"), "{trace}");
+    assert_eq!(
+        fs::read_to_string(fixture.target.join("file")).unwrap(),
+        "source"
+    );
+}
+
+#[test]
+fn status_warns_once_for_multiple_unreadable_privileged_overlays() {
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fixture = Fixture::new();
+    let other_target = fixture.temp.path().join("other target");
+    fs::create_dir_all(&other_target).unwrap();
+    fixture.config(json!({"sudo": true, "mode": "checkout", "target": fixture.target}));
+    fs::write(fixture.source.join("overlay/file"), "first").unwrap();
+    fs::create_dir(fixture.source.join("other")).unwrap();
+    fs::write(
+        fixture.source.join("other/over.yaml"),
+        serde_json::to_vec(&json!({"sudo": true, "mode": "checkout", "target": other_target}))
+            .unwrap(),
+    )
+    .unwrap();
+    fs::write(fixture.source.join("other/file"), "second").unwrap();
+    fixture.commit();
+    fixture.command("apply").assert().success();
+    fixture
+        .selected_command("apply", false)
+        .arg("other")
+        .assert()
+        .success();
+    fixture.forbid_sudo();
+    for path in [fixture.target.join("file"), other_target.join("file")] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let output = fixture
+        .base_command()
+        .args(["status", "overlay", "other", "--short"])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr.matches("over status --sudo").count(), 1, "{stderr}");
+    assert_eq!(stderr.matches("permission denied").count(), 2, "{stderr}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(fixture.starts(), 0);
+}
+
+#[test]
+fn status_does_not_suggest_sudo_for_an_unreadable_non_sudo_rule() {
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.config(
+        json!({"sudo": true, "mode": "checkout", "target": fixture.target,
+        "rules": [{"path": "file", "sudo": false}]}),
+    );
+    fs::write(fixture.source.join("overlay/file"), "source").unwrap();
+    fixture.commit();
+    fixture.command("apply").assert().success();
+    fixture.forbid_sudo();
+    fs::set_permissions(
+        fixture.target.join("file"),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let output = fixture
+        .command("status")
+        .arg("--short")
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("permission denied"), "{stderr}");
+    assert!(!stderr.contains("over status --sudo"), "{stderr}");
+    assert_eq!(fixture.starts(), 0);
+}
+
+#[test]
+#[ignore = "requires non-root invocation and passwordless sudo in a disposable Linux environment"]
+#[cfg(target_os = "linux")]
+fn status_sudo_reads_a_root_owned_checkout_file_without_changing_permissions() {
+    assert_ne!(unsafe { libc::geteuid() }, 0);
+    let fixture = Fixture::new();
+    fixture.config(json!({"sudo": true, "mode": "checkout", "target": fixture.target}));
+    fs::write(fixture.source.join("overlay/file"), "source").unwrap();
+    fixture.commit();
+    fixture.command("apply").assert().success();
+    let path = fixture.target.join("file");
+    assert!(
+        std::process::Command::new("sudo")
+            .args(["-n", "chown", "0:0"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        std::process::Command::new("sudo")
+            .args(["-n", "chmod", "0640"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fixture.command("status").assert().failure();
+    let output = fixture
+        .command("status")
+        .arg("--sudo")
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .output()
+        .unwrap();
+    let metadata = fs::metadata(&path).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(metadata.uid(), 0);
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
 }
 
 fn assert_scaffold_inspection_failure(lint: &Output, status: &Output, blocked_path: &Path) {
@@ -464,8 +612,8 @@ fn assert_scaffold_inspection_failure(lint: &Output, status: &Output, blocked_pa
         String::from_utf8_lossy(&status.stderr)
     );
     assert!(status.contains("✘ Check failed\n"), "{status}");
-    assert!(!status.contains(blocked_path.as_ref()), "{status}");
-    assert!(!status.contains("Permission denied"), "{status}");
+    assert!(status.contains(blocked_path.as_ref()), "{status}");
+    assert!(status.contains("permission denied"), "{status}");
 }
 
 #[test]

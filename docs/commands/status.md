@@ -20,6 +20,7 @@ Options:
       --no-uses          Skip dependency operations, retaining dependency data
   -a, --all              Check every overlay, retaining configured host_overlay data
   -s, --short            Show stable staged/unstaged file rows only
+      --sudo             Use sudo to inspect privileged targets
   -v, --verbose          Toggle verbose output
   -h, --help             Print help
 ```
@@ -141,6 +142,10 @@ independent checks and changes are retained when one member cannot be inspected.
 Host Git protection checks require a complete deployment inventory for the
 composition and are skipped if an entry cannot be inspected.
 Diagnostics appear once in the report, or on stderr with `--short`.
+By default, inaccessible sudo-managed targets produce an incomplete check and
+one warning suggesting `over status --sudo`. With `--sudo`, status uses a shared
+read-only sudo helper for sudo-managed targets. It never changes permissions or
+applies the overlay; authorization failures still leave the check incomplete.
 If the composition or target ownership cannot be resolved, status reports the
 failure without guessing which targets are safe to inspect.
 
