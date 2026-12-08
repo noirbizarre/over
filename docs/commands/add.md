@@ -79,11 +79,14 @@ retain their previous addition-discovery behavior.
 
 ```sh
 over add --overlay workspace/client /etc/client/config.toml
-over commit --overlay workspace/client --message "Update client configuration"
+over commit --message "Update client configuration"
 ```
 
 Staging records a snapshot. Further edits stay unstaged, and `over commit`
-without paths commits only staged ordinary changes. Naming files directly with
+without an explicit overlay or paths commits only staged ordinary changes, when
+the overlay can be inferred from the current context (or selected in the picker).
+Naming an overlay without paths commits all its current owned changes instead.
+Naming files directly with
 `over commit PATH...` instead commits their current target contents, including
 later unstaged edits. Status and diff distinguish staged and unstaged
 content. Unrelated index entries are preserved. Sync a checkout that is

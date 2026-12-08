@@ -97,7 +97,9 @@ Over clones the supplied source, validates the checkout and sets `origin` to the
 canonical remote without connecting to it. SSH can therefore be configured by a
 later apply. Without `repository`, origin keeps the clone source. Credentials
 use the existing libgit2 credential-helper and SSH-agent support; init does not
-manage passwords, SSH keys or agents, or render templates.
+manage passwords, SSH keys or agents, or render the clone source or canonical
+remote as templates. Init hook fields can still be templated before execution;
+see [root hooks](../configuration/root.md#lifecycle-hooks).
 
 ## Destination and validation
 

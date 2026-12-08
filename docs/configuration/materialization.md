@@ -153,10 +153,12 @@ the source and target are separate snapshots:
 1. Edit ordinary target files.
 2. [`over add --overlay NAME PATH`](../commands/add.md) stages selected target
    snapshots in the source index.
-3. [`over commit --overlay NAME`](../commands/commit.md) without paths commits staged
-   ordinary changes; later unstaged ordinary target edits remain outside that commit.
+3. [`over commit`](../commands/commit.md) without an explicit overlay or paths commits
+   staged ordinary changes; later unstaged ordinary target edits remain outside that
+   commit. Run it in a context that identifies the overlay, or select it in the picker.
    It may also include [compatible rendered edits](../commands/commit.md#rendered-file-edits).
-   To commit current ordinary target contents directly, use `over commit PATH...` instead.
+   To commit current ordinary target contents directly, use `over commit PATH...` or
+   select all current owned changes with `over commit --overlay NAME`.
 4. [`over sync NAME`](../commands/sync.md#virtual-checkouts-mode-checkout)
    reconciles source advancement and target changes locally. Applying an existing
    checkout does not replace this workflow.

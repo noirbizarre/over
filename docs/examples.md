@@ -245,12 +245,15 @@ After editing `~/.config/client/settings.json`:
 over diff workspace/client
 over add --overlay workspace/client ~/.config/client/settings.json
 over diff workspace/client --staged
-over commit --overlay workspace/client -m "Update client settings"
+over commit -m "Update client settings"
 over sync workspace/client --dry-run
 ```
 
-Add stages a target snapshot; commit without paths records **only staged changes**
-in ordinary files. Further unstaged target edits stay outside that commit.
+Add stages a target snapshot; commit without an explicit overlay or paths records
+**only staged changes** in ordinary files. Run it in a context that identifies the
+overlay, or select the overlay in the interactive picker. Further unstaged target
+edits stay outside that commit. Naming an overlay without paths instead selects all
+its current owned changes.
 Alternatively, `over commit -m "Update client settings" ~/.config/client/settings.json`
 infers the file's owner and commits its current contents without staging first. Sync reconciles
 source and target locally by default. Use `over sync workspace/client --pull --push` to fetch/rebase

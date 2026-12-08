@@ -147,9 +147,10 @@ retrying. Use `over diff NAME` to inspect current target edits or
 `over diff NAME --staged` to inspect staged snapshots;
 commit has no dry-run flag. See [Safety and recovery](../usage/safety.md).
 
-Without path operands, `over commit` does not include ordinary unstaged target
-changes. Use `over add` to stage a snapshot first, or name the files directly in
-`over commit PATH...` to commit their current contents.
+Without an explicit overlay or path operands, `over commit` does not include ordinary
+unstaged target changes. Use `over add` to stage a snapshot first, or name the files
+directly in `over commit PATH...` to commit their current contents. Naming an overlay
+without paths selects all its current owned changes instead.
 
 The resulting commit is entirely ordinary: inspect it with `git log`/`git
 show`/`git diff` directly in the overlay's source repository, and push it
