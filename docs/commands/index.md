@@ -80,6 +80,22 @@ Every `over` subcommand, including the `git` group, accepts `-H`/`--home`
 (or the `OVER_HOME` environment variable) to point at the overlays root, and
 `-d`/`--debug`, `-v`/`--verbose` for diagnostics.
 
+Use `--log-file PATH` to append an opt-in diagnostic record, for example
+`over --log-file ./over.log apply laptop`. Each run records timestamps, its
+outcome, and selected operation context; apply and status also record selected
+flags and aggregate counts. Other commands record a generic operation label.
+The file is not a transcript: prompts, terminal output, arbitrary errors,
+configuration values, credentials, and decrypted data are not copied into it.
+Parsing failures and privileged-helper startup are outside its scope.
+
+Logs can still reveal when and how operations were run. Store them securely and
+manage their retention yourself; runs append and no rotation is performed. On
+Unix, new files are created with owner-only permissions; existing files must not
+be accessible to group or others, and symbolic links are rejected. On other
+platforms, protect the destination using the filesystem's access controls.
+Over fails if the requested file cannot be opened, written, or flushed; a write
+failure during an operation can occur after changes have already been made.
+
 The default repository location is `~/.dotfiles`. Resolution priority is
 `--home`, then `OVER_HOME`, then this default. Existing repositories previously
 stored at `~/.over` are not moved automatically: set `OVER_HOME=~/.over` or use

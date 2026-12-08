@@ -1,5 +1,8 @@
 # `over status`
 
+Use the shared [`--log-file` option](index.md#shared-options-and-selection) to
+retain selected inspection summaries.
+
 Inspect reconciliation health and overlay-managed staged/unstaged changes, even before
 the overlay has ever been applied. `over show` is a compatibility alias with
 the same options, output, and exit status.

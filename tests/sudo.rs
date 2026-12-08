@@ -192,6 +192,7 @@ fn apply_picker_defers_sudo_until_the_confirmed_deployment_requires_it(
 
     let picker = "Choose an overlay";
     let sudo_marker = "FAKE_SUDO_STARTED";
+    let diagnostic = fixture.temp.path().join("diagnostic.log");
     let apply = fixture.selected_command("apply", false);
     let mut command = std::process::Command::new("python3");
     command
@@ -201,6 +202,8 @@ fn apply_picker_defers_sudo_until_the_confirmed_deployment_requires_it(
         .arg(apply.get_program())
         .args(apply.get_args())
         .args(flags)
+        .arg("--log-file")
+        .arg(&diagnostic)
         .env("FAKE_SUDO_MARKER", sudo_marker)
         .env("NO_COLOR", "1")
         .env("TERM", "xterm");
@@ -213,6 +216,10 @@ fn apply_picker_defers_sudo_until_the_confirmed_deployment_requires_it(
     }
     let output = command.output().unwrap();
     let transcript = String::from_utf8_lossy(&output.stdout);
+    let log = fs::read_to_string(diagnostic).unwrap();
+    assert!(log.contains("run start command=apply"));
+    assert!(log.contains("run end command=apply"));
+    assert!(!log.contains(answer));
     assert_ne!(
         output.status.code(),
         Some(124),

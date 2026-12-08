@@ -5,6 +5,9 @@ run install hooks (`--install`), provision declared Git repositories, and
 materialize files as links, editable checkouts, or managed blocks according to
 the [configuration](../configuration/materialization.md).
 
+Use the shared [`--log-file` option](index.md#shared-options-and-selection) to
+retain selected diagnostic milestones without recording interactive input.
+
 ```text
 Usage: over apply [OPTIONS] [NAMES]...
 
