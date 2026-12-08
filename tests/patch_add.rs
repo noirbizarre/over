@@ -339,6 +339,42 @@ fn terminal_cancellation_discards_an_earlier_accepted_hunk(#[case] keys: &str) {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn cancelling_patch_staging_does_not_acquire_a_new_file() {
+    let fixture = Fixture::new();
+    let state = fixture
+        .directory
+        .path()
+        .join("state/over/virtual_checkout.toml");
+    let original_state = fs::read(&state).unwrap();
+    let original_index = fs::read(fixture.source.join(".git/index")).unwrap();
+    fs::write(fixture.target.join("new-file"), "new content\n").unwrap();
+    fixture.interact_path("c", "new-file");
+    assert_eq!(fs::read(state).unwrap(), original_state);
+    assert_eq!(
+        fs::read(fixture.source.join(".git/index")).unwrap(),
+        original_index
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn accepting_patch_staging_acquires_and_stages_a_new_file() {
+    let fixture = Fixture::new();
+    fs::write(fixture.target.join("new-file"), "new content\n").unwrap();
+    fixture.interact_path("a", "new-file");
+    let state = fixture
+        .directory
+        .path()
+        .join("state/over/virtual_checkout.toml");
+    assert!(fs::read_to_string(state).unwrap().contains("new-file"));
+    assert_eq!(
+        fixture.git(&["show", ":ov/new-file"]).stdout,
+        b"new content\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn patch_staging_updates_a_linked_worktree_index_without_touching_the_main_index() {
     let fixture = Fixture::with_worktree(true);
     let main_index = fixture.directory.path().join("source/.git/index");

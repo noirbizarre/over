@@ -55,20 +55,14 @@ pub(crate) fn run(
     } else {
         Some(state::mutation_guard()?)
     };
-    let tree = DesiredTree::build_own(ctx, overlay)?;
-    let mut entries: Vec<_> = tree
-        .entries()
-        .iter()
-        .filter(|entry| entry.intent.is_virtual_checkout())
-        .cloned()
-        .collect();
-    super::acquire_paths(ctx, overlay, selections, &mut entries)?;
-    if !ctx.dry_run {
-        for entry in &entries {
-            state::reserve(entry)?;
-        }
-    }
-    run_with(ctx, overlay, selections, select, &state::record_for_entry)
+    run_with(
+        ctx,
+        overlay,
+        selections,
+        select,
+        &state::record_for_entry,
+        &state::reserve,
+    )
 }
 
 fn run_with(
@@ -77,6 +71,7 @@ fn run_with(
     selections: &[PathBuf],
     mut select: impl FnMut(&Unit, bool) -> Result<Decision>,
     record_for: &impl Fn(&DesiredEntry) -> Result<Option<state::VirtualCheckoutRecord>>,
+    reserve: &impl Fn(&DesiredEntry) -> Result<()>,
 ) -> Result<()> {
     let tree = DesiredTree::build_own(ctx, overlay)?;
     // Legacy un-mapped root checkouts do not encode all independent entries in
@@ -244,6 +239,10 @@ fn run_with(
         record_for,
         &canonical_source_entry,
     )?;
+    // Cancelled selections must not acquire ownership, but published index entries need it.
+    for entry in &entries {
+        reserve(entry)?;
+    }
     for ((prepared, updates), lock) in results.into_iter().zip(&mut locks) {
         let temporary = tempfile::tempdir()?;
         let path = temporary.path().join("index");
@@ -530,9 +529,14 @@ mod tests {
             paths: &[PathBuf],
             select: impl FnMut(&Unit, bool) -> Result<Decision>,
         ) -> Result<()> {
-            run_with(&self.ctx, &self.overlay, paths, select, &|entry| {
-                Ok(self.records.get(&entry.target).cloned())
-            })
+            run_with(
+                &self.ctx,
+                &self.overlay,
+                paths,
+                select,
+                &|entry| Ok(self.records.get(&entry.target).cloned()),
+                &|_| Ok(()),
+            )
         }
 
         fn indexed(&self, path: &str) -> Option<Vec<u8>> {
