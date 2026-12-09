@@ -239,7 +239,7 @@ impl Initial {
         };
         let protection = super::safety::SourceProtection::new(&repo)?;
         protection.validate_container(target, &scope.access)?;
-        protection.validate_projected_paths(target, entries.keys(), &scope.access, Some(scope))?;
+        protection.validate_initial_paths(target, entries.keys(), &scope.access, Some(scope))?;
         for (path, link) in scope.legacy_links.iter().flat_map(|links| links.iter()) {
             link.verify_committed(entries.get(path))?;
         }
@@ -294,7 +294,7 @@ impl Initial {
                 }
             }
             if let Some(obstruction) = obstruction {
-                protection.validate_projected_paths(
+                protection.validate_initial_paths(
                     target,
                     [&obstruction],
                     &scope.access,
@@ -513,9 +513,6 @@ fn initialize_with_finalize(
     let mut decisions = Vec::new();
     let mut referents = BTreeMap::new();
     for group in &initial.groups {
-        // Defer errors until a content-reading choice: dangling links can still be skipped or overwritten.
-        let referent = matches!(group.before.get(Path::new("")), Some(Node::Link(_)))
-            .then(|| referent_inventory(&target.join(&group.path)));
         let mut protected = false;
         for path in initial
             .entries
@@ -525,13 +522,23 @@ fn initialize_with_finalize(
             protected |=
                 crate::crypt::policy::protected(&initial.repo, &initial.managed.join(path))?;
         }
+        let leaf_link = group.before.len() == 1
+            && matches!(group.before.get(Path::new("")), Some(Node::Link(_)))
+            && initial.entries.contains_key(&group.path);
         ensure!(
             !protected
                 || !group.conflict
                 || (group.before.len() == 1
-                    && matches!(group.before.get(Path::new("")), Some(Node::File(..)))),
-            "protected directory-shape conflict requires manual resolution before apply"
+                    && matches!(group.before.get(Path::new("")), Some(Node::File(..))))
+                || leaf_link,
+            "protected directory-shape conflict at '{}' requires manual resolution before apply",
+            target.join(&group.path).display()
         );
+        // Protected links need no referent read for overwrite or skip.
+        // Defer errors for other links so dangling links can still be overwritten.
+        let referent = (!protected
+            && matches!(group.before.get(Path::new("")), Some(Node::Link(_))))
+        .then(|| referent_inventory(&target.join(&group.path)));
         let choice = if !group.conflict || ctx.force {
             ConflictChoice::Overwrite
         } else {
@@ -575,6 +582,11 @@ fn initialize_with_finalize(
                 }
             }
         };
+        ensure!(
+            !(protected && leaf_link && choice == ConflictChoice::Absorb),
+            "cannot absorb protected symlink conflict at '{}'; overwrite or skip it instead",
+            target.join(&group.path).display()
+        );
         if matches!(choice, ConflictChoice::Overwrite | ConflictChoice::Absorb) && group.conflict {
             validate_group(target, group, &scope, false)?;
         }
@@ -754,13 +766,13 @@ fn initialize_with_finalize(
     let applied = (|| -> Result<()> {
         guard.verify()?;
         source_guard.verify()?;
-        protection.validate_projected_paths(
+        protection.validate_initial_paths(
             target,
             initial.entries.keys(),
             &scope.access,
             Some(&scope),
         )?;
-        protection.validate_projected_paths(
+        protection.validate_initial_paths(
             target,
             initial.groups.iter().map(|group| &group.path),
             &scope.access,
@@ -1604,5 +1616,87 @@ mod tests {
             fs::read_to_string(fixture.target.path().join("file")).unwrap(),
             "committed"
         );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case(false)]
+    #[case(true)]
+    fn overwriting_a_protected_leaf_symlink_preserves_its_referent(#[case] dangling: bool) {
+        let fixture = Fixture::new(&[("file", "committed")]);
+        fs::write(fixture.source.join(".gitattributes"), "file filter=over\n").unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let referent = outside.path().join("referent");
+        if !dangling {
+            fs::write(&referent, "outside").unwrap();
+        }
+        let target = fixture.target.path().join("file");
+        std::os::unix::fs::symlink(&referent, &target).unwrap();
+
+        fixture.run(ConflictChoice::Overwrite).unwrap();
+
+        assert!(!target.is_symlink());
+        assert_eq!(fs::read_to_string(target).unwrap(), "committed");
+        if dangling {
+            assert!(!referent.exists());
+        } else {
+            assert_eq!(fs::read_to_string(referent).unwrap(), "outside");
+        }
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case(false)]
+    #[case(true)]
+    fn overwriting_a_leaf_symlink_never_modifies_the_source_referent(#[case] dangling: bool) {
+        let fixture = Fixture::new(&[("file", "committed")]);
+        let referent = fixture
+            .source
+            .join(if dangling { "missing" } else { "file" });
+        let target = fixture.target.path().join("file");
+        std::os::unix::fs::symlink(&referent, &target).unwrap();
+
+        fixture.run(ConflictChoice::Overwrite).unwrap();
+
+        assert!(!target.is_symlink());
+        assert_eq!(fs::read_to_string(target).unwrap(), "committed");
+        if dangling {
+            assert!(!referent.exists());
+        } else {
+            assert_eq!(fs::read_to_string(referent).unwrap(), "committed");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn protected_directory_shape_conflicts_identify_the_obstruction() {
+        let fixture = Fixture::new(&[("file", "committed")]);
+        fs::write(fixture.source.join(".gitattributes"), "file filter=over\n").unwrap();
+        let target = fixture.target.path().join("file");
+        fs::create_dir(&target).unwrap();
+
+        let error = fixture
+            .run(ConflictChoice::Overwrite)
+            .err()
+            .unwrap()
+            .to_string();
+
+        assert!(error.contains("protected directory-shape conflict"));
+        assert!(error.contains(target.to_str().unwrap()));
+        assert!(target.is_dir());
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case(ConflictChoice::Absorb)]
+    #[case(ConflictChoice::Diff)]
+    fn protected_symlinks_cannot_be_absorbed_or_compared(#[case] choice: ConflictChoice) {
+        let fixture = Fixture::new(&[("file", "committed")]);
+        fs::write(fixture.source.join(".gitattributes"), "file filter=over\n").unwrap();
+        let target = fixture.target.path().join("file");
+        std::os::unix::fs::symlink("elsewhere", &target).unwrap();
+
+        assert!(fixture.run(choice).is_err());
+        assert!(target.is_symlink());
     }
 }

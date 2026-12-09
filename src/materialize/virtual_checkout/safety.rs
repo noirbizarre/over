@@ -103,6 +103,27 @@ impl SourceProtection {
         access: &Access,
         scope: Option<&CheckoutScope>,
     ) -> Result<()> {
+        self.validate_projected_paths_inner(target, paths, access, scope, false)
+    }
+
+    pub(crate) fn validate_initial_paths<'a>(
+        &self,
+        target: &Path,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+        access: &Access,
+        scope: Option<&CheckoutScope>,
+    ) -> Result<()> {
+        self.validate_projected_paths_inner(target, paths, access, scope, true)
+    }
+
+    fn validate_projected_paths_inner<'a>(
+        &self,
+        target: &Path,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+        access: &Access,
+        scope: Option<&CheckoutScope>,
+        replacing_links: bool,
+    ) -> Result<()> {
         for path in paths {
             ensure!(
                 !path.as_os_str().is_empty()
@@ -116,11 +137,18 @@ impl SourceProtection {
             if let Some(link) = link {
                 link.verify(target, path)?;
             }
+            let path_access = access.child(path, false);
+            // Initial checkout replaces a leaf link rather than writing through it.
+            let leaf_link = replacing_links
+                && path_access
+                    .fs
+                    .metadata(&target.join(path), false)
+                    .is_ok_and(|metadata| metadata.is_symlink());
             self.validate_path(
                 &target.join(path),
-                &access.child(path, false),
+                &path_access,
                 true,
-                link.is_none(),
+                link.is_none() && !leaf_link,
             )?;
         }
         Ok(())
@@ -288,7 +316,11 @@ pub(crate) fn validate_entry_with_record_scoped(
             )
         });
     }
-    protection.validate_projected_paths(&entry.target, &paths, &scope.access, Some(&scope))
+    if record.is_none() && scope.rendered.is_none() {
+        protection.validate_initial_paths(&entry.target, &paths, &scope.access, Some(&scope))
+    } else {
+        protection.validate_projected_paths(&entry.target, &paths, &scope.access, Some(&scope))
+    }
 }
 
 fn collect_ordinary_paths(
