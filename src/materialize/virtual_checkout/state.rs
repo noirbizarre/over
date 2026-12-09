@@ -169,6 +169,17 @@ pub(crate) fn state_file() -> Result<StateFile<VirtualCheckoutState>> {
 /// including Windows verbatim prefixes used by legacy records. Fall back to an
 /// absolute path if ancestors cannot be resolved; operational guards report the error.
 pub(crate) fn key_for(target: &Path) -> String {
+    // Recorded keys are compared with every entry's key, so a read-only run asks
+    // for the same few paths over and over.
+    let key = crate::memo::cached("state-key", target, || Ok(key_for_uncached(target)));
+    match key {
+        Ok(key) => (*key).clone(),
+        // The computation cannot fail; compute again rather than invent a key.
+        Err(_) => key_for_uncached(target),
+    }
+}
+
+fn key_for_uncached(target: &Path) -> String {
     // Reservations precede directory creation; resolve existing ancestors too so
     // initialization and final publication cannot acquire different alias keys.
     let resolved = canonical_target(target).unwrap_or_else(|_| {
@@ -251,13 +262,23 @@ pub(crate) fn record_in_snapshot(
     let crate::desired::Provenance::Overlay { overlay, source } = &entry.provenance else {
         return Ok(None);
     };
-    let source_identity = super::git::discover_source(source)
-        .ok()
-        .map(|(repo, managed)| (repo.workdir().map(Path::to_path_buf), managed));
+    // Opening the source repository is the same answer for every entry of an overlay.
+    let source_identity = crate::memo::cached("source-identity", source, || {
+        Ok(super::git::discover_source(source)
+            .ok()
+            .map(|(repo, managed)| (repo.workdir().map(Path::to_path_buf), managed)))
+    })?;
+    let source_identity = source_identity.as_ref().as_ref();
+    // The entry's own key does not depend on the record being compared, and
+    // resolving it walks every ancestor; compute it on the first record only
+    // (an empty state never needed it, so it cannot start failing).
+    let mut entry_key = None;
     for (key, record) in &state.checkouts {
-        if key_with(&target_for_key(key)?, &entry.access.fs)?
-            != key_with(&entry.target, &entry.access.fs)?
-        {
+        let recorded = key_with(&target_for_key(key)?, &entry.access.fs)?;
+        if entry_key.is_none() {
+            entry_key = Some(key_with(&entry.target, &entry.access.fs)?);
+        }
+        if Some(&recorded) != entry_key.as_ref() {
             continue;
         }
         if record.scope.projection.is_none() {
@@ -267,7 +288,7 @@ pub(crate) fn record_in_snapshot(
             return Ok(Some(record));
         }
         if &record.overlay == overlay
-            && source_identity.as_ref().is_some_and(|(root, managed)| {
+            && source_identity.is_some_and(|(root, managed)| {
                 root == &record.source_repository && managed == &record.managed_path
             })
         {
@@ -282,7 +303,10 @@ pub(crate) fn record_in_snapshot(
 pub(crate) fn record_for_entry(
     entry: &crate::desired::DesiredEntry,
 ) -> Result<Option<VirtualCheckoutRecord>> {
-    record_in_snapshot(&state_file()?.inspect_blocking()?, entry)
+    let file = state_file()?;
+    // A read-only run parses the state file once, not once per entry.
+    let state = crate::memo::cached("checkout-state", file.path(), || file.inspect_blocking())?;
+    record_in_snapshot(&state, entry)
 }
 
 fn key_with(target: &Path, fs: &crate::target_fs::TargetFs) -> Result<String> {

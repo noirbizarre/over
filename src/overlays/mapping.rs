@@ -89,6 +89,11 @@ pub(crate) fn lexical(path: &Path) -> PathBuf {
 /// Resolve existing ancestors even when the destination has not been created.
 /// Validation uses physical identity; routing must retain the lexical spelling.
 pub(crate) fn physical(path: &Path) -> Result<PathBuf> {
+    // Every file of an overlay shares ancestors, so a read-only run resolves them once.
+    Ok((*crate::memo::cached("physical", path, || physical_uncached(path))?).clone())
+}
+
+fn physical_uncached(path: &Path) -> Result<PathBuf> {
     let mut ancestor = absolute(path)?;
     let mut suffix = Vec::new();
     loop {

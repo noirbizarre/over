@@ -54,12 +54,21 @@ pub(crate) fn discover_source(source: &Path) -> Result<(Repository, PathBuf)> {
         )
     })?;
 
-    let canonical_source = anchor
-        .canonicalize()
+    // Overlays of one repository share these ancestors, so a read-only run resolves each once.
+    let canonicalize = |path: &Path| -> std::io::Result<PathBuf> {
+        crate::memo::cached("canonical", path, || {
+            path.canonicalize().map_err(anyhow::Error::from)
+        })
+        .map(|resolved| (*resolved).clone())
+        .map_err(|error| match error.downcast::<std::io::Error>() {
+            Ok(error) => error,
+            Err(error) => std::io::Error::other(error),
+        })
+    };
+    let canonical_source = canonicalize(anchor)
         .map(|root| root.join(source.strip_prefix(anchor).unwrap_or(Path::new(""))))
         .with_context(|| format!("failed to canonicalize '{}'", source.display()))?;
-    let canonical_workdir = workdir
-        .canonicalize()
+    let canonical_workdir = canonicalize(workdir)
         .with_context(|| format!("failed to canonicalize '{}'", workdir.display()))?;
     let managed_path = canonical_source
         .strip_prefix(&canonical_workdir)

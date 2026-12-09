@@ -391,6 +391,20 @@ fn discover_repo_at_with(
 }
 
 fn discover_repo_at(start: &Path) -> Result<Option<Repository>> {
+    // Most targets (for example everything directly under `~`) have no enclosing
+    // repository, and finding that out walks every ancestor up to the root. A
+    // read-only run remembers the answer; a found repository is reopened each time.
+    if crate::memo::recall::<()>("no-enclosing-repo", start).is_some() {
+        return Ok(None);
+    }
+    let repo = discover_repo_uncached(start)?;
+    if repo.is_none() {
+        crate::memo::remember("no-enclosing-repo", start, ());
+    }
+    Ok(repo)
+}
+
+fn discover_repo_uncached(start: &Path) -> Result<Option<Repository>> {
     let Some(ancestor) = nearest_existing_ancestor(start) else {
         return Ok(None);
     };

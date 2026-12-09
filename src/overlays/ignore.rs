@@ -253,11 +253,14 @@ pub fn is_control_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
+    // Checked for every source path of every overlay, so compare without building
+    // a `format!` string per extension.
     name == ".overignore"
         || super::EXTENSIONS.iter().any(|extension| {
-            name == format!("over.{extension}")
-                || name.ends_with(&format!(".link.{extension}"))
-                || name.ends_with(&format!(".partial.{extension}"))
+            name.strip_prefix("over.") == Some(extension)
+                || name
+                    .strip_suffix(extension)
+                    .is_some_and(|stem| stem.ends_with(".link.") || stem.ends_with(".partial."))
         })
 }
 
@@ -480,5 +483,25 @@ mod tests {
         let policy = SourcePolicy::new(root, &overlay).unwrap();
         assert!(!policy.is_ignored(&overlay.root.join("cache"), false));
         assert!(!policy.includes(&overlay.root.join(".overignore"), false));
+    }
+
+    #[rstest::rstest]
+    #[case("over.toml", true)]
+    #[case("over.yaml", true)]
+    #[case("over.yml", true)]
+    #[case(".overignore", true)]
+    #[case("settings.link.toml", true)]
+    #[case("settings.partial.yaml", true)]
+    #[case("nested/over.toml", true)]
+    #[case("repo/.git/config", true)]
+    // Near misses must stay ordinary files: only the exact control names qualify.
+    #[case("over.json", false)]
+    #[case("xover.toml", false)]
+    #[case("link.toml", false)]
+    #[case("settings.link.json", false)]
+    #[case("settings.partial", false)]
+    #[case("settings.toml", false)]
+    fn control_files_are_recognized_by_exact_name(#[case] path: &str, #[case] control: bool) {
+        assert_eq!(is_control_file(Path::new(path)), control);
     }
 }

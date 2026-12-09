@@ -702,6 +702,9 @@ fn lint_dirs(
     include_uses: bool,
     ctx: Option<&Context>,
 ) -> LintResult {
+    // Linting only reads: overlays that share dependencies resolve the same paths and
+    // read the same checkout state, so remember those answers until the pass ends.
+    let _memo = crate::memo::enter();
     // Entry points supply one silent collector shared by discovery and ownership reloads.
     let warning_root = match crate::overlays::mapping::absolute(&repo.root) {
         Ok(root) => root,

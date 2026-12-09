@@ -82,6 +82,11 @@ where
         }
     }
 
+    /// Location of the document, used to key memoized reads.
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     /// Advisory lock sentinel next to `path`.
     ///
     /// A dedicated file (rather than locking `path` itself) so the state
