@@ -163,10 +163,22 @@ pub(crate) fn physical_destination(target: &Path, source: &Path) -> Result<PathB
     physical(target)
 }
 
+/// Text the template engine returns unchanged: no template syntax, and no trailing
+/// newline (the one thing it strips from plain text).
+pub(crate) fn is_literal_target(raw: &str) -> bool {
+    !raw.contains('{') && !raw.ends_with('\n')
+}
+
 pub(crate) fn render_target(raw: &str, ctx: &exec::Context) -> Result<PathBuf> {
-    let state = exec::templates::TemplateContext::new(ctx)?;
-    let rendered = exec::templates::render_path(raw, &state)
-        .with_context(|| format!("failed to render target template '{raw}'"))?;
+    // Almost every target is a literal such as `~`. Building the template context and
+    // environment for one is the single most repeated cost of composing an overlay.
+    let rendered = if !is_literal_target(raw) {
+        let state = exec::templates::TemplateContext::new(ctx)?;
+        exec::templates::render_path(raw, &state)
+            .with_context(|| format!("failed to render target template '{raw}'"))?
+    } else {
+        raw.to_owned()
+    };
     if rendered == "~" || rendered.starts_with("~/") {
         // An unspecified execution root is not permission to deploy into invocation cwd.
         ensure!(
@@ -812,6 +824,20 @@ mod tests {
                     .join(format!("{}-config/file", overlay.name))
             );
         }
+    }
+
+    #[rstest]
+    #[case("plain/dir", "plain/dir")]
+    #[case("/abs/dir", "/abs/dir")]
+    // The template engine drops one trailing newline; literals must keep doing so.
+    #[case("dir\n", "dir")]
+    #[case("{{ 'a' }}/b", "a/b")]
+    #[case("{% if true %}x{% endif %}", "x")]
+    fn a_literal_target_renders_like_its_template(#[case] raw: &str, #[case] expected: &str) {
+        assert_eq!(
+            render_target(raw, &Context::default()).unwrap(),
+            PathBuf::from(expected)
+        );
     }
 
     #[test]

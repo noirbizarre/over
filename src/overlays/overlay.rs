@@ -325,6 +325,12 @@ impl Overlay {
             // Metadata-only callers still need dependency targets before rendering their own.
             return self.resolve_target(ctx.prepare_rendering(self)?.as_ref());
         }
+        if super::mapping::is_literal_target(&self.target) {
+            // A literal never reads the overlay or its data, only the root and the
+            // invocation directory, which every derived context shares. Skipping the
+            // context copy matters: this runs for every overlay of every composition.
+            return super::mapping::resolve_path(&self.target, &self.target_origin, ctx);
+        }
         // Its own target cannot exist until this definition has finished rendering.
         let base = ctx.with_overlay(self.clone());
         super::mapping::resolve_path(&self.target, &self.target_origin, &base)
