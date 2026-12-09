@@ -778,48 +778,7 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
         // Recurse into the directory and add each file individually.
         // `WalkDir` is synchronous disk I/O, hence `spawn_blocking` rather
         // than walking directly inside this `async fn`.
-        let walk_src = src.clone();
-        let walk_overlay = overlay.clone();
-        let walk_routing = routing.clone();
-        let walk_policy = policy.clone();
-        let files: Vec<PathBuf> = spawn_blocking(move || -> Result<Vec<PathBuf>> {
-            let mut files = Vec::new();
-            let mut walker = WalkDir::new(&walk_src).min_depth(1).into_iter();
-            while let Some(entry) = walker.next() {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(error) => {
-                        // Recursive add retains its best-effort handling of unreadable children.
-                        tracing::warn!(%error, "skipping unreadable entry");
-                        continue;
-                    }
-                };
-                let logical = match walk_routing.reverse(entry.path())? {
-                    crate::overlays::mapping::ReverseResolution::Absent => None,
-                    crate::overlays::mapping::ReverseResolution::Unique(found) => {
-                        Some(found.source)
-                    }
-                    crate::overlays::mapping::ReverseResolution::Ambiguous(_) => {
-                        // Resolve the complete walk before ingesting any file; ambiguity must not cause partial add.
-                        Some(walk_routing.logical_path_for(entry.path())?)
-                    }
-                };
-                let included = !entry.path().starts_with(&walk_overlay.root)
-                    && logical.is_some_and(|logical| {
-                        walk_policy
-                            .includes(&walk_overlay.root.join(logical), entry.file_type().is_dir())
-                    });
-                if !included {
-                    if entry.file_type().is_dir() {
-                        walker.skip_current_dir();
-                    }
-                } else if entry.file_type().is_file() {
-                    files.push(entry.into_path());
-                }
-            }
-            Ok(files)
-        })
-        .await??;
+        let files = collect_directory_files(&src, overlay, &routing, &policy).await?;
 
         for file in files {
             add_file_selected(ctx.clone(), overlay, &file, &policy).await?;
@@ -827,6 +786,151 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Select the files below a directory that the overlay's source policy includes.
+async fn collect_directory_files(
+    src: &Path,
+    overlay: &Overlay,
+    routing: &crate::overlays::mapping::ResolvedMappings,
+    policy: &std::sync::Arc<crate::overlays::ignore::SourcePolicy>,
+) -> Result<Vec<PathBuf>> {
+    let walk_src = src.to_path_buf();
+    let walk_overlay = overlay.clone();
+    let walk_routing = routing.clone();
+    let walk_policy = policy.clone();
+    spawn_blocking(move || -> Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        let mut walker = WalkDir::new(&walk_src).min_depth(1).into_iter();
+        while let Some(entry) = walker.next() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    // Recursive add retains its best-effort handling of unreadable children.
+                    tracing::warn!(%error, "skipping unreadable entry");
+                    continue;
+                }
+            };
+            let logical = match walk_routing.reverse(entry.path())? {
+                crate::overlays::mapping::ReverseResolution::Absent => None,
+                crate::overlays::mapping::ReverseResolution::Unique(found) => Some(found.source),
+                crate::overlays::mapping::ReverseResolution::Ambiguous(_) => {
+                    // Resolve the complete walk before ingesting any file; ambiguity must not cause partial add.
+                    Some(walk_routing.logical_path_for(entry.path())?)
+                }
+            };
+            let included = !entry.path().starts_with(&walk_overlay.root)
+                && logical.is_some_and(|logical| {
+                    walk_policy
+                        .includes(&walk_overlay.root.join(logical), entry.file_type().is_dir())
+                });
+            if !included {
+                if entry.file_type().is_dir() {
+                    walker.skip_current_dir();
+                }
+            } else if entry.file_type().is_file() {
+                files.push(entry.into_path());
+            }
+        }
+        Ok(files)
+    })
+    .await?
+}
+
+/// Copy a file or directory into the overlay source and leave the original in place.
+///
+/// Used when the overlay's checkout has not been applied: `over apply` will
+/// create the checkout from the source, so replacing the original with a
+/// symlink would put a link inside the future checkout.
+pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
+    let src = if path.is_relative() {
+        current_dir()?.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    crate::secrets::validate_ingestion(&ctx, overlay, std::slice::from_ref(&src))?;
+    crate::desired::content::validate_ingestion(&ctx, overlay, std::slice::from_ref(&src))?;
+    let routing = overlay.resolve_mappings(&ctx)?;
+    let policy = std::sync::Arc::new(crate::overlays::ignore::SourcePolicy::new(
+        &ctx.repository.root,
+        overlay,
+    )?);
+    let files = if src.is_dir() {
+        // Validate the whole selection before the first copy so a refusal cannot leave a partial add.
+        collect_directory_files(&src, overlay, &routing, &policy).await?
+    } else {
+        anyhow::ensure!(
+            src.is_file(),
+            "{} does not exist or is not a file/directory",
+            src.display()
+        );
+        vec![src]
+    };
+    let mut copied = Vec::new();
+    for file in files {
+        let target = overlay.root.join(routing.logical_path_for(&file)?);
+        anyhow::ensure!(
+            policy.includes(&target, false),
+            "'{}' is ignored or is control metadata",
+            file.display()
+        );
+        if ctx.verbose || ctx.dry_run {
+            ui::info(format!(
+                "{} {} {} -> {}",
+                emojis::DIRECTORY,
+                style::white("copy:"),
+                file.display(),
+                target.display()
+            ))
+            .ok();
+        }
+        if ctx.dry_run {
+            continue;
+        }
+        let force = ctx.force;
+        copied.push(target.clone());
+        spawn_blocking(move || -> Result<()> {
+            if target.exists() {
+                // Overwriting different overlay content would silently discard it.
+                if fs::read(&file)? == fs::read(&target)? {
+                    return Ok(());
+                }
+                anyhow::ensure!(
+                    force,
+                    "{} already exists in the overlay with different content (use --force to replace)",
+                    target.display()
+                );
+            }
+            if let Some(parent) = target.parent() {
+                create_dir_all(parent)?;
+            }
+            // fs::copy keeps the permission bits, which the checkout records later.
+            fs::copy(&file, &target)?;
+            Ok(())
+        })
+        .await??;
+    }
+    if copied.is_empty() {
+        return Ok(());
+    }
+    // Applied checkouts stage their additions in the source index; do the same
+    // so the new files show up as staged, ready for `over commit` or `git commit`.
+    let overlay_root = overlay.root.clone();
+    spawn_blocking(move || -> Result<()> {
+        // An overlay outside any Git repository has no index to stage into.
+        let Ok((repo, managed)) =
+            crate::materialize::virtual_checkout::git::discover_source(&overlay_root)
+        else {
+            return Ok(());
+        };
+        let mut index = repo.index()?;
+        for target in &copied {
+            index.add_path(&managed.join(target.strip_prefix(&overlay_root)?))?;
+        }
+        index.write()?;
+        Ok(())
+    })
+    .await?
 }
 
 /// Add a path (file or directory) to an overlay.
