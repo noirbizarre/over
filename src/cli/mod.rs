@@ -467,8 +467,11 @@ mod tests {
         let selection = std::env::var("OVER_TEST_SELECTION").unwrap();
         let environment_target = std::env::temp_dir().join("environment-target");
         let flag_target = std::env::temp_dir().join("flag-target");
-        let mut args = vec![std::ffi::OsString::from("over"), command.into()];
-        args.push("file".into());
+        let mut args = vec![std::ffi::OsString::from("over"), command.clone().into()];
+        // Doctor always checks everything, so it accepts no overlay or path operand.
+        if command != "doctor" {
+            args.push("file".into());
+        }
         let expected = match selection.as_str() {
             "flag" | "short_flag" => {
                 args.push(

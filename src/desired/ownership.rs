@@ -24,6 +24,54 @@ pub(crate) struct ConflictKey {
     reason: String,
 }
 
+/// Name of the owning overlay, without building the source string `owner` returns.
+fn owner_name(entry: &DesiredEntry) -> &str {
+    match &entry.provenance {
+        Provenance::Overlay { overlay, .. }
+        | Provenance::SymlinkSidecar { overlay, .. }
+        | Provenance::PartialSidecar { overlay, .. }
+        | Provenance::Git { overlay, .. } => overlay,
+    }
+}
+
+/// Whether the entry's checkout projection is compared leaf by leaf, which can
+/// conflict with entries whose own targets are unrelated to the checkout root
+/// (a symlink inside the checkout can lead anywhere).
+fn has_projection(entry: &DesiredEntry) -> bool {
+    matches!(
+        &entry.intent,
+        MaterializationIntent::ScopedVirtualCheckout(scope) if scope.projection.is_some()
+    )
+}
+
+/// Record every pair of entries whose paths are equal or nested in either
+/// direction. Only such pairs can share a namespace, so the quadratic scan over
+/// all pairs is limited to them (a few thousand entries made it dominate
+/// `over lint` and `over doctor`).
+fn add_related_pairs(
+    paths: &[Option<&Path>],
+    pairs: &mut std::collections::BTreeSet<(usize, usize)>,
+) {
+    let mut by_path: std::collections::HashMap<&Path, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (index, path) in paths.iter().enumerate() {
+        if let Some(path) = path {
+            by_path.entry(path).or_default().push(index);
+        }
+    }
+    for (index, path) in paths.iter().enumerate() {
+        let Some(path) = path else { continue };
+        // Every ancestor of a path (itself included) is a path it is nested under.
+        for ancestor in path.ancestors() {
+            for &other in by_path.get(ancestor).into_iter().flatten() {
+                if other != index {
+                    pairs.insert((index.min(other), index.max(other)));
+                }
+            }
+        }
+    }
+}
+
 fn owner(entry: &DesiredEntry) -> (&str, String) {
     match &entry.provenance {
         Provenance::Overlay { overlay, source } => (overlay, source.display().to_string()),
@@ -193,11 +241,36 @@ pub(crate) fn check_namespaces(tree: &DesiredTree) -> Vec<OwnershipIssue> {
             }
         })
         .collect();
-    for (index, a) in tree.entries().iter().enumerate() {
-        for (other_index, b) in tree.entries().iter().enumerate().skip(index + 1) {
+    let entries = tree.entries();
+    // Pairs outside this set have unrelated targets and locations and no
+    // projection, so `conflict` would return no conflict and no error for them.
+    let mut candidates = std::collections::BTreeSet::new();
+    add_related_pairs(
+        &entries
+            .iter()
+            .map(|entry| Some(entry.target.as_path()))
+            .collect::<Vec<_>>(),
+        &mut candidates,
+    );
+    add_related_pairs(
+        &locations.iter().map(|l| l.as_deref()).collect::<Vec<_>>(),
+        &mut candidates,
+    );
+    for (index, entry) in entries.iter().enumerate() {
+        if has_projection(entry) {
+            for other in (0..entries.len()).filter(|other| *other != index) {
+                candidates.insert((index.min(other), index.max(other)));
+            }
+        }
+    }
+    let leaf_cache = LeafCache::default();
+    // Sorted pairs keep diagnostics in the order the full scan produced them.
+    for (index, other_index) in candidates {
+        {
+            let (a, b) = (&entries[index], &entries[other_index]);
             let (a_owner, a_source) = owner(a);
             let (b_owner, b_source) = owner(b);
-            let conflict = conflict(a, b).and_then(|lexical| {
+            let conflict = conflict_in(a, b, Some(&leaf_cache)).and_then(|lexical| {
                 if lexical.is_some() {
                     return Ok(lexical);
                 }
@@ -215,7 +288,7 @@ pub(crate) fn check_namespaces(tree: &DesiredTree) -> Vec<OwnershipIssue> {
                 let mut physical_b = b.clone();
                 physical_a.target = a_location.clone();
                 physical_b.target = b_location.clone();
-                conflict(&physical_a, &physical_b)
+                conflict_in(&physical_a, &physical_b, None)
             });
             let (witness, reason) = match conflict {
                 Ok(Some(conflict)) => conflict,
@@ -369,9 +442,81 @@ pub(crate) fn directory_metadata_many(
         .collect())
 }
 
+/// One concrete file of a checkout projection, compared as a standalone entry.
+struct Leaf {
+    entry: DesiredEntry,
+    /// Resolved on first use and kept: resolving it reads every ancestor link.
+    location: std::cell::RefCell<Option<PathBuf>>,
+}
+
+impl Leaf {
+    fn location(&self) -> anyhow::Result<PathBuf> {
+        if let Some(location) = self.location.borrow().as_ref() {
+            return Ok(location.clone());
+        }
+        let location = self.entry.access.fs.location(&self.entry.target)?;
+        *self.location.borrow_mut() = Some(location.clone());
+        Ok(location)
+    }
+}
+
+/// Leaves of the projections in one entry slice, by entry address. Comparing
+/// every pair of entries otherwise rebuilt each leaf (including its source-rule
+/// resolution and path resolution) once per partner. An address is only a valid
+/// key while the slice it points into is borrowed, so callers pass a cache only
+/// for entries of that slice, never for temporary copies.
+#[derive(Default)]
+struct LeafCache(std::cell::RefCell<std::collections::HashMap<usize, std::rc::Rc<Vec<Leaf>>>>);
+
+fn projection_leaves(
+    projection: &DesiredEntry,
+    scope: &crate::desired::CheckoutScope,
+    paths: &std::collections::BTreeSet<PathBuf>,
+    cache: Option<&LeafCache>,
+) -> std::rc::Rc<Vec<Leaf>> {
+    let key = projection as *const DesiredEntry as usize;
+    if let Some(cache) = cache
+        && let Some(leaves) = cache.0.borrow().get(&key)
+    {
+        return leaves.clone();
+    }
+    let leaves: std::rc::Rc<Vec<Leaf>> = std::rc::Rc::new(
+        paths
+            .iter()
+            .filter(|path| scope.owns_target(path))
+            .map(|path| Leaf {
+                // Do not clone the whole projection inventory for every leaf comparison.
+                entry: DesiredEntry {
+                    access: projection.access.child(path, false),
+                    target: projection.target.join(path),
+                    provenance: projection.provenance.clone(),
+                    intent: MaterializationIntent::SymlinkFile {
+                        source: path.clone(),
+                        link_type: crate::actions::symlink::LinkType::Soft,
+                    },
+                    permissions: projection.permissions,
+                },
+                location: Default::default(),
+            })
+            .collect(),
+    );
+    if let Some(cache) = cache {
+        cache.0.borrow_mut().insert(key, leaves.clone());
+    }
+    leaves
+}
+
 pub(crate) fn conflict(
     a: &DesiredEntry,
     b: &DesiredEntry,
+) -> anyhow::Result<Option<(PathBuf, String)>> {
+    conflict_in(a, b, None)
+}
+
+fn conflict_in(
+    a: &DesiredEntry,
+    b: &DesiredEntry,
+    cache: Option<&LeafCache>,
 ) -> anyhow::Result<Option<(PathBuf, String)>> {
     if a.target == b.target
         && directory(a)
@@ -386,7 +531,7 @@ pub(crate) fn conflict(
     }
     // A declared Git checkout ensures repository presence; this overlay's own
     // content is intentionally materialized inside it as a separate operation.
-    if owner(a).0 == owner(b).0
+    if owner_name(a) == owner_name(b)
         && (matches!(a.intent, MaterializationIntent::Checkout)
             || matches!(b.intent, MaterializationIntent::Checkout))
     {
@@ -397,30 +542,16 @@ pub(crate) fn conflict(
             && let Some(paths) = &scope.projection
         {
             // Containers are shared; compare concrete leaves so file ancestors still conflict.
-            for path in paths.iter() {
-                if !scope.owns_target(path) {
-                    continue;
-                }
-                // Do not clone the whole projection inventory for every leaf comparison.
-                let leaf = DesiredEntry {
-                    access: projection.access.child(path, false),
-                    target: projection.target.join(path),
-                    provenance: projection.provenance.clone(),
-                    intent: MaterializationIntent::SymlinkFile {
-                        source: path.clone(),
-                        link_type: crate::actions::symlink::LinkType::Soft,
-                    },
-                    permissions: projection.permissions,
-                };
-                if let Some(issue) = conflict(&leaf, other)? {
+            for leaf in projection_leaves(projection, scope, paths, cache).iter() {
+                if let Some(issue) = conflict_in(&leaf.entry, other, cache)? {
                     return Ok(Some(issue));
                 }
-                let location = leaf.access.fs.location(&leaf.target)?;
-                if location != leaf.target {
+                let location = leaf.location()?;
+                if location != leaf.entry.target {
                     // Shared roots can contain deeper aliases; resolving only the root misses them.
-                    let mut physical = leaf;
+                    let mut physical = leaf.entry.clone();
                     physical.target = location;
-                    if let Some(issue) = conflict(&physical, other)? {
+                    if let Some(issue) = conflict_in(&physical, other, cache)? {
                         return Ok(Some(issue));
                     }
                 }

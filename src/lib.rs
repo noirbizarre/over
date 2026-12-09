@@ -18,6 +18,7 @@ pub mod git_exclude;
 pub mod hooks;
 pub mod lint;
 pub mod materialize;
+pub mod memo;
 pub mod overlays;
 pub mod plan;
 pub(crate) mod reporting;

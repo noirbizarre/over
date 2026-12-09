@@ -205,8 +205,12 @@ fn human_reports_shorten_only_paths_inside_the_user_home(
             .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
             .arg("--home")
             .arg(&source)
-            .args(["--verbose", verb, "selected", "--target"])
-            .arg(&target);
+            .args(["--verbose", verb]);
+        // Doctor checks every overlay and accepts no overlay name.
+        if verb != "doctor" {
+            command.arg("selected");
+        }
+        command.arg("--target").arg(&target);
         Ok(command)
     };
     command("status")?
@@ -378,8 +382,12 @@ fn destination_options_advertise_target_and_reject_the_removed_root_flag(
         .stdout(contains("--target <TARGET>"))
         .stdout(contains("OVER_TARGET"))
         .stdout(contains("--root").not());
+    // Doctor always checks everything, so it has no operand to put before the flag.
+    let operand: &[&str] = if command == "doctor" { &[] } else { &["file"] };
     Command::cargo_bin("over")?
-        .args([command, "file", "--root", "destination"])
+        .arg(command)
+        .args(operand)
+        .args(["--root", "destination"])
         .env_remove("OVER_TARGET")
         .assert()
         .code(2)

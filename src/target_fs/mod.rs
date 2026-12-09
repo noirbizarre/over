@@ -677,10 +677,15 @@ impl TargetFs {
 
     pub fn location(&self, path: &Path) -> Result<PathBuf> {
         if !self.elevates_reads() {
-            crate::desired::ownership::validate_directory_ancestors(path)
-                .with_context(|| self.inspection_context(path))?;
-            return crate::overlays::mapping::location(path)
-                .with_context(|| self.inspection_context(path));
+            // Every composition that includes a file asks where it really lives, which
+            // stats its ancestors; a read-only run answers each path once.
+            let location = crate::memo::cached("target-location", path, || {
+                crate::desired::ownership::validate_directory_ancestors(path)
+                    .with_context(|| self.inspection_context(path))?;
+                crate::overlays::mapping::location(path)
+                    .with_context(|| self.inspection_context(path))
+            })?;
+            return Ok((*location).clone());
         }
         match self.request(Request::Location {
             path: WirePath::new(path),

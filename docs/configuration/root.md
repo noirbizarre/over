@@ -194,7 +194,7 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 | `add`, `git add`, `git mount`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
 | `log` | Infer context, otherwise source-repository history; no default selection |
 | `lint` | Check the repository; the host does not narrow it |
-| `doctor` | Check all runtime overlays unless named; static lint and global checks remain repository-wide |
+| `doctor` | Check every overlay and take no overlay name; the host does not narrow it |
 
 See [contextual overlay selection](../usage/selection.md) for ranked evidence,
 Git associations, sibling files, and eligible interactive choices. Selection requires

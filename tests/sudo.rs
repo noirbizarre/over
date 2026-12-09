@@ -80,7 +80,8 @@ impl Fixture {
         if verb == "unapply" {
             command.arg("--yes");
         }
-        if named {
+        // Doctor checks every overlay and accepts no overlay name.
+        if named && verb != "doctor" {
             command.arg("overlay");
         }
         command.arg("--target").arg(&self.target);

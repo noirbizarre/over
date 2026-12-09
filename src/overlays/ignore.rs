@@ -15,6 +15,11 @@ pub struct SourcePolicy {
     rules: Vec<(PathBuf, Gitignore)>,
     rule_sources: Vec<(PathBuf, Vec<u8>)>,
     files: Vec<PathBuf>,
+    /// Set once every rule is loaded; until then answers could still change.
+    sealed: std::sync::atomic::AtomicBool,
+    /// Answers for a sealed policy. Composition builds ask the same questions about
+    /// the same files once per overlay that depends on this one.
+    answers: std::sync::Mutex<std::collections::HashMap<(PathBuf, bool), bool>>,
 }
 
 /// Only source-selection inputs belong in inspection identities. Including the
@@ -51,6 +56,8 @@ impl SourcePolicy {
             rules: Vec::new(),
             rule_sources: Vec::new(),
             files: Vec::new(),
+            sealed: Default::default(),
+            answers: Default::default(),
         };
         let mut directories = std::collections::BTreeSet::new();
         for path in paths.iter().chain(std::iter::once(&overlay.root)) {
@@ -78,6 +85,7 @@ impl SourcePolicy {
                 Err(error) => return Err(error.into()),
             }
         }
+        policy.seal();
         Ok(policy)
     }
 
@@ -103,6 +111,8 @@ impl SourcePolicy {
             rules: Vec::new(),
             rule_sources: Vec::new(),
             files: Vec::new(),
+            sealed: Default::default(),
+            answers: Default::default(),
         };
         let mut ancestors: Vec<_> = overlay
             .root
@@ -140,7 +150,13 @@ impl SourcePolicy {
                 policy.files.push(entry.path().to_path_buf());
             }
         }
+        policy.seal();
         Ok(policy)
+    }
+
+    fn seal(&self) {
+        self.sealed
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     pub(crate) fn files(&self) -> &[PathBuf] {
@@ -192,6 +208,30 @@ impl SourcePolicy {
     }
 
     pub fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
+        // Loading rules asks about directories before all rules exist; only a finished
+        // policy gives answers that can be reused.
+        if !self.sealed.load(std::sync::atomic::Ordering::Acquire) {
+            return self.is_ignored_uncached(path, is_dir);
+        }
+        let key = (path.to_path_buf(), is_dir);
+        // The map is only ever inserted into, so a poisoned lock is still consistent.
+        if let Some(answer) = self
+            .answers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+        {
+            return *answer;
+        }
+        let answer = self.is_ignored_uncached(path, is_dir);
+        self.answers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, answer);
+        answer
+    }
+
+    fn is_ignored_uncached(&self, path: &Path, is_dir: bool) -> bool {
         // Git administration is never overlay input, including apparent
         // sidecars or nested ignore rules. Negations cannot reopen it.
         if is_git_administration(path) || path.starts_with(self.root.join(".over")) {
@@ -253,11 +293,14 @@ pub fn is_control_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
+    // Checked for every source path of every overlay, so compare without building
+    // a `format!` string per extension.
     name == ".overignore"
         || super::EXTENSIONS.iter().any(|extension| {
-            name == format!("over.{extension}")
-                || name.ends_with(&format!(".link.{extension}"))
-                || name.ends_with(&format!(".partial.{extension}"))
+            name.strip_prefix("over.") == Some(extension)
+                || name
+                    .strip_suffix(extension)
+                    .is_some_and(|stem| stem.ends_with(".link.") || stem.ends_with(".partial."))
         })
 }
 
@@ -480,5 +523,25 @@ mod tests {
         let policy = SourcePolicy::new(root, &overlay).unwrap();
         assert!(!policy.is_ignored(&overlay.root.join("cache"), false));
         assert!(!policy.includes(&overlay.root.join(".overignore"), false));
+    }
+
+    #[rstest::rstest]
+    #[case("over.toml", true)]
+    #[case("over.yaml", true)]
+    #[case("over.yml", true)]
+    #[case(".overignore", true)]
+    #[case("settings.link.toml", true)]
+    #[case("settings.partial.yaml", true)]
+    #[case("nested/over.toml", true)]
+    #[case("repo/.git/config", true)]
+    // Near misses must stay ordinary files: only the exact control names qualify.
+    #[case("over.json", false)]
+    #[case("xover.toml", false)]
+    #[case("link.toml", false)]
+    #[case("settings.link.json", false)]
+    #[case("settings.partial", false)]
+    #[case("settings.toml", false)]
+    fn control_files_are_recognized_by_exact_name(#[case] path: &str, #[case] control: bool) {
+        assert_eq!(is_control_file(Path::new(path)), control);
     }
 }

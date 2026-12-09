@@ -38,9 +38,12 @@ fn status_show_and_doctor_report_obstructed_scaffolds_without_panicking() {
     fs::write(source.join("selected/nested/file"), "managed").unwrap();
     fs::write(root.join("blocked"), "preserve").unwrap();
     for verb in ["status", "show", "doctor"] {
-        command(&source, &root, verb)
-            .arg("selected")
-            .env("XDG_STATE_HOME", temp.path().join("state"))
+        let mut run = command(&source, &root, verb);
+        // Doctor checks every overlay and accepts no overlay name.
+        if verb != "doctor" {
+            run.arg("selected");
+        }
+        run.env("XDG_STATE_HOME", temp.path().join("state"))
             .assert()
             .code(if verb == "doctor" { 1 } else { 0 })
             .stderr(contains("panicked").not());
@@ -70,9 +73,12 @@ fn globally_ignored_overlay_files_need_no_managed_exclusion_in_status_or_doctor(
         .unwrap();
     let before = fs::read(repo.path().join("info/exclude")).unwrap();
     for verb in ["status", "doctor"] {
-        command(&source, &root, verb)
-            .arg("selected")
-            .env("GIT_CONFIG_GLOBAL", &global)
+        let mut run = command(&source, &root, verb);
+        // Doctor checks every overlay and accepts no overlay name.
+        if verb == "status" {
+            run.arg("selected");
+        }
+        run.env("GIT_CONFIG_GLOBAL", &global)
             .env("HOME", temp.path())
             .env("XDG_CONFIG_HOME", temp.path().join("config"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -95,7 +101,6 @@ fn globally_ignored_overlay_files_need_no_managed_exclusion_in_status_or_doctor(
         .stdout(contains("Git configuration:"))
         .stdout(contains("exclude missing: mise.toml"));
     command(&source, &root, "doctor")
-        .arg("selected")
         .env("GIT_CONFIG_GLOBAL", &global)
         .env("HOME", temp.path())
         .env("XDG_CONFIG_HOME", temp.path().join("config"))
@@ -135,12 +140,6 @@ fn doctor_marks_every_affected_composition_but_counts_a_shared_problem_once() {
         .stdout(contains("beta: ⚠ 1 warning(s)"))
         .stdout(contains("shared: ⚠ 1 warning(s)"))
         .stdout(contains("1 warning found"));
-    command(&source, &root, "doctor")
-        .args(["alpha", "--no-uses"])
-        .env("XDG_STATE_HOME", temp.path().join("state"))
-        .assert()
-        .success()
-        .stdout(contains("warning(s)").not());
 }
 
 #[rstest::rstest]
@@ -578,7 +577,6 @@ fn status_checks_overlay_files_and_mount_configuration_without_reading_mount_con
     fs::write(&calls, "").unwrap();
     command(&source, &root, "doctor")
         .env("XDG_STATE_HOME", &state)
-        .arg("selected")
         .assert()
         .success()
         .stdout(contains("warning(s)").not())
@@ -1034,7 +1032,6 @@ fn adding_a_file_reports_staging_only_in_the_final_changes_section() {
     }
     fixture
         .command("doctor")
-        .arg("selected")
         .assert()
         .success()
         .stdout(contains("warning(s)").not());
