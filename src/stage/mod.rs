@@ -37,9 +37,31 @@ fn projection_boundary(entry: &DesiredEntry, path: &Path) -> bool {
         })
 }
 
+/// Selections that checkout staging did not consume.
+#[derive(Debug, Default)]
+pub struct Ingestion {
+    /// Ordinary selections: move into the overlay and link back.
+    pub linked: Vec<PathBuf>,
+    /// Selections inside a checkout that was never applied: copy into the
+    /// overlay source and leave the original, which `over apply` adopts later.
+    pub copied: Vec<PathBuf>,
+}
+
+/// A path inside an unapplied checkout's scope, whether or not it was acquired yet.
+fn within_unapplied(entry: &DesiredEntry, path: &Path) -> bool {
+    path.strip_prefix(&entry.target).is_ok_and(|relative| {
+        let scope = entry.intent.checkout_scope();
+        scope.owns_source_kind(relative, path.is_dir())
+            && !scope
+                .target_excludes
+                .iter()
+                .any(|root| relative.starts_with(root))
+    })
+}
+
 /// Preflight all checkout/index changes before performing ingestion actions.
-/// Returns the selections still requiring ordinary move-and-link ingestion.
-pub async fn add(ctx: &Ctx, overlay: &Overlay, selections: &[PathBuf]) -> Result<Vec<PathBuf>> {
+/// Returns the selections still requiring ordinary ingestion.
+pub async fn add(ctx: &Ctx, overlay: &Overlay, selections: &[PathBuf]) -> Result<Ingestion> {
     let ctx = ctx.clone();
     let overlay = overlay.clone();
     let selections = selections.to_vec();
@@ -50,7 +72,7 @@ pub(crate) fn add_blocking(
     ctx: &Ctx,
     overlay: &Overlay,
     selections: &[PathBuf],
-) -> Result<Vec<PathBuf>> {
+) -> Result<Ingestion> {
     let has_checkouts = DesiredTree::build_own(ctx, overlay)?
         .entries()
         .iter()
@@ -68,7 +90,14 @@ pub(crate) fn preflight_crypt(
     overlay: &Overlay,
     selections: &[PathBuf],
 ) -> Result<Vec<PathBuf>> {
-    add_blocking_with(ctx, overlay, selections, true)
+    let ingestion = add_blocking_with(ctx, overlay, selections, true)?;
+    // Crypt ingestion moves and links; that would put links inside a future checkout.
+    ensure!(
+        ingestion.copied.is_empty(),
+        "no checkout at '{}'; run over apply first",
+        ingestion.copied[0].display()
+    );
+    Ok(ingestion.linked)
 }
 
 fn add_blocking_with(
@@ -76,16 +105,25 @@ fn add_blocking_with(
     overlay: &Overlay,
     selections: &[PathBuf],
     preserve_staged: bool,
-) -> Result<Vec<PathBuf>> {
+) -> Result<Ingestion> {
     crate::secrets::validate_ingestion(ctx, overlay, selections)?;
     crate::desired::content::validate_ingestion(ctx, overlay, selections)?;
     let tree = DesiredTree::build_own(ctx, overlay)?;
-    let mut entries: Vec<_> = tree
+    let recorded = state::state_file()?.inspect_blocking()?;
+    let mut entries = Vec::new();
+    // Checkouts that were never applied have no state to stage against.
+    let mut unapplied = Vec::new();
+    for entry in tree
         .entries()
         .iter()
         .filter(|entry| entry.intent.is_virtual_checkout())
-        .cloned()
-        .collect();
+    {
+        if state::record_in_snapshot(&recorded, entry)?.is_some() {
+            entries.push(entry.clone());
+        } else {
+            unapplied.push(entry.clone());
+        }
+    }
     let routing = overlay.resolve_mappings(ctx)?;
     let policy = crate::overlays::ignore::SourcePolicy::new(&ctx.repository.root, overlay)?;
     let selections = selections
@@ -159,7 +197,10 @@ fn add_blocking_with(
         }
         stage_entries(&entries, &selections, false, overlay, preserve_staged)?;
     }
-    Ok(remaining.into_iter().collect())
+    let (copied, linked) = remaining
+        .into_iter()
+        .partition(|path| unapplied.iter().any(|entry| within_unapplied(entry, path)));
+    Ok(Ingestion { linked, copied })
 }
 
 /// Admission is shared by full and patch staging; selection alone is not ownership.
@@ -520,4 +561,144 @@ fn checkout_entries(
         entry.target.display()
     );
     Ok(head)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use assert_fs::TempDir;
+    use assert_fs::prelude::*;
+
+    use crate::exec::Context;
+    use crate::overlays::Repository;
+
+    /// Unapplied checkouts must be tested against an empty state directory.
+    ///
+    /// # Safety
+    /// `cargo nextest` runs each test in its own process, so changing the
+    /// environment cannot race another thread.
+    fn isolate_xdg_state() -> TempDir {
+        let tmp = TempDir::new().unwrap();
+        unsafe {
+            std::env::set_var("XDG_STATE_HOME", tmp.path());
+        }
+        tmp
+    }
+
+    /// A checkout overlay that was never applied, plus a file in its target.
+    fn unapplied() -> (TempDir, Repository, std::path::PathBuf) {
+        let tmp = TempDir::new().unwrap();
+        let overlay = tmp.path().join("dotfiles");
+        fs::create_dir_all(&overlay).unwrap();
+        fs::write(
+            overlay.join("over.toml"),
+            "target = \"~\"\nmode = \"checkout\"",
+        )
+        .unwrap();
+        fs::write(overlay.join("existing.txt"), "tracked\n").unwrap();
+        let git = git2::Repository::init(&overlay).unwrap();
+        let signature = git2::Signature::now("Test", "test@test.com").unwrap();
+        let mut index = git.index().unwrap();
+        index
+            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree = git.find_tree(index.write_tree().unwrap()).unwrap();
+        git.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+            .unwrap();
+        let root = tmp.child("root");
+        root.create_dir_all().unwrap();
+        root.child("new.txt").write_str("added\n").unwrap();
+        let root = root.path().to_path_buf();
+        let repository = Repository::new(tmp.path().to_path_buf());
+        (tmp, repository, root)
+    }
+
+    fn context(repository: Repository, root: &std::path::Path, dry_run: bool) -> crate::exec::Ctx {
+        Context::builder()
+            .root(root.to_path_buf())
+            .repository(repository)
+            .dry_run(dry_run)
+            .no_prompt(true)
+            .build()
+    }
+
+    #[tokio::test]
+    async fn adding_to_an_unapplied_checkout_copies_the_file_and_leaves_the_original() {
+        let _xdg = isolate_xdg_state();
+        let (tmp, repository, root) = unapplied();
+        let overlay = repository.get("dotfiles").unwrap();
+        let ctx = context(repository, &root, false);
+        overlay
+            .add_files(&ctx, &[root.join("new.txt")])
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("dotfiles/new.txt")).unwrap(),
+            "added\n"
+        );
+        // A link inside the future checkout would be adopted as content by `over apply`.
+        let original = root.join("new.txt");
+        assert!(!original.is_symlink());
+        assert_eq!(fs::read_to_string(original).unwrap(), "added\n");
+    }
+
+    #[tokio::test]
+    async fn a_file_copied_into_an_unapplied_checkout_is_staged_but_not_committed() {
+        let _xdg = isolate_xdg_state();
+        let (tmp, repository, root) = unapplied();
+        let overlay = repository.get("dotfiles").unwrap();
+        let ctx = context(repository, &root, false);
+        overlay
+            .add_files(&ctx, &[root.join("new.txt")])
+            .await
+            .unwrap();
+        let git = git2::Repository::open(tmp.path().join("dotfiles")).unwrap();
+        let status = git.status_file(std::path::Path::new("new.txt")).unwrap();
+        assert!(status.contains(git2::Status::INDEX_NEW));
+        let head = git.head().unwrap().peel_to_tree().unwrap();
+        assert!(head.get_path(std::path::Path::new("new.txt")).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_add_to_an_unapplied_checkout_changes_nothing() {
+        let _xdg = isolate_xdg_state();
+        let (tmp, repository, root) = unapplied();
+        let overlay = repository.get("dotfiles").unwrap();
+        let ctx = context(repository, &root, true);
+        overlay
+            .add_files(&ctx, &[root.join("new.txt")])
+            .await
+            .unwrap();
+        assert!(!tmp.path().join("dotfiles/new.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn adding_different_content_over_an_overlay_file_requires_force() {
+        let _xdg = isolate_xdg_state();
+        let (tmp, repository, root) = unapplied();
+        fs::write(tmp.path().join("dotfiles/new.txt"), "other\n").unwrap();
+        let overlay = repository.get("dotfiles").unwrap();
+        let ctx = context(repository, &root, false);
+        let error = overlay
+            .add_files(&ctx, &[root.join("new.txt")])
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("--force"));
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("dotfiles/new.txt")).unwrap(),
+            "other\n"
+        );
+    }
+
+    #[test]
+    fn crypt_ingestion_into_an_unapplied_checkout_asks_to_apply_first() {
+        let _xdg = isolate_xdg_state();
+        let (_tmp, repository, root) = unapplied();
+        let overlay = repository.get("dotfiles").unwrap();
+        let ctx = context(repository, &root, true);
+        let error = super::preflight_crypt(&ctx, &overlay, &[root.join("new.txt")]).unwrap_err();
+        assert!(error.to_string().contains("run over apply first"));
+    }
 }

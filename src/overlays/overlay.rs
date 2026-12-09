@@ -751,8 +751,11 @@ impl Overlay {
     }
 
     pub async fn add_files(&self, ctx: &Ctx, files: &[PathBuf]) -> Result<()> {
-        let remaining = crate::stage::add(ctx, self, files).await?;
-        for file in remaining {
+        let ingestion = crate::stage::add(ctx, self, files).await?;
+        for file in ingestion.copied {
+            actions::fs::copy_path(ctx.clone(), self, &file).await?;
+        }
+        for file in ingestion.linked {
             actions::fs::add_path(ctx.clone(), self, &file).await?;
         }
         Ok(())

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use choisir::{DefaultDisplay, PromptLayout};
 use clap::Args;
 use dirs::home_dir;
@@ -67,7 +67,6 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
 
     let ctx = Context::builder()
-        .acquire_checkout_paths(args.overlay.is_some())
         .dry_run(args.dry_run)
         .debug(cli.debug)
         .verbose(cli.verbose)
@@ -82,16 +81,22 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
 
     let resolved = resolve_inputs_with_missing(&args.files, true)?;
-    let selection_ctx = ctx.clone();
+    // Inspecting every candidate overlay must never elevate privileges: only
+    // the overlay the user ends up adding to may require sudo.
+    let mut selection_ctx = ctx.clone();
+    std::sync::Arc::make_mut(&mut selection_ctx).read_only = true;
     let paths = resolved.clone();
     let explicit = args.overlay.clone();
-    let overlay = tokio::task::spawn_blocking(move || {
-        super::selection::select(&selection_ctx, explicit.as_deref(), &paths, false)
+    let (overlay, chosen) = tokio::task::spawn_blocking(move || {
+        super::selection::select_with_choice(&selection_ctx, explicit.as_deref(), &paths)
     })
     .await??;
     if cli.debug {
-        tracing::debug!(?overlay, "resolved overlay");
+        tracing::debug!(?overlay, chosen, "resolved overlay");
     }
+    let mut ctx = ctx;
+    // Naming or picking an overlay authorizes it to acquire paths in a shared checkout.
+    std::sync::Arc::make_mut(&mut ctx).acquire_checkout_paths = chosen;
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let routing = overlay.resolve_mappings(&ctx)?;
     for path in &resolved {
@@ -186,18 +191,16 @@ pub(crate) async fn ingest(
 
     if !regulars.is_empty() {
         let regular_paths: Vec<PathBuf> = regulars.into_iter().cloned().collect();
+        // Context, not a separate warning: the error display already prints the
+        // cause chain, so a warning would report the same failure twice.
         overlay
             .add_files(ctx, &regular_paths)
             .await
-            .inspect_err(|e| {
-                ui::warn(format!(
-                    "{} {} {}: {}",
-                    emojis::crossmark().for_stderr(),
-                    style::heading("Failed to add to overlay").for_stderr(),
-                    style::overlay(&overlay.name).for_stderr(),
-                    e,
-                ))
-                .ok();
+            .with_context(|| {
+                format!(
+                    "failed to add to overlay {}",
+                    style::overlay(&overlay.name).for_stderr()
+                )
             })?;
     }
 

@@ -80,6 +80,27 @@ pub(super) fn select(
     )
 }
 
+/// Like [`select`], also reporting whether the user named or picked the overlay
+/// rather than having it inferred from the paths.
+pub(super) fn select_with_choice(
+    ctx: &Context,
+    name: Option<&str>,
+    paths: &[PathBuf],
+) -> Result<(Overlay, bool)> {
+    // An explicit name counts as a choice; an interactive pick is recorded below.
+    let picked = std::cell::Cell::new(name.is_some());
+    let overlay = resolve(
+        ctx,
+        crate::selection::select(ctx, name, paths, false),
+        |_| true,
+        |name, _| {
+            picked.set(true);
+            chosen(ctx, name, paths)
+        },
+    )?;
+    Ok((overlay, picked.get()))
+}
+
 pub(super) fn chosen(ctx: &Context, name: &str, paths: &[PathBuf]) -> Result<Overlay> {
     let overlay = ctx.repository.get(name)?;
     let own_ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;

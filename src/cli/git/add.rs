@@ -55,15 +55,17 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let resolved = resolve_inputs_with_missing(&args.files, true)?;
     let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
+    // Inspecting every candidate overlay must never elevate privileges.
     let selection_ctx = Context::builder()
         .dry_run(args.dry_run)
+        .read_only(true)
         .repository(over_repo.clone())
         .root(root.clone())
         .build();
     let paths = resolved.clone();
     let explicit = args.overlay.clone();
-    let overlay = tokio::task::spawn_blocking(move || {
-        crate::cli::selection::select(&selection_ctx, explicit.as_deref(), &paths, false)
+    let (overlay, chosen) = tokio::task::spawn_blocking(move || {
+        crate::cli::selection::select_with_choice(&selection_ctx, explicit.as_deref(), &paths)
     })
     .await??;
 
@@ -87,7 +89,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     // Build execution context with the overlay's target as root
     let ctx = Context::builder()
-        .acquire_checkout_paths(args.overlay.is_some())
+        // Naming or picking an overlay authorizes it to acquire paths in a shared checkout.
+        .acquire_checkout_paths(chosen)
         .dry_run(args.dry_run)
         .debug(cli.debug)
         .verbose(cli.verbose)
@@ -99,18 +102,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let ctx = ctx.resolve_data()?;
 
-    crate::cli::add::ingest(&overlay, &ctx, &resolved)
-        .await
-        .inspect_err(|e| {
-            ui::warn(format!(
-                "{} {} {}: {}",
-                emojis::crossmark().for_stderr(),
-                style::heading("Failed to add to overlay"),
-                style::overlay(&overlay.name),
-                e,
-            ))
-            .ok();
-        })?;
+    // `ingest` adds the overlay context to its own errors.
+    crate::cli::add::ingest(&overlay, &ctx, &resolved).await?;
 
     // Exclude the newly added files from this repo's `git status`, via the
     // same per-overlay `.git/info/exclude` block `over apply` maintains
