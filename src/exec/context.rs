@@ -75,7 +75,9 @@ pub(crate) struct PathInputs {
     // Keep capture errors so a later render cannot silently adopt a different cwd.
     cwd: Result<PathBuf, String>,
     pub home: Option<PathBuf>,
-    pub environment: std::collections::BTreeMap<String, String>,
+    // Shared: every derived context copies its path inputs, and the environment is the
+    // largest part of them.
+    pub environment: Arc<std::collections::BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for PathInputs {
@@ -93,7 +95,7 @@ impl Default for PathInputs {
         Self {
             cwd: std::env::current_dir().map_err(|error| error.to_string()),
             home: dirs::home_dir(),
-            environment: std::env::vars().collect(),
+            environment: Arc::new(std::env::vars().collect()),
         }
     }
 }

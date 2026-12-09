@@ -239,8 +239,7 @@ mod tests {
     #[test]
     fn content_rendering_uses_the_captured_environment_instead_of_rediscovering_it() {
         let mut ctx = crate::exec::Context::default();
-        ctx.path_inputs
-            .environment
+        std::sync::Arc::make_mut(&mut ctx.path_inputs.environment)
             .insert("OVER_RENDER_FROZEN".into(), "snapshot".into());
         assert_eq!(
             render_content("{{ env.OVER_RENDER_FROZEN }}", &ctx).unwrap(),
