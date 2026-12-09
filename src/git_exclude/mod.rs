@@ -3,18 +3,16 @@
 //!
 //! Reconciles the set of paths an overlay materializes (symlinks,
 //! checkouts, virtual checkouts) into the enclosing repository's
-//! `.git/info/exclude`, one marker block per overlay, reusing
-//! `actions::partial`'s block primitives as-is — no new marker-block
-//! format needed. Deliberately independent of `actions::git` (which clones
+//! `.git/info/exclude`, with independent blocks for linked worktrees, reusing
+//! `actions::partial`'s block primitives. Deliberately independent of `actions::git` (which clones
 //! *declared* repositories, a resource `over` owns): this module instead
 //! reads/writes the *host* repository a target happens to live in, the
 //! same "manipulate this repository directly" territory `cli::git`
 //! already occupies for `over.overlay` (ADR-007).
 //!
-//! Reconciliation always recomputes the expected block content from
-//! scratch from the live `DesiredTree` — no separate state file — matching
-//! `unapply`'s "never trust persisted state" philosophy. [`unreconcile`]
-//! (#147) removes an overlay's whole block when requested by `over unapply`.
+//! Reconciliation recomputes each worktree's block from the live `DesiredTree`.
+//! Legacy shared blocks remain intact because their ownership is unknown.
+//! [`unreconcile`] removes only the current worktree's contribution.
 //! Unapply retains that protection when decrypted destinations remain, so
 //! retained plaintext does not become visible to host Git discovery.
 //! [`diagnose`] (#148) covers `over status`'s
@@ -520,7 +518,7 @@ pub(crate) fn protect_sensitive_target(entry: &crate::desired::DesiredEntry) -> 
         .strip_prefix(&workdir)
         .context("encrypted destination is outside its host Git repository")?;
     let pattern = to_gitignore_pattern(relative)?;
-    let marker = format!("exclude:{}", overlay_name(&entry.provenance));
+    let marker = exclude_marker(&repo, overlay_name(&entry.provenance))?;
     let path = repo.commondir().join("info/exclude");
     let current = match fs::read_to_string(&path) {
         Ok(current) => current,
@@ -545,6 +543,7 @@ pub(crate) fn protect_sensitive_target(entry: &crate::desired::DesiredEntry) -> 
     } else {
         partial::replace_block(&current, &marker, &content)
     };
+    let updated = mark_worktree_format(updated, &marker);
     if updated != current {
         let parent = path
             .parent()
@@ -570,7 +569,51 @@ type DiscoveredGroups = (
     BTreeMap<PathBuf, PathBuf>,
 );
 
-/// Compute worktree-relative patterns before merging their shared physical block.
+/// Legacy blocks cannot be attributed to a worktree, so keep them intact once
+/// a repository has linked worktrees and write separately owned blocks instead.
+fn exclude_marker(repo: &Repository, overlay: &str) -> Result<String> {
+    let common = repo.commondir().canonicalize()?;
+    let gitdir = repo.path().canonicalize()?;
+    let path = common.join("info/exclude");
+    let current = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read '{}'", path.display()));
+        }
+    };
+    if gitdir == common
+        && !common.join("worktrees").exists()
+        && !current.lines().any(|line| line == WORKTREE_FORMAT)
+        && !current.contains("over: exclude-worktree:")
+    {
+        return Ok(format!("exclude:{overlay}"));
+    }
+    let identity: String = gitdir
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(format!("exclude-worktree:{identity}:{overlay}"))
+}
+
+const WORKTREE_FORMAT: &str = "# over: worktree exclusions v1";
+
+fn mark_worktree_format(mut content: String, marker: &str) -> String {
+    if marker.starts_with("exclude-worktree:")
+        && !content.lines().any(|line| line == WORKTREE_FORMAT)
+    {
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push_str(WORKTREE_FORMAT);
+        content.push('\n');
+    }
+    content
+}
+
+/// Keep each worktree's contribution independent even though Git shares the file.
 fn expectations(
     (repos, groups, locations): DiscoveredGroups,
 ) -> Result<BTreeMap<(PathBuf, String), GroupExpectation>> {
@@ -583,20 +626,7 @@ fn expectations(
             .commondir()
             .canonicalize()?
             .join("info/exclude");
-        let key = (expectation.exclude_path.clone(), overlay);
-        if let Some(existing) = expectations.get_mut(&key) {
-            let lines: BTreeSet<_> = existing
-                .expected_content
-                .lines()
-                .chain(expectation.expected_content.lines())
-                .collect();
-            existing.expected_content = lines.into_iter().collect::<Vec<_>>().join("\n");
-            existing
-                .tracked_conflicts
-                .extend(expectation.tracked_conflicts);
-        } else {
-            expectations.insert(key, expectation);
-        }
+        expectations.insert((repo_key, overlay), expectation);
     }
     Ok(expectations)
 }
@@ -835,6 +865,7 @@ pub fn diagnose_protection(desired: &DesiredTree) -> Result<Vec<ProtectionDiagno
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(error).context("failed to read Git exclusions"),
         };
+        let malformed = malformed_marker(&current, &expectation.marker, &overlay);
         diagnoses.push(ProtectionDiagnosis {
             overlay,
             common_dir: repo.commondir().canonicalize()?,
@@ -847,10 +878,7 @@ pub fn diagnose_protection(desired: &DesiredTree) -> Result<Vec<ProtectionDiagno
                 .into_iter()
                 .map(|item| item.path)
                 .collect(),
-            malformed: matches!(
-                partial::find_block(&current, &expectation.marker),
-                BlockState::Malformed
-            ),
+            malformed,
         });
     }
     Ok(diagnoses)
@@ -861,7 +889,7 @@ pub fn repair_existing(desired: &DesiredTree) -> Result<RepairReport> {
     repair_existing_batch(&[desired])
 }
 
-/// Aggregate shared worktree blocks before repairing any of their markers.
+/// Repair each discovered worktree's marker independently.
 pub fn repair_existing_batch(desired: &[&DesiredTree]) -> Result<RepairReport> {
     let mut repos = HashMap::new();
     let mut groups = BTreeMap::<(PathBuf, String), BTreeSet<PathBuf>>::new();
@@ -874,11 +902,7 @@ pub fn repair_existing_batch(desired: &[&DesiredTree]) -> Result<RepairReport> {
             groups.entry(key).or_default().extend(targets);
         }
     }
-    let mut report = RepairReport::default();
-    for ((_, overlay), expectation) in expectations((repos, groups, locations))? {
-        repair_expectation(expectation, &overlay, &mut report)?;
-    }
-    Ok(report)
+    repair_expectations(expectations((repos, groups, locations))?)
 }
 
 /// Newly ignored deployments still need their old host exclude block removed,
@@ -891,10 +915,8 @@ pub fn unreconcile_desired(desired: &DesiredTree) -> Result<ExcludeReport> {
 /// unapplied) targets used to belong to — `over unapply` (#147).
 ///
 /// Unlike [`reconcile`], this never computes expected content: unapply
-/// treats an entry as no longer "managed" once unapply has run over it,
-/// regardless of whether it was actually removed from disk
-/// (`Outcome::NotOwned`/`CheckoutNotClean` leave files in place) — so the
-/// whole block is dropped unconditionally per (repo, overlay) group.
+/// drops the worktree's block regardless of whether individual files remain.
+/// Unattributed legacy blocks are retained when worktrees share the file.
 /// `partial::remove_block` is already a no-op if the marker is absent, so
 /// calling this twice, or on an overlay that was never excluded, is
 /// harmless.
@@ -910,14 +932,9 @@ pub fn unreconcile(targets: &[ManagedTarget]) -> Result<ExcludeReport> {
 
 fn remove_discovered_blocks((repos, groups, _): DiscoveredGroups) -> Result<ExcludeReport> {
     let mut report = ExcludeReport::default();
-    let mut removed = BTreeSet::new();
     for (repo_key, overlay) in groups.keys() {
         let repo = &repos[repo_key];
-        // Whole-overlay teardown removes each shared marker once, independent
-        // of how many worktree groups discovered its physical exclusion file.
-        if removed.insert((repo.commondir().canonicalize()?, overlay)) {
-            remove_group_block(repo, overlay, &mut report)?;
-        }
+        remove_group_block(repo, overlay, &mut report)?;
     }
 
     Ok(report)
@@ -938,10 +955,6 @@ struct GroupExpectation {
     tracked_conflicts: Vec<TrackedConflict>,
 }
 
-/// Compute [`GroupExpectation`] for `targets`, all belonging to `overlay`
-/// and enclosed by `repo`. Purely read-only: only reads `repo.workdir()`/
-/// `repo.index()` and canonicalizes paths — never touches
-/// `.git/info/exclude` itself (not even to check whether it exists).
 fn resolved_location(target: &Path, locations: &BTreeMap<PathBuf, PathBuf>) -> Result<PathBuf> {
     match locations.get(target) {
         Some(location) => Ok(location.clone()),
@@ -992,7 +1005,7 @@ fn compute_expectation_with(
     Ok(GroupExpectation {
         repo_root: workdir.to_path_buf(),
         exclude_path: repo.commondir().join("info").join("exclude"),
-        marker: format!("exclude:{overlay}"),
+        marker: exclude_marker(repo, overlay)?,
         expected_content: expected.into_iter().collect::<Vec<_>>().join("\n"),
         tracked_conflicts,
     })
@@ -1081,8 +1094,11 @@ fn reconcile_expectation_with(
     };
 
     if let Some(content) = new_content {
-        fs::write(&exclude_path, content)
-            .with_context(|| format!("failed to write '{}'", exclude_path.display()))?;
+        fs::write(
+            &exclude_path,
+            mark_worktree_format(content, &expectation.marker),
+        )
+        .with_context(|| format!("failed to write '{}'", exclude_path.display()))?;
         report.updated.push(exclude_path);
     }
 
@@ -1119,6 +1135,7 @@ fn diagnose_expectation(expectation: GroupExpectation, overlay: &str) -> Result<
     };
 
     let status = match partial::find_block(&current, &expectation.marker) {
+        _ if malformed_marker(&current, &expectation.marker, overlay) => ExcludeStatus::Malformed,
         BlockState::Malformed => ExcludeStatus::Malformed,
         BlockState::Absent if expectation.expected_content.is_empty() => ExcludeStatus::Ok,
         BlockState::Absent => ExcludeStatus::Missing,
@@ -1136,6 +1153,15 @@ fn diagnose_expectation(expectation: GroupExpectation, overlay: &str) -> Result<
         status,
         tracked_conflicts: expectation.tracked_conflicts,
     })
+}
+
+fn malformed_marker(current: &str, marker: &str, overlay: &str) -> bool {
+    matches!(partial::find_block(current, marker), BlockState::Malformed)
+        || (marker.starts_with("exclude-worktree:")
+            && matches!(
+                partial::find_block(current, &format!("exclude:{overlay}")),
+                BlockState::Malformed
+            ))
 }
 
 /// Outcome of a [`repair`] pass — `over doctor --fix` (#149).
@@ -1159,8 +1185,52 @@ pub struct RepairReport {
 /// never reconciles drift or fills in a missing block (that's `reconcile`'s
 /// job, run by `over apply`).
 pub fn repair(targets: &[ManagedTarget]) -> Result<RepairReport> {
+    repair_expectations(expectations(discover_groups(targets)?)?)
+}
+
+fn repair_expectations(
+    expectations: BTreeMap<(PathBuf, String), GroupExpectation>,
+) -> Result<RepairReport> {
     let mut report = RepairReport::default();
-    for ((_, overlay), expectation) in expectations(discover_groups(targets)?)? {
+    let mut legacy_repaired = BTreeSet::new();
+    for ((_, overlay), expectation) in &expectations {
+        if !expectation.marker.starts_with("exclude-worktree:") {
+            continue;
+        }
+        let key = (expectation.exclude_path.clone(), overlay.clone());
+        if legacy_repaired.contains(&key) {
+            continue;
+        }
+        let current = match fs::read_to_string(&expectation.exclude_path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let legacy_marker = format!("exclude:{overlay}");
+        if matches!(
+            partial::find_block(&current, &legacy_marker),
+            BlockState::Malformed
+        ) {
+            // The orphaned lines may belong to any worktree; preserve them verbatim.
+            fs::write(
+                &expectation.exclude_path,
+                partial::strip_block_markers(&current, &legacy_marker),
+            )?;
+            report.repaired.push(key.clone());
+            legacy_repaired.insert(key);
+        }
+    }
+    for ((_, overlay), expectation) in expectations {
+        if legacy_repaired.contains(&(expectation.exclude_path.clone(), overlay.clone())) {
+            let current = fs::read_to_string(&expectation.exclude_path)?;
+            if matches!(
+                partial::find_block(&current, &expectation.marker),
+                BlockState::Absent
+            ) {
+                reconcile_expectation(expectation, &mut ExcludeReport::default())?;
+                continue;
+            }
+        }
         repair_expectation(expectation, &overlay, &mut report)?;
     }
 
@@ -1200,8 +1270,11 @@ fn repair_expectation(
         )
     };
 
-    fs::write(exclude_path, repaired_content)
-        .with_context(|| format!("failed to write '{}'", exclude_path.display()))?;
+    fs::write(
+        exclude_path,
+        mark_worktree_format(repaired_content, &expectation.marker),
+    )
+    .with_context(|| format!("failed to write '{}'", exclude_path.display()))?;
     ui::info(format!(
         "repaired malformed 'over: {}' exclude block in '{}'",
         expectation.marker,
@@ -1221,7 +1294,7 @@ fn repair_expectation(
 /// [`unreconcile`] calls this once per (repo, overlay) group without
 /// caring which individual targets survived unapply.
 fn remove_group_block(repo: &Repository, overlay: &str, report: &mut ExcludeReport) -> Result<()> {
-    let marker = format!("exclude:{overlay}");
+    let marker = exclude_marker(repo, overlay)?;
     let exclude_path = repo.commondir().join("info").join("exclude");
 
     if !exclude_path.exists() {
@@ -1617,12 +1690,56 @@ mod tests {
         assert_eq!(main_repo.commondir(), wt_repo.commondir());
     }
 
+    #[test]
+    fn separate_worktree_deployments_preserve_legacy_and_each_others_exclusions() {
+        let (td, repo) = temp_git_repo();
+        let sig = git2::Signature::now("test", "test@example.com").unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        let main = ManagedTarget {
+            target: td.path().join("a"),
+            overlay: "demo".into(),
+        };
+        fs::write(&main.target, "a").unwrap();
+        // The pre-upgrade block has no worktree ownership and must survive migration.
+        reconcile(std::slice::from_ref(&main)).unwrap();
+        let linked = td.path().join("linked");
+        repo.worktree("linked", &linked, None).unwrap();
+        let other = ManagedTarget {
+            target: linked.join("b"),
+            overlay: "demo".into(),
+        };
+        fs::write(&other.target, "b").unwrap();
+        reconcile(std::slice::from_ref(&other)).unwrap();
+        reconcile(std::slice::from_ref(&main)).unwrap();
+        assert!(
+            diagnose(std::slice::from_ref(&main))
+                .unwrap()
+                .iter()
+                .all(|d| d.status == ExcludeStatus::Ok)
+        );
+        assert!(
+            diagnose(std::slice::from_ref(&other))
+                .unwrap()
+                .iter()
+                .all(|d| d.status == ExcludeStatus::Ok)
+        );
+        unreconcile(std::slice::from_ref(&main)).unwrap();
+        let content = exclude_content(&repo);
+        assert!(content.contains("/a\n") && content.contains("/b\n"));
+        unreconcile(std::slice::from_ref(&other)).unwrap();
+        let content = exclude_content(&repo);
+        assert!(content.contains("/a\n"));
+        assert!(!content.contains("/b\n"));
+    }
+
     #[rstest::rstest]
     #[case(false)]
     #[case(true)]
-    fn linked_worktrees_share_one_union_for_reconciliation_diagnosis_and_repair(
-        #[case] desired_api: bool,
-    ) {
+    fn linked_worktrees_keep_independent_contributions_across_lifecycle(#[case] desired_api: bool) {
         let (td, repo) = temp_git_repo();
         let sig = git2::Signature::now("test", "test@example.com").unwrap();
         let tree = repo
@@ -1637,7 +1754,7 @@ mod tests {
         fs::write(&a, "a").unwrap();
         fs::write(&b, "b").unwrap();
         let desired = DesiredTree::from_entries(vec![
-            symlink_file(a, "demo"),
+            symlink_file(a.clone(), "demo"),
             symlink_file(b.clone(), "demo"),
         ]);
         let targets = managed_targets(&desired).unwrap();
@@ -1648,9 +1765,29 @@ mod tests {
                 reconcile(&targets)
             }
         };
-        apply().unwrap();
+        if desired_api {
+            reconcile_desired(&DesiredTree::from_entries(vec![symlink_file(
+                a.clone(),
+                "demo",
+            )]))
+            .unwrap();
+            reconcile_desired(&DesiredTree::from_entries(vec![symlink_file(
+                b.clone(),
+                "demo",
+            )]))
+            .unwrap();
+        } else {
+            reconcile(&targets[..1]).unwrap();
+            reconcile(&targets[1..]).unwrap();
+        }
         let expected = exclude_content(&repo);
-        assert!(expected.contains("/a\n/b"), "{expected}");
+        assert!(
+            expected.contains("/a\n") && expected.contains("/b\n"),
+            "{expected}"
+        );
+        assert!(repo.is_path_ignored(Path::new("a")).unwrap());
+        let linked_repo = Repository::open(&linked).unwrap();
+        assert!(linked_repo.is_path_ignored(Path::new("b")).unwrap());
         assert!(apply().unwrap().updated.is_empty());
         assert!(
             diagnose(&targets)
@@ -1665,13 +1802,33 @@ mod tests {
                 .all(|item| item.status == ExcludeStatus::Ok)
         );
         let path = repo.commondir().join("info/exclude");
-        fs::write(&path, "# >>> over: exclude:demo >>>\n").unwrap();
-        repair_existing(&desired).unwrap();
-        assert!(exclude_content(&repo).contains("/a\n/b"));
-        fs::write(&path, "# >>> over: exclude:demo >>>\n").unwrap();
-        repair(&targets).unwrap();
-        assert!(exclude_content(&repo).contains("/a\n/b"));
+        let main_marker = exclude_marker(&repo, "demo").unwrap();
+        let broken = expected.replace(&format!("# <<< over: {main_marker} <<<\n"), "");
+        fs::write(&path, &broken).unwrap();
+        repair_existing(&DesiredTree::from_entries(vec![symlink_file(
+            a.clone(),
+            "demo",
+        )]))
+        .unwrap();
+        assert!(exclude_content(&repo).contains("/b\n"));
+        fs::write(&path, &broken).unwrap();
+        repair(&[ManagedTarget {
+            target: a.clone(),
+            overlay: "demo".into(),
+        }])
+        .unwrap();
+        assert!(exclude_content(&repo).contains("/b\n"));
+        // Repair preserves orphaned lines because a broken marker cannot establish ownership.
+        fs::write(&path, &expected).unwrap();
         reconcile_desired(&DesiredTree::from_entries(vec![symlink_file(b, "demo")])).unwrap();
+        let content = exclude_content(&repo);
+        assert!(content.contains("/a\n"));
+        assert!(content.contains("/b\n"));
+        unreconcile(&[ManagedTarget {
+            target: a,
+            overlay: "demo".into(),
+        }])
+        .unwrap();
         let content = exclude_content(&repo);
         assert!(!content.contains("/a\n"));
         assert!(content.contains("/b\n"));
