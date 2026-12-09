@@ -547,11 +547,12 @@ pub(crate) fn resolve_block_conflict(
                     BlockState::Found(x) => x,
                     _ => current,
                 };
-                ui::literal(format!(
-                    "{}",
-                    ContentDiff::from_texts(existing, canonical_content(desired))
-                ))
-                .ok();
+                let diff = ContentDiff::from_texts(existing, canonical_content(desired));
+                ui::literal(if diff.has_diff() {
+                    diff.to_string()
+                } else {
+                    "No differences".to_string()
+                })?;
                 // Loop back to prompt.
             }
         }

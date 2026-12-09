@@ -115,20 +115,46 @@ fn conflict_menu<'a>(
 
 /// Show a diff between the overlay source and the existing target using `git diff --no-index`.
 pub(crate) fn show_diff(source: &Path, target: &Path) -> Result<()> {
+    show_diff_from(source, target, None)
+}
+
+pub(crate) fn show_diff_from(source: &Path, target: &Path, root: Option<&Path>) -> Result<()> {
     let _pause = ui::progress::pause()?;
-    let status = Command::new("git")
+    let mut command = Command::new("git");
+    if root.is_some() {
+        // The synthetic Unicode separator must reach the diff renderer unescaped.
+        command.args(["-c", "core.quotePath=false"]);
+    }
+    command
         .arg("diff")
         .arg("--no-index")
         .arg("--")
-        .arg(target)
-        .arg(source)
+        .arg(
+            root.and_then(|root| target.strip_prefix(root).ok())
+                .unwrap_or(target),
+        )
+        .arg(
+            root.and_then(|root| source.strip_prefix(root).ok())
+                .unwrap_or(source),
+        );
+    if let Some(root) = root {
+        command.current_dir(root);
+    }
+    let status = command
         .status()
         .map_err(|e| anyhow::anyhow!("failed to run git diff: {}", e))?;
+    if diff_is_empty(status)? {
+        ui::literal("No differences")?;
+    }
+    Ok(())
+}
+
+fn diff_is_empty(status: std::process::ExitStatus) -> Result<bool> {
     // git diff --no-index exits with 1 when there are differences, which is expected
     if !status.success() && status.code() != Some(1) {
         anyhow::bail!("git diff exited with unexpected status: {}", status);
     }
-    Ok(())
+    Ok(status.success())
 }
 
 /// Ordinary writes must not use rename to bypass read-only permissions.
@@ -1196,6 +1222,33 @@ mod tests {
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use std::fs;
+
+    #[test]
+    fn git_diff_status_distinguishes_empty_different_and_failed_comparisons() {
+        let td = TempDir::new().unwrap();
+        let left = td.path().join("left");
+        let right = td.path().join("right");
+        fs::write(&left, "same").unwrap();
+        fs::write(&right, "same").unwrap();
+        let compare = || {
+            Command::new("git")
+                .args(["diff", "--no-index", "--"])
+                .arg(&left)
+                .arg(&right)
+                .output()
+                .unwrap()
+                .status
+        };
+        assert!(diff_is_empty(compare()).unwrap());
+        fs::write(&right, "different").unwrap();
+        assert!(!diff_is_empty(compare()).unwrap());
+        let failed = Command::new("git")
+            .args(["diff", "--no-index", "--invalid-option"])
+            .output()
+            .unwrap()
+            .status;
+        assert!(diff_is_empty(failed).is_err());
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

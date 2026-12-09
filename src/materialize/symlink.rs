@@ -314,13 +314,15 @@ fn materialize_privileged(ctx: Ctx, step: &PlanStep) -> Result<()> {
                 ConflictChoice::Diff => {
                     let before = target_fs.read(&entry.target)?;
                     let after = fs::read(source)?;
-                    crate::ui::literal(format!(
-                        "{}",
-                        crate::diff::ContentDiff::from_texts(
-                            std::str::from_utf8(&before)?,
-                            std::str::from_utf8(&after)?
-                        )
-                    ))?;
+                    let diff = crate::diff::ContentDiff::from_texts(
+                        std::str::from_utf8(&before)?,
+                        std::str::from_utf8(&after)?,
+                    );
+                    crate::ui::literal(if diff.has_diff() {
+                        diff.to_string()
+                    } else {
+                        "No differences".to_string()
+                    })?;
                 }
                 ConflictChoice::Absorb => {
                     anyhow::ensure!(
