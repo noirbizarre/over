@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 use git2::{Oid, Repository};
 
-use crate::actions::fs::{ConflictChoice, ensure_unprotected_target, prompt_conflict, show_diff};
+use crate::actions::fs::{
+    ConflictChoice, ensure_unprotected_target, prompt_conflict, show_diff_from,
+};
 use crate::desired::{CheckoutScope, DesiredEntry, Provenance};
 use crate::exec::Context;
 use crate::materialize::disposal::PathGuard;
@@ -458,7 +460,7 @@ pub(super) fn initialize(
         source,
         scope,
         prompt_conflict,
-        show_diff,
+        |source, target, root| show_diff_from(source, target, Some(root)),
         finalize,
     )
 }
@@ -471,7 +473,7 @@ fn initialize_with(
     source: &Path,
     scope: CheckoutScope,
     prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
-    diff: impl FnMut(&Path, &Path) -> Result<()>,
+    mut diff: impl FnMut(&Path, &Path) -> Result<()>,
 ) -> Result<VirtualCheckoutRecord> {
     initialize_with_finalize(
         ctx,
@@ -480,7 +482,7 @@ fn initialize_with(
         source,
         scope,
         prompt,
-        diff,
+        |source, target, _| diff(source, target),
         |_| Ok(()),
     )
 }
@@ -493,7 +495,7 @@ fn initialize_with_finalize(
     source: &Path,
     scope: CheckoutScope,
     mut prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
-    mut diff: impl FnMut(&Path, &Path) -> Result<()>,
+    mut diff: impl FnMut(&Path, &Path, &Path) -> Result<()>,
     finalize: impl FnOnce(&VirtualCheckoutRecord) -> Result<()>,
 ) -> Result<VirtualCheckoutRecord> {
     let initial = Initial::assess(source, target, &scope)?;
@@ -558,10 +560,16 @@ fn initialize_with_finalize(
                 );
                 validate_group(target, group, &scope, false)?;
                 let comparison = tempfile::tempdir()?;
-                let committed = comparison.path().join("committed");
+                let (source_label, target_label) = comparison_labels(
+                    ctx,
+                    overlay,
+                    &source.join(&group.path),
+                    &target.join(&group.path),
+                );
+                let committed = comparison.path().join(source_label);
+                let existing = comparison.path().join(target_label);
                 write_inventory(&committed, &initial.committed_group(group)?)?;
                 if matches!(group.before.get(Path::new("")), Some(Node::Link(_))) {
-                    let existing = comparison.path().join("existing");
                     let observed = referent
                         .as_ref()
                         .unwrap()
@@ -572,13 +580,18 @@ fn initialize_with_finalize(
                         "symlink referent changed during conflict resolution"
                     );
                     write_inventory(&existing, observed)?;
-                    diff(&committed, &existing)?;
-                } else if scope.access.child(&group.path, false).fs.is_privileged() {
-                    let existing = comparison.path().join("existing");
+                    diff(&committed, &existing, comparison.path())?;
+                } else if scope.access.child(&group.path, false).fs.is_privileged()
+                    || !group
+                        .before
+                        .values()
+                        .any(|node| matches!(node, Node::Link(_)))
+                {
                     write_inventory(&existing, &group.before)?;
-                    diff(&committed, &existing)?;
+                    diff(&committed, &existing, comparison.path())?;
                 } else {
-                    diff(&committed, &target.join(&group.path))?;
+                    // Preserve directory comparisons containing links: snapshots cannot reproduce them.
+                    diff(&committed, &target.join(&group.path), comparison.path())?;
                 }
             }
         };
@@ -870,6 +883,55 @@ fn initialize_with_finalize(
     Ok(association)
 }
 
+fn comparison_labels(
+    ctx: &Context,
+    overlay: &str,
+    source: &Path,
+    target: &Path,
+) -> (PathBuf, PathBuf) {
+    let overlay_root = ctx.repository.root.join(overlay);
+    let source_label = source
+        .strip_prefix(&overlay_root)
+        .ok()
+        // The Unicode separator resembles a colon but is valid in Windows filenames.
+        .map(|relative| {
+            let mut label = std::ffi::OsString::from(format!("{overlay}׃"));
+            label.push(relative.as_os_str());
+            PathBuf::from(label)
+        })
+        .filter(|path| safe_comparison_label(path))
+        .unwrap_or_else(|| PathBuf::from("overlay-source"));
+    let shortened = crate::utils::short_path(&target.to_string_lossy());
+    let target_path = Path::new(&shortened);
+    // Windows rooted paths can lack a drive prefix and still must not escape the snapshot root.
+    let target_label = if target_path.is_relative() && !target_path.has_root() {
+        target_path.to_path_buf()
+    } else {
+        let mut label = PathBuf::from("target");
+        label.extend(target_path.components().filter_map(|part| match part {
+            std::path::Component::Normal(part) => Some(part),
+            _ => None,
+        }));
+        label
+    };
+    let target_label = if safe_comparison_label(&target_label)
+        && !target_label.starts_with(&source_label)
+        && !source_label.starts_with(&target_label)
+    {
+        target_label
+    } else {
+        PathBuf::from("existing-target")
+    };
+    (source_label, target_label)
+}
+
+fn safe_comparison_label(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
 fn validate_source(initial: &Initial, source: &Path, group: &Group) -> Result<()> {
     ensure!(
         initial.repo.head()?.peel_to_commit()?.id() == initial.base,
@@ -1114,6 +1176,63 @@ fn copy_prepared(source: &Path, target: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[test]
+    fn comparison_labels_identify_target_and_overlay_source_without_temporary_paths() {
+        let mut ctx = Context::default();
+        ctx.repository.root = PathBuf::from("/overlays");
+        let (source, target) = comparison_labels(
+            &ctx,
+            "apps/editor",
+            Path::new("/overlays/apps/editor/.config/editor.json"),
+            Path::new("/target/.config/editor.json"),
+        );
+        assert_eq!(source, PathBuf::from("apps/editor׃.config/editor.json"));
+        assert_eq!(target, PathBuf::from("target/target/.config/editor.json"));
+    }
+
+    #[test]
+    fn comparison_labels_use_a_safe_fallback_for_sources_outside_the_overlay_root() {
+        let mut ctx = Context::default();
+        ctx.repository.root = PathBuf::from("/overlays");
+        let (source, _) = comparison_labels(
+            &ctx,
+            "apps/editor",
+            Path::new("/elsewhere/config"),
+            Path::new("/target/config"),
+        );
+        assert_eq!(source, PathBuf::from("overlay-source"));
+    }
+
+    #[test]
+    fn git_diff_displays_relative_snapshot_names_without_the_temporary_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_label = "apps/editor׃.config/editor.json";
+        let source = directory.path().join(source_label);
+        let target = directory.path().join("~/.config/editor.json");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&source, "desired\n").unwrap();
+        fs::write(&target, "existing\n").unwrap();
+        let output = std::process::Command::new("git")
+            .current_dir(directory.path())
+            .args([
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "--no-index",
+                "--",
+                "~/.config/editor.json",
+                source_label,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let output = String::from_utf8(output.stdout).unwrap();
+        assert!(output.contains("~/.config/editor.json"), "{output}");
+        assert!(output.contains(source_label), "{output}");
+        assert!(!output.contains(&directory.path().to_string_lossy().to_string()));
+    }
 
     struct Fixture {
         home: tempfile::TempDir,
