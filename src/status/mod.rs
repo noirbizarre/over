@@ -214,7 +214,13 @@ pub struct Report {
     entries: Vec<EntryStatus>,
     git_configuration: Vec<configuration::Issue>,
     pub(crate) inspection_failures: Vec<InspectionFailure>,
-    pub(crate) reasons: Vec<Option<&'static str>>,
+    pub(crate) reasons: Vec<Option<Reason>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Reason {
+    Text(&'static str),
+    MissingCheckoutSetup,
 }
 
 #[derive(Debug, Clone)]
@@ -340,7 +346,7 @@ impl Report {
         desired: &DesiredTree,
         mut excluded: BTreeMap<usize, anyhow::Error>,
         configuration: bool,
-        mut inspect: impl FnMut(&DesiredEntry) -> Result<(Status, Option<&'static str>)>,
+        mut inspect: impl FnMut(&DesiredEntry) -> Result<(Status, Option<Reason>)>,
     ) -> Result<Self> {
         let registry = crate::materialize::MaterializerRegistry::default();
         let mut report = Self::default();
@@ -364,25 +370,28 @@ impl Report {
             let inspected = (|| -> Result<Status> {
                 // No intent-specific inspector may read through a blocked ancestor.
                 if matches!(operation, Operation::Deferred) {
-                    reason = Some("blocked by a parent directory");
+                    reason = Some(Reason::Text("blocked by a parent directory"));
                     return Ok(Status::Conflict);
                 }
                 Ok(match (&entry.intent, &operation) {
                     (_, Operation::NeedsUnlock) => Status::Locked,
                     (MaterializationIntent::Checkout, Operation::Migrate { .. }) => {
-                        reason =
-                            Some("A legacy deployment is in the way of the declared Git checkout");
+                        reason = Some(Reason::Text(
+                            "A legacy deployment is in the way of the declared Git checkout",
+                        ));
                         Status::Conflict
                     }
                     (MaterializationIntent::Checkout, Operation::Conflict { .. })
                         if entry.target.is_symlink() =>
                     {
-                        reason = Some("A symlink occupies the declared Git checkout path");
+                        reason = Some(Reason::Text(
+                            "A symlink occupies the declared Git checkout path",
+                        ));
                         Status::Conflict
                     }
                     (MaterializationIntent::Checkout, _) => {
                         let (status, detail) = git::inspect_reporting_with_reason(entry)?;
-                        reason = detail;
+                        reason = detail.map(Reason::Text);
                         status
                     }
                     (
@@ -410,7 +419,7 @@ impl Report {
                     (_, Operation::Noop) => {
                         let status = classify_noop_with(entry)?;
                         if status == Status::Broken {
-                            reason = Some("link source is missing");
+                            reason = Some(Reason::Text("link source is missing"));
                         }
                         status
                     }

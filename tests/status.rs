@@ -890,11 +890,12 @@ fn missing_checkout_setup_does_not_imply_a_legacy_symlink() {
     fixture
         .command("status")
         .arg("selected")
+        .env("NO_COLOR", "1")
         .assert()
         .success()
         .stdout(contains("✘ Broken\n"))
         .stdout(contains(
-            "Checkout setup is missing. Run `over apply` for this overlay.",
+            "Checkout setup is missing. Run over apply for this overlay.",
         ))
         .stdout(contains("links into protected source storage").not());
 }

@@ -33,7 +33,7 @@ pub(crate) fn inspect(entry: &DesiredEntry) -> Result<Status> {
 #[derive(Clone)]
 pub(crate) struct Inspection {
     pub status: Status,
-    pub reason: Option<&'static str>,
+    pub(crate) reason: Option<super::Reason>,
     pub staged: Vec<FileChange>,
     pub unstaged: Vec<FileChange>,
     pub unmerged: Vec<PathBuf>,
@@ -85,8 +85,9 @@ fn inspect_with_details(
         };
         if let Some(status) = status {
             return Ok(Inspection {
-                reason: (status == Status::Conflict)
-                    .then_some("Expected a checkout directory at the destination"),
+                reason: (status == Status::Conflict).then_some(super::Reason::Text(
+                    "Expected a checkout directory at the destination",
+                )),
                 status,
                 staged: Vec::new(),
                 unstaged: Vec::new(),
@@ -113,8 +114,7 @@ fn inspect_with_details(
             } else {
                 Status::Broken
             },
-            reason: (!missing)
-                .then_some("Checkout setup is missing. Run `over apply` for this overlay."),
+            reason: (!missing).then_some(super::Reason::MissingCheckoutSetup),
             staged: Vec::new(),
             unstaged: Vec::new(),
             unmerged: Vec::new(),
@@ -124,7 +124,9 @@ fn inspect_with_details(
     if record.initializing {
         return Ok(Inspection {
             status: Status::Broken,
-            reason: Some("virtual checkout initialization did not finish"),
+            reason: Some(super::Reason::Text(
+                "virtual checkout initialization did not finish",
+            )),
             staged: Vec::new(),
             unstaged: Vec::new(),
             unmerged: Vec::new(),

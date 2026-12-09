@@ -6,6 +6,7 @@ use walkdir::WalkDir;
 use crate::actions::partial::discover_partials_selected;
 use crate::actions::symlink::{LinkType, discover_symlinks_selected};
 use crate::overlays::Overlay;
+use crate::ui::rich::{Rich, Span, config_key, rich};
 
 use super::Diagnostic;
 
@@ -56,8 +57,15 @@ fn check_uses(overlay: &Overlay) -> Vec<Diagnostic> {
     // Empty uses list
     if uses.is_empty() {
         diagnostics.push(
-            Diagnostic::warning(name, "empty `uses` list is redundant")
-                .with_hint("remove the `uses` field or add overlay references"),
+            Diagnostic::warning(
+                name,
+                rich!["empty ", config_key("uses"), " list is redundant"],
+            )
+            .with_hint(rich![
+                "remove the ",
+                config_key("uses"),
+                " field or add overlay references"
+            ]),
         );
         return diagnostics;
     }
@@ -67,7 +75,7 @@ fn check_uses(overlay: &Overlay) -> Vec<Diagnostic> {
         if dep == name {
             diagnostics.push(Diagnostic::error(
                 name,
-                "overlay references itself in `uses`",
+                rich!["overlay references itself in ", config_key("uses")],
             ));
         }
     }
@@ -77,8 +85,14 @@ fn check_uses(overlay: &Overlay) -> Vec<Diagnostic> {
     for dep in uses {
         if !seen.insert(dep) {
             diagnostics.push(
-                Diagnostic::warning(name, format!("`uses` contains duplicate entry \"{dep}\""))
-                    .with_hint("remove the duplicate reference"),
+                Diagnostic::warning(
+                    name,
+                    rich![
+                        config_key("uses"),
+                        format!(" contains duplicate entry \"{dep}\"")
+                    ],
+                )
+                .with_hint("remove the duplicate reference"),
             );
         }
     }
@@ -91,8 +105,15 @@ fn check_uses(overlay: &Overlay) -> Vec<Diagnostic> {
 fn check_empty_exclude(overlay: &Overlay) -> Vec<Diagnostic> {
     if matches!(&overlay.exclude, Some(list) if list.is_empty()) {
         vec![
-            Diagnostic::warning(&overlay.name, "empty `exclude` list is redundant")
-                .with_hint("remove the `exclude` field or add glob patterns"),
+            Diagnostic::warning(
+                &overlay.name,
+                rich!["empty ", config_key("exclude"), " list is redundant"],
+            )
+            .with_hint(rich![
+                "remove the ",
+                config_key("exclude"),
+                " field or add glob patterns"
+            ]),
         ]
     } else {
         Vec::new()
@@ -110,7 +131,11 @@ fn check_invalid_exclude_globs(overlay: &Overlay) -> Vec<Diagnostic> {
             diagnostics.push(
                 Diagnostic::error(
                     &overlay.name,
-                    format!("invalid glob pattern in `exclude`: \"{pattern}\""),
+                    rich![
+                        "invalid glob pattern in ",
+                        config_key("exclude"),
+                        format!(": \"{pattern}\"")
+                    ],
                 )
                 .with_hint(format!("{err}")),
             );
@@ -124,8 +149,15 @@ fn check_invalid_exclude_globs(overlay: &Overlay) -> Vec<Diagnostic> {
 fn check_empty_rules(overlay: &Overlay) -> Vec<Diagnostic> {
     if matches!(&overlay.rules, Some(list) if list.is_empty()) {
         vec![
-            Diagnostic::warning(&overlay.name, "empty `rules` list is redundant")
-                .with_hint("remove the `rules` field or add path overrides"),
+            Diagnostic::warning(
+                &overlay.name,
+                rich!["empty ", config_key("rules"), " list is redundant"],
+            )
+            .with_hint(rich![
+                "remove the ",
+                config_key("rules"),
+                " field or add path overrides"
+            ]),
         ]
     } else {
         Vec::new()
@@ -143,7 +175,11 @@ fn check_invalid_rules_globs(overlay: &Overlay) -> Vec<Diagnostic> {
             diagnostics.push(
                 Diagnostic::error(
                     &overlay.name,
-                    format!("invalid selector in `rules`: \"{}\"", rule.path),
+                    rich![
+                        "invalid selector in ",
+                        config_key("rules"),
+                        format!(": \"{}\"", rule.path)
+                    ],
                 )
                 .with_hint(format!("{err}")),
             );
@@ -516,7 +552,7 @@ fn check_git(overlay: &Overlay) -> Vec<Diagnostic> {
         if config.url.is_empty() {
             diagnostics.push(Diagnostic::error(
                 &overlay.name,
-                format!("{ctx}: `url` is empty"),
+                rich![format!("{ctx}: "), config_key("url"), " is empty"],
             ));
         }
 
@@ -527,21 +563,34 @@ fn check_git(overlay: &Overlay) -> Vec<Diagnostic> {
             .count();
         if ref_count > 1 {
             let mut refs = Vec::new();
-            if config.branch.is_some() {
-                refs.push("`branch`");
-            }
-            if config.tag.is_some() {
-                refs.push("`tag`");
-            }
-            if config.rev.is_some() {
-                refs.push("`rev`");
+            for (present, name) in [
+                (config.branch.is_some(), "branch"),
+                (config.tag.is_some(), "tag"),
+                (config.rev.is_some(), "rev"),
+            ] {
+                if present {
+                    if !refs.is_empty() {
+                        refs.push(Span::from(", "));
+                    }
+                    refs.push(config_key(name));
+                }
             }
             diagnostics.push(
                 Diagnostic::error(
                     &overlay.name,
-                    format!("{ctx}: conflicting ref specifiers: {}", refs.join(", ")),
+                    rich![
+                        format!("{ctx}: conflicting ref specifiers: "),
+                        Rich::from_parts(refs)
+                    ],
                 )
-                .with_hint("use only one of `branch`, `tag`, or `rev`"),
+                .with_hint(rich![
+                    "use only one of ",
+                    config_key("branch"),
+                    ", ",
+                    config_key("tag"),
+                    ", or ",
+                    config_key("rev")
+                ]),
             );
         }
 
@@ -551,18 +600,34 @@ fn check_git(overlay: &Overlay) -> Vec<Diagnostic> {
                 diagnostics.push(
                     Diagnostic::warning(
                         &overlay.name,
-                        format!("{ctx}: `tag` is ignored in worktree mode"),
+                        rich![
+                            format!("{ctx}: "),
+                            config_key("tag"),
+                            " is ignored in worktree mode"
+                        ],
                     )
-                    .with_hint("remove `tag` or disable worktree mode"),
+                    .with_hint(rich![
+                        "remove ",
+                        config_key("tag"),
+                        " or disable worktree mode"
+                    ]),
                 );
             }
             if config.rev.is_some() {
                 diagnostics.push(
                     Diagnostic::warning(
                         &overlay.name,
-                        format!("{ctx}: `rev` is ignored in worktree mode"),
+                        rich![
+                            format!("{ctx}: "),
+                            config_key("rev"),
+                            " is ignored in worktree mode"
+                        ],
                     )
-                    .with_hint("remove `rev` or disable worktree mode"),
+                    .with_hint(rich![
+                        "remove ",
+                        config_key("rev"),
+                        " or disable worktree mode"
+                    ]),
                 );
             }
         }
@@ -572,9 +637,17 @@ fn check_git(overlay: &Overlay) -> Vec<Diagnostic> {
             diagnostics.push(
                 Diagnostic::warning(
                     &overlay.name,
-                    format!("{ctx}: empty `worktrees` map is redundant"),
+                    rich![
+                        format!("{ctx}: empty "),
+                        config_key("worktrees"),
+                        " map is redundant"
+                    ],
                 )
-                .with_hint("remove `worktrees` or add worktree entries"),
+                .with_hint(rich![
+                    "remove ",
+                    config_key("worktrees"),
+                    " or add worktree entries"
+                ]),
             );
         }
 
@@ -617,14 +690,26 @@ fn check_symlinks_selected(
         if config.target.is_empty() {
             diagnostics.push(Diagnostic::error(
                 &overlay.name,
-                format!("symlink `{name}`: `target` is empty"),
+                rich![
+                    "symlink ",
+                    config_key(name),
+                    ": ",
+                    config_key("target"),
+                    " is empty"
+                ],
             ));
         } else {
             // Runtime namespaces need not exist on the machine running lint.
             if let Err(e) = crate::exec::templates::create_env().template_from_str(&config.target) {
                 diagnostics.push(Diagnostic::error(
                     &overlay.name,
-                    format!("symlink `{name}`: invalid template in `target`: {e}"),
+                    rich![
+                        "symlink ",
+                        config_key(name),
+                        ": invalid template in ",
+                        config_key("target"),
+                        format!(": {e}")
+                    ],
                 ));
             }
         }
@@ -633,7 +718,13 @@ fn check_symlinks_selected(
             diagnostics.push(
                 Diagnostic::warning(
                     &overlay.name,
-                    format!("symlink `{name}`: `type = \"hard\"` will fall back to soft link for directories"),
+                    rich![
+                        "symlink ",
+                        config_key(name),
+                        ": ",
+                        config_key("type = \"hard\""),
+                        " will fall back to soft link for directories"
+                    ],
                 )
                 .with_hint("hard links are not supported for directories on most filesystems"),
             );
@@ -676,7 +767,13 @@ fn check_partials_selected(
         if let Err(e) = crate::exec::templates::create_env().template_from_str(&config.target) {
             diagnostics.push(Diagnostic::error(
                 &overlay.name,
-                format!("partial `{name}`: invalid template in `target`: {e}"),
+                rich![
+                    "partial ",
+                    config_key(name),
+                    ": invalid template in ",
+                    config_key("target"),
+                    format!(": {e}")
+                ],
             ));
         }
     }

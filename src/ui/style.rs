@@ -47,6 +47,9 @@ pub fn heading<D>(value: D) -> StyledObject<D> {
 pub fn key<D>(value: D) -> StyledObject<D> {
     style(value).white().bold()
 }
+pub fn command<D>(value: D) -> StyledObject<D> {
+    style(value).magenta().italic()
+}
 pub fn path<D: fmt::Display>(value: D) -> StyledObject<String> {
     style(label(&crate::utils::short_path(&value.to_string()))).blue()
 }

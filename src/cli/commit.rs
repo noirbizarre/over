@@ -127,8 +127,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         tracing::warn!(
             "{}: {}; {}",
             warning.file.display(),
-            warning.message,
-            warning.hint
+            warning.message.plain(),
+            warning.hint.plain()
         );
     }
     let checkout_entries: Vec<_> = desired

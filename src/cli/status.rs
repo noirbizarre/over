@@ -758,7 +758,13 @@ fn render_health(health: &Result<Report>, verbose: bool, lines: &mut Vec<String>
                         Status::Diverged { ahead, behind } => {
                             Some(format!("{ahead} ahead, {behind} behind"))
                         }
-                        _ => reason.map(str::to_owned),
+                        _ => reason.map(|reason| match reason {
+                            crate::status::Reason::Text(text) => text.to_owned(),
+                            crate::status::Reason::MissingCheckoutSetup => format!(
+                                "Checkout setup is missing. Run {} for this overlay.",
+                                style::command("over apply")
+                            ),
+                        }),
                     };
                     if let Some(detail) = detail {
                         lines.push(format!("      {detail}"));

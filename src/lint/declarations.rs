@@ -4,6 +4,7 @@ use config::ValueKind;
 
 use super::Diagnostic;
 use crate::overlays::Repository;
+use crate::ui::rich::{Rich, config_key, rich};
 
 pub(super) fn check(repo: &Repository) -> Vec<Diagnostic> {
     let Ok((values, descriptor)) = repo.root_source() else {
@@ -23,7 +24,10 @@ pub(super) fn check(repo: &Repository) -> Vec<Diagnostic> {
         let ValueKind::String(path) = &entry.kind else {
             continue;
         };
-        let declaration = format!("`overlays[{}]` ({path:?})", index + 1);
+        let declaration = rich![
+            config_key(format!("overlays[{}]", index + 1)),
+            format!(" ({path:?})")
+        ];
         if let Some(diagnostic) = check_path(repo, path, &declaration) {
             diagnostics.push(diagnostic.with_file(file.as_ref()));
         }
@@ -31,13 +35,13 @@ pub(super) fn check(repo: &Repository) -> Vec<Diagnostic> {
     diagnostics
 }
 
-fn check_path(repo: &Repository, path: &str, declaration: &str) -> Option<Diagnostic> {
+fn check_path(repo: &Repository, path: &str, declaration: &Rich) -> Option<Diagnostic> {
     let resolved = repo.root.join(path);
     let Some(pattern) = resolved.to_str() else {
         return Some(
             Diagnostic::error(
                 "",
-                format!("cannot expand {declaration}: path is not UTF-8"),
+                rich!["cannot expand ", declaration, ": path is not UTF-8"],
             )
             .with_hint("use a UTF-8 source repository path"),
         );
@@ -47,8 +51,11 @@ fn check_path(repo: &Repository, path: &str, declaration: &str) -> Option<Diagno
         Ok(paths) => paths,
         Err(error) => {
             return Some(
-                Diagnostic::error("", format!("invalid glob in {declaration}: {error}"))
-                    .with_hint("correct the glob syntax, including balanced character classes"),
+                Diagnostic::error(
+                    "",
+                    rich!["invalid glob in ", declaration, format!(": {error}")],
+                )
+                .with_hint("correct the glob syntax, including balanced character classes"),
             );
         }
     };
@@ -58,13 +65,16 @@ fn check_path(repo: &Repository, path: &str, declaration: &str) -> Option<Diagno
             Ok(false) => Some(
                 Diagnostic::error(
                     "",
-                    format!("{declaration} refers to a path that does not exist"),
+                    rich![declaration, " refers to a path that does not exist"],
                 )
                 .with_hint("create the path or correct it relative to the source repository root"),
             ),
             Err(error) => Some(
-                Diagnostic::error("", format!("cannot inspect {declaration}: {error}"))
-                    .with_hint("check source path permissions and accessibility"),
+                Diagnostic::error(
+                    "",
+                    rich!["cannot inspect ", declaration, format!(": {error}")],
+                )
+                .with_hint("check source path permissions and accessibility"),
             ),
         };
     }
@@ -76,14 +86,17 @@ fn check_path(repo: &Repository, path: &str, declaration: &str) -> Option<Diagno
             Ok(entry) => matched |= entry.is_dir() && !entry.starts_with(repo.root.join(".over")),
             Err(error) => {
                 return Some(
-                    Diagnostic::error("", format!("cannot expand {declaration}: {error}"))
-                        .with_hint("check source directory permissions and accessibility"),
+                    Diagnostic::error(
+                        "",
+                        rich!["cannot expand ", declaration, format!(": {error}")],
+                    )
+                    .with_hint("check source directory permissions and accessibility"),
                 );
             }
         }
     }
     (!matched).then(|| {
-        Diagnostic::warning("", format!("{declaration} matches no overlay directories"))
+        Diagnostic::warning("", rich![declaration, " matches no overlay directories"])
             .with_hint("correct the source-root-relative glob, create a matching directory, or keep it if intentionally optional")
     })
 }
