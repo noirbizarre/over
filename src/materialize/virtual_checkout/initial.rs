@@ -891,7 +891,8 @@ fn comparison_labels(
         .unwrap_or_else(|| PathBuf::from("overlay-source"));
     let shortened = crate::utils::short_path(&target.to_string_lossy());
     let target_path = Path::new(&shortened);
-    let target_label = if target_path.is_relative() {
+    // Windows rooted paths can lack a drive prefix and still must not escape the snapshot root.
+    let target_label = if target_path.is_relative() && !target_path.has_root() {
         target_path.to_path_buf()
     } else {
         let mut label = PathBuf::from("target");
