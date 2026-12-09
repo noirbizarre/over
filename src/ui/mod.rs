@@ -5,6 +5,7 @@ pub mod json;
 pub(crate) mod patch;
 pub mod progress;
 pub(crate) mod prompt;
+pub(crate) mod rich;
 pub mod style;
 
 pub mod log;

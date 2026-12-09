@@ -13,6 +13,7 @@ use walkdir::WalkDir;
 
 use crate::exec::Context;
 use crate::overlays::{BASENAME, EXTENSIONS, GLOB_PATTERN, Overlay, Repository};
+use crate::ui::rich::{Rich, config_key, rich};
 use crate::ui::style;
 
 /// Severity level for a lint diagnostic.
@@ -45,6 +46,12 @@ pub struct Diagnostic {
     /// Descriptor file where the issue was found (relative to overlay dir).
     pub file: Option<String>,
     /// Optional terminal wording composed from known fields at the finding site.
+    // The serialized `message` and `hint` stay plain text; these keep the roles
+    // declared by the finding site so the terminal never re-reads that text.
+    #[serde(skip)]
+    styled_message: Rich,
+    #[serde(skip)]
+    styled_hint: Option<Rich>,
     #[serde(skip)]
     human_message: Option<String>,
     #[serde(skip)]
@@ -52,33 +59,41 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn error(overlay: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn error(overlay: impl Into<String>, message: impl Into<Rich>) -> Self {
+        Self::new(Severity::Error, overlay.into(), message.into())
+    }
+
+    pub(crate) fn warning(overlay: impl Into<String>, message: impl Into<Rich>) -> Self {
+        Self::new(Severity::Warning, overlay.into(), message.into())
+    }
+
+    fn new(severity: Severity, overlay: String, message: Rich) -> Self {
         Self {
-            severity: Severity::Error,
-            overlay: overlay.into(),
-            message: message.into(),
+            severity,
+            overlay,
+            message: message.plain(),
             hint: None,
             file: None,
+            styled_message: message,
+            styled_hint: None,
             human_message: None,
             human_hint: None,
         }
     }
 
-    pub fn warning(overlay: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            severity: Severity::Warning,
-            overlay: overlay.into(),
-            message: message.into(),
-            hint: None,
-            file: None,
-            human_message: None,
-            human_hint: None,
-        }
+    /// Put `prefix` before the message, for context added by an enclosing key.
+    #[must_use]
+    pub(crate) fn prefixed(mut self, prefix: Rich) -> Self {
+        self.styled_message = self.styled_message.prefixed(prefix);
+        self.message = self.styled_message.plain();
+        self
     }
 
     #[must_use]
-    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = Some(hint.into());
+    pub(crate) fn with_hint(mut self, hint: impl Into<Rich>) -> Self {
+        let hint = hint.into();
+        self.hint = Some(hint.plain());
+        self.styled_hint = Some(hint);
         self
     }
 
@@ -126,7 +141,7 @@ impl Diagnostic {
             ": {}",
             self.human_message
                 .clone()
-                .unwrap_or_else(|| highlight_inline(&self.message, console::colors_enabled()))
+                .unwrap_or_else(|| self.styled_message.to_string())
                 .replace('\n', "\n  ")
         )?;
 
@@ -151,38 +166,20 @@ impl Diagnostic {
             )?;
         }
 
-        if let Some(hint) = &self.hint {
+        if let Some(hint) = &self.styled_hint {
             write!(
                 f,
                 "\n  {} {}",
                 console::style("⤷").dim(),
                 self.human_hint
                     .clone()
-                    .unwrap_or_else(|| highlight_inline(hint, console::colors_enabled()))
+                    .unwrap_or_else(|| hint.to_string())
                     .replace('\n', "\n  ")
             )?;
         }
 
         Ok(())
     }
-}
-
-fn highlight_inline(text: &str, colors: bool) -> String {
-    // Diagnostics retain lightweight inline-code markup for machine consumers;
-    // only the human renderer interprets it, including upstream parser messages.
-    text.split('`')
-        .enumerate()
-        .map(|(index, span)| {
-            if index % 2 == 0 {
-                span.to_owned()
-            } else {
-                console::style(span)
-                    .bold()
-                    .force_styling(colors)
-                    .to_string()
-            }
-        })
-        .collect()
 }
 
 impl fmt::Display for Diagnostic {
@@ -388,10 +385,11 @@ fn check_cycles(overlays: &HashMap<String, &Overlay>) -> Vec<Diagnostic> {
                         cycle_path.push(dep.clone());
                         diagnostics.push(Diagnostic::error(
                             dep,
-                            format!(
-                                "cycle detected in `uses` dependencies: {}",
-                                cycle_path.join(" -> ")
-                            ),
+                            rich![
+                                "cycle detected in ",
+                                config_key("uses"),
+                                format!(" dependencies: {}", cycle_path.join(" -> "))
+                            ],
                         ));
                     }
                 } else if !fully_visited.contains(dep) && overlays.contains_key(dep) {
@@ -459,7 +457,11 @@ fn diagnostics_from_config_error(
             let key_str = key.as_deref().unwrap_or("<unknown>");
             let mut diag = Diagnostic::error(
                 overlay_name,
-                format!("wrong type for `{key_str}`: expected {expected}, got {unexpected}"),
+                rich![
+                    "wrong type for ",
+                    config_key(key_str),
+                    format!(": expected {expected}, got {unexpected}")
+                ],
             );
             if let Some(file) = descriptor_file {
                 diag = diag.with_file(file);
@@ -467,7 +469,10 @@ fn diagnostics_from_config_error(
             diagnostics.push(diag);
         }
         ConfigError::NotFound(key) => {
-            let mut diag = Diagnostic::error(overlay_name, format!("missing required key `{key}`"));
+            let mut diag = Diagnostic::error(
+                overlay_name,
+                rich!["missing required key ", config_key(key)],
+            );
             if let Some(file) = descriptor_file {
                 diag = diag.with_file(file);
             }
@@ -481,7 +486,11 @@ fn diagnostics_from_config_error(
                 let key_str = key.as_deref().unwrap_or("<unknown>");
                 let mut diag = Diagnostic::error(
                     overlay_name,
-                    format!("invalid value for `{key_str}`: {error}"),
+                    rich![
+                        "invalid value for ",
+                        config_key(key_str),
+                        format!(": {error}")
+                    ],
                 );
                 if let Some(file) = descriptor_file {
                     diag = diag.with_file(file);
@@ -493,7 +502,7 @@ fn diagnostics_from_config_error(
                     if let Some(k) = key
                         && !d.message.contains(&format!("`{k}`"))
                     {
-                        d.message = format!("in `{k}`: {}", d.message);
+                        d = d.prefixed(rich!["in ", config_key(k), ": "]);
                     }
                     diagnostics.push(d);
                 }
@@ -552,18 +561,12 @@ fn parse_serde_message(msg: &str, overlay_name: &str) -> Diagnostic {
         let field = &rest[..field_end];
         // Filter out internal keys from the "expected" list
         let hint = if let Some(suggestion) = suggest_key(field) {
-            format!("did you mean `{suggestion}`?")
+            rich!["did you mean ", config_key(suggestion), "?"]
         } else {
-            format!(
-                "valid keys are: {}",
-                VALID_OVERLAY_KEYS
-                    .iter()
-                    .map(|key| format!("`{key}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
+            crate::overlays::schema::valid_keys_hint(VALID_OVERLAY_KEYS)
         };
-        return Diagnostic::error(overlay_name, format!("unknown key `{field}`")).with_hint(hint);
+        return Diagnostic::error(overlay_name, rich!["unknown key ", config_key(field)])
+            .with_hint(hint);
     }
 
     // Handle "unknown variant `X`, expected one of ..."
@@ -581,7 +584,10 @@ fn parse_serde_message(msg: &str, overlay_name: &str) -> Diagnostic {
         && let Some(field_end) = rest.find('`')
     {
         let field = &rest[..field_end];
-        return Diagnostic::error(overlay_name, format!("missing required key `{field}`"));
+        return Diagnostic::error(
+            overlay_name,
+            rich!["missing required key ", config_key(field)],
+        );
     }
 
     // Fallback: use the message as-is
@@ -1727,36 +1733,36 @@ mod tests {
     }
 
     #[test]
-    fn human_highlighting_emphasizes_code_without_changing_canonical_text() {
-        let text = "replace `install` with `hooks.install`; run `over apply --install`";
-        let colored = highlight_inline(text, true);
-        assert!(
-            colored.contains(
-                &console::style("install")
-                    .bold()
-                    .force_styling(true)
-                    .to_string()
-            )
-        );
-        assert!(
-            colored.contains(
-                &console::style("over apply --install")
-                    .bold()
-                    .force_styling(true)
-                    .to_string()
-            )
-        );
-        let plain = "replace install with hooks.install; run over apply --install";
-        assert_eq!(console::strip_ansi_codes(&colored), plain);
-        assert_eq!(highlight_inline(text, false), plain);
+    fn declared_roles_style_terminal_text_while_serialized_text_keeps_backticks() {
+        use crate::ui::rich::command;
+        let diagnostic = Diagnostic::warning(
+            "a",
+            rich![
+                "replace ",
+                config_key("install"),
+                " with ",
+                config_key("hooks.install")
+            ],
+        )
+        .with_hint(rich!["run ", command("over apply --install")]);
+        assert_eq!(diagnostic.message, "replace `install` with `hooks.install`");
         assert_eq!(
-            highlight_inline("an unmatched `key", false),
-            "an unmatched key"
+            diagnostic.hint.as_deref(),
+            Some("run `over apply --install`")
         );
-        let diagnostic = Diagnostic::warning("a", text).with_hint("run `over lint`");
-        assert!(!diagnostic.to_string().contains('`'));
-        assert_eq!(diagnostic.message, text);
-        assert_eq!(diagnostic.hint.as_deref(), Some("run `over lint`"));
+        let shown = console::strip_ansi_codes(&diagnostic.to_string()).into_owned();
+        assert!(!shown.contains('`'), "{shown}");
+        assert!(
+            shown.contains("replace install with hooks.install"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn text_from_other_tools_is_shown_as_written() {
+        let diagnostic = Diagnostic::error("a", "syntax error: unexpected `}`");
+        let shown = console::strip_ansi_codes(&diagnostic.to_string()).into_owned();
+        assert!(shown.contains("unexpected `}`"), "{shown}");
     }
 
     #[rstest]

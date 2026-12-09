@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use config::{Map, Value, ValueKind};
 
+use crate::ui::rich::{Rich, Span, command, config_key, rich};
+
 pub(crate) const OVERLAY_KEYS: &[&str] = &[
     "$schema",
     "crypt",
@@ -89,8 +91,20 @@ pub(super) const REPO_FIELDS: &[&str] = &[
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct Warning {
     pub file: PathBuf,
-    pub message: String,
-    pub hint: String,
+    pub message: Rich,
+    pub hint: Rich,
+}
+
+/// Hint listing every key a descriptor accepts.
+pub(crate) fn valid_keys_hint(valid: &[&str]) -> Rich {
+    let mut parts = vec![Span::from("valid keys are: ")];
+    for (index, name) in valid.iter().enumerate() {
+        if index > 0 {
+            parts.push(", ".into());
+        }
+        parts.push(config_key(name));
+    }
+    Rich::from_parts(parts)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -122,8 +136,8 @@ impl Reporter {
                 tracing::warn!(
                     "{}: {}; {}",
                     warning.file.display(),
-                    warning.message,
-                    warning.hint
+                    warning.message.plain(),
+                    warning.hint.plain()
                 );
             }
         }
@@ -318,30 +332,74 @@ fn fields(
     let mut ignored = 0;
     table.retain(|key, _| {
         // Internal overrides are tolerated for compatibility, but are not suggested settings.
-        if valid.contains(&key.as_str()) || (location.is_empty() && matches!(key.as_str(), "name" | "root")) {
+        if valid.contains(&key.as_str())
+            || (location.is_empty() && matches!(key.as_str(), "name" | "root"))
+        {
             return true;
         }
         ignored += 1;
-        let suffix = if location.is_empty() { String::new() } else { format!(" in {location}") };
+        let suffix = if location.is_empty() {
+            String::new()
+        } else {
+            format!(" in {location}")
+        };
         // Hook keys themselves can contain secrets; neither diagnostics nor Debug may retain them.
-        let message = if redact { format!("unknown key ignored{suffix} (unknown field #{ignored})") } else { format!("unknown key `{key}` ignored{suffix}") };
+        let message = if redact {
+            Rich::from(format!(
+                "unknown key ignored{suffix} (unknown field #{ignored})"
+            ))
+        } else {
+            rich!["unknown key ", config_key(key), format!(" ignored{suffix}")]
+        };
         let migration = match (location, key.as_str()) {
-            ("", "default_overlay") => Some("rename `default_overlay` to `host_overlay`; set root `apply.default_to_host = true` separately to opt into applying the host without a target"),
-            ("", "install") => Some("top-level `install` is no longer supported; migrate to `hooks.install` and run `over apply --install`"),
-            ("", "default" | "defaults" | "materialization" | "link_dirs") => Some("use scalar `mode`/`permissions` and `rules`; directory links use mode: symlink-directory"),
-            (_, "materialization") if location.starts_with("rules[") => Some("removed `materialization`; replace it with `mode`"),
+            ("", "default_overlay") => Some(rich![
+                "rename ",
+                config_key("default_overlay"),
+                " to ",
+                config_key("host_overlay"),
+                "; set root ",
+                config_key("apply.default_to_host = true"),
+                " separately to opt into applying the host without a target"
+            ]),
+            ("", "install") => Some(rich![
+                "top-level ",
+                config_key("install"),
+                " is no longer supported; migrate to ",
+                config_key("hooks.install"),
+                " and run ",
+                command("over apply --install")
+            ]),
+            ("", "default" | "defaults" | "materialization" | "link_dirs") => Some(rich![
+                "use scalar ",
+                config_key("mode"),
+                "/",
+                config_key("permissions"),
+                " and ",
+                config_key("rules"),
+                "; directory links use mode: symlink-directory"
+            ]),
+            (_, "materialization") if location.starts_with("rules[") => Some(rich![
+                "removed ",
+                config_key("materialization"),
+                "; replace it with ",
+                config_key("mode")
+            ]),
             _ => None,
         };
         let hint = if redact {
-            format!("valid keys are: {}", valid.iter().map(|key| format!("`{key}`")).collect::<Vec<_>>().join(", "))
+            valid_keys_hint(valid)
         } else if let Some(migration) = migration {
-            migration.into()
+            migration
         } else if let Some(suggestion) = suggest_key(key, valid) {
-            format!("did you mean `{suggestion}`?")
+            rich!["did you mean ", config_key(suggestion), "?"]
         } else {
-            format!("valid keys are: {}", valid.iter().map(|key| format!("`{key}`")).collect::<Vec<_>>().join(", "))
+            valid_keys_hint(valid)
         };
-        warnings.push(Warning { file: file.into(), message, hint });
+        warnings.push(Warning {
+            file: file.into(),
+            message,
+            hint,
+        });
         false
     });
 }
@@ -416,7 +474,10 @@ mod tests {
         let mut values = File::from_str(source, FileFormat::Yaml).collect().unwrap();
         let warnings = normalize(&mut values, Path::new("over.yaml"));
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].message.contains(location), "{warnings:?}");
+        assert!(
+            warnings[0].message.plain().contains(location),
+            "{warnings:?}"
+        );
         assert!(!format!("{warnings:?}").contains("secret_sentinel"));
         assert!(normalize(&mut values, Path::new("over.yaml")).is_empty());
     }
@@ -454,7 +515,10 @@ git:
         let mut values = File::from_str(source, FileFormat::Yaml).collect().unwrap();
         let warnings = normalize(&mut values, Path::new("over.yaml"));
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].hint.contains("mode") || warnings[0].hint.contains("hooks.install"));
+        assert!(
+            warnings[0].hint.plain().contains("mode")
+                || warnings[0].hint.plain().contains("hooks.install")
+        );
         assert!(normalize(&mut values, Path::new("over.yaml")).is_empty());
     }
 
@@ -479,8 +543,8 @@ git:
         let warnings = normalize(&mut values, Path::new("over.yaml"));
         assert!(!values.contains_key("default_overlay"));
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].hint.contains("host_overlay"));
-        assert!(warnings[0].hint.contains("apply.default_to_host"));
+        assert!(warnings[0].hint.plain().contains("host_overlay"));
+        assert!(warnings[0].hint.plain().contains("apply.default_to_host"));
         assert!(normalize(&mut values, Path::new("over.yaml")).is_empty());
     }
 
