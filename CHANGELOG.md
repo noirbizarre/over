@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0](https://github.com/noirbizarre/over/compare/0.12.0..0.13.0) - 2026-12-09
+
+### 💫 Features
+
+- **cli** Add optional diagnostic log file ([#449](https://github.com/noirbizarre/over/issues/449)) - ([4ecc7c9](https://github.com/noirbizarre/over/commit/4ecc7c9916c1775020bffd8633eeaea13dbd43ad))
+- **crypt** Generate post-quantum Age identities by default ([#451](https://github.com/noirbizarre/over/issues/451)) - ([7407723](https://github.com/noirbizarre/over/commit/7407723ef249114a43bc3fa0d34480da11428746))
+
+### 🐛 Bug Fixes
+
+- **add** Defer patch checkout reservations until selection - ([6483eb4](https://github.com/noirbizarre/over/commit/6483eb44a6404f5acb7a9197d546a8c77b48a297))
+- **git** Preserve exclusions across linked worktrees ([#454](https://github.com/noirbizarre/over/issues/454)) - ([6a744f1](https://github.com/noirbizarre/over/commit/6a744f1663d9fcb8f11a2ede277a8548002e1024))
+- **git** Preserve exclusions across linked worktrees - ([c99b2a5](https://github.com/noirbizarre/over/commit/c99b2a56e9bfaebf5a1ba78316523406a7a79109))
+- **status** Support privileged checkout inspection ([#450](https://github.com/noirbizarre/over/issues/450)) - ([1677109](https://github.com/noirbizarre/over/commit/1677109bfa9775cebf659f8c4f87a689edf84a57))
+- Preserve checkout ownership when patch staging is cancelled ([#452](https://github.com/noirbizarre/over/issues/452)) - ([9385d72](https://github.com/noirbizarre/over/commit/9385d726401540fd747b7d2c31efa99dc485f357))
+
+### 📚 Documentation
+
+- **commit** Clarify staged and whole-overlay selection - ([0033a56](https://github.com/noirbizarre/over/commit/0033a562fc9df7c823be843a3fa080b9c661efdd))
+- **config** Clarify strict git configuration keys - ([daa2037](https://github.com/noirbizarre/over/commit/daa2037161d4c47d45076e5a3cb3f564ebeae6fc))
+- **init** Clarify bootstrap hook template rendering - ([d2ddc41](https://github.com/noirbizarre/over/commit/d2ddc41b39fa07cb26eef75b51f854084c395314))
+
+### 🏗️ Build
+
+- **deps** Bump age from 0.12.1 to 0.13.0 ([#442](https://github.com/noirbizarre/over/issues/442)) - ([9b39c87](https://github.com/noirbizarre/over/commit/9b39c87c5b321bf277b30e268b3546564196ab23))
+- **deps** Bump windows-sys from 0.61.2 to 0.101.0 ([#444](https://github.com/noirbizarre/over/issues/444)) - ([1a65ead](https://github.com/noirbizarre/over/commit/1a65ead510843749fe3912e3eaaa97054e790e91))
+- **deps** Bump jsonschema from 0.63.2 to 0.64.1 ([#443](https://github.com/noirbizarre/over/issues/443)) - ([02731bc](https://github.com/noirbizarre/over/commit/02731bcb5e6d7efe234b3d4ab9fb09181c75a797))
+
 ## [0.12.0](https://github.com/noirbizarre/over/compare/0.11.4..0.12.0) - 2026-12-06
 
 ### 💫 Features
