@@ -6,10 +6,7 @@ from [`over lint`](lint.md) and the same runtime inspection used by
 Use status for detailed runtime diagnostics and lint for declaration errors.
 
 ```text
-Usage: over doctor [OPTIONS] [NAME]
-
-Arguments:
-  [NAME]  Name of the overlay to check (every overlay otherwise)
+Usage: over doctor [OPTIONS]
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
@@ -22,6 +19,14 @@ Options:
 ```
 
 ## Report
+
+The report starts with a **Context** section that identifies the installation: the
+over version, platform, Git version, the dotfiles and target paths, the root
+configuration file, and the root settings that choose an overlay (`mode`, `format`,
+`host_overlay` as written and as resolved, `apply.default_to_host`, `sync`) with the
+number of overlays. Paths under the home directory are written as `~/...`. The
+section is shown with or without `--verbose`, so the output can be pasted into an
+issue.
 
 | Section | Source | What it covers |
 |---|---|---|
@@ -75,8 +80,9 @@ remotes. The sample covers at most 16 commits and 256 path/blob checks; a full
 reachable-history audit remains a separate future capability. See
 [storage checks](../usage/crypt.md#storage-checks-and-format).
 
-Doctor checks all runtime overlays unless `NAME` is supplied. Static lint and
-global XDG checks remain repository-wide. `host_overlay` does not narrow the
+Doctor always checks every overlay and takes no overlay name: to inspect one
+overlay, use [`over lint NAME`](lint.md) for its declarations and
+[`over status NAME`](status.md) for its deployment. `host_overlay` does not narrow the
 selection; its [data context](../configuration/overlay.md#consumer-metadata-data)
 still participates in destination resolution. `--no-uses` skips dependency
 runtime entries but retains their data.

@@ -164,8 +164,6 @@ impl Report {
 /// What to check and, optionally, repair.
 pub struct Options {
     pub root: PathBuf,
-    /// `None` means every overlay in the repository.
-    pub overlay: Option<String>,
     pub no_uses: bool,
     /// Repair malformed `.git/info/exclude` blocks before diagnosing them
     /// (#149) — the only repair `over doctor` ever performs.
@@ -199,6 +197,11 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
         }
     }
 
+    // From here doctor only reads (a `--fix` rewrites exclude files, never a path that
+    // overlays resolve), so share path and state lookups between lint and the overlay
+    // inspections below.
+    let _memo = crate::memo::enter();
+
     // Overlay configuration — delegates entirely to `lint`'s own tolerant,
     // pre-deserialization pass (ADR-009); doctor never re-derives it.
     let lint_context = Context::builder()
@@ -208,7 +211,7 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
     report.config = lint::lint_repository_with_context(&lint_context);
 
     // Repair before content inspection so status's cached snapshot is collected only once.
-    let overlays = resolve_overlays(repo, opts.overlay.as_deref())?;
+    let overlays = repo.overlays()?;
     if opts.fix {
         let mut trees = Vec::new();
         for overlay in &overlays {
@@ -323,15 +326,6 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
         .extend(checks::xdg_state_findings(repo).await?);
 
     Ok(report)
-}
-
-/// Resolve the overlay(s) to inspect runtime health for — a
-/// specific one, or every overlay in the repository.
-fn resolve_overlays(repo: &Repository, name: Option<&str>) -> Result<Vec<Overlay>> {
-    match name {
-        Some(name) => Ok(vec![repo.get(name)?]),
-        None => repo.overlays(),
-    }
 }
 
 /// Build `overlay`'s [`crate::desired::DesiredTree`] against `root`,

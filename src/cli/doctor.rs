@@ -12,9 +12,6 @@ use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(help = "Name of the overlay to check (every overlay otherwise)")]
-    name: Option<String>,
-
     #[clap(
         short = 'r',
         long = "target",
@@ -49,7 +46,6 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let opts = doctor::Options {
         root,
-        overlay: args.name.clone(),
         no_uses: args.no_uses,
         fix: args.fix,
     };
@@ -275,9 +271,8 @@ mod tests {
         CLI::parse_from(vec!["over", "--home", home.to_str().unwrap()])
     }
 
-    fn params(name: Option<&str>, root: PathBuf, fix: bool) -> Params {
+    fn params(root: PathBuf, fix: bool) -> Params {
         Params {
-            name: name.map(String::from),
             root: Some(root),
             no_uses: false,
             fix,
@@ -307,7 +302,7 @@ mod tests {
         let _xdg = isolate_xdg_state();
         let tmp = TempDir::new().unwrap();
         let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, tmp.path().to_path_buf(), false)).await;
+        let result = execute(&cli, &params(tmp.path().to_path_buf(), false)).await;
         assert!(result.is_ok());
     }
 
@@ -322,7 +317,7 @@ mod tests {
         fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
 
         let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf(), false)).await;
+        let result = execute(&cli, &params(root.path().to_path_buf(), false)).await;
         assert!(result.is_ok());
     }
 
@@ -337,7 +332,7 @@ mod tests {
         fs::write(ov.join("over.toml"), "this is not valid toml [[[").unwrap();
 
         let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf(), false)).await;
+        let result = execute(&cli, &params(root.path().to_path_buf(), false)).await;
         // The marker error keeps the exit code non-zero without `main` printing the
         // summary a second time.
         assert!(
@@ -345,21 +340,5 @@ mod tests {
                 .unwrap_err()
                 .is::<crate::cli::StatusReportDisplayed>()
         );
-    }
-
-    #[tokio::test]
-    async fn doctor_unknown_overlay_errors() {
-        let _xdg = isolate_xdg_state();
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(
-            &cli,
-            &params(Some("does-not-exist"), root.path().to_path_buf(), false),
-        )
-        .await;
-        assert!(result.is_err());
     }
 }
