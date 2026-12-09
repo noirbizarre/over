@@ -1485,7 +1485,7 @@ fn force_replaces_a_destination_symlink_without_touching_its_referent() {
 
 #[cfg(unix)]
 #[test]
-fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
+fn status_reports_missing_checkout_setup_for_a_deployed_symlink() {
     let fixture = Fixture::new();
     let main = fixture.source.join("apps/main");
     let dep = fixture.source.join("apps/dep");
@@ -1507,34 +1507,25 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
     let before_index = fs::read(&index).unwrap();
     let before_config = fs::read(&config).unwrap();
     assert!(!state.exists());
-    // macOS may expose the temporary directory through the /var symlink.
-    let protected_root = fixture.source.canonicalize().unwrap();
-
-    let diagnostic = format!(
-        "{} links into protected source storage; unapply the old symlink layout first",
-        target.display()
-    );
     fixture
         .command("status")
         .args(["--debug", "--target"])
         .arg(&fixture.home)
         .args(["--", "apps/main"])
         .assert()
-        .code(1)
-        .stdout(contains("✘ Check failed\n    apps/dep ("))
-        .stdout(contains(&diagnostic))
-        .stderr(contains(&diagnostic).not());
+        .success()
+        .stdout(contains("apps/dep ("))
+        .stdout(contains("Checkout setup is missing"))
+        .stdout(contains("unapply the old symlink layout first").not());
     fixture
         .command("status")
         .args(["--short", "--target"])
         .arg(&fixture.home)
         .args(["--", "apps/main"])
         .assert()
-        .code(1)
+        .success()
         .stdout("")
-        .stderr(contains(format!("  apps/dep: {diagnostic}")))
-        .stderr(contains(fixture.source.to_string_lossy().as_ref()).not())
-        .stderr(contains(protected_root.to_string_lossy().as_ref()).not());
+        .stderr("");
 
     assert_eq!(fs::read_link(&target).unwrap(), source);
     assert_eq!(fs::read_to_string(&source).unwrap(), "dependency\n");
@@ -1561,7 +1552,7 @@ fn status_names_the_dependency_and_destination_blocked_by_a_deployed_symlink() {
 
 #[cfg(unix)]
 #[rstest::rstest]
-fn status_preserves_changes_from_safe_siblings_of_a_blocked_checkout(
+fn status_preserves_changes_from_siblings_of_an_uninitialized_checkout(
     #[values(false, true)] overlapping: bool,
 ) {
     let fixture = Fixture::new();
@@ -1616,17 +1607,14 @@ fn status_preserves_changes_from_safe_siblings_of_a_blocked_checkout(
         .arg("--target")
         .arg(home)
         .assert()
-        .code(1)
-        .stdout(contains("unapply the old symlink layout first"))
+        .success()
+        .stdout(contains("Checkout setup is missing"))
         .stderr("")
         .get_output()
         .clone();
     let output = String::from_utf8(full.stdout).unwrap();
     let (_, changes) = output.split_once("Changes:\n").unwrap();
-    let expected_short = if overlapping {
-        assert_eq!(changes.trim(), "none", "{output}");
-        String::new()
-    } else {
+    let expected_short = {
         assert!(
             changes.contains(&format!(
                 "  apps/git:\n    M {} (unstaged)",
@@ -1654,7 +1642,7 @@ fn status_preserves_changes_from_safe_siblings_of_a_blocked_checkout(
         .args(["hosts/laptop", "--short", "--target"])
         .arg(home)
         .assert()
-        .code(1)
+        .success()
         .stdout(expected_short);
     assert_eq!(paths.each_ref().map(|path| fs::read(path).unwrap()), before);
     assert_eq!(fs::read_link(blocked_target).unwrap(), blocked);
