@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use clap::Args;
 use dirs::home_dir;
 
@@ -55,6 +55,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     };
     let report = doctor::check(&repo, &opts).await?;
 
+    ui::info(format!("{}", style::heading("Context")))?;
+    for line in render_context(&report.context).lines() {
+        ui::info(line)?;
+    }
+    ui::info("")?;
     print_section(
         cli,
         &format!("{} Environment", emojis::STETHOSCOPE),
@@ -84,16 +89,27 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     print_summary(&report);
 
+    // The summary above already lists the errors; like `status` and `lint`, fail
+    // the exit code without `main` printing a second, duplicate error line.
     if report.has_errors() {
-        let errors = report.error_count();
-        bail!(
-            "doctor found {} error{}",
-            errors,
-            if errors == 1 { "" } else { "s" }
-        );
+        return Err(super::StatusReportDisplayed.into());
     }
 
     Ok(())
+}
+
+/// Aligned `name: value` rows, unstyled so they paste cleanly into an issue.
+fn render_context(context: &[(String, String)]) -> String {
+    let width = context
+        .iter()
+        .map(|(name, _)| name.len())
+        .max()
+        .unwrap_or(0);
+    context
+        .iter()
+        .map(|(name, value)| format!("  {name:<width$}  {value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn render_overlay_health(overlays: &[OverlayHealth], verbose: bool) -> String {
@@ -243,6 +259,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn context_rows_align_values_without_styling() {
+        let rendered = render_context(&[
+            ("over".into(), "1.0.0".into()),
+            ("dotfiles".into(), "/home/me/.dotfiles".into()),
+        ]);
+        assert_eq!(
+            rendered,
+            "  over      1.0.0\n  dotfiles  /home/me/.dotfiles"
+        );
+    }
+
     fn make_cli(home: PathBuf) -> CLI {
         CLI::parse_from(vec!["over", "--home", home.to_str().unwrap()])
     }
@@ -310,7 +338,13 @@ mod tests {
 
         let cli = make_cli(tmp.path().to_path_buf());
         let result = execute(&cli, &params(None, root.path().to_path_buf(), false)).await;
-        assert!(result.is_err());
+        // The marker error keeps the exit code non-zero without `main` printing the
+        // summary a second time.
+        assert!(
+            result
+                .unwrap_err()
+                .is::<crate::cli::StatusReportDisplayed>()
+        );
     }
 
     #[tokio::test]

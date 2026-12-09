@@ -94,6 +94,9 @@ impl std::fmt::Display for Finding {
 /// repairs `--fix` actually performed.
 #[derive(Debug, Default)]
 pub struct Report {
+    /// Name and value pairs identifying this installation, shown first so the
+    /// output can be pasted into an issue as it is.
+    pub context: Vec<(String, String)>,
     pub environment: Vec<Finding>,
     pub config: LintResult,
     pub overlay_health: Vec<OverlayHealth>,
@@ -175,6 +178,7 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
     let repo = repo.collecting_warnings().scoped_loading();
     let repo = &repo;
     let mut report = Report {
+        context: checks::context_lines(repo, &opts.root),
         environment: checks::environment_findings(),
         ..Default::default()
     };
@@ -379,6 +383,7 @@ mod tests {
     #[test]
     fn report_counts_errors_and_warnings_across_every_section() {
         let report = Report {
+            context: vec![],
             environment: vec![ok("git found"), err("state dir not writable")],
             config: LintResult {
                 diagnostics: vec![lint::Diagnostic::warning("demo", "redundant exclude")],

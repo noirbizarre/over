@@ -9,6 +9,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 
+use crate::exec::Context;
 use crate::materialize::virtual_checkout::state::{self as vc_state, VirtualCheckoutState};
 use crate::overlays::Repository;
 use crate::ui::style;
@@ -16,6 +17,91 @@ use crate::xdg::XdgDirs;
 use crate::xdg::state::StateFile;
 
 use super::Finding;
+
+/// Paths under the home directory are written as `~/...`, like every other human
+/// report, so a pasted block does not disclose the user name.
+fn shorten(path: &Path) -> String {
+    crate::utils::short_path(&path.display().to_string())
+}
+
+/// Facts that make a pasted report self-explanatory: the over version, the
+/// platform, where the dotfiles live and which root settings drive selection.
+///
+/// Values are plain text (no styling) so the block survives copy and paste into
+/// an issue. A setting that cannot be read is reported as the reason it failed
+/// rather than aborting, because a broken configuration is what doctor is most
+/// likely being run to diagnose.
+pub fn context_lines(repo: &Repository, target: &Path) -> Vec<(String, String)> {
+    let mut lines = vec![
+        ("over".to_string(), env!("CARGO_PKG_VERSION").to_string()),
+        (
+            "platform".to_string(),
+            format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        ),
+        (
+            "git".to_string(),
+            std::process::Command::new("git")
+                .arg("--version")
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+                .unwrap_or_else(|| "not found".to_string()),
+        ),
+        ("dotfiles".to_string(), shorten(&repo.root)),
+        ("target".to_string(), shorten(target)),
+    ];
+
+    // The descriptor path is reported as resolved, since it may not be `over.toml`.
+    match repo.root_source() {
+        Ok((values, descriptor)) => {
+            lines.push(("config".to_string(), shorten(&descriptor)));
+            let setting = |key: &str| values.get(key).and_then(|v| v.clone().into_string().ok());
+            for key in ["mode", "format"] {
+                if let Some(value) = setting(key) {
+                    lines.push((key.to_string(), value));
+                }
+            }
+            if let Some(raw) = setting("host_overlay") {
+                // Both forms matter: the template as written and the name it selects here.
+                let ctx = Context::builder()
+                    .read_only(true)
+                    .repository(repo.clone())
+                    .root(target.to_path_buf())
+                    .build();
+                let resolved = match repo.host_overlay(&ctx) {
+                    Ok(Some(overlay)) => overlay.name,
+                    Ok(None) => "none".to_string(),
+                    Err(error) => format!("error: {error:#}"),
+                };
+                lines.push(("host_overlay".to_string(), format!("{raw} -> {resolved}")));
+            }
+        }
+        Err(error) => lines.push(("config".to_string(), format!("error: {error:#}"))),
+    }
+    if let Ok(apply) = repo.apply_config() {
+        lines.push((
+            "apply.default_to_host".to_string(),
+            apply.default_to_host.to_string(),
+        ));
+    }
+    if let Ok(sync) = repo.sync_config() {
+        lines.push((
+            "sync".to_string(),
+            format!(
+                "default_to_host={} pull={} push={}",
+                sync.default_to_host, sync.pull, sync.push
+            ),
+        ));
+    }
+    lines.push((
+        "overlays".to_string(),
+        repo.overlays()
+            .map(|overlays| overlays.len().to_string())
+            .unwrap_or_else(|error| format!("error: {error:#}")),
+    ));
+    lines
+}
 
 /// git on `PATH`, and the XDG state directory actually writable — the two
 /// pieces of environment plumbing several `over` features (git-based
