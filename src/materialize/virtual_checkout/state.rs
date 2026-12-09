@@ -543,8 +543,8 @@ fn resolve_projection_with_record(
                 );
             }
         }
-        for indexed in repo.index()?.iter() {
-            if let Some(relative) = super::git::relative_index_path(&indexed.path, &managed)?
+        for (indexed, _) in super::git::index_entries(&repo)?.iter() {
+            if let Some(relative) = super::git::relative_index_path(indexed, &managed)?
                 && scope.owns_source(&relative)
                 && !super::git::is_overlay_metadata(&relative)
             {

@@ -15,6 +15,11 @@ pub struct SourcePolicy {
     rules: Vec<(PathBuf, Gitignore)>,
     rule_sources: Vec<(PathBuf, Vec<u8>)>,
     files: Vec<PathBuf>,
+    /// Set once every rule is loaded; until then answers could still change.
+    sealed: std::sync::atomic::AtomicBool,
+    /// Answers for a sealed policy. Composition builds ask the same questions about
+    /// the same files once per overlay that depends on this one.
+    answers: std::sync::Mutex<std::collections::HashMap<(PathBuf, bool), bool>>,
 }
 
 /// Only source-selection inputs belong in inspection identities. Including the
@@ -51,6 +56,8 @@ impl SourcePolicy {
             rules: Vec::new(),
             rule_sources: Vec::new(),
             files: Vec::new(),
+            sealed: Default::default(),
+            answers: Default::default(),
         };
         let mut directories = std::collections::BTreeSet::new();
         for path in paths.iter().chain(std::iter::once(&overlay.root)) {
@@ -78,6 +85,7 @@ impl SourcePolicy {
                 Err(error) => return Err(error.into()),
             }
         }
+        policy.seal();
         Ok(policy)
     }
 
@@ -103,6 +111,8 @@ impl SourcePolicy {
             rules: Vec::new(),
             rule_sources: Vec::new(),
             files: Vec::new(),
+            sealed: Default::default(),
+            answers: Default::default(),
         };
         let mut ancestors: Vec<_> = overlay
             .root
@@ -140,7 +150,13 @@ impl SourcePolicy {
                 policy.files.push(entry.path().to_path_buf());
             }
         }
+        policy.seal();
         Ok(policy)
+    }
+
+    fn seal(&self) {
+        self.sealed
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     pub(crate) fn files(&self) -> &[PathBuf] {
@@ -192,6 +208,30 @@ impl SourcePolicy {
     }
 
     pub fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
+        // Loading rules asks about directories before all rules exist; only a finished
+        // policy gives answers that can be reused.
+        if !self.sealed.load(std::sync::atomic::Ordering::Acquire) {
+            return self.is_ignored_uncached(path, is_dir);
+        }
+        let key = (path.to_path_buf(), is_dir);
+        // The map is only ever inserted into, so a poisoned lock is still consistent.
+        if let Some(answer) = self
+            .answers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+        {
+            return *answer;
+        }
+        let answer = self.is_ignored_uncached(path, is_dir);
+        self.answers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, answer);
+        answer
+    }
+
+    fn is_ignored_uncached(&self, path: &Path, is_dir: bool) -> bool {
         // Git administration is never overlay input, including apparent
         // sidecars or nested ignore rules. Negations cannot reopen it.
         if is_git_administration(path) || path.starts_with(self.root.join(".over")) {

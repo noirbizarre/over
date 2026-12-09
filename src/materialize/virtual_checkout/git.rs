@@ -89,6 +89,25 @@ pub(crate) fn scoped_subtree<'repo>(
     build_content_tree(repo, &scoped_entries(repo, tree, managed_path, scope)?)
 }
 
+/// Raw index paths with their modes.
+pub(crate) type IndexEntries = Vec<(Vec<u8>, u32)>;
+
+/// Staged entries of a source repository, as raw index paths and modes.
+///
+/// Reading the index parses and checks the whole file, and every overlay of a
+/// repository asks for it again. A read-only run keeps one copy per repository, so
+/// callers that only need paths and modes should use this instead of `repo.index()`.
+/// Outside such a run it reads the index each time, as before.
+pub(crate) fn index_entries(repo: &Repository) -> Result<std::sync::Arc<IndexEntries>> {
+    crate::memo::cached("index-entries", repo.path(), || {
+        Ok(repo
+            .index()?
+            .iter()
+            .map(|entry| (entry.path, entry.mode))
+            .collect())
+    })
+}
+
 /// Inspect ownership without persisting synthetic tree objects in the source repo.
 pub(crate) fn scoped_entries(
     repo: &Repository,
@@ -96,7 +115,14 @@ pub(crate) fn scoped_entries(
     managed_path: &Path,
     scope: &CheckoutScope,
 ) -> Result<BTreeMap<PathBuf, (Oid, i32)>> {
-    scoped_entries_with_index(repo, tree, managed_path, scope, &repo.index()?)
+    let entries = index_entries(repo)?;
+    scoped_entries_from(
+        repo,
+        tree,
+        managed_path,
+        scope,
+        entries.iter().map(|(path, _)| path.as_slice()),
+    )
 }
 
 /// Reporting reuses a worktree's index snapshot across all checkout units.
@@ -107,8 +133,29 @@ pub(crate) fn scoped_entries_with_index(
     scope: &CheckoutScope,
     index: &git2::Index,
 ) -> Result<BTreeMap<PathBuf, (Oid, i32)>> {
-    for indexed in index.iter() {
-        if let Some(relative) = relative_index_path(&indexed.path, managed_path)?
+    scoped_entries_from(
+        repo,
+        tree,
+        managed_path,
+        scope,
+        index
+            .iter()
+            .map(|entry| entry.path)
+            .collect::<Vec<_>>()
+            .iter()
+            .map(Vec::as_slice),
+    )
+}
+
+fn scoped_entries_from<'a>(
+    repo: &Repository,
+    tree: &Tree<'_>,
+    managed_path: &Path,
+    scope: &CheckoutScope,
+    indexed_paths: impl Iterator<Item = &'a [u8]>,
+) -> Result<BTreeMap<PathBuf, (Oid, i32)>> {
+    for indexed in indexed_paths {
+        if let Some(relative) = relative_index_path(indexed, managed_path)?
             && scope.owns_source(&relative)
         {
             anyhow::ensure!(
@@ -1027,6 +1074,14 @@ pub(crate) fn is_overlay_metadata(rel_path: &Path) -> bool {
 /// is what it points to, not what `fs::read` returns); tracking those
 /// precisely is a documented follow-up (ADR-022).
 pub(crate) fn tracked_entries(tree: &Tree) -> Result<BTreeMap<PathBuf, (Oid, i32)>> {
+    // A tree id names its content, so overlays of one commit share the walk during a
+    // read-only run; callers get their own copy to filter.
+    let key = PathBuf::from(tree.id().to_string());
+    let entries = crate::memo::cached("tracked-entries", &key, || tracked_entries_uncached(tree))?;
+    Ok((*entries).clone())
+}
+
+fn tracked_entries_uncached(tree: &Tree) -> Result<BTreeMap<PathBuf, (Oid, i32)>> {
     let mut paths = BTreeMap::new();
     tree.walk(TreeWalkMode::PreOrder, |root, entry| {
         let is_plain_blob = matches!(entry.kind(), Some(ObjectType::Blob))

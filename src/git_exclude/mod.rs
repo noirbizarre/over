@@ -29,7 +29,7 @@ use anyhow::{Context as _, Result};
 use git2::Repository;
 
 use crate::actions::partial::{self, BlockState};
-use crate::desired::{DesiredTree, MaterializationIntent, Provenance};
+use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
 use crate::materialize::virtual_checkout::{git, state};
 use crate::ui;
 use crate::ui::{emojis, style};
@@ -248,11 +248,11 @@ pub fn managed_targets(desired: &DesiredTree) -> Result<Vec<ManagedTarget>> {
                 .collect();
             // Newly added checkout files belong to the source index before HEAD;
             // keep host Git from staging the same content in another repository.
-            for indexed in repo.index()?.iter() {
-                if let Some(relative) = git::relative_index_path(&indexed.path, &managed)?
+            for (indexed, mode) in git::index_entries(&repo)?.iter() {
+                if let Some(relative) = git::relative_index_path(indexed, &managed)?
                     && scope.owns_source(&relative)
                     && scope.owns_target(&relative)
-                    && git::is_supported_mode(indexed.mode)
+                    && git::is_supported_mode(*mode)
                     && !git::is_overlay_metadata(&relative)
                 {
                     paths.insert(relative.to_path_buf());
@@ -742,8 +742,9 @@ fn discover_desired_groups(desired: &DesiredTree) -> Result<DiscoveredGroups> {
     let mut repos = HashMap::new();
     let mut groups = BTreeMap::<(PathBuf, String), BTreeSet<PathBuf>>::new();
     let mut locations = BTreeMap::new();
+    let index = AccessIndex::new(desired);
     for target in managed_targets(desired)? {
-        let access = desired_target_access(desired, &target.overlay, &target.target)?;
+        let access = desired_target_access(&index, &target.overlay, &target.target)?;
         if let Some(repo) = discover_enclosing_repo_with(&target.target, &access)? {
             let key = repo.path().to_owned();
             if access.is_privileged() {
@@ -778,20 +779,48 @@ fn discover_desired_groups(desired: &DesiredTree) -> Result<DiscoveredGroups> {
     Ok((repos, groups, locations))
 }
 
+/// Entries of one desired tree by owning overlay and target, in tree order.
+///
+/// A managed target looks up its owner once per file of every checkout, so
+/// scanning all entries each time was quadratic in the size of the composition.
+struct AccessIndex<'a> {
+    by_target: HashMap<(&'a str, &'a Path), Vec<&'a DesiredEntry>>,
+}
+
+impl<'a> AccessIndex<'a> {
+    fn new(desired: &'a DesiredTree) -> Self {
+        let mut by_target: HashMap<_, Vec<_>> = HashMap::new();
+        for entry in desired.entries() {
+            by_target
+                .entry((overlay_name(&entry.provenance), entry.target.as_path()))
+                .or_default()
+                .push(entry);
+        }
+        Self { by_target }
+    }
+
+    /// The deepest entry of `overlay` that owns `target`: one declared at exactly
+    /// that path, or a virtual checkout rooted above it. Among entries at the same
+    /// depth the last one in tree order wins, as with `Iterator::max_by_key`.
+    fn owner(&self, overlay: &str, target: &Path) -> Option<&'a DesiredEntry> {
+        target.ancestors().find_map(|ancestor| {
+            self.by_target
+                .get(&(overlay, ancestor))?
+                .iter()
+                .rev()
+                .find(|entry| ancestor == target || entry.intent.is_virtual_checkout())
+                .copied()
+        })
+    }
+}
+
 fn desired_target_access(
-    desired: &DesiredTree,
+    index: &AccessIndex<'_>,
     overlay: &str,
     target: &Path,
 ) -> Result<crate::target_fs::TargetFs> {
-    let entry = desired
-        .entries()
-        .iter()
-        .filter(|entry| {
-            overlay_name(&entry.provenance) == overlay
-                && (entry.target == target
-                    || (entry.intent.is_virtual_checkout() && target.starts_with(&entry.target)))
-        })
-        .max_by_key(|entry| entry.target.components().count())
+    let entry = index
+        .owner(overlay, target)
         .context("managed Git exclusion has no desired owner")?;
     if entry.target == target {
         return Ok(entry.access.fs.clone());
@@ -807,11 +836,12 @@ fn desired_target_access(
 
 fn discover_existing_groups(desired: &DesiredTree) -> Result<DiscoveredGroups> {
     let (repos, mut groups, locations) = discover_desired_groups(desired)?;
+    let index = AccessIndex::new(desired);
     for ((_, overlay), targets) in &mut groups {
         let mut existing = BTreeSet::new();
         for target in targets.iter() {
             // A dangling symlink still needs exclusion; exists() would follow it and lose it.
-            match desired_target_access(desired, overlay, target)?.metadata(target, false) {
+            match desired_target_access(&index, overlay, target)?.metadata(target, false) {
                 Ok(_) => {
                     existing.insert(target.clone());
                 }
@@ -1368,6 +1398,57 @@ mod tests {
             },
             intent,
             permissions: None,
+        }
+    }
+
+    /// The scan the index replaced, kept to prove both pick the same owner.
+    fn owner_by_scanning<'a>(
+        desired: &'a DesiredTree,
+        overlay: &str,
+        target: &Path,
+    ) -> Option<&'a DesiredEntry> {
+        desired
+            .entries()
+            .iter()
+            .filter(|entry| {
+                overlay_name(&entry.provenance) == overlay
+                    && (entry.target == target
+                        || (entry.intent.is_virtual_checkout()
+                            && target.starts_with(&entry.target)))
+            })
+            .max_by_key(|entry| entry.target.components().count())
+    }
+
+    #[test]
+    fn the_access_index_picks_the_same_owner_as_scanning_every_entry() {
+        let home = PathBuf::from("/h");
+        let tree = DesiredTree::from_entries(vec![
+            entry(home.clone(), "a", MaterializationIntent::Directory),
+            entry(home.join("c"), "a", MaterializationIntent::VirtualCheckout),
+            // Same target and overlay twice: the later entry must win.
+            entry(home.join("c/f"), "a", MaterializationIntent::Directory),
+            symlink_file(home.join("c/f"), "a"),
+            symlink_file(home.join("c/d/g"), "a"),
+            entry(home.join("c"), "b", MaterializationIntent::VirtualCheckout),
+            // A non-checkout above the target must not own what is below it.
+            entry(home.join("e"), "a", MaterializationIntent::Directory),
+        ]);
+        let index = AccessIndex::new(&tree);
+        for overlay in ["a", "b", "missing"] {
+            for target in [
+                "/h", "/h/c", "/h/c/f", "/h/c/d/g", "/h/c/d/x", "/h/c/z", "/h/e", "/h/e/f",
+                "/other", "/",
+            ] {
+                let target = Path::new(target);
+                let expected = owner_by_scanning(&tree, overlay, target);
+                let actual = index.owner(overlay, target);
+                assert_eq!(
+                    expected.map(|entry| entry as *const DesiredEntry),
+                    actual.map(|entry| entry as *const DesiredEntry),
+                    "{overlay} {}",
+                    target.display()
+                );
+            }
         }
     }
 
