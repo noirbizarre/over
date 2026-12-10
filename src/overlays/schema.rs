@@ -127,10 +127,7 @@ impl Reporter {
 
     pub fn report(&self, warnings: Vec<Warning>) {
         // Share only reporting state, not parsed descriptors: init rechecks must see file changes.
-        let mut seen = self
-            .warnings
-            .lock()
-            .expect("configuration warning lock poisoned");
+        let mut seen = crate::utils::lock_ignoring_poison(&self.warnings);
         for warning in warnings {
             if seen.insert(warning.clone()) && !self.collected {
                 tracing::warn!(
@@ -144,9 +141,7 @@ impl Reporter {
     }
 
     pub fn warnings(&self) -> Vec<Warning> {
-        self.warnings
-            .lock()
-            .expect("configuration warning lock poisoned")
+        crate::utils::lock_ignoring_poison(&self.warnings)
             .iter()
             .cloned()
             .collect()

@@ -67,19 +67,13 @@ impl Repository {
         overlay: &Overlay,
     ) -> Result<Arc<super::ignore::SourcePolicy>> {
         if let Some(cache) = &self.policies
-            && let Some(policy) = cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("source policy cache poisoned"))?
-                .get(&overlay.root)
+            && let Some(policy) = crate::utils::lock_ignoring_poison(cache).get(&overlay.root)
         {
             return Ok(policy.clone());
         }
         let policy = Arc::new(super::ignore::SourcePolicy::new(&self.root, overlay)?);
         if let Some(cache) = &self.policies {
-            cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("source policy cache poisoned"))?
-                .insert(overlay.root.clone(), policy.clone());
+            crate::utils::lock_ignoring_poison(cache).insert(overlay.root.clone(), policy.clone());
         }
         Ok(policy)
     }
@@ -300,10 +294,7 @@ impl Repository {
     pub fn get(&self, name: &str) -> Result<Overlay> {
         let root = self.overlay_directory(name)?;
         if let Some(cache) = &self.loaded
-            && let Some(overlay) = cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("overlay cache poisoned"))?
-                .get(&root)
+            && let Some(overlay) = crate::utils::lock_ignoring_poison(cache).get(&root)
         {
             return Ok(overlay.clone());
         }
@@ -314,10 +305,7 @@ impl Repository {
             )
         })?;
         if let Some(cache) = &self.loaded {
-            cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("overlay cache poisoned"))?
-                .insert(root, overlay.clone());
+            crate::utils::lock_ignoring_poison(cache).insert(root, overlay.clone());
         }
         Ok(overlay)
     }

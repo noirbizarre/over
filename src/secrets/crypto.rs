@@ -96,10 +96,7 @@ impl CryptoService {
 
     fn credential(&self, prompt: bool) -> Result<Option<SecretString>> {
         // Serializing acquisition prevents parallel consumers from prompting twice.
-        let mut cached = self
-            .credential
-            .lock()
-            .map_err(|_| anyhow!("secret service unavailable"))?;
+        let mut cached = crate::utils::lock_ignoring_poison(&self.credential);
         if cached.is_none() {
             *cached = (self.source)(prompt)?;
         }

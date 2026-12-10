@@ -122,7 +122,7 @@ impl Paths {
     }
 
     pub fn matches(&self, source: Option<&Path>, target: Option<&Path>) -> bool {
-        let mut matched = self.matched.lock().expect("reporting path lock poisoned");
+        let mut matched = crate::utils::lock_ignoring_poison(&self.matched);
         let mut any = false;
         for (index, selected) in self.paths.iter().enumerate() {
             if [source, target]
@@ -165,7 +165,7 @@ impl Paths {
         if entry.intent.is_virtual_checkout()
             || matches!(entry.intent, MaterializationIntent::SymlinkDirectory { .. })
         {
-            let mut matched = self.matched.lock().expect("reporting path lock poisoned");
+            let mut matched = crate::utils::lock_ignoring_poison(&self.matched);
             let mut any = false;
             for (index, selected) in self.paths.iter().enumerate() {
                 let relative = relative_to(selected, &entry.target)
@@ -195,7 +195,7 @@ impl Paths {
     }
 
     pub fn check(&self) -> Result<()> {
-        let matched = self.matched.lock().expect("reporting path lock poisoned");
+        let matched = crate::utils::lock_ignoring_poison(&self.matched);
         for (path, found) in self.paths.iter().zip(matched.iter()) {
             ensure!(*found, "no managed files match '{}'", path.display());
         }
