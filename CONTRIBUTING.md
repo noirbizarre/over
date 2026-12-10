@@ -144,7 +144,9 @@ profile/target options.
 |---|---|
 | `mise build` | Build the project |
 | `mise cli` | Run `over` from source (passes flags through) |
+| `mise setup` | Install `over` locally, into `~/.cargo/bin` |
 | `mise test` | Run the tests (accepts nextest selectors) |
+| `mise test:features` | Test the staged bundled devcontainer Feature (requires both binaries and Docker) |
 | `mise cover` | Run the tests with coverage |
 | `mise format` | Format |
 | `mise format:check` | Check formatting without rewriting |
@@ -159,6 +161,11 @@ profile/target options.
 | `mise docs:build` | Build the documentation |
 | `mise changelog` | Preview the changelog for unreleased commits |
 | `mise release` | Show the version the next release would take |
+| `mise ship:validate` | Check the release setup against what gh-ship requires |
+| `mise docker:build` | Build the native binary and package the runtime image |
+| `mise schemas:generate` | Regenerate the published configuration schemas |
+| `mise schemas:validate` | Validate generated configuration schemas and descriptor shapes |
+| `mise demo` | Regenerate the README demo GIF |
 | `mise tpl:update` | Bring the rendered template ref up to date |
 | `mise tpl:diff` | Show what merging the template would change |
 | `mise tpl:merge` | Merge the updated rendered template |
