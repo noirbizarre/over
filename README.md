@@ -192,10 +192,12 @@ current capabilities, and trade-offs.
 over --help
 ```
 
-The [command reference](docs/commands/index.md) groups setup (`init`, `new`, `add`,
-`edit`, `list`), inspection (`status`, `diff`, `data`, `lint`, `doctor`), application
-(`apply`, `unapply`), checkout recording/reconciliation (`commit`, `sync`, `log`),
-and shell `completion`. `ls` aliases `list`; `show` aliases `status`.
+The [command reference](docs/commands/index.md) groups setting up and selecting
+overlays (`init`, `add`, `new`, `edit`, `list`, `cd`, `data`, `completion`), applying
+and inspecting (`apply`, `lint`, `doctor`, `status`, `show`, `diff`, `unapply`),
+reconciling editable checkouts (`sync`, `commit`, `restore`, `log`), the `over git`
+group, and encryption, access and secrets (`crypt`, `lock`, `unlock`, `user`, `key`,
+`secret`). `ls` aliases `list`; `show` aliases `status`.
 
 For editable checkouts, `over add` stages selected target snapshots and
 `over commit` records staged changes in the source repository. `over git mount`,
