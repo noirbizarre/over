@@ -4,6 +4,53 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0](https://github.com/noirbizarre/over/compare/0.13.0..0.14.0) - 2026-12-10
+
+### 💫 Features
+
+- **doctor**  🚨 **breaking** Check every overlay and take no overlay name - ([45a1a1c](https://github.com/noirbizarre/over/commit/45a1a1c6da52adbad3477a34f70c7442cdfe48a7))
+
+### 🐛 Bug Fixes
+
+- **add** Add files to an overlay whose checkout is not applied ([#460](https://github.com/noirbizarre/over/issues/460)) - ([064cce8](https://github.com/noirbizarre/over/commit/064cce8961c30c317de0c2a119f05524757a9398))
+- **doctor** Add a context header, drop the overlay name and speed up lint and doctor ([#459](https://github.com/noirbizarre/over/issues/459)) - ([c725bf6](https://github.com/noirbizarre/over/commit/c725bf6ea7c99ed9e8d6199811327b3ecbd28da2))
+- **doctor** Print a context header and stop repeating the summary as an error - ([e08473a](https://github.com/noirbizarre/over/commit/e08473a43dd7e80839c91ac0126bd3611fa1bd4b))
+- **status** Highlight commands instead of quoting them ([#457](https://github.com/noirbizarre/over/issues/457)) - ([a13a932](https://github.com/noirbizarre/over/commit/a13a932d7c6714bd9d5d26ffbaefcabc0f19dc7f))
+- Clarify conflict diff previews ([#458](https://github.com/noirbizarre/over/issues/458)) - ([f90fe36](https://github.com/noirbizarre/over/commit/f90fe3684de294aff3b80f24e2330e69fc21ffd9))
+- Overwrite protected checkout symlinks ([#455](https://github.com/noirbizarre/over/issues/455)) - ([ab53b64](https://github.com/noirbizarre/over/commit/ab53b641ca61b44f1103cd0b4d667181f2b8ae73))
+
+### ⚡ Performance
+
+- **add** Remember path resolutions while inferring the overlay ([#461](https://github.com/noirbizarre/over/issues/461)) - ([faf13b8](https://github.com/noirbizarre/over/commit/faf13b88d578cda08c9076afad8654551cca04c4))
+- Share the captured environment and resolved locations between contexts - ([70f9238](https://github.com/noirbizarre/over/commit/70f92388002ec39876f25b47e22384fa3be08b1e))
+- Skip template rendering and context copies for literal targets - ([02e88f5](https://github.com/noirbizarre/over/commit/02e88f53c4ac88323379477ce41ffc0a23603229))
+- Read the source index once and reuse ignore answers during lint and doctor - ([734a85e](https://github.com/noirbizarre/over/commit/734a85e2f91dfafd526ecc787e0f5d5a6c10f6f4))
+- Reuse path resolutions and checkout state while lint and doctor run - ([d51cd8e](https://github.com/noirbizarre/over/commit/d51cd8ecaddfc94010344118596cdb180ea401fa))
+
+### 🔨 Refactor
+
+- **ui** Answer the colour questions in one place - ([3bd560b](https://github.com/noirbizarre/over/commit/3bd560b1e8bf363cfcda5d6e40415267aeea940d))
+- **ui** Build stderr styles and lint hints through ui::style - ([d9480f4](https://github.com/noirbizarre/over/commit/d9480f4f65d60e56047fa97c13dc8414941cd2e4))
+- Recover from poisoned locks the same way everywhere - ([7d1ece7](https://github.com/noirbizarre/over/commit/7d1ece7b0db3b608b7dfe20709ee0fa434af148f))
+- Spell out the abbreviated variable names in non-test code - ([8e9b134](https://github.com/noirbizarre/over/commit/8e9b134ed1ff4543a755f8556e2d73e6c06b1ccc))
+- Say which invariant each unreachable! relies on - ([89122b6](https://github.com/noirbizarre/over/commit/89122b64c79d0423953b00e219b5340d28b14d4e))
+
+### 📚 Documentation
+
+- **adr** Mark ADR-001 as superseded in the index - ([76fadec](https://github.com/noirbizarre/over/commit/76fadec68c803c613ed231575a5d93abe2d6f70c))
+- **agents** List every module of src in the layout tree - ([4db9b4c](https://github.com/noirbizarre/over/commit/4db9b4c2d0aff90a7ba6657e3a5fb82a80213925))
+- **commands** Show the global --log-file option in the usage blocks - ([f427d2c](https://github.com/noirbizarre/over/commit/f427d2c61b54a6bfe13565b1e9d7151b37710ff2))
+- **commands** Match the usage blocks to the CLI help text - ([b802c83](https://github.com/noirbizarre/over/commit/b802c83972e92884a48178b9b78b07f7e91b34f6))
+- **contributing** List every mise task in the task table - ([87a1d2a](https://github.com/noirbizarre/over/commit/87a1d2a5103c901bafcfdd1813c18ccae3927f31))
+- **demo** Regenerate the demo gif ([#462](https://github.com/noirbizarre/over/issues/462)) - ([177bc54](https://github.com/noirbizarre/over/commit/177bc5403dbca22780adcbef84057c35c825ae85))
+- **readme** Group commands like the command reference - ([7e90c7d](https://github.com/noirbizarre/over/commit/7e90c7dbf49a8e100ca2d99824696ef015c93720))
+- Fix documentation drift and code inconsistencies found by a consistency review ([#463](https://github.com/noirbizarre/over/issues/463)) - ([1eb8eca](https://github.com/noirbizarre/over/commit/1eb8eca4c7bcf6ea300d3f8312c8850ad417fdfd))
+- List over git config with the other over git subcommands - ([4632d7a](https://github.com/noirbizarre/over/commit/4632d7a3ed79f9835eaf09ad77a5f20a3d882292))
+
+### 🧪 Tests
+
+- **overlays** Name the format tests as sentences - ([dcc9181](https://github.com/noirbizarre/over/commit/dcc91814b3466de4e628a88e08057fc578de9384))
+
 ## [0.13.0](https://github.com/noirbizarre/over/compare/0.12.0..0.13.0) - 2026-12-09
 
 ### 💫 Features
