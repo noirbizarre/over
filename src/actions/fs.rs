@@ -1713,6 +1713,8 @@ mod tests {
     }
 
     /// Install a tracing subscriber so `tracing::warn!` etc. bodies are executed during tests.
+    // Only the unix-only unreadable-entry test calls it; unused on Windows (-D warnings).
+    #[cfg(unix)]
     fn init_test_tracing() {
         let _ = tracing_subscriber::fmt()
             .with_test_writer()

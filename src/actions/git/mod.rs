@@ -1244,7 +1244,7 @@ mod tests {
         let (_td, repo) = create_source_repo();
 
         // Add a remote manually
-        repo.remote("upstream", "https://old-url.com/repo.git")
+        repo.remote("upstream", "https://old.example.com/repo.git")
             .unwrap();
 
         // Now ensure with a new URL
@@ -1262,6 +1262,9 @@ mod tests {
 
         ensure_remotes(&repo, &remotes, false).unwrap();
 
+        // The config is rewritten as text; libgit2 keeps serving its cached copy on
+        // Windows when size and mtime look unchanged, so read it through a fresh handle.
+        let repo = Repository::open(repo.workdir().unwrap()).unwrap();
         let remote = repo.find_remote("upstream").unwrap();
         assert_eq!(remote.url().unwrap(), "https://new-url.com/repo.git");
     }

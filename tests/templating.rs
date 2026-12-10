@@ -797,6 +797,8 @@ impl Fixture {
             .success();
     }
 
+    // Only the unix-only mode/ownership tests call it; unused on Windows (-D warnings).
+    #[cfg(unix)]
     fn assert_ordinary_inspection(&self, expected_diff: &[u8]) {
         let index = fs::read(self.repo().path().join("index")).unwrap();
         let state_path = self.temp.path().join("state/over/virtual_checkout.toml");
