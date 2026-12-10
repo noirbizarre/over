@@ -172,6 +172,43 @@ fn doctor_omits_overlays_that_are_not_applied_and_that_nothing_requires() {
 }
 
 #[test]
+fn doctor_judges_a_checkout_overlay_by_its_own_setup_not_by_its_applied_dependencies() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let root = temp.path().join("home");
+    let state = temp.path().join("state");
+    fs::create_dir_all(&root).unwrap();
+    for name in ["base", "consumer", "idle"] {
+        fs::create_dir_all(source.join(name)).unwrap();
+        let descriptor = if name == "consumer" {
+            "target: '~/consumer'\nmode: checkout\nuses: [base]\n".to_owned()
+        } else {
+            format!("target: '~/{name}'\nmode: checkout\n")
+        };
+        fs::write(source.join(name).join("over.yaml"), descriptor).unwrap();
+        fs::write(source.join(name).join("file.txt"), name).unwrap();
+    }
+    let repo = git2::Repository::init(&source).unwrap();
+    commit_all(&repo);
+    command(&source, &root, "apply")
+        .args(["base", "--no-prompt"])
+        .env("XDG_STATE_HOME", &state)
+        .assert()
+        .success();
+    // The target of an overlay that was never set up can exist, because it is shared.
+    fs::create_dir_all(root.join("consumer")).unwrap();
+    fs::create_dir_all(root.join("idle")).unwrap();
+    command(&source, &root, "doctor")
+        .arg("--verbose")
+        .env("XDG_STATE_HOME", &state)
+        .assert()
+        .success()
+        .stdout(contains("base: ✔"))
+        .stdout(contains("consumer: ").not())
+        .stdout(contains("idle: ").not());
+}
+
+#[test]
 fn doctor_reports_a_host_overlay_that_is_not_applied() {
     let temp = TempDir::new().unwrap();
     let source = temp.path().join("source");

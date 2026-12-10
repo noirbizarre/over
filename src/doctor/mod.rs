@@ -257,7 +257,7 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
                     owners.extend(snapshot.dependencies.iter().map(|item| item.name.clone()));
                 }
                 if let Ok(health) = &snapshot.health {
-                    deployed = is_deployed(health);
+                    deployed = is_deployed(health, &overlay.name);
                 }
                 snapshot.health.map(|health| health.health_issues())
             }
@@ -385,12 +385,16 @@ struct Candidate {
 /// directory, so they exist whether or not the overlay was applied. An overlay with
 /// nothing else has nothing to be missing, so it counts as deployed.
 ///
+/// Only the overlay's own entries are judged: the entries of overlays it uses can be
+/// applied because something else applied them. An overlay that declares nothing of
+/// its own is judged by the entries it brings in.
+///
 /// A malformed exclude block counts too, applied or not: it is over's own
 /// corruption, it does not heal on apply, and `--fix` exists to repair it.
-fn is_deployed(report: &crate::status::Report) -> bool {
+fn is_deployed(report: &crate::status::Report, overlay: &str) -> bool {
     use crate::desired::MaterializationIntent;
-    use crate::status::Status;
     use crate::status::configuration::Kind;
+    use crate::status::{Reason, Status};
     if report
         .git_configuration()
         .iter()
@@ -398,13 +402,25 @@ fn is_deployed(report: &crate::status::Report) -> bool {
     {
         return true;
     }
-    let mut judged = report
+    let candidates: Vec<_> = report
         .entries()
         .iter()
-        .filter(|entry| !matches!(entry.entry.intent, MaterializationIntent::Directory))
-        .peekable();
-    judged.peek().is_none()
-        || judged.any(|entry| !matches!(entry.status, Status::Missing | Status::Conflict))
+        .zip(&report.reasons)
+        .filter(|(entry, _)| !matches!(entry.entry.intent, MaterializationIntent::Directory))
+        .collect();
+    let own: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|(entry, _)| entry.entry.provenance.overlay() == overlay)
+        .collect();
+    let judged = if own.is_empty() { candidates } else { own };
+    judged.is_empty()
+        || judged.into_iter().any(|(entry, reason)| {
+            // A checkout destination that exists without a record is the shared target
+            // directory, reported as broken only because setup never ran.
+            !matches!(reason, Some(Reason::MissingCheckoutSetup))
+                && !matches!(entry.status, Status::Missing | Status::Conflict)
+        })
 }
 
 /// Overlays that something says should be applied: the configured host overlay and
