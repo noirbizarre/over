@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io::IsTerminal;
 use std::sync::LazyLock;
 
 use choisir::theme::{MinimalTheme, ThemeDecorator};
@@ -45,6 +46,35 @@ pub fn red<D>(value: D) -> StyledObject<D> {
 /// colors on or off for an interactive frame (and the reverse).
 pub fn stderr() -> console::Style {
     console::Style::new().for_stderr()
+}
+
+/// The output stream a colored value is written to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Whether `console` allows colors on `stream`, including a forced override
+/// such as `CLICOLOR_FORCE`. Use it where forced colors are wanted.
+pub fn colors_enabled(stream: Stream) -> bool {
+    match stream {
+        Stream::Stdout => console::colors_enabled(),
+        Stream::Stderr => console::colors_enabled_stderr(),
+    }
+}
+
+/// Whether `stream` is a terminal that should receive colors. A forced override
+/// must not leak escape sequences into redirected output, and a non-empty
+/// `NO_COLOR` always wins (an empty one is ignored, as the convention says).
+pub fn colors_for_terminal(stream: Stream) -> bool {
+    let is_terminal = match stream {
+        Stream::Stdout => std::io::stdout().is_terminal(),
+        Stream::Stderr => std::io::stderr().is_terminal(),
+    };
+    is_terminal
+        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        && colors_enabled(stream)
 }
 
 // Semantic roles reserve foreground colors for identities and diagnostic severity.

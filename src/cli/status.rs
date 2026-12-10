@@ -386,11 +386,11 @@ fn issue_heading(label: &str) -> String {
 fn diagnostic_style<T>(label: console::StyledObject<T>, short: bool) -> console::StyledObject<T> {
     if short {
         // Porcelain diagnostics should stay plain in a pipe, even with forced color.
-        label.for_stderr().force_styling(
-            std::io::stderr().is_terminal()
-                && std::env::var_os("NO_COLOR").is_none()
-                && console::colors_enabled_stderr(),
-        )
+        label
+            .for_stderr()
+            .force_styling(crate::ui::style::colors_for_terminal(
+                crate::ui::style::Stream::Stderr,
+            ))
     } else {
         label
     }

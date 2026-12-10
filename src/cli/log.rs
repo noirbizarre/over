@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -108,9 +107,7 @@ fn select_input<'a>(
 
 fn log_colors_enabled() -> bool {
     // Forced color must not leak escape sequences into redirected history or override NO_COLOR.
-    std::io::stdout().is_terminal()
-        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
-        && console::colors_enabled()
+    crate::ui::style::colors_for_terminal(crate::ui::style::Stream::Stdout)
 }
 
 /// What `over log` scopes its history to: either a specific overlay's
