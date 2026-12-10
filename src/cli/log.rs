@@ -207,7 +207,9 @@ fn resolve_scope(
                 && best.as_ref().is_none_or(|(depth, ..)| specificity > *depth)
             {
                 let Provenance::Overlay { source, .. } = &entry.provenance else {
-                    unreachable!()
+                    unreachable!(
+                        "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+                    )
                 };
                 let (git_repo, managed) = match vc_git::discover_source(source) {
                     Ok(source) => source,

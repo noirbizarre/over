@@ -233,7 +233,7 @@ impl Materializer for EphemeralMaterializer {
 
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         let MaterializationIntent::EphemeralFile(file) = &entry.intent else {
-            unreachable!()
+            unreachable!("this materializer is only selected for EphemeralFile entries")
         };
         let current = actual::inspect_with(&entry.target, &entry.access.fs)?;
         match current {
@@ -277,7 +277,7 @@ impl Materializer for EphemeralMaterializer {
         tokio::task::spawn_blocking(move || -> Result<()> {
             validate_entries(&ctx, std::slice::from_ref(&entry))?;
             let MaterializationIntent::EphemeralFile(file) = &entry.intent else {
-                unreachable!()
+                unreachable!("this materializer is only selected for EphemeralFile entries")
             };
             let guard = super::disposal::PathGuard::capture_with(&entry.target, &entry.access.fs)?;
             let current = actual::inspect_with(&entry.target, &entry.access.fs)?;

@@ -63,7 +63,7 @@ pub fn inspect(entry: &DesiredEntry) -> Result<Status> {
             repo_key,
         } = &entry.provenance
         else {
-            unreachable!()
+            unreachable!("only Provenance::Git entries reach this point")
         };
         if repo_key != ROOT_PATH
             && super::configuration::inspect_repository(&entry.target, overlay, config)?
@@ -112,7 +112,7 @@ pub(crate) fn inspect_reporting_with_reason(
     entry: &DesiredEntry,
 ) -> Result<(Status, Option<&'static str>)> {
     let Provenance::Git { config, .. } = &entry.provenance else {
-        unreachable!()
+        unreachable!("only Provenance::Git entries reach this point")
     };
     inspect_declared_with_reason(&entry.target, config)
 }

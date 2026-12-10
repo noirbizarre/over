@@ -115,7 +115,7 @@ impl Materializer for RenderedMaterializer {
 
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         let MaterializationIntent::RenderedFile(file) = &entry.intent else {
-            unreachable!()
+            unreachable!("this materializer is only selected for RenderedFile entries")
         };
         let path = artifact(file)?;
         Ok(
@@ -144,7 +144,7 @@ impl Materializer for RenderedMaterializer {
         }
         let entry = step.entry.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let MaterializationIntent::RenderedFile(file) = &entry.intent else { unreachable!() };
+            let MaterializationIntent::RenderedFile(file) = &entry.intent else { unreachable!("this materializer is only selected for RenderedFile entries") };
             let path = artifact(file)?;
             crate::desired::content::validate_destination(file, &entry.target, &entry.access.fs)?;
             let actual = actual::inspect_with(&entry.target, &entry.access.fs)?;

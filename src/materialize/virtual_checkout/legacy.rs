@@ -45,7 +45,9 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
         return Ok(());
     }
     let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!();
+        unreachable!(
+            "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+        );
     };
     let mut committed = None;
     let mut links = Links::new();

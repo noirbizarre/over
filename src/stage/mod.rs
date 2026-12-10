@@ -369,7 +369,9 @@ fn stage_entries_with(
             "checkout initialization was interrupted; rerun over apply before staging"
         );
         let Provenance::Overlay { source, .. } = &entry.provenance else {
-            unreachable!()
+            unreachable!(
+                "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+            )
         };
         let (repo, managed) = git::discover_source(source)?;
         let key = repo.path().to_path_buf();

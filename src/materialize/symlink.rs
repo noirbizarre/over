@@ -168,7 +168,7 @@ impl Materializer for SymlinkMaterializer {
                     spawn_blocking(move || -> Result<()> {
                         let MaterializationIntent::SymlinkFile { source, .. } = &entry.intent
                         else {
-                            unreachable!()
+                            unreachable!("the enclosing check already matched a SymlinkFile intent")
                         };
                         if matches!(
                             actual::inspect_with(&entry.target, &entry.access.fs)?,

@@ -21,7 +21,7 @@ impl Materializer for EncryptedFileMaterializer {
 
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         let MaterializationIntent::EncryptedFile(recipe) = &entry.intent else {
-            unreachable!()
+            unreachable!("this materializer is only selected for EncryptedFile entries")
         };
         match actual::inspect_with(&entry.target, &entry.access.fs)? {
             ActualState::Missing => Ok(Operation::Create),
@@ -82,7 +82,7 @@ impl Materializer for EncryptedFileMaterializer {
         let force = ctx.force;
         tokio::task::spawn_blocking(move || -> Result<()> {
             let MaterializationIntent::EncryptedFile(recipe) = &entry.intent else {
-                unreachable!()
+                unreachable!("this materializer is only selected for EncryptedFile entries")
             };
             let plaintext = recipe.read(prompt)?;
             crate::git_exclude::ensure_sensitive_target_untracked_with(
