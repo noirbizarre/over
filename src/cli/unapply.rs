@@ -176,6 +176,19 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         })?;
     }
 
+    // An overlay with entries left in place is still partly deployed, so only a
+    // complete removal takes it off the list of applied overlays.
+    if !ctx.dry_run
+        && !report.needs_attention()
+        && let Err(error) = crate::applied::forget(&ctx.repository, &ctx.root, &overlay.name).await
+    {
+        ui::warn(format!(
+            "{} could not update the list of applied overlays: {error:#}",
+            emojis::warning().for_stderr()
+        ))
+        .ok();
+    }
+
     if report.needs_attention() {
         bail!("one or more entries were left untouched — see `skip:` lines above");
     }

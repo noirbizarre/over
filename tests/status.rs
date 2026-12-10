@@ -1015,10 +1015,26 @@ fn findings_only_status_succeeds_for_all_selected_overlays_and_short_output() {
     for name in ["missing", "conflicting"] {
         fs::create_dir_all(source.join(name)).unwrap();
         fs::write(source.join(name).join("over.yaml"), "target: '~'\n").unwrap();
-        fs::write(source.join(name).join(name), "overlay\n").unwrap();
+        // Two files each: `status --all` only reports applied overlays, so each overlay
+        // keeps one deployed file and loses the other.
+        for file in ["kept", "changed"] {
+            fs::write(
+                source.join(name).join(format!("{name}-{file}")),
+                "overlay\n",
+            )
+            .unwrap();
+        }
     }
-    fs::write(root.join("conflicting"), "user content\n").unwrap();
+    command(&source, &root, "apply")
+        .args(["missing", "conflicting", "--no-prompt"])
+        .env("XDG_CACHE_HOME", temp.path().join("cache"))
+        .assert()
+        .success();
+    fs::remove_file(root.join("missing-changed")).unwrap();
+    fs::remove_file(root.join("conflicting-changed")).unwrap();
+    fs::write(root.join("conflicting-changed"), "user content\n").unwrap();
     command(&source, &root, "status")
+        .env("XDG_CACHE_HOME", temp.path().join("cache"))
         .arg("--all")
         .assert()
         .success()
@@ -1027,6 +1043,7 @@ fn findings_only_status_succeeds_for_all_selected_overlays_and_short_output() {
         .stdout(contains("Reconciliation: Needs attention:").count(1))
         .stderr("");
     command(&source, &root, "status")
+        .env("XDG_CACHE_HOME", temp.path().join("cache"))
         .args(["--all", "--short"])
         .assert()
         .success()

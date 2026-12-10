@@ -120,6 +120,10 @@ contents are gone.
 - Discard real-checkout data/history without separate explicit confirmation
   or `--discard-checkout`, or discard dirty virtual-checkout content at all.
 
+After a complete removal, unapply takes the overlay off the list of applied overlays
+that [`over apply`](apply.md#list-of-applied-overlays) keeps. An unapply that leaves
+an entry in place, and `--dry-run`, leave the list unchanged.
+
 There is no general backup or rollback. Symlinks and configured directories
 can be recreated with apply, but discarded checkout-local data/history,
 previous overwrite/absorb content, packages and hook effects are not restored.

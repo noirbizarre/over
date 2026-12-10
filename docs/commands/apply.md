@@ -122,6 +122,16 @@ Use disposable targets, or preserve the operational state required by regular
 managed deployments. See [Dev Containers and Docker](../devcontainer.md) for
 read-only consumption and persistent writable development examples.
 
+## List of applied overlays
+
+After a successful apply, over adds every overlay it deployed, including the ones
+reached through `uses`, to a list of applied overlays for the collection and target.
+The list is a cache in `$XDG_CACHE_HOME/over/applied_overlays.toml`: it lets
+[`over status`](status.md) and [`over doctor`](doctor.md) skip overlays that are not
+applied. `--dry-run` and `--read-only` leave it unchanged, and a failure to write it
+is a warning, not a failed apply. See
+[ADR-034](../adr/034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md).
+
 ## Example
 
 On a terminal, `Applying overlay …` appears in the live progress display alongside

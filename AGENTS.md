@@ -16,6 +16,7 @@ src/
 ├── lib.rs          the library surface
 ├── main.rs         the `over` binary
 ├── actions/        filesystem, symlink and git side effects
+├── applied.rs      cached list of applied overlays and the probe for unlisted ones (ADR-034)
 ├── cli/            argument types for the CLI (cli/git/ is the `over git` group, cli/shell/ the shell integration)
 ├── commit/         `over commit` recording virtual-checkout changes back to the source repository
 ├── crypt/          repository-scoped encryption shared by git filters and native secrets

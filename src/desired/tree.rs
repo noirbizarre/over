@@ -156,6 +156,13 @@ impl DesiredTree {
         Self::build_own_for(ctx, overlay, EntryPurpose::Deployment)
     }
 
+    /// This overlay's own entries as reporting sees them: no `uses` recursion and no
+    /// validation of checkout sources, which spawns Git once per entry. Enough to
+    /// tell what an overlay would deploy, not to apply it.
+    pub(crate) fn build_own_reporting(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
+        Self::build_own_for(ctx, overlay, EntryPurpose::Reporting)
+    }
+
     pub(crate) fn build_apply_own(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
         Self::build_own_for(ctx, overlay, EntryPurpose::Apply)
     }

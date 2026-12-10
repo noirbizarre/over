@@ -197,12 +197,22 @@ fn all_targets_keep_host_data_without_leaking_other_targets_metadata() -> TestRe
         .current_dir(repo.path())
         .arg("--home")
         .arg(repo.path())
-        .args(["status", "--all", "--target"])
+        .args(["status", "alpha", "beta", "--target"])
         .arg(target.path())
         .assert()
         .success()
         .stdout(contains("alpha-workstation"))
         .stdout(contains("beta-workstation-clean"));
+    // `--all` leaves out overlays that are not applied, but still resolves their data.
+    Command::cargo_bin("over")?
+        .current_dir(repo.path())
+        .arg("--home")
+        .arg(repo.path())
+        .args(["status", "--all", "--target"])
+        .arg(target.path())
+        .assert()
+        .success()
+        .stdout(contains("not applied"));
     // Host context remains explicitly applicable without enabling automatic deployment.
     Command::cargo_bin("over")?
         .current_dir(repo.path())

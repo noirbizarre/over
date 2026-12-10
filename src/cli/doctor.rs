@@ -29,6 +29,12 @@ pub struct Params {
         help = "Repair malformed git-exclude blocks (over's own corrupted markers only)"
     )]
     fix: bool,
+
+    #[clap(
+        long,
+        help = "Inspect every overlay and rewrite the cached list of applied overlays"
+    )]
+    refresh: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -48,6 +54,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         root,
         no_uses: args.no_uses,
         fix: args.fix,
+        refresh: args.refresh,
     };
     let report = doctor::check(&repo, &opts).await?;
 
@@ -83,6 +90,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ui::info("").ok();
     }
 
+    // Shown whatever `--verbose` says: it reports a write the user asked for.
+    if let Some(difference) = &report.refreshed {
+        ui::info(format!("{}", style::heading("Applied overlays list"))).ok();
+        ui::info(format!("  {}", render_refresh(difference))).ok();
+        ui::info("").ok();
+    }
+
     print_summary(&report);
 
     // The summary above already lists the errors; like `status` and `lint`, fail
@@ -92,6 +106,28 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// One line saying what a refresh changed, so that a user can tell a no-op from a repair.
+fn render_refresh(difference: &crate::applied::Difference) -> String {
+    if difference.added.is_empty() && difference.removed.is_empty() {
+        return "refreshed, no change".to_string();
+    }
+    let names = |names: &[String]| {
+        names
+            .iter()
+            .map(|name| style::overlay(name).to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    if !difference.added.is_empty() {
+        parts.push(format!("added {}", names(&difference.added)));
+    }
+    if !difference.removed.is_empty() {
+        parts.push(format!("removed {}", names(&difference.removed)));
+    }
+    format!("refreshed: {}", parts.join("; "))
 }
 
 /// Aligned `name: value` rows, unstyled so they paste cleanly into an issue.
@@ -276,6 +312,7 @@ mod tests {
             root: Some(root),
             no_uses: false,
             fix,
+            refresh: false,
         }
     }
 

@@ -14,6 +14,7 @@ Options:
   -d, --debug            Toggle debug traces
       --no-uses          Skip dependency operations, retaining dependency data
       --fix              Repair malformed git-exclude blocks (over's own corrupted markers only)
+      --refresh          Inspect every overlay and rewrite the cached list of applied overlays
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help
@@ -105,7 +106,31 @@ Plain directories are ignored because several overlays often share them, such as
 | Not applied, any other case | Omitted from **Overlay health** and from the totals. |
 
 Lint diagnostics, malformed exclude blocks and the other repository-wide checks
-do not depend on whether an overlay is applied. Records from another collection, and
+do not depend on whether an overlay is applied.
+
+#### The list of applied overlays
+
+To avoid a full inspection of every overlay, doctor starts from the list of applied
+overlays that [`over apply`](apply.md) and [`over unapply`](unapply.md) keep in
+`$XDG_CACHE_HOME/over/applied_overlays.toml`, for this collection and target. Doctor
+inspects an overlay when:
+
+- it is on the list and one target it deployed still exists,
+- it is expected to be applied (the table above),
+- it is not on the list but shows a sign of a deployment: a virtual checkout record,
+  an existing target that is not a plain directory, or a malformed exclude block, or
+- an applied overlay uses it.
+
+Other overlays are not inspected and are omitted as the table says. A missing,
+unreadable or outdated list therefore makes doctor slower but never changes what it
+reports, and an overlay deployed by hand, from another machine or by a command that
+does not update the list is still found. Deleting the file is always safe.
+
+`--refresh` inspects every overlay and rewrites the list for this collection and
+target, then prints which overlays it added and removed (`refreshed, no change` when
+nothing differs). Use it after restoring a backup, deploying by other means, or to
+check that the list is correct. Overlays that are applied but not on the list stay
+correct without it, only slower. Records from another collection, and
 legacy records that name no source repository, do not make an overlay expected.
 
 Doctor exits nonzero for errors: broken deployments, content/ownership conflicts,
@@ -124,7 +149,13 @@ directories remain. Probe creation or cleanup failures are errors; failed cleanu
 can leave a probe behind.
 
 Runtime and bookkeeping inspection does not write target files, Git config,
-indexes or excludes, or state/lock files. It does not run hooks or fetch.
+indexes or excludes, or state/lock files. It does not run hooks or fetch. Reading the
+list of applied overlays creates no file, directory or lock.
+
+`--refresh` is the only doctor option besides `--fix` that writes: it rewrites
+`applied_overlays.toml` under `$XDG_CACHE_HOME/over`, creating the directory and a
+lock file next to it if needed. A refresh that cannot write reports an error under
+**XDG state**.
 
 ## `--fix` {#fix}
 

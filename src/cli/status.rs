@@ -25,7 +25,7 @@ use crate::ui::{self, emojis, style};
 pub struct Params {
     #[clap(
         value_name = "OVERLAY_OR_PATH",
-        help = "Check overlays or matching source/target paths (defaults to active context, host_overlay, or all overlays)"
+        help = "Check overlays or matching source/target paths (defaults to active context, host_overlay, or all applied overlays)"
     )]
     name: Vec<String>,
 
@@ -44,7 +44,7 @@ pub struct Params {
     #[clap(
         long,
         short,
-        help = "Check every overlay, retaining configured host_overlay data"
+        help = "Check every applied overlay, retaining configured host_overlay data"
     )]
     all: bool,
 
@@ -109,6 +109,9 @@ fn execute_blocking(
         !args.all || names.is_empty(),
         "--all cannot be combined with overlay names"
     );
+    // Only a listing of the whole collection is narrowed to applied overlays: a name
+    // or path asks for exactly what it names, and a host overlay is one overlay.
+    let mut whole_collection = false;
     let overlays = match (args.name.is_empty(), args.all) {
         (false, _) if !paths.is_empty() => {
             let mut selected = paths.owners(&repo, &root)?;
@@ -123,9 +126,11 @@ fn execute_blocking(
             .iter()
             .map(|name| repo.get(name).map_err(|error| anyhow!("{error}")))
             .collect(),
-        (true, true) => repo
-            .inspect_overlays()
-            .map_err(|error| anyhow!("{error}"))?,
+        (true, true) => {
+            whole_collection = true;
+            repo.inspect_overlays()
+                .map_err(|error| anyhow!("{error}"))?
+        }
         (true, false) => {
             let ctx = Context::builder()
                 .read_only(true)
@@ -135,11 +140,18 @@ fn execute_blocking(
             // Drop secret-bearing parser/template causes while preserving diagnostic context.
             match crate::selection::infer_or_host(&ctx).map_err(|error| anyhow!("{error}"))? {
                 Some(overlay) => vec![Ok(overlay)],
-                None => repo
-                    .inspect_overlays()
-                    .map_err(|error| anyhow!("{error}"))?,
+                None => {
+                    whole_collection = true;
+                    repo.inspect_overlays()
+                        .map_err(|error| anyhow!("{error}"))?
+                }
             }
         }
+    };
+    let (overlays, not_applied) = if whole_collection {
+        applied_only(&repo, &root, overlays, args.no_uses)
+    } else {
+        (overlays, 0)
     };
 
     if overlays.is_empty() {
@@ -148,7 +160,12 @@ fn execute_blocking(
         }
         paths.check()?;
         if !args.short {
-            ui::info("No overlays found.")?;
+            ui::info(if not_applied > 0 {
+                "No applied overlays found."
+            } else {
+                "No overlays found."
+            })?;
+            write_not_applied_note(not_applied)?;
         }
         return Ok(());
     }
@@ -296,6 +313,9 @@ fn execute_blocking(
     } else {
         write_output(&render_changes(&changes))?;
     }
+    if !args.short {
+        write_not_applied_note(not_applied)?;
+    }
     paths.check()?;
     if let Some(log) = diagnostic {
         log.event(&format!(
@@ -314,6 +334,59 @@ fn execute_blocking(
         return Err(super::StatusReportDisplayed.into());
     }
     Ok(())
+}
+
+/// Keep the overlays that are applied, used by an applied overlay, or expected to be
+/// applied (ADR-034), and count the rest. An overlay that cannot even be loaded is
+/// kept: dropping it would hide the failure.
+fn applied_only(
+    repo: &Repository,
+    root: &std::path::Path,
+    overlays: Vec<Result<crate::overlays::Overlay>>,
+    no_uses: bool,
+) -> (Vec<Result<crate::overlays::Overlay>>, usize) {
+    // Status runs on a blocking thread of the runtime, so it can wait on doctor's
+    // async lookup of the overlays that a checkout record or the host names.
+    let expected =
+        tokio::runtime::Handle::current().block_on(crate::doctor::expected_overlays(repo, root));
+    let listed = crate::applied::listed(repo, root);
+    let checkouts = crate::materialize::virtual_checkout::state::state_file()
+        .and_then(|file| file.inspect_blocking());
+    // This only reads, and probing resolves the same paths for many overlays.
+    let _memo = crate::memo::enter();
+    let mut wanted = BTreeSet::new();
+    for overlay in overlays.iter().flatten() {
+        if crate::applied::needs_inspection(repo, root, overlay, &listed, &expected, &checkouts) {
+            if no_uses {
+                wanted.insert(overlay.name.clone());
+            } else {
+                // What an applied overlay uses is checked with it, as doctor does.
+                wanted.extend(crate::status::overlay::dependency_names(repo, overlay));
+            }
+        }
+    }
+    let total = overlays.len();
+    let kept: Vec<_> = overlays
+        .into_iter()
+        .filter(|overlay| {
+            overlay
+                .as_ref()
+                .map_or(true, |overlay| wanted.contains(&overlay.name))
+        })
+        .collect();
+    let omitted = total - kept.len();
+    (kept, omitted)
+}
+
+/// Say that overlays were left out, so that a short list is not mistaken for a
+/// short collection.
+fn write_not_applied_note(count: usize) -> Result<()> {
+    if count == 0 {
+        return Ok(());
+    }
+    write_output(&format!(
+        "{count} overlay(s) are not applied and were not inspected. Name one to inspect it.\n"
+    ))
 }
 
 fn render_changes(changes: &BTreeSet<AttributedChange>) -> String {

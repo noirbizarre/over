@@ -11,14 +11,14 @@ the same options, output, and exit status.
 Usage: over status [OPTIONS] [OVERLAY_OR_PATH]...
 
 Arguments:
-  [OVERLAY_OR_PATH]...  Check overlays or matching source/target paths (defaults to active context, host_overlay, or all overlays)
+  [OVERLAY_OR_PATH]...  Check overlays or matching source/target paths (defaults to active context, host_overlay, or all applied overlays)
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug            Toggle debug traces
       --no-uses          Skip dependency operations, retaining dependency data
-  -a, --all              Check every overlay, retaining configured host_overlay data
+  -a, --all              Check every applied overlay, retaining configured host_overlay data
   -s, --short            Show stable staged/unstaged file rows only
       --sudo             Use sudo to inspect privileged targets
   -v, --verbose          Toggle verbose output
@@ -30,8 +30,32 @@ When `NAME` is omitted, [infer from context](../usage/selection.md), then use a 
 `host_overlay`. Ambiguous cwd context (such as a home directory shared by several
 overlays) also falls back to the configured host. Without a configured host,
 ambiguous context requires an explicit name or `--all`; with no matching context,
-report on every overlay. Pass `--all` to report on every overlay regardless
-of context or default. Ambiguous source mappings within an overlay remain errors.
+report on every applied overlay. Pass `--all` to report on every applied overlay
+regardless of context or default. Ambiguous source mappings within an overlay
+remain errors.
+
+## Overlays that are not applied
+
+A listing of the whole collection (no name, or `--all`) inspects an overlay only when
+it is applied, used by an applied overlay, or expected to be applied, and prints how
+many overlays it left out:
+
+```text
+105 overlay(s) are not applied and were not inspected. Name one to inspect it.
+```
+
+When every overlay is left out, status prints `No applied overlays found.` An overlay
+is expected when it is the configured `host_overlay` or a
+[virtual checkout](../adr/022-virtual-checkout-materialization.md) record of this
+collection names it. Naming an overlay or a path inspects exactly what it names,
+applied or not, so use `over status NAME` to see why an overlay is not applied.
+
+Status finds applied overlays from the list that `over apply` and `over unapply`
+keep, and checks every overlay that is not on the list for signs of a deployment: a
+virtual checkout record, or an existing target that is not a plain directory. A list
+that is missing, unreadable or out of date therefore makes status slower, not
+wrong. Status never writes the list; `over doctor --refresh` rebuilds it. See
+[ADR-034](../adr/034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md).
 
 Explicit `NAME` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data). Each target resolves
