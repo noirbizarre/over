@@ -4,6 +4,7 @@
 //! State inspection is read-only. The environment check deliberately creates
 //! the state directory and writes/removes a probe; see [`probe_writable`].
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -214,6 +215,37 @@ async fn xdg_state_findings_in(
     }
 
     Ok(findings)
+}
+
+/// Names of this collection's overlays that a virtual checkout record says were
+/// applied, so doctor can tell an overlay that should be applied from one never used.
+///
+/// A record that cannot be tied to this collection (another source repository, or a
+/// legacy record without one) is skipped: claiming it would flag an unrelated
+/// overlay that merely shares a name.
+pub async fn recorded_overlays(repo: &Repository) -> Result<BTreeSet<String>> {
+    recorded_overlays_in(repo, &vc_state::state_file()?).await
+}
+
+async fn recorded_overlays_in(
+    repo: &Repository,
+    vc_file: &StateFile<VirtualCheckoutState>,
+) -> Result<BTreeSet<String>> {
+    // Snapshot read, like `xdg_state_findings_in`, so diagnosing creates no lock files.
+    let state = vc_file.inspect().await?;
+    let root = crate::overlays::mapping::physical(&repo.root)?;
+    let mut names = BTreeSet::new();
+    for record in state.checkouts.values() {
+        let Some(source) = &record.source_repository else {
+            continue;
+        };
+        if crate::overlays::mapping::physical(&source.join(&record.managed_path))?
+            .starts_with(&root)
+        {
+            names.insert(record.overlay.clone());
+        }
+    }
+    Ok(names)
 }
 
 fn stale_record_findings(
@@ -508,6 +540,40 @@ mod tests {
         if !legacy {
             assert!(findings[0].line.contains("no longer found"));
         }
+    }
+
+    #[tokio::test]
+    async fn only_records_inside_this_collection_make_an_overlay_recorded() {
+        let current = TempDir::new().unwrap();
+        let foreign = TempDir::new().unwrap();
+        let repo = repo_with_overlay(&current, "mine");
+        let vc_file = empty_state_file(&current);
+        let current_root = current.path().to_path_buf();
+        let foreign_root = foreign.path().to_path_buf();
+        vc_file
+            .update(move |state| {
+                let records = [
+                    ("a", "mine", Some(current_root.clone())),
+                    ("b", "elsewhere", Some(foreign_root.clone())),
+                    ("c", "legacy", None),
+                ];
+                for (key, overlay, source) in records {
+                    state.checkouts.insert(
+                        key.into(),
+                        VirtualCheckoutRecord {
+                            overlay: overlay.into(),
+                            source_repository: source,
+                            managed_path: overlay.into(),
+                            ..Default::default()
+                        },
+                    );
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let names = recorded_overlays_in(&repo, &vc_file).await.unwrap();
+        assert_eq!(names, BTreeSet::from(["mine".to_string()]));
     }
 
     #[rstest::rstest]

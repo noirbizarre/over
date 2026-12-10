@@ -81,12 +81,32 @@ remotes. The sample covers at most 16 commits and 256 path/blob checks; a full
 reachable-history audit remains a separate future capability. See
 [storage checks](../usage/crypt.md#storage-checks-and-format).
 
-Doctor always checks every overlay and takes no overlay name: to inspect one
-overlay, use [`over lint NAME`](lint.md) for its declarations and
+Doctor takes no overlay name: to inspect one overlay, use
+[`over lint NAME`](lint.md) for its declarations and
 [`over status NAME`](status.md) for its deployment. `host_overlay` does not narrow the
 selection; its [data context](../configuration/overlay.md#consumer-metadata-data)
 still participates in destination resolution. `--no-uses` skips dependency
 runtime entries but retains their data.
+
+### Overlays that are not applied
+
+An overlay that is not applied is not a problem in itself, so doctor omits its
+deployment findings unless something says it should be applied. Doctor treats an
+overlay as applied when at least one of its entries other than a plain directory
+exists as desired (applied, modified, broken or locked). An entry that is missing, or
+blocked by a file that is not the overlay's, does not show that the overlay was applied.
+Plain directories are ignored because several overlays often share them, such as `~`.
+
+| Overlay | Doctor output |
+|---|---|
+| Applied | Checked normally. |
+| Not applied, and used by an applied overlay, directly or through other overlays | Checked normally, because the applied overlay depends on it. |
+| Not applied, and either the configured `host_overlay` or named by a [virtual checkout](../adr/022-virtual-checkout-materialization.md) record in this collection | One error, because it should be applied. Missing-entry warnings are not repeated; conflicts and other errors are still counted. |
+| Not applied, any other case | Omitted from **Overlay health** and from the totals. |
+
+Lint diagnostics, malformed exclude blocks and the other repository-wide checks
+do not depend on whether an overlay is applied. Records from another collection, and
+legacy records that name no source repository, do not make an overlay expected.
 
 Doctor exits nonzero for errors: broken deployments, content/ownership conflicts,
 failed inspection, malformed exclusion markers, lint errors or global errors.

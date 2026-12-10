@@ -149,6 +149,13 @@ declared remote properties. Extra remotes are allowed. New config checks inspect
 existing deployments only; status's existing presence checks report missing ones.
 Configuration values and remote URLs remain omitted from rendered diagnostics.
 
+Doctor reports an overlay's deployment health only when the overlay is applied, is
+used by an applied overlay, or should be applied: it is the configured
+`host_overlay` or a virtual checkout record of this collection names it. An overlay
+that should be applied but is not is one error. This deliberately differs from
+ADR-032 for doctor only: the host there does not select what to apply, but here it
+states what is expected to be present.
+
 Status and doctor share runtime severity: missing/modified/locked entries and Git
 configuration/protection drift are warnings; broken entries, content conflicts,
 inspection failures and malformed exclusion markers are errors. Status fails for

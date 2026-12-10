@@ -237,6 +237,18 @@ pub enum Provenance {
     PartialSidecar { overlay: String, config: PathBuf },
 }
 
+impl Provenance {
+    /// Name of the overlay that declares the entry, whatever form the declaration takes.
+    pub fn overlay(&self) -> &str {
+        match self {
+            Self::Overlay { overlay, .. }
+            | Self::SymlinkSidecar { overlay, .. }
+            | Self::Git { overlay, .. }
+            | Self::PartialSidecar { overlay, .. } => overlay,
+        }
+    }
+}
+
 /// A single desired filesystem node — the canonical unit [`super::DesiredTree`]
 /// is made of.
 ///

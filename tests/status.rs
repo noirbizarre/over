@@ -132,6 +132,13 @@ fn doctor_marks_every_affected_composition_but_counts_a_shared_problem_once() {
         .unwrap();
     }
     fs::write(source.join("shared/file"), "content").unwrap();
+    // Each consumer is applied through its own file, so the shared dependency is
+    // needed by both even though it is not applied itself.
+    for name in ["alpha", "beta"] {
+        let own = source.join(name).join(format!("{name}-file"));
+        fs::write(&own, "content").unwrap();
+        symlink::symlink_file(&own, root.join(format!("{name}-file"))).unwrap();
+    }
     command(&source, &root, "doctor")
         .env("XDG_STATE_HOME", temp.path().join("state"))
         .assert()
@@ -140,6 +147,85 @@ fn doctor_marks_every_affected_composition_but_counts_a_shared_problem_once() {
         .stdout(contains("beta: ⚠ 1 warning(s)"))
         .stdout(contains("shared: ⚠ 1 warning(s)"))
         .stdout(contains("1 warning found"));
+}
+
+#[test]
+fn doctor_omits_overlays_that_are_not_applied_and_that_nothing_requires() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let root = temp.path().join("home");
+    fs::create_dir_all(&root).unwrap();
+    for name in ["unapplied", "colliding"] {
+        fs::create_dir_all(source.join(name)).unwrap();
+        fs::write(source.join(name).join("over.toml"), "target = '~'\n").unwrap();
+        fs::write(source.join(name).join("file"), name).unwrap();
+    }
+    // A foreign file in the way is a conflict, which does not show the overlay was applied.
+    fs::write(root.join("file"), "user content").unwrap();
+    command(&source, &root, "doctor")
+        .arg("--verbose")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .assert()
+        .success()
+        .stdout(contains("unapplied").not())
+        .stdout(contains("colliding").not());
+}
+
+#[test]
+fn doctor_judges_a_checkout_overlay_by_its_own_setup_not_by_its_applied_dependencies() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let root = temp.path().join("home");
+    let state = temp.path().join("state");
+    fs::create_dir_all(&root).unwrap();
+    for name in ["base", "consumer", "idle"] {
+        fs::create_dir_all(source.join(name)).unwrap();
+        let descriptor = if name == "consumer" {
+            "target: '~/consumer'\nmode: checkout\nuses: [base]\n".to_owned()
+        } else {
+            format!("target: '~/{name}'\nmode: checkout\n")
+        };
+        fs::write(source.join(name).join("over.yaml"), descriptor).unwrap();
+        fs::write(source.join(name).join("file.txt"), name).unwrap();
+    }
+    let repo = git2::Repository::init(&source).unwrap();
+    commit_all(&repo);
+    command(&source, &root, "apply")
+        .args(["base", "--no-prompt"])
+        .env("XDG_STATE_HOME", &state)
+        .assert()
+        .success();
+    // The target of an overlay that was never set up can exist, because it is shared.
+    fs::create_dir_all(root.join("consumer")).unwrap();
+    fs::create_dir_all(root.join("idle")).unwrap();
+    command(&source, &root, "doctor")
+        .arg("--verbose")
+        .env("XDG_STATE_HOME", &state)
+        .assert()
+        .success()
+        .stdout(contains("base: ✔"))
+        .stdout(contains("consumer: ").not())
+        .stdout(contains("idle: ").not());
+}
+
+#[test]
+fn doctor_reports_a_host_overlay_that_is_not_applied() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let root = temp.path().join("home");
+    fs::create_dir_all(&root).unwrap();
+    for name in ["laptop", "other"] {
+        fs::create_dir_all(source.join(name)).unwrap();
+        fs::write(source.join(name).join("over.toml"), "target = '~'\n").unwrap();
+        fs::write(source.join(name).join("file"), name).unwrap();
+    }
+    fs::write(source.join("over.toml"), "host_overlay = 'laptop'\n").unwrap();
+    command(&source, &root, "doctor")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .assert()
+        .code(1)
+        .stdout(contains("laptop: ✘ 1 error(s)"))
+        .stdout(contains("other").not());
 }
 
 #[rstest::rstest]
@@ -239,14 +325,17 @@ fn doctor_summarizes_mixed_deployment_and_static_health_while_status_keeps_detai
     fs::write(source.join("missing/not-deployed"), "content").unwrap();
     fs::write(source.join("conflict/collision"), "overlay").unwrap();
     fs::write(root.join("collision"), "user content").unwrap();
+    // The host overlay should be applied, so its conflict and its absence are both errors.
+    // `missing` is neither applied nor expected, so doctor leaves it out.
+    fs::write(source.join("over.toml"), "host_overlay = 'conflict'\n").unwrap();
     command(&source, &root, "doctor")
         .arg("--verbose")
         .env("XDG_STATE_HOME", temp.path().join("state"))
         .assert()
         .code(1)
         .stdout(contains("healthy: ✔"))
-        .stdout(contains("missing: ⚠ 1 warning(s)"))
-        .stdout(contains("conflict: ✘ 1 error(s)"))
+        .stdout(contains("missing:").not())
+        .stdout(contains("conflict: ✘ 2 error(s)"))
         .stdout(contains("invalid: ✘ 1 error(s)"))
         .stdout(contains("collision").not())
         .stdout(contains("not-deployed").not());
