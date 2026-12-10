@@ -23,6 +23,7 @@ Options:
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
       --source <REV>       Restore from a Git revision instead of the default source
   -v, --verbose            Toggle verbose output
+      --log-file <PATH>    Append operation diagnostics to a private file
       --staged             Restore the source repository index (default source: HEAD)
       --worktree           Restore materialized working-tree files
   -n, --dry-run            Show destructive effects without applying changes

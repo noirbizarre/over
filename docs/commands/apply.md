@@ -15,19 +15,20 @@ Arguments:
   [NAMES]...  Names of overlays to compose (infer active context; host_overlay requires apply.default_to_host)
 
 Options:
-  -H, --home <HOME>       Configuration and overlays root [env: OVER_HOME=]
-  -r, --target <TARGET>   Set the target directory (defaults to ~) [env: OVER_TARGET=]
-  -d, --debug             Toggle debug traces
-  -n, --dry-run           Run without applying changes
-      --read-only         Apply without source writes or persistent Over state (hooks and Git dependencies still run)
-  -f, --force             Overwrite ordinary filesystem conflicts without prompting
-  -v, --verbose           Toggle verbose output
-      --discard-checkout  Discard owned real checkouts, including local files and Git history
-      --no-prompt         Fail on conflict instead of prompting
-      --no-uses           Skip dependency operations, retaining dependency data
+  -H, --home <HOME>          Configuration and overlays root [env: OVER_HOME=]
+  -r, --target <TARGET>      Set the target directory (defaults to ~) [env: OVER_TARGET=]
+  -d, --debug                Toggle debug traces
+  -n, --dry-run              Run without applying changes
+      --read-only            Apply without source writes or persistent Over state (hooks and Git dependencies still run)
+  -f, --force                Overwrite ordinary filesystem conflicts without prompting
+  -v, --verbose              Toggle verbose output
+      --log-file <PATH>      Append operation diagnostics to a private file
+      --discard-checkout     Discard owned real checkouts, including local files and Git history
+      --no-prompt            Fail on conflict instead of prompting
+      --no-uses              Skip dependency operations, retaining dependency data
       --skip <NAME_OR_GLOB>  Skip overlay deployment by canonical name or glob (repeatable; quote 'workspace/*')
-  -i, --install           Run root and overlay install lifecycle hooks
-  -h, --help              Print help
+  -i, --install              Run root and overlay install lifecycle hooks
+  -h, --help                 Print help
 ```
 
 - When `NAME` is omitted, [infer active context](../usage/selection.md), then use

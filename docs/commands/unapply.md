@@ -22,6 +22,7 @@ Options:
   -n, --dry-run           Report what would be removed without removing anything
       --discard-checkout  Discard owned real checkouts, including local files and Git history
   -v, --verbose           Toggle verbose output
+      --log-file <PATH>   Append operation diagnostics to a private file
       --no-prompt         Disable prompts; require --yes and leave unapproved risky checkouts untouched
       --yes               Approve unapply without approving real-checkout disposal
   -h, --help              Print help

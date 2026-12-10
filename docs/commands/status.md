@@ -22,6 +22,7 @@ Options:
   -s, --short            Show stable staged/unstaged file rows only
       --sudo             Use sudo to inspect privileged targets
   -v, --verbose          Toggle verbose output
+      --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help
 ```
 

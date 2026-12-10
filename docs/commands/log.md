@@ -19,6 +19,7 @@ Options:
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -n, --limit <LIMIT>      Maximum number of commits to show [default: 20]
   -v, --verbose            Toggle verbose output
+      --log-file <PATH>    Append operation diagnostics to a private file
   -h, --help               Print help
 ```
 

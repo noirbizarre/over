@@ -20,6 +20,7 @@ Options:
       --no-uses          Skip dependency operations, retaining dependency data
   -a, --all              Diff every overlay, retaining configured host_overlay data
   -v, --verbose          Toggle verbose output
+      --log-file <PATH>  Append operation diagnostics to a private file
       --staged           Show staged changes instead of unstaged changes
       --all-changes      Show both staged and unstaged changes
       --difftool         Use Git's configured difftool

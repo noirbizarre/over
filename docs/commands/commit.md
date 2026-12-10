@@ -17,13 +17,14 @@ Arguments:
   [PATH]...  Select an overlay name or paths to commit
 
 Options:
-      --overlay <NAME>    Select the overlay (otherwise infer from paths or active context, then choose interactively)
+      --overlay <NAME>     Select the overlay (otherwise infer from paths or active context, then choose interactively)
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug              Toggle debug traces
   -m, --message <MESSAGE>  Commit message
       --no-prompt          Never prompt; use --message or an auto-generated message
   -v, --verbose            Toggle verbose output
+      --log-file <PATH>    Append operation diagnostics to a private file
   -h, --help               Print help
 ```
 

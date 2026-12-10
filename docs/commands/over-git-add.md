@@ -17,6 +17,7 @@ Options:
   -n, --dry-run            Run without applying changes
   -f, --force              Overwrite without prompting
   -v, --verbose            Toggle verbose output
+      --log-file <PATH>    Append operation diagnostics to a private file
   -h, --help               Print help
 ```
 

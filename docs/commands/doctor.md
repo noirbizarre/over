@@ -15,6 +15,7 @@ Options:
       --no-uses          Skip dependency operations, retaining dependency data
       --fix              Repair malformed git-exclude blocks (over's own corrupted markers only)
   -v, --verbose          Toggle verbose output
+      --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help
 ```
 
