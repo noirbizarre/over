@@ -187,6 +187,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ))?;
     }
     for (_, (overlay, comparison)) in comparisons {
+        // A header above an empty diff is noise that buries real output.
+        match comparison.has_changes().await {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => {
+                ui::warn(format!("Overlay {overlay}: {error:#}"))?;
+                failures += 1;
+                continue;
+            }
+        }
         if !multiple && !path_only {
             ui::warn(format!(
                 "Overlay {} — repository {} — {}{}",

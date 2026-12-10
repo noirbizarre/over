@@ -636,6 +636,12 @@ fn source_virtual_comparisons(
             }
         }
         let right = vc::build_content_tree(&scratch.repo, &right_entries)?.id();
+        // Both trees hold only owned paths, so equal ids mean Git would print
+        // nothing; without this skip every unchanged checkout floods the
+        // output with a header that has no diff under it.
+        if left == right {
+            continue;
+        }
         let scope: Vec<_> = left_entries
             .keys()
             .chain(right_entries.keys())
