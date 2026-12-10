@@ -19,13 +19,16 @@ struct Fixture {
     trace: PathBuf,
 }
 
+// Only the Linux-only Flatpak tests use it; unused on macOS (-D warnings).
 // Serve descriptors locally so URL tests exercise fetching without external repositories.
+#[cfg(target_os = "linux")]
 struct ReferenceServer {
     url: String,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(target_os = "linux")]
 impl ReferenceServer {
     fn new(body: impl Into<String>) -> Self {
         let body = body.into();
@@ -83,6 +86,7 @@ impl ReferenceServer {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for ReferenceServer {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);

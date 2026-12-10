@@ -390,6 +390,8 @@ mod tests {
         }
     }
 
+    // Only the unix permission tests use it; unused on Windows (-D warnings).
+    #[cfg(unix)]
     fn entry_with_permissions(
         target: PathBuf,
         content: &str,

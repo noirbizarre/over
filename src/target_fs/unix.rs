@@ -1283,7 +1283,8 @@ pub(super) fn resolve_name(name: &str, group: bool) -> Result<u32> {
     }
 }
 
-#[cfg(test)]
+// Only the Linux-only ownership test calls it; unused on macOS (-D warnings).
+#[cfg(all(test, target_os = "linux"))]
 fn repair_metadata(
     path: &Path,
     mode: Option<u32>,
