@@ -156,7 +156,7 @@ impl Diagnostic {
             write!(
                 f,
                 "\n  {} {}",
-                console::style("-->").dim(),
+                style::dim("-->"),
                 // Absolute parser origins must not be prefixed with the overlay identity.
                 style::path(if std::path::Path::new(file).is_absolute() {
                     file.to_owned()
@@ -170,7 +170,7 @@ impl Diagnostic {
             write!(
                 f,
                 "\n  {} {}",
-                console::style("⤷").dim(),
+                style::dim("⤷"),
                 self.human_hint
                     .clone()
                     .unwrap_or_else(|| hint.to_string())

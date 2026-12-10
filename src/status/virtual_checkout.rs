@@ -329,7 +329,9 @@ pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Resul
         return Ok(Vec::new());
     };
     let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!()
+        unreachable!(
+            "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+        )
     };
     let (repo, managed) = git::discover_source(source)?;
     let scope = entry.intent.checkout_scope();
@@ -386,7 +388,9 @@ pub(crate) fn file_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> {
 
 pub(crate) fn staged_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> {
     let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!()
+        unreachable!(
+            "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+        )
     };
     let (repo, managed) = git::discover_source(source)?;
     git::staged_changes(&repo, &managed, &entry.intent.checkout_scope())
@@ -402,7 +406,9 @@ pub(crate) fn unstaged_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> 
         .unstaged);
     }
     let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!()
+        unreachable!(
+            "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+        )
     };
     let (repo, managed) = git::discover_source(source)?;
     let scope = entry.intent.checkout_scope();

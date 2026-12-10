@@ -766,7 +766,9 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
             return crate::materialize::virtual_checkout::generated::remove(&removal_entry);
         }
         let crate::desired::Provenance::Overlay { source, .. } = &removal_entry.provenance else {
-            unreachable!()
+            unreachable!(
+                "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+            )
         };
         let (repo, managed) = git::discover_source(source)?;
         let base = git::base_tree(&repo, Some(&record.base_oid))?;

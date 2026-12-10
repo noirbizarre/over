@@ -1,9 +1,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use anyhow::Result;
 use dirs::home_dir;
+
+/// Lock a mutex that guards a cache or a set of flags, ignoring poisoning.
+///
+/// Every mutex in this project guards state that is only inserted into or
+/// replaced as a whole, so a panic in another thread cannot leave it half
+/// written. Failing every later read of a cache because one thread panicked
+/// would turn a single failure into many unrelated ones.
+pub fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Resolve the over home directory.
 ///

@@ -17,6 +17,7 @@ Options:
       --no-uses          Skip dependency operations, retaining dependency data
   -a, --all              Sync every overlay, retaining configured host_overlay data
   -v, --verbose          Toggle verbose output
+      --log-file <PATH>  Append operation diagnostics to a private file
       --pull             Fetch and rebase the Over source repository before local sync
       --no-pull          Disable source-repository pull for this invocation
       --push             Push existing source-repository commits after successful local sync

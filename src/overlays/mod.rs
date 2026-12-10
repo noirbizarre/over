@@ -139,7 +139,7 @@ mod tests {
     }
 
     #[test]
-    fn format_eq() {
+    fn two_formats_are_equal_only_when_they_are_the_same_variant() {
         assert_eq!(Format::Toml, Format::Toml);
         assert_eq!(Format::Yaml, Format::Yaml);
         assert_ne!(Format::Toml, Format::Yaml);
@@ -156,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn format_debug() {
+    fn a_format_debug_output_is_its_variant_name() {
         assert_eq!(format!("{:?}", Format::Toml), "Toml");
         assert_eq!(format!("{:?}", Format::Yaml), "Yaml");
     }

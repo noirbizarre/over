@@ -83,7 +83,9 @@ impl Materializer for VirtualCheckoutMaterializer {
         let scope = entry.intent.checkout_scope();
         if !scope.target_excludes.is_empty() || scope.source_policy.is_some() {
             let Provenance::Overlay { source, .. } = &entry.provenance else {
-                unreachable!()
+                unreachable!(
+                    "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+                )
             };
             let (repo, managed) = git::discover_source(source)?;
             let head = git::base_tree(&repo, None)?;
@@ -99,7 +101,9 @@ impl Materializer for VirtualCheckoutMaterializer {
                 "cannot convert deployed symlinks to a virtual checkout; unapply the old layout first"
             );
             let Provenance::Overlay { source, .. } = &entry.provenance else {
-                unreachable!()
+                unreachable!(
+                    "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+                )
             };
             if points_to != source {
                 return Ok(Operation::Conflict { current: actual });
@@ -137,7 +141,9 @@ impl Materializer for VirtualCheckoutMaterializer {
             return Ok(Operation::Create);
         }
         let Provenance::Overlay { source, .. } = &entry.provenance else {
-            unreachable!()
+            unreachable!(
+                "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+            )
         };
         if scope.legacy_links.is_none()
             && matches!(actual, ActualState::Directory)

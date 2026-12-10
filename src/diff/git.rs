@@ -293,7 +293,9 @@ impl Report {
                         let checkout_scope = entry.intent.checkout_scope();
                         let source = match &entry.provenance {
                             Provenance::Overlay { source, .. } => source,
-                            _ => unreachable!(),
+                            _ => unreachable!(
+                                "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+                            ),
                         };
                         let physical_source = mapping::physical(source)?;
                         for comparison in &mut comparisons {
@@ -666,7 +668,9 @@ fn generated_comparisons(
         return Ok(Vec::new());
     }
     let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!()
+        unreachable!(
+            "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+        )
     };
     let (repo, _) = vc::discover_source(source)?;
     let analysis = crate::materialize::virtual_checkout::generated::analyze_scoped(

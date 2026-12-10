@@ -12,6 +12,7 @@ Options:
   -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from repository context)
   -d, --debug              Toggle debug traces
   -v, --verbose            Toggle verbose output
+      --log-file <PATH>    Append operation diagnostics to a private file
   -h, --help               Print help
 ```
 

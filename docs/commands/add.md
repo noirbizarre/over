@@ -10,14 +10,15 @@ Arguments:
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
-  -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from file context)
+  -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from file context or choose interactively)
   -d, --debug              Toggle debug traces
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -n, --dry-run            Run without applying changes
   -v, --verbose            Toggle verbose output
+      --log-file <PATH>    Append operation diagnostics to a private file
   -f, --force              Overwrite without prompting
-   -p, --patch              Interactively stage virtual-checkout changes by hunk
-       --crypt              Declare crypt policy and stage encrypted content
+   -p, --patch             Interactively stage virtual-checkout changes by hunk
+       --crypt             Declare crypt policy and stage encrypted content
   -h, --help               Print help
 ```
 

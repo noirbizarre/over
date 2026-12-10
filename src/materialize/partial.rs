@@ -325,7 +325,7 @@ pub(crate) fn reconcile_partials(entries: &[DesiredEntry], ctx: Ctx) -> Result<(
         let mut permissions = crate::overlays::Permissions::default();
         for entry in group {
             let MaterializationIntent::PartialFile { content, marker } = &entry.intent else {
-                unreachable!()
+                unreachable!("this materializer is only selected for PartialFile entries")
             };
             match find_block(&updated, marker) {
                 BlockState::Absent => updated = append_block(&updated, marker, content),

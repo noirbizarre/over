@@ -25,6 +25,7 @@ Options:
       --no-uses          Skip linting the selected overlay's uses dependencies
       --json             Output diagnostics as JSON
   -v, --verbose          Toggle verbose output
+      --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help
 ```
 

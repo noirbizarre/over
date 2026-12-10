@@ -407,7 +407,9 @@ impl Prepared {
         for (entry, record) in &self.records {
             state::verify(entry, record)?;
             let Provenance::Overlay { source, .. } = &entry.provenance else {
-                unreachable!()
+                unreachable!(
+                    "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+                )
             };
             let (repo, _) = git::discover_source(source)?;
             let generated = record

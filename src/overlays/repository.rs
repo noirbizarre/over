@@ -67,19 +67,13 @@ impl Repository {
         overlay: &Overlay,
     ) -> Result<Arc<super::ignore::SourcePolicy>> {
         if let Some(cache) = &self.policies
-            && let Some(policy) = cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("source policy cache poisoned"))?
-                .get(&overlay.root)
+            && let Some(policy) = crate::utils::lock_ignoring_poison(cache).get(&overlay.root)
         {
             return Ok(policy.clone());
         }
         let policy = Arc::new(super::ignore::SourcePolicy::new(&self.root, overlay)?);
         if let Some(cache) = &self.policies {
-            cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("source policy cache poisoned"))?
-                .insert(overlay.root.clone(), policy.clone());
+            crate::utils::lock_ignoring_poison(cache).insert(overlay.root.clone(), policy.clone());
         }
         Ok(policy)
     }
@@ -300,10 +294,7 @@ impl Repository {
     pub fn get(&self, name: &str) -> Result<Overlay> {
         let root = self.overlay_directory(name)?;
         if let Some(cache) = &self.loaded
-            && let Some(overlay) = cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("overlay cache poisoned"))?
-                .get(&root)
+            && let Some(overlay) = crate::utils::lock_ignoring_poison(cache).get(&root)
         {
             return Ok(overlay.clone());
         }
@@ -314,10 +305,7 @@ impl Repository {
             )
         })?;
         if let Some(cache) = &self.loaded {
-            cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("overlay cache poisoned"))?
-                .insert(root, overlay.clone());
+            crate::utils::lock_ignoring_poison(cache).insert(root, overlay.clone());
         }
         Ok(overlay)
     }
@@ -331,7 +319,7 @@ impl Repository {
     /// `host_overlay()`, which does hard-fail on the same condition).
     pub fn preferred_format(&self) -> Option<Format> {
         match self.root_config() {
-            Ok(cfg) => cfg.format,
+            Ok(config) => config.format,
             Err(e) => {
                 if !self.warnings.is_collecting() {
                     tracing::warn!("ignoring unreadable repository root config: {e:#}");
@@ -351,7 +339,7 @@ impl Repository {
     /// `preferred_format()` for why this method can't hard-fail.
     pub fn declared_overlay_dirs(&self) -> Vec<PathBuf> {
         let declarations = match self.root_config() {
-            Ok(cfg) => cfg.overlays.unwrap_or_default(),
+            Ok(config) => config.overlays.unwrap_or_default(),
             Err(e) => {
                 if !self.warnings.is_collecting() {
                     tracing::warn!("ignoring unreadable repository root config: {e:#}");

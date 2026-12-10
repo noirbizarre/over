@@ -379,7 +379,9 @@ impl Initial {
 
 pub(super) fn has_conflicts(entry: &DesiredEntry) -> Result<bool> {
     let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!()
+        unreachable!(
+            "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+        )
     };
     Ok(
         Initial::assess(source, &entry.target, &entry.intent.checkout_scope())?
@@ -747,7 +749,9 @@ fn initialize_with_finalize(
                         None,
                     )?;
                 }
-                ConflictChoice::Diff => unreachable!(),
+                ConflictChoice::Diff => {
+                    unreachable!("the conflict prompt loop repeats until the choice is not Diff")
+                }
             }
         }
         Ok(())

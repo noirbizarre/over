@@ -9,16 +9,17 @@ Arguments:
   [SOURCE]  Clone from a Git URL or local repository path
 
 Options:
-  -H, --home <HOME>  Configuration and overlays root [env: OVER_HOME]
-      --mode <MODE>  Create a missing root configuration with this repository default [possible values: checkout, symlink]
-      --no-config    Continue without creating missing root configuration
-      --set-origin   Set an existing checkout's canonical origin without prompting
-      --unlock       Explicitly unlock repository encryption during initialization
-      --no-unlock    Skip encryption unlock and continue with a locked checkout
+  -H, --home <HOME>          Configuration and overlays root [env: OVER_HOME]
+      --mode <MODE>          Create a missing root configuration with this repository default [possible values: checkout, symlink]
+      --no-config            Continue without creating missing root configuration
+      --set-origin           Set an existing checkout's canonical origin without prompting
+      --unlock               Explicitly unlock repository encryption during initialization
+      --no-unlock            Skip encryption unlock and continue with a locked checkout
   -i, --identity <IDENTITY>  Use a standard Age identity when unlocking
-  -d, --debug        Toggle debug traces
-  -v, --verbose      Toggle verbose output
-  -h, --help         Print help
+  -d, --debug                Toggle debug traces
+  -v, --verbose              Toggle verbose output
+      --log-file <PATH>      Append operation diagnostics to a private file
+  -h, --help                 Print help
 ```
 
 ## Choose a repository default

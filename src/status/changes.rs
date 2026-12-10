@@ -96,7 +96,9 @@ pub(crate) fn virtual_changes(
         return Ok(Vec::new());
     }
     let Provenance::Overlay { source, overlay } = &entry.provenance else {
-        unreachable!()
+        unreachable!(
+            "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+        )
     };
     let (repo, managed) = git::discover_source(source)?;
     let worktree = repo

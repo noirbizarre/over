@@ -12,11 +12,12 @@ Arguments:
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME]
-  -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from file context)
+  -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from file context or choose interactively)
   -d, --debug              Toggle debug traces
   -n, --dry-run            Run without applying changes
   -f, --force              Overwrite without prompting
   -v, --verbose            Toggle verbose output
+      --log-file <PATH>    Append operation diagnostics to a private file
   -h, --help               Print help
 ```
 

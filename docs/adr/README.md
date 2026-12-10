@@ -27,7 +27,7 @@ semantics, use the [configuration reference](../configuration.md) and
 
 | # | Decision |
 |---|---|
-| [001](001-two-binaries-one-crate.md) | Two binaries, one crate |
+| [001](001-two-binaries-one-crate.md) | Original binary layout (two binaries, one crate); superseded by ADR-023 |
 | [002](002-overlay-is-a-directory-not-a-repository.md) | An overlay is a directory and a cascading descriptor chain, not a git repository |
 | [003](003-overlay-descriptors-tolerate-any-format-on-read.md) | Overlay descriptors tolerate any format on read; `format` only governs what `over new` writes |
 | [004](004-install-config-is-declarative-with-a-shell-escape-hatch.md) | Declarative install configuration; superseded by ADR-027 |

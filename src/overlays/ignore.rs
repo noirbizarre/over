@@ -215,19 +215,11 @@ impl SourcePolicy {
         }
         let key = (path.to_path_buf(), is_dir);
         // The map is only ever inserted into, so a poisoned lock is still consistent.
-        if let Some(answer) = self
-            .answers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&key)
-        {
+        if let Some(answer) = crate::utils::lock_ignoring_poison(&self.answers).get(&key) {
             return *answer;
         }
         let answer = self.is_ignored_uncached(path, is_dir);
-        self.answers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(key, answer);
+        crate::utils::lock_ignoring_poison(&self.answers).insert(key, answer);
         answer
     }
 

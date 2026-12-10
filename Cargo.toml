@@ -1,7 +1,7 @@
 # over — A git-based file overlay manager (dotfiles as overlays)
 #
 # One binary: `over`. Git repository overlays are a nested subcommand group
-# (`over git mount`/`add`/`status`, see src/cli/git/mod.rs) rather than a
+# (`over git mount`/`add`/`status`/`config`, see src/cli/git/mod.rs) rather than a
 # second `[[bin]]` resolved through Git's own `git-<verb>` PATH mechanism.
 # See docs/adr/023-merge-git-over-into-over.md (supersedes ADR-001).
 

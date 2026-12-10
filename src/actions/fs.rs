@@ -661,25 +661,25 @@ async fn add_file_selected(
     file: &PathBuf,
     policy: &crate::overlays::ignore::SourcePolicy,
 ) -> Result<()> {
-    let src = if file.is_relative() {
+    let source_path = if file.is_relative() {
         &current_dir()?.join(file)
     } else {
         file
     };
     if ctx.debug {
-        ui::info(format!("{:#?}", src)).ok();
+        ui::info(format!("{:#?}", source_path)).ok();
     }
     let routing = overlay.resolve_mappings(&ctx)?;
     let root = &routing.base;
     if ctx.debug {
         ui::info(format!("{:#?}", root)).ok();
     }
-    let rel_path = routing.logical_path_for(src)?;
+    let rel_path = routing.logical_path_for(source_path)?;
     let target = overlay.root.join(rel_path);
     anyhow::ensure!(
         policy.includes(&target, false),
         "'{}' is ignored or is control metadata",
-        src.display()
+        source_path.display()
     );
 
     // Ensure parent directories exist in the overlay before moving the file
@@ -693,8 +693,8 @@ async fn add_file_selected(
         dir_action.execute(ctx.clone()).await?;
     }
 
-    let move_action = MoveFile::new(ctx.clone(), src.clone(), target.clone());
-    let link_action = EnsureLink::new(ctx.clone(), target.clone(), src.to_path_buf());
+    let move_action = MoveFile::new(ctx.clone(), source_path.clone(), target.clone());
+    let link_action = EnsureLink::new(ctx.clone(), target.clone(), source_path.to_path_buf());
 
     if ctx.verbose || ctx.dry_run {
         ui::info(format!("{}", move_action)).ok();
@@ -707,10 +707,10 @@ async fn add_file_selected(
     if let Err(e) = link_action.execute(ctx.clone()).await {
         // Rollback: move file back to original location
         if !ctx.dry_run
-            && let Err(rollback_err) = rename(&target, src).await
+            && let Err(rollback_err) = rename(&target, source_path).await
         {
             tracing::warn!(
-                source = %src.display(),
+                source = %source_path.display(),
                 target = %target.display(),
                 error = %rollback_err,
                 "rollback failed: could not restore file to original location",
@@ -729,13 +729,13 @@ async fn add_file_selected(
 pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
     crate::secrets::validate_ingestion(&ctx, overlay, &[dir.to_path_buf()])?;
     crate::desired::content::validate_ingestion(&ctx, overlay, &[dir.to_path_buf()])?;
-    let src = if dir.is_relative() {
+    let source_path = if dir.is_relative() {
         current_dir()?.join(dir)
     } else {
         dir.to_path_buf()
     };
     let routing = overlay.resolve_mappings(&ctx)?;
-    let rel_path = routing.logical_path_for(&src)?;
+    let rel_path = routing.logical_path_for(&source_path)?;
     let policy = std::sync::Arc::new(crate::overlays::ignore::SourcePolicy::new(
         &ctx.repository.root,
         overlay,
@@ -743,11 +743,11 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
     anyhow::ensure!(
         policy.includes(&overlay.root.join(&rel_path), true),
         "'{}' is ignored or is control metadata",
-        src.display()
+        source_path.display()
     );
 
     if overlay.is_link_dir(&rel_path) {
-        policy.validate_directory_link(&src, &overlay.root.join(&rel_path))?;
+        policy.validate_directory_link(&source_path, &overlay.root.join(&rel_path))?;
         // Symlink the entire directory as a unit
         let target = overlay.root.join(&rel_path);
 
@@ -762,8 +762,8 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
             dir_action.execute(ctx.clone()).await?;
         }
 
-        let move_action = MoveFile::new(ctx.clone(), src.clone(), target.clone());
-        let link_action = EnsureDirLink::new(ctx.clone(), target, src);
+        let move_action = MoveFile::new(ctx.clone(), source_path.clone(), target.clone());
+        let link_action = EnsureDirLink::new(ctx.clone(), target, source_path);
 
         if ctx.verbose || ctx.dry_run {
             ui::info(format!("{}", move_action)).ok();
@@ -778,7 +778,7 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
         // Recurse into the directory and add each file individually.
         // `WalkDir` is synchronous disk I/O, hence `spawn_blocking` rather
         // than walking directly inside this `async fn`.
-        let files = collect_directory_files(&src, overlay, &routing, &policy).await?;
+        let files = collect_directory_files(&source_path, overlay, &routing, &policy).await?;
 
         for file in files {
             add_file_selected(ctx.clone(), overlay, &file, &policy).await?;
@@ -790,18 +790,18 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
 
 /// Select the files below a directory that the overlay's source policy includes.
 async fn collect_directory_files(
-    src: &Path,
+    source_path: &Path,
     overlay: &Overlay,
     routing: &crate::overlays::mapping::ResolvedMappings,
     policy: &std::sync::Arc<crate::overlays::ignore::SourcePolicy>,
 ) -> Result<Vec<PathBuf>> {
-    let walk_src = src.to_path_buf();
+    let walk_source = source_path.to_path_buf();
     let walk_overlay = overlay.clone();
     let walk_routing = routing.clone();
     let walk_policy = policy.clone();
     spawn_blocking(move || -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
-        let mut walker = WalkDir::new(&walk_src).min_depth(1).into_iter();
+        let mut walker = WalkDir::new(&walk_source).min_depth(1).into_iter();
         while let Some(entry) = walker.next() {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -843,28 +843,28 @@ async fn collect_directory_files(
 /// create the checkout from the source, so replacing the original with a
 /// symlink would put a link inside the future checkout.
 pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
-    let src = if path.is_relative() {
+    let source_path = if path.is_relative() {
         current_dir()?.join(path)
     } else {
         path.to_path_buf()
     };
-    crate::secrets::validate_ingestion(&ctx, overlay, std::slice::from_ref(&src))?;
-    crate::desired::content::validate_ingestion(&ctx, overlay, std::slice::from_ref(&src))?;
+    crate::secrets::validate_ingestion(&ctx, overlay, std::slice::from_ref(&source_path))?;
+    crate::desired::content::validate_ingestion(&ctx, overlay, std::slice::from_ref(&source_path))?;
     let routing = overlay.resolve_mappings(&ctx)?;
     let policy = std::sync::Arc::new(crate::overlays::ignore::SourcePolicy::new(
         &ctx.repository.root,
         overlay,
     )?);
-    let files = if src.is_dir() {
+    let files = if source_path.is_dir() {
         // Validate the whole selection before the first copy so a refusal cannot leave a partial add.
-        collect_directory_files(&src, overlay, &routing, &policy).await?
+        collect_directory_files(&source_path, overlay, &routing, &policy).await?
     } else {
         anyhow::ensure!(
-            src.is_file(),
+            source_path.is_file(),
             "{} does not exist or is not a file/directory",
-            src.display()
+            source_path.display()
         );
-        vec![src]
+        vec![source_path]
     };
     let mut copied = Vec::new();
     for file in files {
@@ -935,20 +935,20 @@ pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
 
 /// Add a path (file or directory) to an overlay.
 pub async fn add_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
-    let src = if path.is_relative() {
+    let source_path = if path.is_relative() {
         current_dir()?.join(path)
     } else {
         path.to_path_buf()
     };
 
-    if src.is_dir() {
-        add_dir(ctx, overlay, &src).await
-    } else if src.is_file() {
-        add_file(ctx, overlay, &src).await
+    if source_path.is_dir() {
+        add_dir(ctx, overlay, &source_path).await
+    } else if source_path.is_file() {
+        add_file(ctx, overlay, &source_path).await
     } else {
         Err(anyhow::anyhow!(
             "{} does not exist or is not a file/directory",
-            src.display(),
+            source_path.display(),
         ))
     }
 }
@@ -1018,8 +1018,8 @@ impl Action for EnsureLink {
         spawn_blocking(move || {
             if target.exists() || target.is_symlink() {
                 if target.is_symlink() {
-                    let src = fs::read_link(target.as_path())?;
-                    if src == source {
+                    let linked_source = fs::read_link(target.as_path())?;
+                    if linked_source == source {
                         // Already correctly linked, no conflict
                         return Ok(());
                     }
@@ -1233,8 +1233,8 @@ impl Action for EnsureDirLink {
         spawn_blocking(move || {
             if target.exists() || target.is_symlink() {
                 if target.is_symlink() {
-                    let src = fs::read_link(target.as_path())?;
-                    if src == source {
+                    let linked_source = fs::read_link(target.as_path())?;
+                    if linked_source == source {
                         // Already correctly linked, no conflict
                         return Ok(());
                     }

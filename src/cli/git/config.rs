@@ -307,7 +307,7 @@ fn config_selector(prompts: &Prompts, selection: ConfigSelection) -> MultiSelect
 }
 
 fn selection_row(row: MultiSelectRow<'_>, context: &SelectionContext) -> Vec<RowSpan> {
-    let neutral = console::Style::new().for_stderr();
+    let neutral = ui::style::stderr();
     let name = if row.selection == SelectionState::Checked {
         neutral.clone().green()
     } else {

@@ -6,33 +6,45 @@ Notes for anyone — human or otherwise — changing this repository.
 
 A git-based file overlay manager (dotfiles as overlays). `over` is the
 standalone CLI; its `git` subcommand group integrates with git workflows
-(`over git mount`, `over git add`, `over git status`). Keep changes minimal
-and focused.
+(`over git mount`, `over git add`, `over git status`, `over git config`).
+Keep changes minimal and focused.
 
 ## Layout
 
 ```text
 src/
-├── lib.rs        the library surface
-├── main.rs       the `over` binary
-├── actions/      filesystem, symlink and git side effects
-├── cli/          argument types for the CLI (cli/git/ is the `over git` group)
-├── commit/       `over commit` recording virtual-checkout changes back to the source repository
-├── desired/      the DesiredTree/DesiredEntry desired-state model
-├── diff/         Git-aware command comparisons; legacy reconciliation reports and partial-block rendering
-├── doctor/       `over doctor` diagnostics aggregation and limited repair
-├── exec/         execution context and templating
-├── git_exclude/  reconciling overlay-managed paths into the host repo's `.git/info/exclude`
-├── lint/         `over lint` diagnostics
-├── materialize/  Materializer backends (registry, symlink, checkout, partial, virtual checkout)
-├── overlays/     the Overlay/Repository domain model
-├── plan/         the Plan/PlanStep reconciliation model
-├── status/       `over status` desired-state classification
-├── sync/         `over sync` bidirectional checkout synchronization
-├── ui/           logging, styling, emojis
-├── unapply/      `over unapply` reversal of an overlay's own entries
-├── xdg/          XDG state/cache layout and persistence
-└── utils.rs      shared helpers
+├── lib.rs          the library surface
+├── main.rs         the `over` binary
+├── actions/        filesystem, symlink and git side effects
+├── cli/            argument types for the CLI (cli/git/ is the `over git` group, cli/shell/ the shell integration)
+├── commit/         `over commit` recording virtual-checkout changes back to the source repository
+├── crypt/          repository-scoped encryption shared by git filters and native secrets
+├── desired/        the DesiredTree/DesiredEntry desired-state model
+├── diff/           Git-aware command comparisons; legacy reconciliation reports and partial-block rendering
+├── doctor/         `over doctor` diagnostics aggregation and limited repair
+├── document_edit/  localized edits to user-maintained declarations (entry point: document_edit.rs)
+├── exec/           execution context and templating
+├── git_config/     `over git config`: round-tripping explicitly owned git settings
+├── git_exclude/    reconciling overlay-managed paths into the host repo's `.git/info/exclude`
+├── hooks/          explicit lifecycle commands (entry point: hooks.rs)
+├── lint/           `over lint` diagnostics
+├── materialize/    Materializer backends (registry, symlink, checkout, partial, virtual checkout)
+├── overlays/       the Overlay/Repository domain model
+├── plan/           the Plan/PlanStep reconciliation model
+├── restore/        `over restore` of explicit owned checkout paths
+├── secrets/        repository-scoped secrets and the shared Age passphrase lifecycle
+├── selection/      read-only overlay selection from configured ownership and invocation paths
+├── stage/          staging virtual-checkout content in the source index
+├── status/         `over status` desired-state classification
+├── sync/           `over sync` bidirectional checkout synchronization
+├── target_fs/      invocation-scoped privileged effects on targets
+├── ui/             logging, styling, emojis
+├── unapply/        `over unapply` reversal of an overlay's own entries
+├── xdg/            XDG state/cache layout and persistence
+├── editor.rs       opening descriptor files in the user's editor
+├── memo.rs         results kept for the length of one read-only command
+├── reporting.rs    shared operand and path selection for read-only reports
+└── utils.rs        shared helpers
 ```
 
 Core/domain and action modules keep dependencies inward: reusable behavior

@@ -239,7 +239,9 @@ pub fn managed_targets(desired: &DesiredTree) -> Result<Vec<ManagedTarget>> {
                 continue;
             }
             let Provenance::Overlay { source, .. } = &entry.provenance else {
-                unreachable!()
+                unreachable!(
+                    "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
+                )
             };
             let (repo, managed) = git::discover_source(source)?;
             let head = git::base_tree(&repo, None)?;

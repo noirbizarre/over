@@ -343,12 +343,12 @@ pub async fn main() -> Result<()> {
 }
 
 fn print_parser_message(message: &clap::builder::StyledStr, stderr: bool) -> Result<()> {
-    let colors = if stderr {
-        console::colors_enabled_stderr()
+    let stream = if stderr {
+        crate::ui::style::Stream::Stderr
     } else {
-        console::colors_enabled()
+        crate::ui::style::Stream::Stdout
     };
-    let rendered = if colors {
+    let rendered = if crate::ui::style::colors_enabled(stream) {
         message.ansi().to_string()
     } else {
         message.to_string()

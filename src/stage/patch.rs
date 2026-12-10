@@ -494,7 +494,7 @@ mod tests {
                 .filter(|entry| entry.intent.is_virtual_checkout())
                 .map(|entry| {
                     let Provenance::Overlay { source, .. } = &entry.provenance else {
-                        unreachable!()
+                        unreachable!("only entries tracked in the overlay tree (Provenance::Overlay) reach this point")
                     };
                     let (_, managed) = git::discover_source(source).unwrap();
                     (

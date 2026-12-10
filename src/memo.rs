@@ -33,7 +33,7 @@ static MEMO: LazyLock<Mutex<Memo>> = LazyLock::new(Default::default);
 fn memo() -> MutexGuard<'static, Memo> {
     // A panic elsewhere cannot leave the map half-written, so a poisoned lock
     // is still safe to use.
-    MEMO.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    crate::utils::lock_ignoring_poison(&MEMO)
 }
 
 /// Keeps the memo alive; dropping the last open scope discards every value.
