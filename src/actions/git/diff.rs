@@ -150,6 +150,36 @@ fn quoted_alternate(path: &Path) -> std::ffi::OsString {
 
 impl Comparison {
     pub(crate) fn command(&self, difftool: bool) -> Result<Command> {
+        self.build_command(difftool, false)
+    }
+
+    /// Whether Git would print a diff for this comparison.
+    ///
+    /// Comparisons without tree ids (index or worktree views) cannot be
+    /// recognised as empty from their inputs, so the caller would otherwise
+    /// print a header above an empty diff.
+    pub async fn has_changes(&self) -> Result<bool> {
+        if self.scope.is_empty() {
+            return Ok(false);
+        }
+        if let Some((left, right)) = self.trees {
+            return Ok(left != right);
+        }
+        let status = self
+            .build_command(false, true)?
+            .status()
+            .await
+            .context("failed to run Git diff presentation")?;
+        // --quiet exits 1 when differences exist; other failures must surface
+        // rather than be mistaken for "no changes" and hide a real diff.
+        match status.code() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => anyhow::bail!("Git diff presentation failed ({status})"),
+        }
+    }
+
+    fn build_command(&self, difftool: bool, quiet: bool) -> Result<Command> {
         let mut command = Command::new("git");
         command.current_dir(&self.repository);
         // A parent Git command may have exported a different repository/index.
@@ -173,6 +203,10 @@ impl Comparison {
         if !difftool {
             // Porcelain diff normally enables external drivers; be explicit for tree inputs too.
             command.args(["--ext-diff", "--no-relative"]);
+        }
+        if quiet {
+            // Exit status alone answers "is there a diff"; no output is wanted.
+            command.arg("--quiet");
         }
         if let Some((left, right)) = self.trees {
             command.arg(left.to_string()).arg(right.to_string());

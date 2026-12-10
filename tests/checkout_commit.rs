@@ -1152,8 +1152,19 @@ fn full_staging_status_diff_commit_sync_and_unapply_share_clean_filters_and_igno
         .arg(&fixture.home)
         .assert()
         .success()
-        .stdout(contains("diff --git").not());
+        .stdout(contains("diff --git").not())
+        // A header with no diff under it floods the output for large overlays.
+        .stderr(contains("recorded base").not());
     fs::write(fixture.target.join("file"), "selected\r\n").unwrap();
+    fixture
+        .command("diff")
+        .args(["ov", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success()
+        // A real change must still be introduced by its header.
+        .stdout(contains("diff --git"))
+        .stderr(contains("recorded base"));
     let inventory = || {
         walkdir::WalkDir::new(repo.path())
             .into_iter()
