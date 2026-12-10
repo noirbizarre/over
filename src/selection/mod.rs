@@ -309,6 +309,11 @@ fn infer_selection_with_exclusions(
             }
             candidates = Some(prepared);
         }
+        // Every candidate entry asks again for the physical location of the same directories;
+        // remembering the answers while this read-only loop runs avoids repeating each path
+        // walk. It is scoped to the loop because tree building does not benefit and a write
+        // later in the command must never see a remembered answer.
+        let _memo = crate::memo::enter();
         let mut tiers = BTreeMap::<Evidence, BTreeMap<String, &Candidate>>::new();
         for candidate in candidates.as_ref().expect("candidates prepared above") {
             let mut owns = paths_inside_source(path, &candidate.overlay.root)?;
@@ -784,6 +789,30 @@ mod tests {
             ["one", "two"]
         );
         assert!(error.is::<AmbiguousSelection>());
+    }
+
+    #[test]
+    fn inference_leaves_no_remembered_path_answers_behind() {
+        let temp = assert_fs::TempDir::new().unwrap();
+        for name in ["one", "two"] {
+            temp.child(format!("repo/{name}/over.toml"))
+                .write_str("target = '~'")
+                .unwrap();
+            temp.child(format!("repo/{name}/file"))
+                .write_str(name)
+                .unwrap();
+        }
+        let ctx = Context::builder()
+            .repository(crate::overlays::Repository::new(temp.path().join("repo")))
+            .root(temp.path().join("home"))
+            .build();
+        // Ambiguity is the error path; it must close the scope as well as success does.
+        assert!(infer(&ctx, &[temp.path().join("home/file")]).is_err());
+        // A write after selection must never read an answer remembered during it, so no
+        // memo scope may still be open once inference returns.
+        let probe = temp.path().join("probe");
+        crate::memo::remember("inference-scope-probe", &probe, 1_u8);
+        assert!(crate::memo::recall::<u8>("inference-scope-probe", &probe).is_none());
     }
 
     #[test]
