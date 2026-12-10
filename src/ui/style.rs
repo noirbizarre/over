@@ -40,6 +40,13 @@ pub fn red<D>(value: D) -> StyledObject<D> {
     style(value).red()
 }
 
+/// Plain base style for text drawn on stderr. Building it for stderr makes the
+/// colors follow stderr's own capability, so a redirected stdout cannot switch
+/// colors on or off for an interactive frame (and the reverse).
+pub fn stderr() -> console::Style {
+    console::Style::new().for_stderr()
+}
+
 // Semantic roles reserve foreground colors for identities and diagnostic severity.
 pub fn heading<D>(value: D) -> StyledObject<D> {
     style(value).white().bold()
