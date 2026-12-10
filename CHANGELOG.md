@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.1](https://github.com/noirbizarre/over/compare/0.14.0..0.14.1) - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- **diff** Skip headers for comparisons with no changes ([#464](https://github.com/noirbizarre/over/issues/464)) - ([6f601b2](https://github.com/noirbizarre/over/commit/6f601b2095cbb5c53bece6bd6271069ba489a979))
+- **doctor** Report only overlays that are applied or should be applied ([#466](https://github.com/noirbizarre/over/issues/466)) - ([f55734f](https://github.com/noirbizarre/over/commit/f55734fc0360f17bd8cdf6b656e5afd2cdbae2c1))
+- **test** Fix the Windows test failure and platform-specific warnings ([#467](https://github.com/noirbizarre/over/issues/467)) - ([c034df2](https://github.com/noirbizarre/over/commit/c034df2ef2dcffd6d510e01ff58b64df9d6b8a2c))
+
+### ⚡ Performance
+
+- Inspect only applied overlays in `doctor` and `status` using a cached list ([#468](https://github.com/noirbizarre/over/issues/468)) - ([30760a9](https://github.com/noirbizarre/over/commit/30760a9b20e3bb4e2da4cf57ef2fc2ea839e123a))
+
 ## [0.14.0](https://github.com/noirbizarre/over/compare/0.13.0..0.14.0) - 2026-12-10
 
 ### 💫 Features
