@@ -11,7 +11,7 @@ the same options, output, and exit status.
 Usage: over status [OPTIONS] [OVERLAY_OR_PATH]...
 
 Arguments:
-  [OVERLAY_OR_PATH]...  Check overlays or matching source/target paths
+  [OVERLAY_OR_PATH]...  Check overlays or matching source/target paths (defaults to active context, host_overlay, or all overlays)
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]

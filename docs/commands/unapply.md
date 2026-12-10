@@ -13,7 +13,7 @@ repository or changing its layout.
 Usage: over unapply [OPTIONS] [NAME]
 
 Arguments:
-  [NAME]  Name of the overlay to unapply (otherwise require an active overlay context)
+  [NAME]  Name of the overlay to unapply (otherwise infer active context or choose interactively)
 
 Options:
   -H, --home <HOME>       Configuration and overlays root [env: OVER_HOME=]
