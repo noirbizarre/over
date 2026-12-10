@@ -257,11 +257,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             ui::info(format!("  branch: {branch}")).ok();
         }
         if let Some(ref remotes) = existing.remotes {
-            for (name, cfg) in remotes {
+            for (name, remote) in remotes {
                 ui::info(format!(
                     "  remote {}: {}",
                     name,
-                    style::repository(&cfg.url)
+                    style::repository(&remote.url)
                 ))
                 .ok();
             }
@@ -784,8 +784,8 @@ fn read_worktree_config(repo: &git2::Repository, name: &str) -> Option<GitConfig
     if !wt_config_path.exists() {
         return None;
     }
-    let mut cfg = git2::Config::open(&wt_config_path).ok()?;
-    let snap = cfg.snapshot().ok()?;
+    let mut config = git2::Config::open(&wt_config_path).ok()?;
+    let snap = config.snapshot().ok()?;
     let mut entries = HashMap::new();
     // Read known per-worktree config keys (skip auto-managed core.bare)
     for key in &[

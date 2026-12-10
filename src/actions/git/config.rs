@@ -459,7 +459,7 @@ pub(crate) enum AllGitForms {
 impl From<AllGitForms> for HashMap<String, GitRepoConfig> {
     fn from(form: AllGitForms) -> Self {
         match form {
-            AllGitForms::Single(cfg) => HashMap::from([(ROOT_PATH.to_string(), *cfg)]),
+            AllGitForms::Single(config) => HashMap::from([(ROOT_PATH.to_string(), *config)]),
             AllGitForms::Map(m) => m,
         }
     }

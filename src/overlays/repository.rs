@@ -331,7 +331,7 @@ impl Repository {
     /// `host_overlay()`, which does hard-fail on the same condition).
     pub fn preferred_format(&self) -> Option<Format> {
         match self.root_config() {
-            Ok(cfg) => cfg.format,
+            Ok(config) => config.format,
             Err(e) => {
                 if !self.warnings.is_collecting() {
                     tracing::warn!("ignoring unreadable repository root config: {e:#}");
@@ -351,7 +351,7 @@ impl Repository {
     /// `preferred_format()` for why this method can't hard-fail.
     pub fn declared_overlay_dirs(&self) -> Vec<PathBuf> {
         let declarations = match self.root_config() {
-            Ok(cfg) => cfg.overlays.unwrap_or_default(),
+            Ok(config) => config.overlays.unwrap_or_default(),
             Err(e) => {
                 if !self.warnings.is_collecting() {
                     tracing::warn!("ignoring unreadable repository root config: {e:#}");
