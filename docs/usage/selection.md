@@ -65,7 +65,8 @@ fallback for commit.
 | `sync` | Configured host only with root `sync.default_to_host` enabled (false by default), otherwise interactive selection, an explicit overlay or `--all` |
 | `data` | Configured host, otherwise require an explicit overlay |
 | `add`, `git add`, `git mount`, `unapply`, `commit`, `restore` | Interactive selection or an explicit overlay |
-| `status` / `show`, `diff` | Configured host, otherwise all overlays |
+| `status` / `show` | Configured host, otherwise all applied overlays |
+| `diff` | Configured host, otherwise all overlays |
 | `log` | Whole history of the repository containing the configured Over home; also used for ambiguous context or an inferred non-checkout overlay |
 
 Interactive selection requires terminal stdin and stderr and honors `--no-prompt`

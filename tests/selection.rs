@@ -1156,7 +1156,9 @@ fn reporting_uses_the_host_for_ambiguous_home_but_preserves_explicit_choices(
     for (cwd, args, host_selected, other_selected) in [
         ("home", vec![], true, false),
         ("home", vec!["other-choice"], false, true),
-        ("home", vec!["--all"], true, true),
+        // `status --all` leaves out an overlay that is not applied (only the host overlay
+        // is expected); `diff --all` still reports every overlay.
+        ("home", vec!["--all"], true, command == "diff"),
         ("repo/other-choice", vec![], false, true),
     ] {
         let output = fixture

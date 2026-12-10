@@ -566,6 +566,27 @@ impl Overlay {
         // Failed publication retains earlier writes; finalize their ownership before returning.
         directory_metadata.finish(publication).await?;
         drop(ownership);
+        // A preview deploys nothing, and a read-only apply promises no persistent state.
+        if !ctx.dry_run && !ctx.source_read_only {
+            let deployed = participants
+                .iter()
+                .map(|overlay| {
+                    (
+                        overlay.name.clone(),
+                        crate::applied::witness(&publication_tree, &overlay.name),
+                    )
+                })
+                .collect();
+            // The list only speeds up later reads, and unlisted overlays are still
+            // probed: failing a successful apply over it would be the wrong trade.
+            if let Err(error) = crate::applied::record(&ctx.repository, &ctx.root, deployed).await {
+                ui::warn(format!(
+                    "{} could not update the list of applied overlays: {error:#}",
+                    emojis::warning().for_stderr()
+                ))
+                .ok();
+            }
+        }
         // Participant plans leave shared partials and restrictive directory metadata unfinished.
         // Report only after both operation-wide phases succeed, in dependency-first order.
         for (overlay, target) in &applied {

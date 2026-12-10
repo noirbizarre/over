@@ -9,6 +9,10 @@
 //! [`crate::git_exclude::repair_existing`] — changing only `over`'s corrupted marker lines, never
 //! user-owned git configuration or content (see ADR-024).
 //!
+//! Overlays that are not listed as applied, not expected to be applied and show no
+//! sign of a deployment are not inspected unless an applied overlay uses them
+//! (ADR-034); `--refresh` inspects all of them and rewrites that list.
+//!
 //! Summary rows are distinct from unique findings, so a shared dependency can
 //! affect several compositions without inflating the warning/error totals.
 
@@ -107,6 +111,8 @@ pub struct Report {
     /// always shown, regardless of `--verbose` (it's an action taken, not
     /// a static state).
     pub fixed: Vec<String>,
+    /// What `--refresh` changed in the cached list of applied overlays.
+    pub refreshed: Option<crate::applied::Difference>,
 }
 
 /// Counts remain unstyled so CLI rendering can apply semantic identity/severity roles.
@@ -168,6 +174,9 @@ pub struct Options {
     /// Repair malformed `.git/info/exclude` blocks before diagnosing them
     /// (#149) — the only repair `over doctor` ever performs.
     pub fix: bool,
+    /// Inspect every overlay and rewrite the cached list of applied overlays
+    /// (ADR-034). The one doctor option that writes state other than `--fix`.
+    pub refresh: bool,
 }
 
 /// Run every check and return the aggregated [`Report`].
@@ -233,80 +242,79 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
     }
     let mut summarized = BTreeSet::new();
     let mut cache = InspectionCache::default();
-    let mut candidates = Vec::new();
-    for overlay in &overlays {
-        let dependencies = crate::status::overlay::dependency_names(repo, overlay);
-        let lint_explains_failure = report.config.diagnostics.iter().any(|diagnostic| {
-            diagnostic.severity == lint::Severity::Error
-                && dependencies.contains(&diagnostic.overlay)
-        });
-        let snapshot = OverlayReport::inspect_mode(
-            repo,
-            &opts.root,
-            overlay,
-            opts.no_uses,
-            &mut cache,
-            crate::status::overlay::InspectionMode::Health,
-        );
-        let mut owners = BTreeSet::from([overlay.name.clone()]);
-        // An overlay whose state cannot be read is kept: hiding it would hide the failure.
-        let mut deployed = true;
-        let runtime = match snapshot {
-            Ok(snapshot) => {
-                if !opts.no_uses {
-                    owners.extend(snapshot.dependencies.iter().map(|item| item.name.clone()));
-                }
-                if let Ok(health) = &snapshot.health {
-                    deployed = is_deployed(health, &overlay.name);
-                }
-                snapshot.health.map(|health| health.health_issues())
-            }
-            Err(error) => Err(error),
-        };
-        let static_findings: Vec<_> = report
-            .config
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| owners.contains(&diagnostic.overlay))
-            .collect();
-        let static_errors = static_findings
-            .iter()
-            .filter(|item| item.severity == lint::Severity::Error)
-            .count();
-        let static_warnings = static_findings.len() - static_errors;
-        let issues = match runtime {
-            Ok(issues) => issues
-                .into_iter()
-                .map(|(key, severity)| {
-                    let severity = match severity {
-                        RuntimeSeverity::Warning => Severity::Warning,
-                        RuntimeSeverity::Error => Severity::Error,
-                    };
-                    (key, severity)
-                })
-                .collect(),
-            Err(_) if lint_explains_failure => Vec::new(), // Preserve lint's original cause and consumer warnings.
-            Err(_) => vec![(format!("inspection:{}", overlay.name), Severity::Error)],
-        };
-        candidates.push(Candidate {
-            name: overlay.name.clone(),
-            dependencies,
-            deployed,
-            static_errors,
-            static_warnings,
-            issues,
-        });
-        summarized.insert(overlay.name.clone());
-    }
 
     // Overlays that nothing says should be applied are not an error just because
     // they are not applied, so only the ones that matter are summarized.
     let expected = expected_overlays(repo, &opts.root).await;
+    // Reading the list and the checkout state creates nothing. A refresh ignores the
+    // list, because it exists to rebuild it from a full inspection.
+    let listed = if opts.refresh {
+        BTreeSet::new()
+    } else {
+        crate::applied::listed(repo, &opts.root)
+    };
+    let checkouts = crate::materialize::virtual_checkout::state::state_file()
+        .and_then(|file| file.inspect_blocking());
+
+    // Indexed so that overlays inspected late still appear in discovery order.
+    let mut candidates: Vec<(usize, Candidate)> = Vec::new();
+    let mut deferred = Vec::new();
+    for (index, overlay) in overlays.iter().enumerate() {
+        summarized.insert(overlay.name.clone());
+        // A refresh inspects everything: it is how the list is verified.
+        let skip = !opts.refresh
+            && !crate::applied::needs_inspection(
+                repo, &opts.root, overlay, &listed, &expected, &checkouts,
+            );
+        if skip {
+            // Not applied, so only worth inspecting if an applied overlay uses it.
+            deferred.push((index, overlay));
+            continue;
+        }
+        candidates.push((
+            index,
+            inspect_candidate(repo, opts, overlay, &report.config, &mut cache),
+        ));
+    }
     let needed: BTreeSet<_> = candidates
         .iter()
-        .filter(|candidate| candidate.deployed)
-        .flat_map(|candidate| candidate.dependencies.iter().cloned())
+        .filter(|(_, candidate)| candidate.deployed)
+        .flat_map(|(_, candidate)| candidate.dependencies.iter().cloned())
         .collect();
+    for (index, overlay) in deferred {
+        if needed.contains(&overlay.name) {
+            candidates.push((
+                index,
+                inspect_candidate(repo, opts, overlay, &report.config, &mut cache),
+            ));
+        }
+    }
+    candidates.sort_by_key(|(index, _)| *index);
+    let candidates: Vec<_> = candidates
+        .into_iter()
+        .map(|(_, candidate)| candidate)
+        .collect();
+
+    if opts.refresh {
+        let mut applied = Vec::new();
+        for candidate in candidates.iter().filter(|candidate| candidate.deployed) {
+            // The witness only lets later runs notice a removed deployment cheaply;
+            // an overlay whose tree cannot be built is still listed without one.
+            let witness = overlays
+                .iter()
+                .find(|overlay| overlay.name == candidate.name)
+                .and_then(|overlay| build_own_tree(repo, &opts.root, overlay))
+                .and_then(|tree| crate::applied::witness(&tree, &candidate.name));
+            applied.push((candidate.name.clone(), witness));
+        }
+        match crate::applied::replace(repo, &opts.root, applied).await {
+            Ok(difference) => report.refreshed = Some(difference),
+            Err(error) => report.xdg_state.push(Finding::error(format!(
+                "failed to refresh the applied overlays list: {error:#}"
+            ))),
+        }
+    }
+
     for candidate in candidates {
         let required = candidate.deployed || needed.contains(&candidate.name);
         let missing = !required && expected.contains(&candidate.name);
@@ -368,6 +376,92 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
     Ok(report)
 }
 
+/// Inspect one overlay and keep its findings back until doctor knows whether to
+/// report them.
+fn inspect_candidate(
+    repo: &Repository,
+    opts: &Options,
+    overlay: &Overlay,
+    config: &LintResult,
+    cache: &mut InspectionCache,
+) -> Candidate {
+    let dependencies = crate::status::overlay::dependency_names(repo, overlay);
+    let lint_explains_failure = config.diagnostics.iter().any(|diagnostic| {
+        diagnostic.severity == lint::Severity::Error && dependencies.contains(&diagnostic.overlay)
+    });
+    let snapshot = OverlayReport::inspect_mode(
+        repo,
+        &opts.root,
+        overlay,
+        opts.no_uses,
+        cache,
+        crate::status::overlay::InspectionMode::Health,
+    );
+    let mut owners = BTreeSet::from([overlay.name.clone()]);
+    // An overlay whose state cannot be read is kept: hiding it would hide the failure.
+    let mut deployed = true;
+    let runtime = match snapshot {
+        Ok(snapshot) => {
+            if !opts.no_uses {
+                owners.extend(snapshot.dependencies.iter().map(|item| item.name.clone()));
+            }
+            if let Ok(health) = &snapshot.health {
+                deployed = is_deployed(health, &overlay.name);
+            }
+            snapshot.health.map(|health| health.health_issues())
+        }
+        Err(error) => Err(error),
+    };
+    let static_findings: Vec<_> = config
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| owners.contains(&diagnostic.overlay))
+        .collect();
+    let static_errors = static_findings
+        .iter()
+        .filter(|item| item.severity == lint::Severity::Error)
+        .count();
+    let static_warnings = static_findings.len() - static_errors;
+    let issues = match runtime {
+        Ok(issues) => issues
+            .into_iter()
+            .map(|(key, severity)| {
+                let severity = match severity {
+                    RuntimeSeverity::Warning => Severity::Warning,
+                    RuntimeSeverity::Error => Severity::Error,
+                };
+                (key, severity)
+            })
+            .collect(),
+        Err(_) if lint_explains_failure => Vec::new(), // Preserve lint's original cause and consumer warnings.
+        Err(_) => vec![(format!("inspection:{}", overlay.name), Severity::Error)],
+    };
+    Candidate {
+        name: overlay.name.clone(),
+        dependencies,
+        deployed,
+        static_errors,
+        static_warnings,
+        issues,
+    }
+}
+
+/// The overlay's own entries, for choosing a witness. `None` when they cannot be
+/// built: lint and the inspection already report that failure.
+fn build_own_tree(repo: &Repository, root: &Path, overlay: &Overlay) -> Option<DesiredTree> {
+    let ctx = Context::builder()
+        .read_only(true)
+        .root(root.to_path_buf())
+        .repository(repo.clone())
+        .overlay(overlay.clone())
+        .no_uses(true)
+        .build();
+    let ctx = ctx.resolve_data().ok()?;
+    let target = overlay.resolve_target(&ctx).ok()?;
+    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+    DesiredTree::build_own_reporting(&ctx, overlay).ok()
+}
+
 /// One overlay's findings, held back until doctor knows whether to report them.
 struct Candidate {
     name: String,
@@ -426,7 +520,7 @@ fn is_deployed(report: &crate::status::Report, overlay: &str) -> bool {
 /// Overlays that something says should be applied: the configured host overlay and
 /// every overlay a virtual checkout record of this collection names. Doctor reports
 /// a failure to read either as its own finding, so here it only means "none".
-async fn expected_overlays(repo: &Repository, root: &Path) -> BTreeSet<String> {
+pub(crate) async fn expected_overlays(repo: &Repository, root: &Path) -> BTreeSet<String> {
     let mut names = checks::recorded_overlays(repo).await.unwrap_or_default();
     let ctx = Context::builder()
         .read_only(true)
@@ -504,6 +598,7 @@ mod tests {
             ]),
             xdg_state: vec![err("corrupt state file")],
             fixed: vec![],
+            refreshed: None,
         };
         assert_eq!(report.error_count(), 2);
         assert_eq!(report.warning_count(), 3);

@@ -4,6 +4,7 @@
 //! over it.
 
 pub mod actions;
+pub mod applied;
 pub mod cli;
 pub mod commit;
 pub mod crypt;

@@ -60,3 +60,4 @@ semantics, use the [configuration reference](../configuration.md) and
 | [031](031-encrypted-git-diffs-use-textconv.md) | Authenticated encrypted Git diffs use textconv without persistent plaintext caching |
 | [032](032-host-context-is-distinct-from-deployment-selection.md) | Host context is distinct from deployment selection, superseding ADR-019 |
 | [033](033-share-invocation-scoped-sudo-between-target-effects-and-explicit-hooks.md) | Invocation-scoped sudo for target effects and explicitly elevated command hooks |
+| [034](034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md) | A cached list of applied overlays limits what doctor and status inspect, with a probe for everything else |
