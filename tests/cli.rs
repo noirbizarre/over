@@ -533,6 +533,8 @@ fn doctor_ownership_diagnostics_use_the_requested_target_root() -> TestResult {
         source.join("dependency/over.yaml"),
         format!("target: {:?}", target.join("shared").to_string_lossy()),
     )?;
+    // The selected overlay is the host, so it should be applied and is checked.
+    fs::write(source.join("over.toml"), "host_overlay = 'selected'\n")?;
     Command::cargo_bin("over")?
         .arg("--home")
         .arg(&source)
@@ -541,9 +543,9 @@ fn doctor_ownership_diagnostics_use_the_requested_target_root() -> TestResult {
         .env("XDG_STATE_HOME", temp.path().join("state"))
         .assert()
         .code(1)
-        .stdout(contains("selected: ✘ 1 error(s)"))
-        .stdout(contains("dependency"))
-        .stdout(contains("selected"));
+        .stdout(contains("selected: ✘ 2 error(s)"))
+        // Nothing applied uses the dependency, so only the host overlay is reported.
+        .stdout(contains("dependency: ").not());
     Ok(())
 }
 
@@ -1357,8 +1359,9 @@ fn doctor_does_not_require_exclusions_before_artifacts_exist() -> TestResult {
         .arg(&target)
         .env("XDG_STATE_HOME", tmp.path().join("state"))
         .assert()
-        .failure()
-        .stdout(contains("dotfiles: ✘ 1 error(s)"));
+        .success()
+        // A foreign file in the way does not show the overlay was applied.
+        .stdout(contains("dotfiles: ").not());
     assert_eq!(fs::read(&exclude)?, before);
     Ok(())
 }
