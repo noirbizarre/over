@@ -6,8 +6,8 @@ Notes for anyone — human or otherwise — changing this repository.
 
 A git-based file overlay manager (dotfiles as overlays). `over` is the
 standalone CLI; its `git` subcommand group integrates with git workflows
-(`over git mount`, `over git add`, `over git status`). Keep changes minimal
-and focused.
+(`over git mount`, `over git add`, `over git status`, `over git config`).
+Keep changes minimal and focused.
 
 ## Layout
 
