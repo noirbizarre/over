@@ -26,9 +26,17 @@ pub struct Params {
 
     #[clap(
         long,
-        help = "Repair malformed git-exclude blocks (over's own corrupted markers only)"
+        help = "Repair malformed git-exclude blocks and checkouts whose base commit no longer exists"
     )]
     fix: bool,
+
+    #[clap(
+        long,
+        value_name = "REV",
+        requires = "fix",
+        help = "With --fix, use this branch, tag or commit as the new base of checkouts whose base commit no longer exists"
+    )]
+    rebase_base: Option<String>,
 
     #[clap(
         long,
@@ -54,6 +62,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         root,
         no_uses: args.no_uses,
         fix: args.fix,
+        rebase_base: args.rebase_base.clone(),
+        // Piped input must never answer a question that rewrites checkout state.
+        can_prompt: std::io::IsTerminal::is_terminal(&std::io::stdin())
+            && std::io::IsTerminal::is_terminal(&std::io::stderr()),
         refresh: args.refresh,
     };
     let report = doctor::check(&repo, &opts).await?;
@@ -312,6 +324,7 @@ mod tests {
             root: Some(root),
             no_uses: false,
             fix,
+            rebase_base: None,
             refresh: false,
         }
     }

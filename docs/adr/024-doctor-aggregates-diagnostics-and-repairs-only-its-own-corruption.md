@@ -167,3 +167,24 @@ effective self-ignore from causing rule removal/recreation. Repair remains
 malformed-only and covers existing artifacts; contributions to shared blocks are
 aggregated across worktrees before any rewrite. The final runtime snapshot is
 collected after repair rather than inspecting checkout content twice.
+
+## Amendment: a removed base commit of a virtual checkout
+
+A virtual checkout whose recorded base commit was removed from its source
+repository (rebase, amend, squash merge, `git gc`) cannot be inspected, compared
+or synchronized. Over cannot infer which commit the files correspond to, and the
+record is the only place that says. Doctor reports each such record as an error,
+because it blocks `apply`, `status` and `diff`, and `--fix` can now repair it.
+
+The repair is an explicit choice, never an inference. It runs only with `--fix` and
+only when the user chooses the new base: interactively, or with `--rebase-base
+<REV>`. Without a terminal and without `--rebase-base`, nothing is written. The
+repair rewrites the record's `base_oid` and no other field, requires the revision
+to resolve to a commit that contains the overlay's directory, and refuses to write
+when the record changed since it was read. `over apply` offers the same choice,
+because planning fails on the record otherwise. Records that do not name a
+repository of this collection are never touched.
+
+This is a narrow exception to "repairs only its own corruption": the record is
+state that over owns and writes, and the removed commit is the corruption. Stale
+records (a missing target or overlay) are still never pruned.

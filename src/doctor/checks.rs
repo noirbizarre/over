@@ -208,6 +208,18 @@ async fn xdg_state_findings_in(
                     belongs == Some(true),
                 ));
             }
+            // A missing base blocks `apply`, `status` and `diff` for that checkout.
+            for missing in
+                crate::materialize::virtual_checkout::rebase::find_missing(&state, repo, None)?
+            {
+                findings.push(Finding::error(format!(
+                    "base commit {} of overlay {} (target {}) no longer exists in {}; run `over doctor --fix` or `over apply` to choose a new base",
+                    &missing.base_oid[..missing.base_oid.len().min(7)],
+                    style::overlay(&missing.overlay),
+                    style::path(missing.target.display()),
+                    style::path(missing.repository.display()),
+                )));
+            }
         }
         Err(e) => findings.push(Finding::error(format!(
             "failed to read virtual checkout state: {e}"

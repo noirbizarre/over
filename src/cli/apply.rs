@@ -9,7 +9,7 @@ use crate::exec::Context;
 use crate::overlays::exclusions::Exclusions;
 use crate::overlays::{Overlay, Repository};
 use crate::ui;
-use crate::ui::style;
+use crate::ui::{emojis, style};
 #[derive(Args, Debug)]
 pub struct Params {
     #[clap(
@@ -63,6 +63,81 @@ pub struct Params {
 
     #[clap(long, short, help = "Run root and overlay install lifecycle hooks")]
     install: bool,
+
+    #[clap(
+        long,
+        value_name = "REV",
+        conflicts_with = "read_only",
+        help = "Use this branch, tag or commit as the new base of virtual checkouts whose base commit no longer exists"
+    )]
+    rebase_base: Option<String>,
+}
+
+/// Give virtual checkouts whose recorded base commit was removed from the source
+/// repository a new base, before planning fails on them.
+///
+/// Planning is synchronous and cannot ask questions, so this runs first. Without
+/// a terminal (or with `--no-prompt`, `--read-only`) nothing is changed: planning
+/// then stops with an error that explains how to recover.
+async fn recover_missing_bases(
+    args: &Params,
+    repository: Repository,
+    overlays: &[Overlay],
+) -> Result<()> {
+    use crate::materialize::virtual_checkout::rebase::{self, Mode};
+    use std::io::IsTerminal;
+
+    let names: Vec<String> = overlays
+        .iter()
+        .map(|overlay| overlay.name.clone())
+        .collect();
+    let (rebase_base, dry_run) = (args.rebase_base.clone(), args.dry_run);
+    // Read-only runs promise not to write Over state, so they cannot repair a record.
+    let can_prompt = !args.no_prompt
+        && !args.read_only
+        && !dry_run
+        && std::io::stdin().is_terminal()
+        && std::io::stderr().is_terminal();
+    let skip = args.read_only;
+    let outcome = tokio::task::spawn_blocking(move || {
+        if skip {
+            return Ok(rebase::Outcome::default());
+        }
+        let mode = match (&rebase_base, can_prompt) {
+            (Some(revision), _) => Mode::Revision(revision),
+            (None, true) => Mode::Prompt,
+            (None, false) => Mode::Report,
+        };
+        rebase::rebase_missing(
+            &repository,
+            Some(&names),
+            &mode,
+            dry_run,
+            &mut rebase::prompt_revision,
+        )
+    })
+    .await??;
+    for rebased in &outcome.rebased {
+        ui::info(format!(
+            "{} {}",
+            emojis::checkmark(),
+            rebase::describe_rebased(rebased, dry_run)
+        ))?;
+    }
+    if !dry_run && !outcome.rebased.is_empty() {
+        ui::info("Review the differences with `over diff` before committing or syncing")?;
+    }
+    if dry_run {
+        for missing in &outcome.unresolved {
+            ui::warn(format!(
+                "{} base commit {} of overlay {} no longer exists; apply would ask for a new base (or use --rebase-base)",
+                emojis::crossmark().for_stderr(),
+                missing.base_oid,
+                style::overlay(&missing.overlay).for_stderr(),
+            ))?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn execute(
@@ -167,6 +242,7 @@ pub async fn execute(
             if let Some(log) = diagnostic {
                 log.event(&format!("apply execution overlays={}", overlays.len()))?;
             }
+            recover_missing_bases(args, ctx.repository.clone(), &overlays).await?;
             return Overlay::apply_many(&overlays, &ctx).await;
         }
         ui::info("No overlays to apply after exclusions")?;
@@ -207,6 +283,8 @@ pub async fn execute(
     if let Some(log) = diagnostic {
         log.event(&format!("apply execution overlays={}", overlays.len()))?;
     }
+
+    recover_missing_bases(args, ctx.repository.clone(), &overlays).await?;
 
     // The final error display prints the whole chain, so the failure is added as context
     // rather than printed here, which would show every cause a second time.

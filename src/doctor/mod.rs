@@ -172,8 +172,15 @@ pub struct Options {
     pub root: PathBuf,
     pub no_uses: bool,
     /// Repair malformed `.git/info/exclude` blocks before diagnosing them
-    /// (#149) — the only repair `over doctor` ever performs.
+    /// (#149), and give a new base to virtual checkouts whose recorded base
+    /// commit no longer exists (ADR-024). Those are the only repairs `over doctor` performs.
     pub fix: bool,
+    /// With `fix`, the revision to use as the new base of every checkout whose
+    /// base commit no longer exists, without asking.
+    pub rebase_base: Option<String>,
+    /// With `fix` and no `rebase_base`, whether a terminal is available to ask
+    /// which revision to use. Without one the checkouts stay as they are.
+    pub can_prompt: bool,
     /// Inspect every overlay and rewrite the cached list of applied overlays
     /// (ADR-034). The one doctor option that writes state other than `--fix`.
     pub refresh: bool,
@@ -204,6 +211,24 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
                 "crypt inspection failed: {error:#}"
             ))),
         }
+    }
+
+    // A repair rewrites the checkout state, so it runs before anything caches that state.
+    if opts.fix {
+        use crate::materialize::virtual_checkout::rebase::{self, Mode};
+        let mode = match (&opts.rebase_base, opts.can_prompt) {
+            (Some(revision), _) => Mode::Revision(revision),
+            (None, true) => Mode::Prompt,
+            (None, false) => Mode::Report,
+        };
+        let outcome =
+            rebase::rebase_missing(repo, None, &mode, false, &mut rebase::prompt_revision)?;
+        report.fixed.extend(
+            outcome
+                .rebased
+                .iter()
+                .map(|rebased| rebase::describe_rebased(rebased, false)),
+        );
     }
 
     // From here doctor only reads (a `--fix` rewrites exclude files, never a path that
