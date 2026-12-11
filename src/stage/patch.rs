@@ -105,7 +105,13 @@ fn run_with(
                 .map(|logical| routing.target_for(&logical))
         })
         .collect::<Result<Vec<_>>>()?;
-    super::acquire_paths(ctx, overlay, &selections, &mut entries)?;
+    super::acquire_paths(
+        ctx,
+        overlay,
+        &selections,
+        &mut entries,
+        &mut Default::default(),
+    )?;
     for path in &selections {
         let logical = routing.logical_path_for(path)?;
         ensure!(

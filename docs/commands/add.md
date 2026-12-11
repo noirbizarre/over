@@ -75,8 +75,23 @@ with an explicit overlay, acquire eligible unowned files. They skip files owned 
 other overlays; directly naming another owner's file fails. New files remain ordinary
 files and are staged at their canonical source paths, including with `--crypt`.
 Unstaging or resetting an acquired file does not release its ownership. Unapply
-the association when removing its ownership. Existing exclusive checkout deployments
-retain their previous addition-discovery behavior.
+the association when removing its ownership.
+
+`over add` is the only command that lists files in a checkout to find new ones, and
+only below the paths you name. Every other command reads tracked paths. When it lists
+a directory, `over add`:
+
+- skips files that the overlay's `.overignore` rules or the source repository's
+  `.gitignore` rules exclude, unless you name the file itself;
+- does not enter a directory that contains `.git` (a clone or a linked worktree). Its
+  files belong to that repository, so `over add` prints
+  `skipped nested repository '<path>'` and suggests `over git mount` or `over git add`
+  to record the repository itself. It prints no message for a repository the overlay
+  already declares;
+- fails when you name a file inside such a repository directly.
+
+This also applies to existing exclusive checkout deployments, which no longer
+discover target additions anywhere else.
 
 ```sh
 over add --overlay workspace/client /etc/client/config.toml

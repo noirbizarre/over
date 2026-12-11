@@ -9,17 +9,13 @@ use git2::{IndexEntryExtendedFlag, Oid, Repository};
 
 use crate::actions::git::diff::{Comparison, Scratch, View};
 use crate::actions::symlink::LinkType;
-use crate::desired::{CheckoutScope, DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
+use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
 use crate::materialize::virtual_checkout::snapshot::{canonical_entry, target_content};
 use crate::materialize::virtual_checkout::{git as vc, state};
 use crate::materialize::{Materializer, PartialFileMaterializer, SymlinkMaterializer};
 use crate::overlays::MaterializationKind;
 use crate::overlays::mapping;
 use crate::plan::actual::{self, ActualState};
-
-#[cfg(test)]
-#[path = "git_target_tests.rs"]
-mod target_files_tests;
 
 type Entries = BTreeMap<PathBuf, (Oid, i32)>;
 
@@ -538,6 +534,9 @@ fn source_virtual_comparisons(
     base_entries.retain(|path, _| owns(path));
     let index = repo.index()?;
     let mut index_entries = Entries::new();
+    // Paths the user explicitly admitted without staging content: intent-to-add
+    // reservations, and leaves `over add` recorded in a projected checkout.
+    let mut admitted = BTreeSet::new();
     for item in index.iter() {
         let path = git_path(&item.path)?;
         if owns(&path) {
@@ -549,6 +548,7 @@ fn source_virtual_comparisons(
             // Intent-to-add reserves an index path, not a staged empty blob.
             // Its target content must remain an unstaged new-file addition.
             if IndexEntryExtendedFlag::from_bits_truncate(item.flags_extended).is_intent_to_add() {
+                admitted.insert(path);
                 continue;
             }
             if vc::is_supported_mode(item.mode) {
@@ -572,22 +572,31 @@ fn source_virtual_comparisons(
             path.display()
         );
     }
+    let mut head_entries = vc::tracked_entries(&head)?;
+    head_entries.retain(|path, _| owns(path));
+    // Only tracked paths are compared; target files Git does not track are never
+    // discovered by listing the target.
+    admitted.extend(
+        scope
+            .projection
+            .iter()
+            .flat_map(|leaves| leaves.iter())
+            .map(|leaf| managed.join(leaf)),
+    );
     let paths: BTreeSet<_> = base_entries
         .keys()
         .chain(index_entries.keys())
+        .chain(head_entries.keys())
         .cloned()
+        .chain(admitted)
         .collect();
     let mut comparisons = Vec::new();
     for &view in views {
         let scratch = Scratch::new(&repo)?;
-        let left_entries = if view == View::Staged {
-            &base_entries
-        } else {
-            &index_entries
-        };
-        let left = vc::build_content_tree(&scratch.repo, left_entries)?.id();
         let mut right_entries = Entries::new();
+        let left_entries;
         if view == View::Staged {
+            left_entries = base_entries.clone();
             right_entries.clone_from(&index_entries);
         } else {
             ensure!(
@@ -598,13 +607,7 @@ fn source_virtual_comparisons(
                 "virtual checkout '{}' is not an ordinary directory",
                 entry.target.display()
             );
-            let mut candidates = paths.clone();
-            candidates.extend(
-                target_files_scoped(&entry.target, &scope, &entry.access, selection, source)?
-                    .into_iter()
-                    .map(|path| managed.join(path)),
-            );
-            for path in candidates {
+            for path in paths.iter().cloned() {
                 let relative = path.strip_prefix(&managed)?;
                 if !owns(&path) || !scope.owns_target(relative) {
                     continue;
@@ -635,7 +638,12 @@ fn source_virtual_comparisons(
                     right_entries.insert(path, canonical);
                 }
             }
+            // Commits newer than the base are in the index but not in the target
+            // yet, so they are not part of what the target held before local edits.
+            left_entries =
+                vc::staged_baseline(&base_entries, &head_entries, &index_entries, &right_entries);
         }
+        let left = vc::build_content_tree(&scratch.repo, &left_entries)?.id();
         let right = vc::build_content_tree(&scratch.repo, &right_entries)?.id();
         // Both trees hold only owned paths, so equal ids mean Git would print
         // nothing; without this skip every unchanged checkout floods the
@@ -736,47 +744,6 @@ fn generated_comparisons(
         });
     }
     Ok(comparisons)
-}
-
-#[cfg(test)]
-fn target_files(
-    root: &Path,
-    scope: &CheckoutScope,
-    access: &crate::target_fs::Access,
-) -> Result<Vec<PathBuf>> {
-    target_files_scoped(root, scope, access, None, root)
-}
-
-fn target_files_scoped(
-    root: &Path,
-    scope: &CheckoutScope,
-    access: &crate::target_fs::Access,
-    selection: Option<&crate::reporting::Paths>,
-    source: &Path,
-) -> Result<Vec<PathBuf>> {
-    let mut scope = scope.clone();
-    // The entry carries invocation/rule access; legacy scopes may still have default access.
-    *scope.access = access.clone();
-    let mut files = Vec::new();
-    for (path, metadata) in vc::walk_owned_target_entries(root, &scope)? {
-        let relative = path.strip_prefix(root)?;
-        if selection
-            .is_some_and(|selection| !selection.matches(Some(&source.join(relative)), Some(&path)))
-        {
-            continue;
-        }
-        // Following a newly added link would include content outside ownership;
-        // silently dropping it would disguise an unsupported target change.
-        ensure!(
-            metadata.is_file() || metadata.is_dir(),
-            "unsupported virtual checkout target entry '{}'",
-            path.display()
-        );
-        if metadata.is_file() {
-            files.push(path.strip_prefix(root)?.to_path_buf());
-        }
-    }
-    Ok(files)
 }
 
 #[cfg(test)]

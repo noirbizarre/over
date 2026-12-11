@@ -1258,7 +1258,7 @@ fn virtual_checkouts_share_target_access_across_apply_inspection_sync_and_unappl
 #[rstest::rstest]
 #[case(false)]
 #[case(true)]
-fn privileged_checkout_diffs_enumerate_projected_and_legacy_targets_without_mutation(
+fn privileged_checkout_diffs_read_tracked_paths_of_projected_and_legacy_targets_without_mutation(
     #[case] legacy: bool,
 ) {
     let fixture = Fixture::new();
@@ -1306,7 +1306,8 @@ fn privileged_checkout_diffs_enumerate_projected_and_legacy_targets_without_muta
         .clone();
     let output = String::from_utf8(output).unwrap();
     assert!(output.contains("+local edit"), "{output}");
-    assert_eq!(output.contains("+target addition"), legacy, "{output}");
+    // Even a pre-projection deployment never lists its target to discover additions.
+    assert!(!output.contains("+target addition"), "{output}");
     assert_eq!(fixture.starts(), 0);
     assert_eq!(fs::read(&state_path).unwrap(), state);
     assert_eq!(fs::read(fixture.source.join(".git/index")).unwrap(), index);

@@ -38,6 +38,57 @@ fn projection_boundary(entry: &DesiredEntry, path: &Path) -> bool {
         })
 }
 
+/// A directory holding `.git` is another repository's working tree (a clone or a
+/// linked worktree). Its files belong to that repository's history, so `over add`
+/// never walks into it; it is recorded with `over git mount` or `over git add`.
+fn is_nested_repository(item: &walkdir::DirEntry) -> bool {
+    item.file_type().is_dir() && item.path().join(".git").symlink_metadata().is_ok()
+}
+
+/// The source repository's `.gitignore` rules, applied to files `over add` finds by
+/// walking a directory. The overlay's own `.overignore` rules do not read them.
+struct GitIgnore(Option<git2::Repository>);
+
+impl GitIgnore {
+    fn open(root: &Path) -> Self {
+        Self(git2::Repository::open(root).ok())
+    }
+
+    /// `source` is the path the file would have inside the source repository.
+    fn excludes(&self, source: &Path, is_directory: bool) -> bool {
+        let Some(repo) = &self.0 else {
+            return false;
+        };
+        let Some(relative) = repo
+            .workdir()
+            .and_then(|workdir| source.strip_prefix(workdir).ok())
+        else {
+            return false;
+        };
+        let mut relative = relative.to_path_buf();
+        if is_directory {
+            // A trailing separator marks a directory for patterns such as `.venv/`.
+            relative.push("");
+        }
+        repo.is_path_ignored(&relative).unwrap_or(false)
+    }
+}
+
+/// Tell the user which nested repositories were left out. A repository the overlay
+/// already declares is recorded, so it needs no hint.
+fn report_nested_repositories(
+    nested: &BTreeSet<PathBuf>,
+    declared: &BTreeSet<PathBuf>,
+) -> Result<()> {
+    for path in nested.iter().filter(|path| !declared.contains(*path)) {
+        crate::ui::warn(format!(
+            "skipped nested repository '{}'; run `over git mount` or `over git add` to record it",
+            path.display()
+        ))?;
+    }
+    Ok(())
+}
+
 /// Selections that checkout staging did not consume.
 #[derive(Debug, Default)]
 pub struct Ingestion {
@@ -127,6 +178,13 @@ fn add_blocking_with(
     }
     let routing = overlay.resolve_mappings(ctx)?;
     let policy = crate::overlays::ignore::SourcePolicy::new(&ctx.repository.root, overlay)?;
+    let mut nested = BTreeSet::new();
+    let git_ignore = GitIgnore::open(&ctx.repository.root);
+    let declared: BTreeSet<_> = tree
+        .entries()
+        .iter()
+        .map(|entry| entry.target.clone())
+        .collect();
     let selections = selections
         .iter()
         .map(|path| {
@@ -135,7 +193,7 @@ fn add_blocking_with(
                 .map(|logical| routing.target_for(&logical))
         })
         .collect::<Result<Vec<_>>>()?;
-    acquire_paths(ctx, overlay, &selections, &mut entries)?;
+    acquire_paths(ctx, overlay, &selections, &mut entries, &mut nested)?;
     let mut remaining = BTreeSet::new();
     for path in &selections {
         let logical = routing.logical_path_for(path)?;
@@ -170,9 +228,16 @@ fn add_blocking_with(
                 .min_depth(1)
                 .into_iter()
                 .filter_entry(|item| {
+                    if is_nested_repository(item) {
+                        nested.insert(item.path().to_path_buf());
+                        return false;
+                    }
                     !item.path().starts_with(&overlay.root)
                         && routing.logical_path_for(item.path()).is_ok_and(|logical| {
-                            policy.includes(&overlay.root.join(logical), item.file_type().is_dir())
+                            let source = overlay.root.join(logical);
+                            let is_directory = item.file_type().is_dir();
+                            policy.includes(&source, is_directory)
+                                && !git_ignore.excludes(&source, is_directory)
                         })
                 })
             {
@@ -190,14 +255,27 @@ fn add_blocking_with(
             }
         }
     }
-    stage_entries(&entries, &selections, true, overlay, preserve_staged)?;
+    nested.extend(stage_entries(
+        &entries,
+        &selections,
+        true,
+        overlay,
+        preserve_staged,
+    )?);
     if !ctx.dry_run {
         // Reserve after preflight but before index publication; reset cannot transfer ownership.
         for entry in &entries {
             state::reserve(entry)?;
         }
-        stage_entries(&entries, &selections, false, overlay, preserve_staged)?;
+        nested.extend(stage_entries(
+            &entries,
+            &selections,
+            false,
+            overlay,
+            preserve_staged,
+        )?);
     }
+    report_nested_repositories(&nested, &declared)?;
     let (copied, linked) = remaining
         .into_iter()
         .partition(|path| unapplied.iter().any(|entry| within_unapplied(entry, path)));
@@ -213,7 +291,7 @@ pub(crate) fn reserve_inputs(ctx: &Ctx, overlay: &Overlay, selections: &[PathBuf
         .filter(|entry| entry.intent.is_virtual_checkout())
         .cloned()
         .collect();
-    acquire_paths(ctx, overlay, selections, &mut entries)?;
+    acquire_paths(ctx, overlay, selections, &mut entries, &mut BTreeSet::new())?;
     for entry in &entries {
         state::reserve(entry)?;
     }
@@ -226,9 +304,11 @@ pub(crate) fn acquire_paths(
     overlay: &Overlay,
     selections: &[PathBuf],
     entries: &mut [DesiredEntry],
+    nested: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
     let routing = overlay.resolve_mappings(ctx)?;
     let policy = crate::overlays::ignore::SourcePolicy::new(&ctx.repository.root, overlay)?;
+    let git_ignore = GitIgnore::open(&ctx.repository.root);
     for selection in selections {
         let recursive = selection.is_dir();
         let candidates = if recursive {
@@ -237,10 +317,17 @@ pub(crate) fn acquire_paths(
                 .min_depth(1)
                 .into_iter()
                 .filter_entry(|item| {
+                    if is_nested_repository(item) {
+                        nested.insert(item.path().to_path_buf());
+                        return false;
+                    }
                     !item.file_type().is_symlink()
                         && !item.path().starts_with(&overlay.root)
                         && routing.logical_path_for(item.path()).is_ok_and(|logical| {
-                            policy.includes(&overlay.root.join(logical), item.file_type().is_dir())
+                            let source = overlay.root.join(logical);
+                            let is_directory = item.file_type().is_dir();
+                            policy.includes(&source, is_directory)
+                                && !git_ignore.excludes(&source, is_directory)
                         })
                 })
             {
@@ -298,17 +385,28 @@ pub(crate) fn acquire_paths(
                 );
                 continue;
             }
+            let mut inside_repository = false;
             for ancestor in path
                 .ancestors()
                 .skip(1)
                 .take_while(|parent| *parent != entry.target)
             {
-                ensure!(
-                    !ancestor.join(".git").try_exists()? && !ancestor.join(".git").is_symlink(),
-                    "cannot acquire '{}' inside atomic Git repository '{}'",
-                    path.display(),
-                    ancestor.display()
-                );
+                if ancestor.join(".git").try_exists()? || ancestor.join(".git").is_symlink() {
+                    // A directory selection skips another repository's files; naming
+                    // one of them explicitly is a mistake worth reporting.
+                    ensure!(
+                        recursive,
+                        "cannot acquire '{}' inside atomic Git repository '{}'",
+                        path.display(),
+                        ancestor.display()
+                    );
+                    nested.insert(ancestor.to_path_buf());
+                    inside_repository = true;
+                    break;
+                }
+            }
+            if inside_repository {
+                continue;
             }
             scope
                 .projection
@@ -327,7 +425,7 @@ fn stage_entries(
     dry_run: bool,
     overlay: &Overlay,
     preserve_staged: bool,
-) -> Result<()> {
+) -> Result<BTreeSet<PathBuf>> {
     stage_entries_with(
         entries,
         selections,
@@ -339,6 +437,7 @@ fn stage_entries(
     )
 }
 
+/// Returns the nested repositories left out of staging, so callers can tell the user.
 fn stage_entries_with(
     entries: &[DesiredEntry],
     selections: &[PathBuf],
@@ -347,11 +446,12 @@ fn stage_entries_with(
     preserve_staged: bool,
     record_for: &impl Fn(&DesiredEntry) -> Result<Option<state::VirtualCheckoutRecord>>,
     source_entry: &impl Fn(&git2::Repository, &Path) -> Result<Option<(git2::Oid, i32)>>,
-) -> Result<()> {
+) -> Result<BTreeSet<PathBuf>> {
     // One in-memory index per repository prevents sibling units from overwriting
     // each other's changes; write only after every selected unit passes preflight.
     let mut repositories: BTreeMap<PathBuf, (git2::Repository, git2::Index)> = BTreeMap::new();
     let mut originals = BTreeMap::new();
+    let mut nested_repositories = BTreeSet::new();
     for entry in entries {
         if !selections
             .iter()
@@ -398,7 +498,34 @@ fn stage_entries_with(
         // not publish target blobs to the source just to validate a dry run.
         let scratch = Scratch::new(repo)?;
         let mut candidates: BTreeSet<_> = tracked.keys().cloned().collect();
-        candidates.extend(git::walk_owned_files(&entry.target, &scope)?);
+        // Untracked files are discovered only below the paths the user named, so a
+        // large unrelated tree (or a nested repository) is never read.
+        let ignored = |relative: &Path, is_directory: bool| -> Result<bool> {
+            let mut path = managed.join(relative);
+            if is_directory {
+                // A trailing separator marks a directory for patterns such as `.venv/`,
+                // which would not match a path that does not exist in the source worktree.
+                path.push("");
+            }
+            Ok(repo.is_path_ignored(&path)?)
+        };
+        for selection in selections {
+            let start = if let Ok(relative) = selection.strip_prefix(&entry.target) {
+                relative
+            } else if entry.target.starts_with(selection) {
+                Path::new("")
+            } else {
+                continue;
+            };
+            let found = git::untracked_files_below(&entry.target, &scope, start, &ignored)?;
+            candidates.extend(found.files);
+            nested_repositories.extend(
+                found
+                    .nested_repositories
+                    .into_iter()
+                    .map(|relative| entry.target.join(relative)),
+            );
+        }
         for indexed in index.iter() {
             let path = PathBuf::from(std::str::from_utf8(&indexed.path)?);
             if let Ok(relative) = path.strip_prefix(&managed)
@@ -538,7 +665,7 @@ fn stage_entries_with(
             lock.publish(&path, &bytes)?;
         }
     }
-    Ok(())
+    Ok(nested_repositories)
 }
 
 fn checkout_entries(

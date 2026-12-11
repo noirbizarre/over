@@ -343,7 +343,13 @@ Only paths tracked in the overlay's recorded base, current source HEAD or source
 index are inspected. Status does not crawl the target for additions: unrelated
 target files and mounted repositories' own files are ignored. Explicitly tracked
 overlay files inside a mounted repository are still checked. Use `over add` to
-select target additions for the overlay; `over diff` can preview them.
+select target additions for the overlay. `over sync`, `over diff`, `over commit`
+and `over unapply` read the same tracked paths and never list the target either.
+
+A file added to the source repository after the checkout was made is not a
+change in the target until the checkout receives it: it is not reported as a
+deleted file. Unstaged changes are edits made in the target to what it held when
+last synchronized, or to what you staged.
 
 | Status | Meaning |
 |--------|---------|

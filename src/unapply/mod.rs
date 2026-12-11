@@ -776,7 +776,15 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
         let tracked = git::scoped_entries(&repo, &base, &managed, &scope)?;
         // Revalidate in the same Git-content domain as status, including ignored modes.
         anyhow::ensure!(
-            git::diff_canonical_target(&repo, &managed, &target, &tracked, &scope)?.is_empty(),
+            git::diff_canonical_target(
+                &repo,
+                &managed,
+                &target,
+                &tracked,
+                &Default::default(),
+                &scope
+            )?
+            .is_empty(),
             "checkout changed while removing '{}'",
             target.display()
         );

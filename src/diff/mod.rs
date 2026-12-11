@@ -1458,7 +1458,18 @@ mod tests {
         materialize_and_record_virtual_checkout(td.path(), target.path()).await;
 
         fs::remove_file(target.path().join("b.txt")).unwrap();
+        // Only an admitted path is reported as added: an untracked file is never
+        // discovered, so the path is reserved with intent-to-add in the source.
+        fs::write(td.path().join("new.txt"), "new").unwrap();
+        let output = std::process::Command::new("git")
+            .current_dir(td.path())
+            .args(["add", "--intent-to-add", "new.txt"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
         fs::write(target.path().join("new.txt"), "new").unwrap();
+        // This untracked sibling must not appear at all.
+        fs::write(target.path().join("untracked.txt"), "untracked").unwrap();
 
         let entry = virtual_checkout_entry(target.path().to_path_buf(), td.path().to_path_buf());
         let change = classify_virtual_checkout(&entry).unwrap();
