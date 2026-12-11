@@ -1,7 +1,8 @@
+use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
-use choisir::{DefaultDisplay, PromptLayout};
+use choisir::{DefaultDisplay, PromptLayout, SearchMode};
 use clap::Args;
 use dirs::home_dir;
 
@@ -168,7 +169,209 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .await?;
     }
 
-    ingest(&overlay, &ctx, &resolved).await
+    let interactive =
+        !args.dry_run && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let mut terminal = Terminal;
+    let chooser: Option<&mut dyn Choose> = if interactive {
+        Some(&mut terminal)
+    } else {
+        None
+    };
+    add_selection(&ctx, &overlay, resolved, chooser, args.dry_run).await
+}
+
+/// Asks which of several items to keep. `defaults` are the pre-checked positions.
+pub trait Choose {
+    fn choose(&mut self, prompt: &str, labels: &[String], defaults: &[usize])
+    -> Result<Vec<usize>>;
+}
+
+/// The answers come from the user's terminal.
+struct Terminal;
+
+impl Choose for Terminal {
+    fn choose(
+        &mut self,
+        prompt: &str,
+        labels: &[String],
+        defaults: &[usize],
+    ) -> Result<Vec<usize>> {
+        Prompts::default()
+            .multi_select()
+            .search(SearchMode::Typeahead)
+            .with_prompt(prompt)
+            .items(labels.iter().map(String::as_str).enumerate())
+            .defaults(defaults)
+            .interact()
+            .map_err(|e| anyhow!("selection cancelled: {}", e))
+    }
+}
+
+/// Add `selections` to the overlay, asking `chooser` about nested repositories first.
+///
+/// Without a `chooser` nothing is asked: repositories the overlay does not declare are
+/// reported and skipped, so a script never waits for an answer.
+pub async fn add_selection(
+    ctx: &crate::exec::Ctx,
+    overlay: &crate::overlays::Overlay,
+    selections: Vec<PathBuf>,
+    chooser: Option<&mut dyn Choose>,
+    dry_run: bool,
+) -> Result<()> {
+    let nested = resolve_nested_repositories(ctx, overlay, selections, chooser).await?;
+    ingest(&nested.overlay, &nested.ctx, &nested.selections).await?;
+    if nested.touched && !dry_run {
+        // Hide the added files from each repository's `git status`, as `over git add` does.
+        let desired = crate::desired::DesiredTree::build_own(&nested.ctx, &nested.overlay)?;
+        crate::git_exclude::reconcile_desired(&desired)?;
+    }
+    Ok(())
+}
+
+/// The selection, overlay and context once nested repositories have been decided.
+struct NestedOutcome {
+    selections: Vec<PathBuf>,
+    overlay: crate::overlays::Overlay,
+    ctx: crate::exec::Ctx,
+    /// Whether files inside a nested repository were selected.
+    touched: bool,
+}
+
+/// A repository inside a checkout is the user's call: track it (mount it) so its untracked
+/// files can be added, or leave it and everything in it alone.
+///
+async fn resolve_nested_repositories(
+    ctx: &crate::exec::Ctx,
+    overlay: &crate::overlays::Overlay,
+    selections: Vec<PathBuf>,
+    chooser: Option<&mut dyn Choose>,
+) -> Result<NestedOutcome> {
+    let unchanged = |selections| NestedOutcome {
+        selections,
+        overlay: overlay.clone(),
+        ctx: ctx.clone(),
+        touched: false,
+    };
+    let found = {
+        let (ctx, overlay, selections) = (ctx.clone(), overlay.clone(), selections.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::stage::nested::discover(&ctx, &overlay, &selections)
+        })
+        .await??
+    };
+    if found.is_empty() {
+        return Ok(unchanged(selections));
+    }
+    let Some(chooser) = chooser else {
+        for repository in found.iter().filter(|repository| !repository.declared) {
+            ui::warn(format!(
+                "skipped nested repository '{}'; run `over add` in a terminal to be asked, or `over git mount` to track it",
+                repository.path.display()
+            ))
+            .ok();
+        }
+        return Ok(unchanged(selections));
+    };
+
+    // One question for every repository found, so a directory of many clones is quick to answer.
+    let labels: Vec<String> = found
+        .iter()
+        .map(|repository| {
+            let name = crate::utils::short_path(&repository.path.to_string_lossy());
+            if repository.declared {
+                format!("{name} (tracked)")
+            } else {
+                name
+            }
+        })
+        .collect();
+    let defaults: Vec<usize> = found
+        .iter()
+        .enumerate()
+        .filter(|(_, repository)| repository.declared || !repository.files.is_empty())
+        .map(|(index, _)| index)
+        .collect();
+    let chosen = chooser.choose(
+        "Track these repositories? Unselected ones and their files are skipped",
+        &labels,
+        &defaults,
+    )?;
+    let (tracked, skipped): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .enumerate()
+        .partition(|(index, _)| chosen.contains(index));
+    let tracked: Vec<_> = tracked
+        .into_iter()
+        .map(|(_, repository)| repository)
+        .collect();
+    let skipped: Vec<_> = skipped
+        .into_iter()
+        .map(|(_, repository)| repository)
+        .collect();
+    let mut selections = selections;
+    selections.retain(|path| !skipped.iter().any(|repository| repository.contains(path)));
+
+    // Mounting changes the overlay's descriptor, so load it again before listing files.
+    let mut overlay = overlay.clone();
+    let mut ctx = ctx.clone();
+    let undeclared: Vec<_> = tracked
+        .iter()
+        .filter(|repository| !repository.declared)
+        .collect();
+    for repository in &undeclared {
+        let git_repo = git2::Repository::open(&repository.path)
+            .with_context(|| format!("failed to open '{}'", repository.path.display()))?;
+        super::git::mount::mount_repository(&ctx.repository, &overlay, &git_repo, &ctx.root, false)
+            .await?;
+    }
+    if !undeclared.is_empty() {
+        overlay = ctx.repository.get(&overlay.name)?;
+        ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
+    }
+
+    // Its explicit files are added as named; the rest is the user's to pick.
+    selections.retain(|path| !tracked.iter().any(|repository| repository.contains(path)));
+    for repository in &tracked {
+        selections.extend(repository.files.iter().cloned());
+        let candidates = {
+            let (ctx, overlay, repository) = (ctx.clone(), overlay.clone(), repository.clone());
+            tokio::task::spawn_blocking(move || {
+                crate::stage::nested::untracked_files(&ctx, &overlay, &repository)
+            })
+            .await??
+        };
+        let candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|path| !repository.files.contains(path))
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let labels: Vec<String> = candidates
+            .iter()
+            .map(|path| {
+                path.strip_prefix(&repository.path)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        let picked = chooser.choose(
+            &format!(
+                "Add files from {} (not tracked by the repository)",
+                crate::utils::short_path(&repository.path.to_string_lossy())
+            ),
+            &labels,
+            &[],
+        )?;
+        selections.extend(picked.into_iter().map(|index| candidates[index].clone()));
+    }
+    Ok(NestedOutcome {
+        selections,
+        overlay,
+        ctx,
+        touched: !tracked.is_empty(),
+    })
 }
 
 /// Keep both add frontends on the same preflight and symlink import path.

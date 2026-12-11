@@ -79,16 +79,42 @@ the association when removing its ownership.
 
 `over add` is the only command that lists files in a checkout to find new ones, and
 only below the paths you name. Every other command reads tracked paths. When it lists
-a directory, `over add`:
+a directory, `over add` skips files that the overlay's `.overignore` rules or the
+source repository's own ignore rules (`.gitignore` files and `.git/info/exclude`)
+exclude, unless you name the file itself. The user-level global ignore file is not
+applied, because it usually hides personal files such as `mise.toml` that an overlay
+exists to manage.
 
-- skips files that the overlay's `.overignore` rules or the source repository's
-  `.gitignore` rules exclude, unless you name the file itself;
-- does not enter a directory that contains `.git` (a clone or a linked worktree). Its
-  files belong to that repository, so `over add` prints
-  `skipped nested repository '<path>'` and suggests `over git mount` or `over git add`
-  to record the repository itself. It prints no message for a repository the overlay
-  already declares;
-- fails when you name a file inside such a repository directly.
+### Repositories inside a checkout
+
+A directory that contains `.git` (a clone, a linked worktree, or a workspace that
+holds a bare repository and its worktrees) is another repository. Its own files
+belong to its history, so `over add` never adds them. The overlay can still own the
+files that repository does not track, such as `project/.config/mise.toml`, provided
+the repository is tracked by the overlay (a `git:` entry, see
+[`over git mount`](over-git-mount.md)).
+
+In a terminal, `over add` asks about the repositories it finds:
+
+1. One list shows every repository below the paths you named. Repositories the
+   overlay already tracks, and repositories that contain a file you named, are
+   checked. Unchecked repositories and everything in them are skipped.
+2. A checked repository the overlay does not track yet is mounted with the
+   properties `over git mount` pre-selects (URL, branch, worktree settings), and a
+   summary is printed. Run `over git mount` inside the repository to choose the
+   properties yourself.
+3. For each checked repository, a second list offers its untracked files: files the
+   repository does not track, that its own ignore rules do not hide, and that the
+   overlay does not already own. Nothing is pre-selected. For a workspace with a bare
+   repository, the files beside its worktrees are listed. The files you select are
+   added, and the repository's `.git/info/exclude` is updated so they no longer
+   appear in its `git status`.
+
+A file you name inside a repository is added without a file list, after the repository
+is tracked. Without a terminal, or with `--dry-run`, nothing is asked: repositories
+the overlay does not track are reported and skipped, and `over add` exits normally.
+Naming a file inside an untracked repository without a terminal fails and tells you
+to run `over git mount`.
 
 This also applies to existing exclusive checkout deployments, which no longer
 discover target additions anywhere else.

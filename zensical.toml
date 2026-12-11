@@ -128,6 +128,7 @@ nav = [
     { "032: Host context and deployment" = "adr/032-host-context-is-distinct-from-deployment-selection.md" },
     { "033: Shared sudo session" = "adr/033-share-invocation-scoped-sudo-between-target-effects-and-explicit-hooks.md" },
     { "034: Applied overlays cache" = "adr/034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md" },
+    { "035: Tracked paths only" = "adr/035-checkout-commands-read-tracked-paths-and-only-add-lists-new-files.md" },
   ] },
 ]
 

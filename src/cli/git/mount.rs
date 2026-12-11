@@ -84,9 +84,24 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         tracing::debug!(?overlay, "resolved overlay");
     }
 
-    // Compute relative path from overlay target to repo root (not worktree)
     let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
-    let rel_path = repo_relative_path(&over_repo, &overlay, &root, &repo_root)?;
+    mount_repository(&over_repo, &overlay, &git_repo, &root, true).await
+}
+
+/// Record `git_repo` in the overlay's `git:` entries and associate it with the overlay.
+///
+/// `interactive` asks which properties to export; otherwise the properties that
+/// `over git mount` pre-selects are exported without a prompt.
+pub(crate) async fn mount_repository(
+    over_repo: &Repository,
+    overlay: &overlays::Overlay,
+    git_repo: &git2::Repository,
+    root: &Path,
+    interactive: bool,
+) -> Result<()> {
+    let repo_root = main_repo_root(git_repo)?;
+    // Compute relative path from overlay target to repo root (not worktree)
+    let rel_path = repo_relative_path(over_repo, overlay, root, &repo_root)?;
     let rel_path_str = rel_path
         .to_str()
         .ok_or_else(|| anyhow!("repository path is not valid UTF-8"))?;
@@ -184,10 +199,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             for name in wt_names.iter().filter_map(|r| r.ok().flatten()) {
                 // Resolve each worktree to its checked-out branch
                 let branch =
-                    resolve_worktree_branch(&git_repo, name).unwrap_or_else(|| name.to_string());
+                    resolve_worktree_branch(git_repo, name).unwrap_or_else(|| name.to_string());
 
                 // Detect per-worktree config entries
-                let wt_config = read_worktree_config(&git_repo, name);
+                let wt_config = read_worktree_config(git_repo, name);
 
                 wt_map.insert(
                     name.to_string(),
@@ -308,21 +323,25 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             })
             .collect();
 
-        let prompts = Prompts::default();
-        let selections = prompts
-            .multi_select()
-            .search(SearchMode::Typeahead)
-            .with_prompt("Select properties to export to overlay config")
-            .items(labels.iter().copied().enumerate())
-            .defaults(
-                &defaults
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, selected)| selected.then_some(index))
-                    .collect::<Vec<_>>(),
-            )
-            .interact()
-            .map_err(|e| anyhow!("selection cancelled: {}", e))?;
+        let default_indexes: Vec<usize> = defaults
+            .iter()
+            .enumerate()
+            .filter_map(|(index, selected)| selected.then_some(index))
+            .collect();
+        let selections = if interactive {
+            let prompts = Prompts::default();
+            prompts
+                .multi_select()
+                .search(SearchMode::Typeahead)
+                .with_prompt("Select properties to export to overlay config")
+                .items(labels.iter().copied().enumerate())
+                .defaults(&default_indexes)
+                .interact()
+                .map_err(|e| anyhow!("selection cancelled: {}", e))?
+        } else {
+            // Unattended mounting takes the properties `over git mount` pre-selects.
+            default_indexes
+        };
 
         if selections.is_empty() {
             ui::info(format!(
@@ -439,7 +458,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     // ── Write overlay name to git config ─────────────────────────────────
 
-    set_overlay_config(&git_repo, &overlay.name)?;
+    set_overlay_config(git_repo, &overlay.name)?;
     ui::info(format!(
         "{} {} {}",
         emojis::checkmark(),
