@@ -7,6 +7,9 @@
 //! Reapplying can initialize an existing directory against current source HEAD,
 //! resolving collisions, but cannot reconstruct its previous base. Restore
 //! matching state from backup when recovering that historical association.
+//!
+//! A base commit removed from the source repository is the one case where only
+//! `base_oid` is lost: [`super::rebase`] lets the user choose a new one.
 
 use std::collections::HashMap;
 use std::path::Path;

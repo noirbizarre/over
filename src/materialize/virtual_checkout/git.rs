@@ -225,6 +225,41 @@ pub(crate) fn relative_index_path(bytes: &[u8], managed: &Path) -> Result<Option
         .transpose()
 }
 
+/// The base commit recorded for a virtual checkout is gone from its source
+/// repository (rebase, amend, squash merge, `git gc`). A dedicated type lets
+/// callers that may repair the record (`apply`, `doctor --fix`) tell this case
+/// apart from every other Git failure, instead of matching on message text.
+#[derive(Debug)]
+pub(crate) struct MissingBaseCommit {
+    pub oid: String,
+    pub repository: PathBuf,
+    source: git2::Error,
+}
+
+impl std::fmt::Display for MissingBaseCommit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let repository = self.repository.display();
+        // The message is the only guidance a read-only command can give, so it
+        // names both the recovery of the commit and the ways to pick a new base.
+        write!(
+            f,
+            "base commit '{oid}' no longer exists in the source repository {repository}\n  \
+             A rebase, an amend, a squash merge or `git gc` usually removes it.\n  \
+             To recover it, search `git -C {repository} reflog --all` or \
+             `git -C {repository} fsck --lost-found`.\n  \
+             To choose a new base instead, run `over apply` in a terminal, \
+             `over apply --rebase-base <REV>`, or `over doctor --fix`.",
+            oid = self.oid,
+        )
+    }
+}
+
+impl std::error::Error for MissingBaseCommit {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
 /// The tree to materialize/compare against: the commit at `base_oid` if
 /// one is already recorded (an existing virtual checkout), else the
 /// source repository's current `HEAD` (first-time materialization).
@@ -236,9 +271,23 @@ pub(crate) fn base_tree<'repo>(
         Some(raw) => {
             let oid = Oid::from_str(raw)
                 .with_context(|| format!("invalid stored virtual checkout base oid '{raw}'"))?;
-            let commit = repo.find_commit(oid).with_context(|| {
-                format!("base commit '{raw}' no longer exists in the source repository")
-            })?;
+            let commit = match repo.find_commit(oid) {
+                Ok(commit) => commit,
+                // Only a missing object is recoverable by choosing another base;
+                // any other failure (corruption, permissions) must stay visible.
+                Err(source) if source.code() == git2::ErrorCode::NotFound => {
+                    return Err(MissingBaseCommit {
+                        oid: raw.to_owned(),
+                        repository: repo.workdir().unwrap_or_else(|| repo.path()).to_path_buf(),
+                        source,
+                    }
+                    .into());
+                }
+                Err(source) => {
+                    return Err(anyhow::Error::new(source)
+                        .context(format!("failed to read base commit '{raw}'")));
+                }
+            };
             commit.tree().map_err(Into::into)
         }
         None => repo
@@ -2535,6 +2584,26 @@ mod tests {
         let bogus = "0".repeat(40);
         let err = base_tree(&repo, Some(&bogus)).unwrap_err();
         assert!(err.to_string().contains("no longer exists"));
+        // Callers that can repair the record rely on the type, not the wording.
+        assert!(err.downcast_ref::<MissingBaseCommit>().is_some());
+    }
+
+    #[test]
+    fn a_missing_base_commit_error_names_the_recovery_options() {
+        let td = TempDir::new().unwrap();
+        td.child("a.txt").write_str("a").unwrap();
+        let repo = init_committed_repo(td.path());
+        let bogus = "0".repeat(40);
+        let message = base_tree(&repo, Some(&bogus)).unwrap_err().to_string();
+        for hint in [
+            "git -C",
+            "reflog --all",
+            "fsck --lost-found",
+            "over apply --rebase-base <REV>",
+            "over doctor --fix",
+        ] {
+            assert!(message.contains(hint), "missing {hint:?} in {message}");
+        }
     }
 
     #[test]

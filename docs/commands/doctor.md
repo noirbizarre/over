@@ -13,7 +13,8 @@ Options:
   -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug            Toggle debug traces
       --no-uses          Skip dependency operations, retaining dependency data
-      --fix              Repair malformed git-exclude blocks (over's own corrupted markers only)
+      --fix              Repair malformed git-exclude blocks and checkouts whose base commit no longer exists
+      --rebase-base <REV>  With --fix, use this branch, tag or commit as the new base of checkouts whose base commit no longer exists
       --refresh          Inspect every overlay and rewrite the cached list of applied overlays
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
@@ -34,7 +35,7 @@ issue.
 |---|---|---|
 | Environment | doctor and repository encryption | Git on `PATH`, XDG state directory writability, and encryption-security diagnostics: effective attributes, required local filters, raw index/HEAD blobs, and bounded historical exposure. |
 | Overlay health | lint and status | Per-overlay warning/error summaries. |
-| XDG state | doctor | Stale or corrupt sync/virtual-checkout bookkeeping. |
+| XDG state | doctor | Stale or corrupt sync/virtual-checkout bookkeeping, and virtual checkouts whose recorded base commit no longer exists in the source repository (an error). |
 
 For example:
 
@@ -159,7 +160,11 @@ lock file next to it if needed. A refresh that cannot write reports an error und
 
 ## `--fix` {#fix}
 
-`--fix` repairs **only** a malformed `.git/info/exclude` block: unmatched
+`--fix` makes two repairs, and no others.
+
+### Malformed exclude blocks
+
+`--fix` repairs a malformed `.git/info/exclude` block: unmatched
 `# >>> over: exclude:<name> >>>` / `# <<< over: exclude:<name> <<<` marker lines.
 These do not self-heal on apply and remain errors until repaired.
 
@@ -172,3 +177,19 @@ Repair never fills in ordinary missing exclusions, reconciles well-formed drift,
 changes remotes/config, modifies managed content or prunes state records.
 Handwritten content and other overlay blocks are preserved. See
 [ADR-024](../adr/024-doctor-aggregates-diagnostics-and-repairs-only-its-own-corruption.md).
+
+### Checkouts whose base commit no longer exists
+
+Without `--fix`, doctor reports each virtual checkout of this collection whose
+recorded base commit is absent from its source repository, as an error, and changes
+nothing. With `--fix`, it gives such a checkout a new base, the same way
+[`over apply`](apply.md#a-virtual-checkout-whose-base-commit-was-removed) does:
+
+- In a terminal, it asks which `HEAD`, branch, tag or other revision to use.
+- With `--rebase-base <REV>`, it uses `REV` without asking. `--rebase-base` requires
+  `--fix`.
+- Without a terminal and without `--rebase-base`, it changes nothing and the error
+  remains.
+
+Only the recorded base changes. Each repair is listed under **Fixed**. Review
+`over diff` afterwards, because a different base changes what counts as a local edit.

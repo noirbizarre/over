@@ -28,6 +28,7 @@ Options:
       --no-uses              Skip dependency operations, retaining dependency data
       --skip <NAME_OR_GLOB>  Skip overlay deployment by canonical name or glob (repeatable; quote 'workspace/*')
   -i, --install              Run root and overlay install lifecycle hooks
+      --rebase-base <REV>    Use this branch, tag or commit as the new base of virtual checkouts whose base commit no longer exists
   -h, --help                 Print help
 ```
 
@@ -90,6 +91,44 @@ Options:
   so applying or unapplying one worktree preserves the others. Older unscoped
   overlay blocks are retained when migrating because their worktree ownership
   cannot be determined; remove obsolete patterns from those blocks manually.
+
+## A virtual checkout whose base commit was removed
+
+A virtual checkout records the commit of its source repository that its files were
+last synchronized with (its base). A rebase, an amend, a squash merge followed by
+branch deletion, or `git gc` can remove that commit. Without it, over cannot compare
+the checkout with its base, and planning stops with an error such as:
+
+```text
+base commit '843f0f2…' no longer exists in the source repository /home/me/.dotfiles
+```
+
+Before planning, `apply` finds the selected overlays' checkouts in this state and
+lets you choose a new base. Over cannot tell which commit the files correspond to,
+so it never picks one. Only the recorded base changes; target files, the source
+repository and every other part of the record stay as they are.
+
+- **In a terminal**, `apply` asks, for each affected checkout, to choose `HEAD`, a
+  local branch, a tag, or to type a commit hash or any other revision. The revision
+  must name a commit that contains the overlay's directory. It shows the chosen
+  commit and asks for confirmation. When several checkouts are affected, you can
+  use the same revision for all remaining ones. Cancelling a question stops `apply`
+  with an error and changes nothing.
+- **`--rebase-base <REV>`** uses `REV` for every affected checkout without asking,
+  so scripts and CI can repair them. An unknown revision, or one that does not
+  contain the overlay, is an error. Checkouts whose base commit exists are not
+  changed. It cannot be combined with `--read-only`.
+- **With `--no-prompt`, no terminal or `--read-only`**, `apply` changes nothing and
+  fails with the error above, which lists the recovery steps.
+- **`--dry-run`** prints which checkouts `--rebase-base` would change and writes
+  nothing. Without `--rebase-base`, it reports that a new base would be requested.
+
+A different base changes what over reports as local edits or as source updates.
+Review `over diff` before running `over commit` or `over sync`. To recover the
+original commit instead, search `git reflog --all` or `git fsck --lost-found` in the
+source repository; once it exists again, no repair is needed.
+[`over doctor`](doctor.md#fix) reports the same condition and can repair it with
+`--fix`.
 
 ## Consume a read-only source
 
