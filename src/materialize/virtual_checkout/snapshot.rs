@@ -1,5 +1,6 @@
 //! Read canonical checkout inputs without following links outside ownership.
 
+use std::fs;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, ensure};
@@ -187,7 +188,7 @@ pub(crate) fn target_content(
     Ok(None)
 }
 
-fn target_mode(metadata: &std::fs::Metadata) -> i32 {
+fn target_mode(metadata: &fs::Metadata) -> i32 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -222,14 +223,14 @@ mod tests {
             .unwrap()
             .set_bool("filter.broken.required", true)
             .unwrap();
-        std::fs::write(
+        fs::write(
             directory.path().join(".gitattributes"),
             "file filter=broken\n",
         )
         .unwrap();
         let target = directory.path().join("file");
-        std::fs::write(&target, b"canonical bytes").unwrap();
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&target, b"canonical bytes").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
         let expected = (repo.blob(b"canonical bytes").unwrap(), 0o100644);
         assert_eq!(
             canonical_target_entry(
@@ -244,7 +245,7 @@ mod tests {
             Some(expected)
         );
         // A real edit must run the required filter and fail, not silently hash raw bytes.
-        std::fs::write(&target, b"edited bytes").unwrap();
+        fs::write(&target, b"edited bytes").unwrap();
         assert!(
             canonical_target_entry(
                 &repo,

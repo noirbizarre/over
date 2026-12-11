@@ -1,5 +1,6 @@
 //! Target-only publication for immutable source consumers, without a deployment journal.
 
+use std::fs;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -199,7 +200,7 @@ pub(crate) fn validate_entries(ctx: &Context, entries: &[DesiredEntry]) -> Resul
 }
 
 fn validate_link_input(source: &Path) -> Result<()> {
-    match std::fs::metadata(source) {
+    match fs::metadata(source) {
         Ok(metadata) if !metadata.is_file() => return Ok(()),
         Ok(_) => {}
         // Explicit sidecars may deliberately create dangling links for a later hook.
@@ -211,7 +212,7 @@ fn validate_link_input(source: &Path) -> Result<()> {
     }
     // A key alone is insufficient: links consume the host worktree, not decrypted Git blobs.
     let mut prefix = Vec::new();
-    std::fs::File::open(source)
+    fs::File::open(source)
         .with_context(|| format!("cannot read mounted source '{}'", source.display()))?
         .take(crate::crypt::format::MAGIC.len() as u64)
         .read_to_end(&mut prefix)?;

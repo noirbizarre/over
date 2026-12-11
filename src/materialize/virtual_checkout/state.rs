@@ -12,6 +12,7 @@
 //! `base_oid` is lost: [`super::rebase`] lets the user choose a new one.
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -321,7 +322,7 @@ fn key_with(target: &Path, fs: &crate::target_fs::TargetFs) -> Result<String> {
 
 /// Lock order is ownership mutation, source index, then short state publication locks.
 /// Read-only commands never create this sentinel or acquire publication locks.
-pub(crate) fn mutation_guard() -> Result<std::fs::File> {
+pub(crate) fn mutation_guard() -> Result<fs::File> {
     let guard = raw_mutation_guard()?;
     let snapshot = state_file()?.inspect_blocking()?;
     let sources: std::collections::BTreeSet<_> = snapshot
@@ -342,10 +343,10 @@ pub(crate) fn mutation_guard() -> Result<std::fs::File> {
 }
 
 /// Lifecycle recovery must acquire ownership before inspecting or completing its persistent fence.
-pub(crate) fn raw_mutation_guard() -> Result<std::fs::File> {
+pub(crate) fn raw_mutation_guard() -> Result<fs::File> {
     let directory = XdgDirs::new()?.state_dir().to_path_buf();
-    std::fs::create_dir_all(&directory)?;
-    let file = std::fs::OpenOptions::new()
+    fs::create_dir_all(&directory)?;
+    let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
@@ -679,7 +680,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let target = temp.path().join("missing").join("target");
         let reserved = key_for(&target);
-        std::fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&target).unwrap();
         assert_eq!(reserved, key_for(&target));
         assert_eq!(reserved, target.canonicalize().unwrap().to_string_lossy());
     }
@@ -692,7 +693,7 @@ mod tests {
         git2::Repository::init(&source).unwrap();
         git2::Repository::init(&other_source).unwrap();
         let old_target = temp.path().join("old-target");
-        std::fs::create_dir(&old_target).unwrap();
+        fs::create_dir(&old_target).unwrap();
         let state_file = StateFile::new(temp.path().join("state.toml"));
         let entry = crate::desired::DesiredEntry {
             access: Default::default(),
@@ -716,7 +717,7 @@ mod tests {
             .await
             .unwrap();
         assert!(verify_live_target_in(&state_file, &entry).is_err());
-        std::fs::remove_dir(&old_target).unwrap();
+        fs::remove_dir(&old_target).unwrap();
         assert!(verify_live_target_in(&state_file, &entry).is_ok());
         assert!(!entry.target.exists());
     }
@@ -780,8 +781,8 @@ mod tests {
         // `--target` value used from two different working directories.
         let tmp_a = tempfile::tempdir().unwrap();
         let tmp_b = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp_a.path().join("target")).unwrap();
-        std::fs::create_dir_all(tmp_b.path().join("target")).unwrap();
+        fs::create_dir_all(tmp_a.path().join("target")).unwrap();
+        fs::create_dir_all(tmp_b.path().join("target")).unwrap();
 
         let original_cwd = std::env::current_dir().unwrap();
 

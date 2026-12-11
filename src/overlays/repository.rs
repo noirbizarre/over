@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -116,10 +117,10 @@ impl Repository {
         let mut descriptors = Vec::new();
         for ext in EXTENSIONS {
             let path = directory.join(format!("{BASENAME}.{ext}"));
-            match std::fs::symlink_metadata(&path) {
+            match fs::symlink_metadata(&path) {
                 Ok(_) => {
                     // Follow valid descriptor links, but never offer to replace a dangling one.
-                    if !std::fs::metadata(&path)
+                    if !fs::metadata(&path)
                         .with_context(|| format!("failed to inspect {}", path.display()))?
                         .is_file()
                     {
@@ -582,7 +583,7 @@ mod apply_config_tests {
         #[case] enabled: bool,
     ) {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join(format!("over.{extension}")), descriptor).unwrap();
+        fs::write(temp.path().join(format!("over.{extension}")), descriptor).unwrap();
         let repo = Repository::new(temp.path().to_path_buf());
         assert_eq!(repo.apply_config().unwrap().default_to_host, enabled);
     }
@@ -592,7 +593,7 @@ mod apply_config_tests {
     #[case("apply.default_to_host = []")]
     fn malformed_apply_settings_cannot_enable_deployment(#[case] descriptor: &str) {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join("over.toml"), descriptor).unwrap();
+        fs::write(temp.path().join("over.toml"), descriptor).unwrap();
         assert!(
             Repository::new(temp.path().to_path_buf())
                 .apply_config()
@@ -606,7 +607,7 @@ mod apply_config_tests {
         #[values("1", "0", "1.0", "\"true\"", "\"false\"", "[]", "{}")] value: &str,
     ) {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::write(
+        fs::write(
             temp.path().join("over.toml"),
             format!("{command}.default_to_host = {value}"),
         )
@@ -639,7 +640,7 @@ mod sync_config_tests {
         #[case] push: bool,
     ) {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join(format!("over.{extension}")), descriptor).unwrap();
+        fs::write(temp.path().join(format!("over.{extension}")), descriptor).unwrap();
         let repo = Repository::new(temp.path().to_path_buf());
         assert_eq!(
             repo.sync_config().unwrap(),
@@ -662,7 +663,7 @@ mod sync_config_tests {
         #[case] enabled: bool,
     ) {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join(format!("over.{extension}")), descriptor).unwrap();
+        fs::write(temp.path().join(format!("over.{extension}")), descriptor).unwrap();
         let repo = Repository::new(temp.path().to_path_buf());
         assert_eq!(
             repo.sync_config().unwrap(),
@@ -678,7 +679,7 @@ mod sync_config_tests {
     #[test]
     fn malformed_sync_settings_are_errors() {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join("over.toml"), "[sync]\npull = []").unwrap();
+        fs::write(temp.path().join("over.toml"), "[sync]\npull = []").unwrap();
         assert!(
             Repository::new(temp.path().to_path_buf())
                 .sync_config()
@@ -970,9 +971,9 @@ mod tests {
         #[case] enabled: bool,
     ) {
         let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("over.toml"), root).unwrap();
-        std::fs::create_dir_all(tmp.path().join("child")).unwrap();
-        std::fs::write(
+        fs::write(tmp.path().join("over.toml"), root).unwrap();
+        fs::create_dir_all(tmp.path().join("child")).unwrap();
+        fs::write(
             tmp.path().join("child/over.toml"),
             "apply.default_to_host = true\nsync.default_to_host = true\nhost_overlay = 'child'",
         )

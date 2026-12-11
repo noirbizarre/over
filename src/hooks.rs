@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
@@ -459,7 +460,7 @@ fn prepare(
             }
             cwd = absolute(context.repository)?.join(rendered);
             if !sudo {
-                let metadata = std::fs::metadata(&cwd).map_err(|error| {
+                let metadata = fs::metadata(&cwd).map_err(|error| {
                     failure(
                         "cwd",
                         &format!("cannot inspect directory ({:?})", error.kind()),
@@ -967,9 +968,9 @@ mod tests {
         #[case] content: &str,
     ) {
         let directory = tempfile::TempDir::new().unwrap();
-        std::fs::write(directory.path().join(format!("over.{extension}")), content).unwrap();
+        fs::write(directory.path().join(format!("over.{extension}")), content).unwrap();
         let child = directory.path().join("child");
-        std::fs::create_dir(&child).unwrap();
+        fs::create_dir(&child).unwrap();
         let repository = crate::overlays::Repository::new(directory.path().to_owned());
         let root_hooks = repository.hooks().unwrap();
         assert_eq!(
@@ -986,7 +987,7 @@ mod tests {
         );
         assert!(repository.get("").unwrap().hooks.is_empty());
         assert!(repository.get("child").unwrap().hooks.is_empty());
-        std::fs::write(child.join(format!("over.{extension}")), content).unwrap();
+        fs::write(child.join(format!("over.{extension}")), content).unwrap();
         assert_eq!(
             serde_json::to_value(repository.get("child").unwrap().hooks.post_apply).unwrap(),
             json!(["apply"])
@@ -1008,7 +1009,7 @@ mod tests {
         #[case] content: &str,
     ) {
         let directory = tempfile::TempDir::new().unwrap();
-        std::fs::write(directory.path().join(format!("over.{extension}")), content).unwrap();
+        fs::write(directory.path().join(format!("over.{extension}")), content).unwrap();
         let repository = crate::overlays::Repository::new(directory.path().to_owned());
         let hooks = repository.hooks().unwrap();
         assert_eq!(hooks.post_apply.len(), 2);

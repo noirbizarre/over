@@ -1132,7 +1132,7 @@ mod tests {
     fn migrate_operation_is_unexpected_with_current_actual_state() {
         let td = TempDir::new().unwrap();
         let target = td.path().join("target");
-        std::fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&target).unwrap();
         let entry = DesiredEntry {
             access: Default::default(),
             target: target.clone(),

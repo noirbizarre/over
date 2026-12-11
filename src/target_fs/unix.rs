@@ -1,4 +1,5 @@
 use std::ffi::{CString, OsString};
+use std::fs;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -139,7 +140,7 @@ fn start(no_prompt: bool, read_only: bool) -> Result<(UnixStream, Child)> {
     let directory = tempfile::Builder::new()
         .prefix("over-sudo-")
         .tempdir_in("/tmp")?;
-    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))?;
     let socket = directory.path().join("session");
     let listener = UnixListener::bind(&socket)?;
     listener.set_nonblocking(true)?;
@@ -486,7 +487,7 @@ fn execute(
         Request::Read { path } => {
             let anchored = Anchored::new(&path.path(), false, bindings)?;
             let _cwd = anchored.enter()?;
-            let file = std::fs::OpenOptions::new()
+            let file = fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW)
                 .open(&anchored.path)?;
@@ -529,7 +530,7 @@ fn execute(
             let anchored = Anchored::new(&path.path(), false, bindings)?;
             let _cwd = anchored.enter()?;
             return Ok((
-                Reply::Paths(vec![WirePath::new(&std::fs::read_link(&anchored.path)?)]),
+                Reply::Paths(vec![WirePath::new(&fs::read_link(&anchored.path)?)]),
                 None,
             ));
         }
@@ -537,13 +538,13 @@ fn execute(
             let original = path.path();
             let anchored = Anchored::new(&original, false, bindings)?;
             let _cwd = anchored.enter()?;
-            let directory = std::fs::OpenOptions::new()
+            let directory = fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
                 .open(&anchored.path)?;
             bindings.observe(&original, &directory)?;
             let _directory = WorkingDirectory::enter(&directory)?;
-            let paths = std::fs::read_dir(".")?
+            let paths = fs::read_dir(".")?
                 .map(|entry| entry.map(|entry| WirePath::new(&original.join(entry.file_name()))))
                 .collect::<std::io::Result<_>>()?;
             return Ok((Reply::Paths(paths), None));
@@ -561,8 +562,8 @@ fn execute(
         Request::Physical { path } => {
             let anchored = Anchored::resolve(&path.path(), false, true, bindings)?;
             let _cwd = anchored.enter()?;
-            let physical = match std::fs::symlink_metadata(&anchored.path) {
-                Ok(metadata) if metadata.is_symlink() => std::fs::canonicalize(&anchored.path)?,
+            let physical = match fs::symlink_metadata(&anchored.path) {
+                Ok(metadata) if metadata.is_symlink() => fs::canonicalize(&anchored.path)?,
                 Ok(_) => std::env::current_dir()?.join(&anchored.path),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     std::env::current_dir()?.join(&anchored.path)
@@ -579,10 +580,10 @@ fn execute(
         Request::CreateDir { path } => {
             let anchored = Anchored::new(&path.path(), true, bindings)?;
             let _cwd = anchored.enter()?;
-            match std::fs::create_dir(&anchored.path) {
+            match fs::create_dir(&anchored.path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => ensure!(
-                    std::fs::symlink_metadata(&anchored.path)?.is_dir(),
+                    fs::symlink_metadata(&anchored.path)?.is_dir(),
                     "directory creation encountered a non-directory"
                 ),
                 Err(error) => return Err(error.into()),
@@ -597,18 +598,18 @@ fn execute(
         Request::HardLink { source, target } => {
             let anchored = Anchored::new(&target.path(), false, bindings)?;
             let _cwd = anchored.enter()?;
-            std::fs::hard_link(source.path(), &anchored.path)?;
+            fs::hard_link(source.path(), &anchored.path)?;
         }
         Request::RemoveFile { path } => {
             let anchored = Anchored::new(&path.path(), false, bindings)?;
             let _cwd = anchored.enter()?;
-            std::fs::remove_file(&anchored.path)?;
+            fs::remove_file(&anchored.path)?;
             bindings.forget(&anchored.logical);
         }
         Request::RemoveDir { path } => {
             let anchored = Anchored::new(&path.path(), false, bindings)?;
             let _cwd = anchored.enter()?;
-            std::fs::remove_dir(&anchored.path)?;
+            fs::remove_dir(&anchored.path)?;
             bindings.forget(&anchored.logical);
         }
         Request::Write { path, bytes, mode } => {
@@ -930,7 +931,7 @@ impl Effects {
 }
 
 fn leaf_identity(path: &Path) -> Result<Option<(u64, u64, u32)>> {
-    match std::fs::symlink_metadata(path) {
+    match fs::symlink_metadata(path) {
         // Permission repairs do not change the node's identity or Unix file type.
         Ok(metadata) => Ok(Some((
             metadata.dev(),
@@ -981,7 +982,7 @@ pub(super) fn secure_write(
     if before != Some(bytes) {
         ensure_content_metadata(path)?;
     }
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = fs::OpenOptions::new();
     options
         .read(true)
         // Permission-only repairs must not require the permission being restored.
@@ -1011,12 +1012,12 @@ pub(super) fn secure_write(
             "encrypted target is read-only"
         );
     }
-    let observed = std::fs::symlink_metadata(path)?;
+    let observed = fs::symlink_metadata(path)?;
     ensure!(
         metadata.dev() == observed.dev() && metadata.ino() == observed.ino(),
         "encrypted target changed before writing"
     );
-    file.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))?;
+    file.set_permissions(fs::Permissions::from_mode(mode & 0o7777))?;
     if before != Some(bytes) {
         use std::io::{Seek, SeekFrom};
         file.seek(SeekFrom::Start(0))?;
@@ -1030,7 +1031,7 @@ pub(super) fn secure_write(
 /// Root must not make a hardlink-detaching write succeed by silently retaining
 /// or stripping privilege metadata that an ordinary in-place write refuses.
 fn ensure_content_metadata(path: &Path) -> Result<()> {
-    let metadata = match std::fs::symlink_metadata(path) {
+    let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
@@ -1102,7 +1103,7 @@ impl Anchored {
 
     fn record_directory(&self, bindings: &mut ParentBindings) -> Result<()> {
         let _cwd = self.enter()?;
-        let metadata = match std::fs::symlink_metadata(&self.path) {
+        let metadata = match fs::symlink_metadata(&self.path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
@@ -1130,7 +1131,7 @@ impl Anchored {
             (Some(parent), Some(leaf)) => (parent, leaf),
             _ => (Path::new("/"), std::ffi::OsStr::new(".")),
         };
-        let mut directory = std::fs::OpenOptions::new()
+        let mut directory = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
             .open("/")?;
@@ -1301,7 +1302,7 @@ pub(super) fn repair_metadata_checked(
     group: Option<u32>,
     expected: Option<&super::MetadataIdentity>,
 ) -> Result<()> {
-    let mut metadata = std::fs::symlink_metadata(path)?;
+    let mut metadata = fs::symlink_metadata(path)?;
     if let Some(expected) = expected {
         expected.verify(&metadata)?;
     }
@@ -1319,16 +1320,16 @@ pub(super) fn repair_metadata_checked(
         // Reuse the existing hardlink-safe repair path, including native metadata checks.
         crate::actions::fs::detach_for_metadata(path)?;
         // Detachment is authorized, but later races must still match the new owned inode.
-        metadata = std::fs::symlink_metadata(path)?;
+        metadata = fs::symlink_metadata(path)?;
     }
     let file = if metadata.is_symlink() {
         None
     } else {
-        let file = std::fs::OpenOptions::new()
+        let file = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW)
             .open(path)?;
-        let current = std::fs::symlink_metadata(path)?;
+        let current = fs::symlink_metadata(path)?;
         let opened = file.metadata()?;
         super::MetadataIdentity::capture(&metadata)?.verify(&opened)?;
         ensure!(
@@ -1368,15 +1369,14 @@ pub(super) fn repair_metadata_checked(
                 return Err(std::io::Error::last_os_error().into());
             }
         } else {
-            super::MetadataIdentity::capture(&metadata)?
-                .verify(&std::fs::symlink_metadata(path)?)?;
+            super::MetadataIdentity::capture(&metadata)?.verify(&fs::symlink_metadata(path)?)?;
             std::os::unix::fs::lchown(path, owner, group)?;
         }
     }
     // Chown may clear mode bits: finalize the requested/preserved mode afterward.
     if !metadata.is_symlink() && (mode.is_some() || owner.is_some() || group.is_some()) {
         file.context("missing metadata repair descriptor")?
-            .set_permissions(std::fs::Permissions::from_mode(
+            .set_permissions(fs::Permissions::from_mode(
                 mode.unwrap_or(metadata.mode() & 0o7777),
             ))?;
     }
@@ -1391,33 +1391,33 @@ mod tests {
     fn secure_permission_repair_does_not_require_content_write_access() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("secret");
-        std::fs::write(&path, b"secret").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
-        let before = std::fs::metadata(&path).unwrap();
+        fs::write(&path, b"secret").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        let before = fs::metadata(&path).unwrap();
         secure_write(&path, b"secret", Some(b"secret"), 0o600).unwrap();
-        let after = std::fs::metadata(&path).unwrap();
+        let after = fs::metadata(&path).unwrap();
         assert_eq!(after.mode() & 0o777, 0o600);
         assert_eq!(before.ino(), after.ino());
         assert_eq!(before.modified().unwrap(), after.modified().unwrap());
-        assert_eq!(std::fs::read(path).unwrap(), b"secret");
+        assert_eq!(fs::read(path).unwrap(), b"secret");
     }
 
     #[test]
     fn checked_metadata_mutation_rejects_a_replaced_file_without_chmod() {
         let temp = tempfile::tempdir().unwrap();
         let target = temp.path().join("target");
-        std::fs::write(&target, "owned").unwrap();
+        fs::write(&target, "owned").unwrap();
         let identity =
-            super::super::MetadataIdentity::capture(&std::fs::symlink_metadata(&target).unwrap())
+            super::super::MetadataIdentity::capture(&fs::symlink_metadata(&target).unwrap())
                 .unwrap();
-        std::fs::rename(&target, temp.path().join("old")).unwrap();
-        std::fs::write(&target, "foreign").unwrap();
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        fs::rename(&target, temp.path().join("old")).unwrap();
+        fs::write(&target, "foreign").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
         // Exercise the exact identity check used by privileged Metadata requests.
         assert!(
             repair_metadata_checked(&target, Some(0o600), None, None, Some(&identity)).is_err()
         );
-        assert_eq!(std::fs::metadata(&target).unwrap().mode() & 0o777, 0o644);
+        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o644);
     }
 
     #[cfg(target_os = "linux")]
@@ -1427,17 +1427,14 @@ mod tests {
         let managed = temp.path().join("managed");
         let alias = temp.path().join("alias");
         std::os::unix::fs::symlink("missing", &managed).unwrap();
-        std::fs::hard_link(&managed, &alias).unwrap();
-        let original = std::fs::symlink_metadata(&alias).unwrap();
+        fs::hard_link(&managed, &alias).unwrap();
+        let original = fs::symlink_metadata(&alias).unwrap();
         let other = if original.uid() == 0 { 1 } else { 0 };
         let error = repair_metadata(&managed, None, Some(other), None).unwrap_err();
         assert!(error.to_string().contains("hard-linked symlink"));
+        assert_eq!(fs::symlink_metadata(&alias).unwrap().uid(), original.uid());
         assert_eq!(
-            std::fs::symlink_metadata(&alias).unwrap().uid(),
-            original.uid()
-        );
-        assert_eq!(
-            std::fs::symlink_metadata(&managed).unwrap().uid(),
+            fs::symlink_metadata(&managed).unwrap().uid(),
             original.uid()
         );
     }
@@ -1504,14 +1501,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let original = temp.path().join("original");
         let foreign = temp.path().join("foreign");
-        std::fs::create_dir(&original).unwrap();
-        std::fs::create_dir(&foreign).unwrap();
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&foreign).unwrap();
         let alias = temp.path().join("alias");
         std::os::unix::fs::symlink(&original, &alias).unwrap();
         let mut bindings = ParentBindings::default();
         let selected = alias.join("file");
         let _first = Anchored::new(&selected, false, &mut bindings).unwrap();
-        std::fs::remove_file(&alias).unwrap();
+        fs::remove_file(&alias).unwrap();
         std::os::unix::fs::symlink(&foreign, &alias).unwrap();
         assert!(Anchored::new(&selected, false, &mut bindings).is_err());
     }
@@ -1521,7 +1518,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let missing = temp.path().join("missing");
         let foreign = temp.path().join("foreign");
-        std::fs::create_dir(&foreign).unwrap();
+        fs::create_dir(&foreign).unwrap();
         let mut bindings = ParentBindings::default();
         let selected = missing.join("file");
         let _first = Anchored::resolve(&selected, false, true, &mut bindings).unwrap();

@@ -1,6 +1,7 @@
 //! Read-only inspection of committed encryption bootstrap state, before checkout.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -423,7 +424,7 @@ impl ObjectSource {
     fn new(repo: &Repository) -> Result<Self> {
         let scratch = tempfile::tempdir()?;
         let empty = scratch.path().join("empty");
-        std::fs::write(&empty, [])?;
+        fs::write(&empty, [])?;
         let git_dir = scratch.path().join("repository.git");
         let output = isolated_git(&empty)
             .args(["init", "--bare", "--template="])

@@ -1,5 +1,6 @@
 //! Symlink import preflight and declaration publication shared by add frontends.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
@@ -32,7 +33,7 @@ pub(crate) fn validate_symlink(overlay: &Overlay, path: &Path, ctx: &Context) ->
 }
 
 pub(crate) fn referent(path: &Path) -> Result<PathBuf> {
-    let target = std::fs::read_link(path)
+    let target = fs::read_link(path)
         .map_err(|error| anyhow!("failed to read symlink {}: {error}", path.display()))?;
     let parent = path
         .parent()
@@ -50,13 +51,13 @@ pub(crate) fn publish_symlink(
         .root
         .join(format!("{}.link.toml", relative.to_string_lossy()));
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent)?;
     }
     let config = SymlinkConfig {
         target,
         r#type: LinkType::Soft,
     };
-    let output = match std::fs::read_to_string(&path) {
+    let output = match fs::read_to_string(&path) {
         Ok(original) => {
             let before: serde_json::Value = toml::from_str(&original)?;
             let mut after = before.clone();
@@ -78,7 +79,7 @@ pub(crate) fn publish_symlink(
         }
         Err(error) => return Err(error.into()),
     };
-    std::fs::write(&path, output)?;
+    fs::write(&path, output)?;
     Ok(path)
 }
 
@@ -90,17 +91,17 @@ mod tests {
     fn updating_a_symlink_sidecar_preserves_its_comments_and_layout() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("ov");
-        std::fs::create_dir(&root).unwrap();
+        fs::create_dir(&root).unwrap();
         let repository = crate::overlays::Repository::new(directory.path().to_owned());
         let overlay = Overlay::new(&repository, &root).unwrap();
         let path = root.join("link.link.toml");
         let original =
             "# hand-written declaration\r\ntype  = 'soft' # keep\r\ntarget = 'old' # destination";
-        std::fs::write(&path, original).unwrap();
+        fs::write(&path, original).unwrap();
         publish_symlink(&overlay, Path::new("link"), "new".into()).unwrap();
         let expected = original.replace("'old'", "'new'");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
         publish_symlink(&overlay, Path::new("link"), "new".into()).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
     }
 }

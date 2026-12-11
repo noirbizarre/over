@@ -1,6 +1,7 @@
 //! Filesystem rollback stores sensitive bytes only in an authenticated encrypted journal.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,12 +16,12 @@ pub(crate) fn file_identity(path: &Path) -> Result<String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let metadata = std::fs::metadata(path)?;
+        let metadata = fs::metadata(path)?;
         Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
     }
     #[cfg(windows)]
     {
-        let information = winapi_util::file::information(std::fs::File::open(path)?)?;
+        let information = winapi_util::file::information(fs::File::open(path)?)?;
         Ok(format!(
             "{}:{}",
             information.volume_serial_number(),
@@ -35,7 +36,7 @@ pub(crate) fn file_identity(path: &Path) -> Result<String> {
 }
 
 #[cfg(unix)]
-pub(crate) fn desired_mode(existing: Option<&std::fs::Metadata>, git_mode: Option<u32>) -> u32 {
+pub(crate) fn desired_mode(existing: Option<&fs::Metadata>, git_mode: Option<u32>) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     let mut mode = existing
         .map(|metadata| metadata.permissions().mode() & 0o7777)
@@ -53,7 +54,7 @@ pub(crate) fn desired_mode(existing: Option<&std::fs::Metadata>, git_mode: Optio
 
 /// Representation changes preserve the destination's access policy, unlike private key writes.
 pub(crate) fn worktree_write(path: &Path, bytes: &[u8], git_mode: Option<u32>) -> Result<()> {
-    let existing = match std::fs::symlink_metadata(path) {
+    let existing = match fs::symlink_metadata(path) {
         Ok(metadata) => {
             ensure!(
                 metadata.is_file() && !metadata.is_symlink(),
@@ -70,7 +71,7 @@ pub(crate) fn worktree_write(path: &Path, bytes: &[u8], git_mode: Option<u32>) -
         Err(error) => return Err(error.into()),
     };
     let parent = path.parent().context("worktree path has no parent")?;
-    std::fs::create_dir_all(parent)?;
+    fs::create_dir_all(parent)?;
     let directory = tempfile::tempdir_in(parent)?;
     #[cfg(windows)]
     access::windows_acl(directory.path(), true)?;
@@ -83,7 +84,7 @@ pub(crate) fn worktree_write(path: &Path, bytes: &[u8], git_mode: Option<u32>) -
             metadata,
         )?;
     }
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
@@ -96,7 +97,7 @@ pub(crate) fn worktree_write(path: &Path, bytes: &[u8], git_mode: Option<u32>) -
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = desired_mode(existing.as_ref(), git_mode);
-        let desired = std::fs::Permissions::from_mode(mode);
+        let desired = fs::Permissions::from_mode(mode);
         #[cfg(target_os = "linux")]
         if let Some(metadata) = &existing {
             crate::actions::fs::clone_linux_metadata(path, &prepared, metadata, desired)?;
@@ -115,9 +116,9 @@ pub(crate) fn worktree_write(path: &Path, bytes: &[u8], git_mode: Option<u32>) -
     let _ = git_mode;
     output.sync_all()?;
     drop(output);
-    std::fs::rename(&prepared, path)?;
+    fs::rename(&prepared, path)?;
     #[cfg(unix)]
-    std::fs::File::open(parent)?.sync_all()?;
+    fs::File::open(parent)?.sync_all()?;
     Ok(())
 }
 
@@ -148,7 +149,7 @@ impl FileTransaction {
             self.guard.is_none(),
             "cannot prepare after applying a crypt transaction"
         );
-        if let Ok(metadata) = std::fs::symlink_metadata(&file) {
+        if let Ok(metadata) = fs::symlink_metadata(&file) {
             ensure!(
                 metadata.is_file() && !metadata.is_symlink() && !metadata.permissions().readonly(),
                 "transaction destination must be a writable regular file"
@@ -197,7 +198,7 @@ impl FileTransaction {
             if let Some((_, mode)) = update {
                 modes.insert(
                     path.clone(),
-                    desired_mode(std::fs::metadata(path).ok().as_ref(), Some(*mode)),
+                    desired_mode(fs::metadata(path).ok().as_ref(), Some(*mode)),
                 );
             }
         }
@@ -220,7 +221,7 @@ impl FileTransaction {
             if let Some((bytes, mode)) = update {
                 worktree_write(path, bytes, Some(*mode))?;
             } else if path.try_exists()? {
-                std::fs::remove_file(path)?;
+                fs::remove_file(path)?;
             }
         }
         Ok(())
@@ -268,7 +269,7 @@ mod tests {
         transaction.apply().unwrap();
         drop(transaction);
         if intervening_file {
-            std::fs::write(
+            fs::write(
                 directory.path().join("new-parent/user-file"),
                 b"preserve me",
             )
@@ -278,7 +279,7 @@ mod tests {
         assert!(!target.exists());
         if intervening_file {
             assert_eq!(
-                std::fs::read(directory.path().join("new-parent/user-file")).unwrap(),
+                fs::read(directory.path().join("new-parent/user-file")).unwrap(),
                 b"preserve me"
             );
         } else {

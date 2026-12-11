@@ -3,6 +3,7 @@
 pub(crate) mod patch;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
@@ -531,7 +532,7 @@ fn stage_entries_with(
                 output.add(&entry)?;
             }
             output.write()?;
-            prepared.push((path, lock, std::fs::read(temporary_path)?));
+            prepared.push((path, lock, fs::read(temporary_path)?));
         }
         for (path, mut lock, bytes) in prepared {
             lock.publish(&path, &bytes)?;

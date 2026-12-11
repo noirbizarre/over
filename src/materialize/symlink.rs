@@ -766,7 +766,7 @@ mod tests {
         use assert_fs::TempDir;
         let td = TempDir::new().unwrap();
         let blocked = td.path().join("blocked");
-        std::fs::write(&blocked, "in the way").unwrap();
+        fs::write(&blocked, "in the way").unwrap();
         let m = SymlinkMaterializer;
         let e = DesiredEntry {
             target: blocked,
@@ -874,7 +874,7 @@ mod tests {
     /// `virtual_checkout_migration` tests below.
     async fn setup_virtual_checkout(source_root: &std::path::Path, target: &std::path::Path) {
         let repo = git2::Repository::open(source_root).unwrap();
-        std::fs::create_dir_all(target).unwrap();
+        fs::create_dir_all(target).unwrap();
         let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
         crate::materialize::virtual_checkout::git::checkout_subtree(&repo, &head_tree, target)
             .unwrap();

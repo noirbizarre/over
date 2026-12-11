@@ -12,6 +12,7 @@ pub(crate) mod source_sync;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
@@ -155,7 +156,7 @@ pub(crate) fn remove_legacy_materialization(path: &Path, source: Option<&Path>) 
             path.display(),
         )),
         ActualState::Directory => {
-            if path.join(".git").exists() || std::fs::read_dir(path)?.next().is_none() {
+            if path.join(".git").exists() || fs::read_dir(path)?.next().is_none() {
                 return Ok(());
             }
             let owned = match source {
@@ -199,7 +200,7 @@ impl Action for EnsureGitRepository {
             let source = if self.path.is_symlink()
                 || (self.path.is_dir()
                     && !self.path.join(".git").exists()
-                    && std::fs::read_dir(&self.path)?.next().is_some())
+                    && fs::read_dir(&self.path)?.next().is_some())
             {
                 Some(legacy_source(&ctx, &self.overlay_name, &self.path)?)
             } else {
@@ -616,7 +617,7 @@ pub(crate) fn worktree_presence(
         Err(error) if error.code() == git2::ErrorCode::NotFound => None,
         Err(error) => return Err(error.into()),
     };
-    let present = match std::fs::symlink_metadata(path) {
+    let present = match fs::symlink_metadata(path) {
         Ok(_) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(error.into()),
@@ -626,7 +627,7 @@ pub(crate) fn worktree_presence(
         (Some(worktree), true) => {
             // Registration alone does not prove that the declared destination is its worktree.
             if worktree.validate().is_err()
-                || !matches!((std::fs::canonicalize(worktree.path()), std::fs::canonicalize(path)), (Ok(a), Ok(b)) if a == b)
+                || !matches!((fs::canonicalize(worktree.path()), fs::canonicalize(path)), (Ok(a), Ok(b)) if a == b)
             {
                 return Ok(WorktreePresence::Broken);
             }

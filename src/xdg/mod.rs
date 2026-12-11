@@ -21,6 +21,7 @@
 
 pub mod state;
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -75,7 +76,7 @@ impl XdgDirs {
     /// applications to create them on demand), so every writer must call
     /// this before touching a file inside one.
     pub fn ensure_dir(path: &Path) -> Result<()> {
-        std::fs::create_dir_all(path)
+        fs::create_dir_all(path)
             .with_context(|| format!("failed to create directory {}", path.display()))
     }
 }

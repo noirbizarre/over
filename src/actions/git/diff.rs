@@ -1,5 +1,6 @@
 //! Delegate presentation to Git while keeping generated objects and indexes private.
 
+use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -40,7 +41,7 @@ impl Scratch {
         let repo = Repository::init_bare(directory.path().join("git"))?;
         let index = directory.path().join("index");
         if let Some(path) = source.index()?.path() {
-            match std::fs::copy(path, &index) {
+            match fs::copy(path, &index) {
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error).context("failed to snapshot source index"),

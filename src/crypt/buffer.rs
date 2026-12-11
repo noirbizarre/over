@@ -1,5 +1,6 @@
 //! Wipe application-owned plaintext allocations, including allocations retired during growth.
 
+use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -80,7 +81,7 @@ pub(crate) fn read_file_with_limit(
     path: &Path,
     limit: Option<usize>,
 ) -> Result<Zeroizing<Vec<u8>>> {
-    let mut file = std::fs::File::open(path)?;
+    let mut file = fs::File::open(path)?;
     let mut bytes = Zeroizing::new(Vec::new());
     let size: usize = file.metadata()?.len().try_into()?;
     ensure!(
@@ -141,7 +142,7 @@ mod tests {
     fn ordinary_file_reads_do_not_inherit_a_protected_payload_limit() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("ordinary");
-        std::fs::write(&path, b"ordinary unprotected content").unwrap();
+        fs::write(&path, b"ordinary unprotected content").unwrap();
         assert!(read_file_with_limit(&path, Some(8)).is_err());
         assert_eq!(
             read_file(&path).unwrap().as_slice(),

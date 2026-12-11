@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
@@ -542,7 +543,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
     // Publish a generated identity before granting access; a failure leaves recovery material.
     if let Some((path, identity, _)) = &generated {
         use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
+        let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         {

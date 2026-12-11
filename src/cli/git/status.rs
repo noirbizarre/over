@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
@@ -221,8 +222,8 @@ fn find_managed_files(
         let entry = entry.with_context(|| format!("inspect {}", workdir.display()))?;
         let path = entry.path();
         if entry.file_type().is_symlink() {
-            let target = std::fs::read_link(path)
-                .with_context(|| format!("read link {}", path.display()))?;
+            let target =
+                fs::read_link(path).with_context(|| format!("read link {}", path.display()))?;
             let target_canonical = if target.is_absolute() {
                 canonicalize_or_missing(&target)?
             } else {
@@ -306,7 +307,7 @@ fn is_symlink_to(
     overlay_file: &Path,
     overlay_root_canonical: &Path,
 ) -> Result<bool> {
-    match std::fs::symlink_metadata(worktree_path) {
+    match fs::symlink_metadata(worktree_path) {
         Ok(metadata) if metadata.is_symlink() => {}
         Ok(_) => return Ok(false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -314,7 +315,7 @@ fn is_symlink_to(
             return Err(error).with_context(|| format!("inspect {}", worktree_path.display()));
         }
     }
-    let target = std::fs::read_link(worktree_path)
+    let target = fs::read_link(worktree_path)
         .with_context(|| format!("read link {}", worktree_path.display()))?;
     let target_resolved = if target.is_absolute() {
         canonicalize_or_missing(&target)?

@@ -82,7 +82,7 @@ fn conflict_menu<'a>(
     target: &Path,
     source_read_only: bool,
 ) -> Select<'a, ConflictChoice> {
-    let prompt = if let Ok(link) = std::fs::read_link(target) {
+    let prompt = if let Ok(link) = fs::read_link(target) {
         format!(
             "Destination symlink {} exists (link to {})",
             style::path(short_path(&target.to_string_lossy())).for_stderr(),
