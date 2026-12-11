@@ -84,6 +84,15 @@ pub fn heading<D>(value: D) -> StyledObject<D> {
 pub fn key<D>(value: D) -> StyledObject<D> {
     style(value).white().bold()
 }
+/// A git setting as `<key> = <value>`: the key keeps the identity style of
+/// [`key`], the value is magenta so the two stay distinguishable in a long list.
+pub fn config<K: fmt::Display, V: fmt::Display>(name: K, value: V) -> String {
+    format!(
+        "{} = {}",
+        key(label(&name.to_string())),
+        style(label(&value.to_string())).magenta()
+    )
+}
 pub fn command<D>(value: D) -> StyledObject<D> {
     style(value).magenta().italic()
 }
@@ -132,6 +141,24 @@ pub(crate) fn paths_in_error(text: &str, stderr: bool) -> String {
     }
     result.push_str(rest);
     result
+}
+
+#[cfg(test)]
+mod config_tests {
+    #[test]
+    fn a_config_setting_is_rendered_as_key_equals_value() {
+        assert_eq!(
+            console::strip_ansi_codes(&super::config("core.bare", "false")),
+            "core.bare = false"
+        );
+    }
+
+    #[test]
+    fn terminal_control_sequences_in_a_config_value_are_neutralized() {
+        let rendered = super::config("user.name", "a\u{1b}[31mb\nc");
+        assert!(!console::strip_ansi_codes(&rendered).contains('\u{1b}'));
+        assert!(!rendered.contains('\n'));
+    }
 }
 
 #[cfg(test)]

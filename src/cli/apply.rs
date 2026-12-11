@@ -286,21 +286,20 @@ pub async fn execute(
 
     recover_missing_bases(args, ctx.repository.clone(), &overlays).await?;
 
+    // The final error display prints the whole chain, so the failure is added as context
+    // rather than printed here, which would show every cause a second time.
     Overlay::apply_many(&overlays, &ctx)
         .await
-        .inspect_err(|e| {
-            ui::warn(format!(
-                "{} {} {}: {}",
-                emojis::crossmark().for_stderr(),
+        .with_context(|| {
+            format!(
+                "{} {}",
                 style::heading("Failed to apply overlays").for_stderr(),
                 overlays
                     .iter()
                     .map(|overlay| style::overlay(&overlay.name).for_stderr().to_string())
                     .collect::<Vec<_>>()
                     .join(", "),
-                e,
-            ))
-            .ok();
+            )
         })?;
 
     Ok(())

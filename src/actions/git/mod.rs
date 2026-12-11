@@ -31,11 +31,11 @@ use tokio::{
 
 use crate::actions::fs::remove_target;
 use crate::actions::git::config::{GitRepoConfig, ROOT_PATH};
-use crate::actions::git::diagnostics::{display_key, operation_error};
+use crate::actions::git::diagnostics::{display_key, network_error, operation_error};
 use crate::exec::{Action, Ctx};
 use crate::overlays::Overlay;
 use crate::plan::actual::{self, ActualState};
-use crate::ui::{self, emojis, style};
+use crate::ui::{self, style};
 
 pub async fn clone_repositories(ctx: Ctx, overlay: &Overlay) -> Result<()> {
     let routing = overlay.resolve_mappings(&ctx)?;
@@ -65,10 +65,16 @@ pub async fn clone_repositories(ctx: Ctx, overlay: &Overlay) -> Result<()> {
             }
         }
         if !errors.is_empty() {
+            // One line per repository, so the caller can print them once under a single heading.
             let msgs: Vec<String> = errors.iter().map(|e| format!("{e:#}")).collect();
             bail!(
-                "Failed to clone {} repositories:\n  {}",
+                "Failed to clone {} {}:\n  {}",
                 msgs.len(),
+                if msgs.len() == 1 {
+                    "repository"
+                } else {
+                    "repositories"
+                },
                 msgs.join("\n  ")
             );
         }
@@ -177,12 +183,6 @@ impl Action for EnsureGitRepository {
         // Public callers can construct configurations without deserializing them.
         self.config.validate_worktrees()?;
         validate_worktree_paths(&self.path, &self.path.join(".git"), &self.config)?;
-        let progress = ctx.ui_progress.bar(100);
-        progress.update(|pb| {
-            pb.set_style(CLONE_PROGRESS_STYLE.clone());
-            pb.set_prefix(self.short_name());
-        });
-
         // For bare repos (worktree mode), repo_path is `path/.git` which is
         // specific enough. For normal repos, check for `.git` inside the
         // directory so a pre-existing empty directory isn't mistaken for a repo
@@ -227,6 +227,16 @@ impl Action for EnsureGitRepository {
         };
 
         if !exists && !ctx.dry_run {
+            // A bar exists only while a clone runs: one created earlier would flash and vanish
+            // for every repository that is already present, shifting the lines of the others.
+            // Dropping it also clears it when the clone fails.
+            let progress = ctx.ui_progress.bar(100);
+            progress.update(|pb| {
+                pb.set_style(CLONE_PROGRESS_STYLE.clone());
+                pb.set_prefix(self.short_name());
+                // Nothing is received until the connection is up; say so instead of drawing a blank.
+                pb.set_message("connecting");
+            });
             let mut state = CloneState::default();
             let url = self.config.url.clone();
             let into = repo_path.clone();
@@ -246,16 +256,11 @@ impl Action for EnsureGitRepository {
                 progress.update(|pb| state.update_bar(pb))?;
             }
 
-            if let Err(e) = task.await? {
-                ui::warn(format!("{} {}", emojis::crossmark().for_stderr(), e))?;
-                bail!(e);
-            }
+            // The caller reports every failure once, with all the others, so nothing is printed
+            // here. The target is named because the aggregate would otherwise be anonymous.
+            task.await?
+                .with_context(|| format!("failed to clone '{}'", self.path.display()))?;
         }
-
-        if exists && !ctx.dry_run && ctx.verbose {
-            ui::info(format!("{} Repository exists", self.short_name()))?;
-        }
-        progress.update(ProgressBar::finish_and_clear);
 
         // Apply idempotent operations (remotes, worktrees, config) on both new and existing repos
         if !ctx.dry_run && repo_path.exists() {
@@ -264,63 +269,130 @@ impl Action for EnsureGitRepository {
             let config = self.config.clone();
             let overlay_name = self.overlay_name.clone();
             let verbose = ctx.verbose;
+            let already_present = exists;
             spawn_blocking(move || {
-                let repo = if config.worktree || config.worktrees.is_some() {
-                    Repository::open_bare(&repo_path)
-                } else {
-                    Repository::open(&repo_path)
-                }
-                .with_context(|| format!("failed to open repository at {}", repo_path.display()))?;
-
-                // Reject every destination before remote/config changes or branch creation.
-                validate_worktree_paths(&base_path, repo.path(), &config)?;
-                if config.worktree {
-                    validate_worktree_destination(
+                // Concurrent repositories would interleave their lines; print each group at once.
+                let (result, lines) = capture_verbose(|| {
+                    apply_repository_settings(
+                        &repo_path,
                         &base_path,
-                        repo.path(),
-                        &detect_default_branch(&repo)?,
-                    )?;
+                        &config,
+                        &overlay_name,
+                        verbose,
+                    )
+                });
+                if verbose && (already_present || !lines.is_empty()) {
+                    let mut report = vec![format!(
+                        "{} {}",
+                        style::path(base_path.display()),
+                        if already_present {
+                            "Repository exists"
+                        } else {
+                            "Repository cloned"
+                        }
+                    )];
+                    report.extend(lines);
+                    ui::info(report.join("\n")).ok();
                 }
-
-                // Checkout specific tag or rev if requested (only for non-bare repos)
-                if !(config.worktree || config.worktrees.is_some()) {
-                    checkout_ref(&repo, &config)?;
-                }
-
-                // Ensure extra remotes
-                if let Some(remotes) = &config.remotes {
-                    ensure_remotes(&repo, remotes, verbose)?;
-                }
-
-                // Ensure worktrees
-                if config.worktree || config.worktrees.is_some() {
-                    ensure_worktrees(&repo, &base_path, &config, verbose)?;
-                }
-
-                // Apply git config
-                if let Some(git_config) = &config.config {
-                    apply_git_config(&repo, &git_config.entries, verbose)?;
-                }
-
-                // Apply per-worktree config (auto-managed + user entries)
-                apply_per_worktree_config(&repo, &config, verbose)?;
-
-                // Associate the overlay with this repository so that
-                // subsequent `over git mount` skips the overlay prompt.
-                crate::document_edit::git::write(
-                    &repo.commondir().join("config"),
-                    std::collections::BTreeMap::from([(
-                        "over.overlay".into(),
-                        Some(overlay_name.into()),
-                    )]),
-                )?;
-
-                Ok::<(), anyhow::Error>(())
+                result
             })
             .await??;
         }
 
         Ok(())
+    }
+}
+
+/// Run the idempotent post-clone operations: checkout, remotes, worktrees and settings.
+fn apply_repository_settings(
+    repo_path: &Path,
+    base_path: &Path,
+    config: &GitRepoConfig,
+    overlay_name: &str,
+    verbose: bool,
+) -> Result<()> {
+    let repo = if config.worktree || config.worktrees.is_some() {
+        Repository::open_bare(repo_path)
+    } else {
+        Repository::open(repo_path)
+    }
+    .with_context(|| format!("failed to open repository at {}", repo_path.display()))?;
+
+    // Reject every destination before remote/config changes or branch creation.
+    validate_worktree_paths(base_path, repo.path(), config)?;
+    if config.worktree {
+        validate_worktree_destination(base_path, repo.path(), &detect_default_branch(&repo)?)?;
+    }
+
+    // Checkout specific tag or rev if requested (only for non-bare repos)
+    if !(config.worktree || config.worktrees.is_some()) {
+        checkout_ref(&repo, config)?;
+    }
+
+    // Ensure extra remotes
+    if let Some(remotes) = &config.remotes {
+        ensure_remotes(&repo, remotes, verbose)?;
+    }
+
+    // Ensure worktrees
+    if config.worktree || config.worktrees.is_some() {
+        ensure_worktrees(&repo, base_path, config, verbose)?;
+    }
+
+    // Apply git config
+    if let Some(git_config) = &config.config {
+        apply_git_config(&repo, &git_config.entries, verbose)?;
+    }
+
+    // Apply per-worktree config (auto-managed + user entries)
+    apply_per_worktree_config(&repo, config, verbose)?;
+
+    // Associate the overlay with this repository so that
+    // subsequent `over git mount` skips the overlay prompt.
+    crate::document_edit::git::write(
+        &repo.commondir().join("config"),
+        std::collections::BTreeMap::from([("over.overlay".into(), Some(overlay_name.into()))]),
+    )?;
+
+    Ok(())
+}
+
+thread_local! {
+    // Blocking tasks run on one thread each, so a per-thread buffer groups one repository's lines.
+    static VERBOSE_LINES: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Print a verbose line now, or hold it when a repository's report is being assembled.
+fn verbose_line(line: String) {
+    let unbuffered = VERBOSE_LINES.with(|lines| match lines.borrow_mut().as_mut() {
+        Some(buffer) => {
+            buffer.push(line);
+            None
+        }
+        None => Some(line),
+    });
+    if let Some(line) = unbuffered {
+        ui::info(line).ok();
+    }
+}
+
+/// Run `work`, returning its result and the verbose lines it produced.
+fn capture_verbose<R>(work: impl FnOnce() -> R) -> (R, Vec<String>) {
+    VERBOSE_LINES.with(|lines| *lines.borrow_mut() = Some(Vec::new()));
+    let result = work();
+    let lines = VERBOSE_LINES
+        .with(|lines| lines.borrow_mut().take())
+        .unwrap_or_default();
+    (result, lines)
+}
+
+/// A `Set` line for one setting, naming the file only when it is not the repository's own.
+fn set_line(key: &str, value: &str, file: Option<&Path>) -> String {
+    let setting = style::config(display_key(key), diagnostics::display_value(key, value));
+    match file {
+        Some(file) => format!("  Set {setting} in {}", style::path(file.display())),
+        None => format!("  Set {setting}"),
     }
 }
 
@@ -414,7 +486,7 @@ fn ensure_remotes_inner(
                     )]),
                 )?;
                 if verbose {
-                    ui::info("  Updated remote URL").ok();
+                    verbose_line(format!("  Updated URL of remote {}", style::key(name)));
                 }
             }
             drop(existing);
@@ -435,7 +507,7 @@ fn ensure_remotes_inner(
                 ]),
             )?;
             if verbose {
-                ui::info("  Added remote").ok();
+                verbose_line(format!("  Added remote {}", style::key(name)));
             }
         }
 
@@ -690,11 +762,12 @@ fn create_worktree(
             )
         })?;
         if verbose {
-            ui::info(format!(
-                "  Created worktree '{name}' at {} (branch: {branch})",
-                wt_path.display()
-            ))
-            .ok();
+            verbose_line(format!(
+                "  Created worktree {} at {} (branch: {})",
+                style::key(name),
+                style::path(wt_path.display()),
+                style::key(branch)
+            ));
         }
     } else {
         bail!("branch '{branch}' not found for worktree '{name}'");
@@ -717,10 +790,12 @@ fn apply_git_config<V: Clone + Into<config::ConfigValue>>(
             .map(|(key, value)| (key.clone(), Some(value.clone().into())))
             .collect(),
     )?;
-    for key in entries.keys() {
-        let safe_key = display_key(key);
-        if verbose {
-            ui::info(format!("  Set config {safe_key}")).ok();
+    if verbose {
+        let mut keys: Vec<_> = entries.keys().collect();
+        keys.sort();
+        for key in keys {
+            let value: config::ConfigValue = entries[key].clone().into();
+            verbose_line(set_line(key, &value.to_string(), None));
         }
     }
     Ok(())
@@ -741,10 +816,12 @@ fn apply_config_to_file<V: Clone + Into<config::ConfigValue>>(
         .map(|(key, value)| (key.clone(), Some(value.clone().into())))
         .collect();
     crate::document_edit::git::write(path, edits)?;
-    for key in entries.keys() {
-        let safe_key = display_key(key);
-        if verbose {
-            ui::info(format!("  Set {} {safe_key}", path.display())).ok();
+    if verbose {
+        let mut keys: Vec<_> = entries.keys().collect();
+        keys.sort();
+        for key in keys {
+            let value: config::ConfigValue = entries[key].clone().into();
+            verbose_line(set_line(key, &value.to_string(), Some(path)));
         }
     }
     Ok(())
@@ -774,14 +851,14 @@ fn apply_per_worktree_config(
         Some("true".to_owned().into()),
     )]);
     if verbose {
-        ui::info("  Set config extensions.worktreeConfig = true").ok();
+        verbose_line(set_line("extensions.worktreeConfig", "true", None));
     }
 
     let is_bare = config.worktree || config.worktrees.is_some();
     if is_bare {
         shared.insert("core.bare".into(), Some("false".to_owned().into()));
         if verbose {
-            ui::info("  Set config core.bare = false").ok();
+            verbose_line(set_line("core.bare", "false", None));
         }
     }
     crate::document_edit::git::write(&repo.commondir().join("config"), shared)?;
@@ -803,7 +880,9 @@ fn apply_per_worktree_config(
 }
 
 static CLONE_PROGRESS_STYLE: LazyLock<ProgressStyle> = LazyLock::new(|| {
-    ProgressStyle::with_template("{spinner:.cyan} {prefix} [{bar}] {msg}")
+    // The padded prefix aligns concurrent bars; `wide_msg` is cut to the terminal width, since
+    // a wrapped line makes indicatif miscount rows and leave stale bars behind.
+    ProgressStyle::with_template("{spinner:.cyan} {prefix:<28} [{bar}] {wide_msg}")
         .expect("static progress template must be valid")
         .tick_chars(style::TICK_CHARS_BRAILLE_4_6_DOWN.as_str())
         .progress_chars(style::THIN_PROGRESS.as_str())
@@ -871,9 +950,10 @@ fn clone(
         builder.branch(branch);
     }
 
+    // The library message is what tells a refused key from a dropped connection.
     let repo = builder
         .clone(url, dst)
-        .map_err(|error| operation_error("failed to clone repository", error))?;
+        .map_err(|error| network_error("cannot fetch from", url, &error))?;
 
     // Recurse submodules if requested (only for non-bare repos)
     if recurse_submodules && !bare {
@@ -963,13 +1043,13 @@ impl CloneState {
         let kbytes = stats.received_bytes / 1024;
         if stats.received_objects == stats.total_objects {
             bar.set_message(format!(
-                "Resolving deltas {}/{}\r",
+                "Resolving deltas {}/{}",
                 stats.indexed_deltas, stats.total_deltas
             ));
         } else {
             bar.set_message(format!(
                 "net {:3}% ({:4} kb, {:5}/{:5})  /  idx {:3}% ({:5}/{:5})  \
-                    /  chk {:3}% ({:4}/{:4}) {}\r",
+                    /  chk {:3}% ({:4}/{:4}) {}",
                 network_pct,
                 kbytes,
                 stats.received_objects,
