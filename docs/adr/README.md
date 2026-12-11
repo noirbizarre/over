@@ -18,7 +18,10 @@ semantics, use the [configuration reference](../configuration.md) and
 
 `NNN-kebab-case-title.md`, numbered in the order written, with the sections:
 
-- **Status** — Proposed, Accepted, or Superseded by ADR-NNN
+- **Status** — Proposed, Accepted, or Superseded by ADR-NNN. When only part of
+  a decision is replaced, name the replaced part and link the ADR that replaces
+  it, for example "naming superseded by ADR-NNN". Write it either as a
+  `**Status:**` line or under a `## Status` heading
 - **Context** — the forces in play, before any decision
 - **Decision** — what was decided
 - **Consequences** — what this costs, including what it makes harder
