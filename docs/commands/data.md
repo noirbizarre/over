@@ -9,7 +9,7 @@ Arguments:
   [NAME]  Select an overlay (infer active context, then host_overlay); emit local data, dependency overlays, and resolved host values
 
 Options:
-  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME]
+  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -d, --debug            Toggle debug traces
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file

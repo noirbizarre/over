@@ -9,7 +9,7 @@ Arguments:
   [SOURCE]  Clone from a Git URL or local repository path
 
 Options:
-  -H, --home <HOME>          Configuration and overlays root [env: OVER_HOME]
+  -H, --home <HOME>          Configuration and overlays root [env: OVER_HOME=]
       --mode <MODE>          Create a missing root configuration with this repository default [possible values: checkout, symlink]
       --no-config            Continue without creating missing root configuration
       --set-origin           Set an existing checkout's canonical origin without prompting

@@ -8,7 +8,7 @@ the repository's `.git/config` (`over.overlay`), so later `over git add`/
 Usage: over git mount [OPTIONS]
 
 Options:
-  -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME]
+  -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
   -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from repository context)
   -d, --debug              Toggle debug traces
   -v, --verbose            Toggle verbose output

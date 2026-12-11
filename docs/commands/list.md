@@ -6,7 +6,7 @@ List known overlays. Aliased as `over ls`.
 Usage: over list [OPTIONS]
 
 Options:
-  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME]
+  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -t, --tree             Display as tree
   -d, --debug            Toggle debug traces
   -v, --verbose          Toggle verbose output

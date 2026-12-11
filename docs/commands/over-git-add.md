@@ -11,7 +11,7 @@ Arguments:
   <FILES>...  Files, directories, or glob patterns to add
 
 Options:
-  -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME]
+  -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
   -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from file context or choose interactively)
   -d, --debug              Toggle debug traces
   -n, --dry-run            Run without applying changes
