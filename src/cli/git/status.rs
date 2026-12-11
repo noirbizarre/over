@@ -2,7 +2,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 use dirs::home_dir;
-use tokio::task::spawn_blocking;
 use walkdir::WalkDir;
 
 use crate::overlays::{self, Repository};
@@ -90,7 +89,7 @@ pub async fn execute(cli: &CLI) -> Result<()> {
     let blocking_overlay_root = overlay_root_canonical.clone();
     let blocking_policy = policy.clone();
     let source = overlay.root.clone();
-    let mut managed_files = spawn_blocking(move || {
+    let mut managed_files = tokio::task::spawn_blocking(move || {
         find_managed_files(
             &blocking_workdir,
             &blocking_overlay_root,
@@ -121,7 +120,7 @@ pub async fn execute(cli: &CLI) -> Result<()> {
         .cloned()
         .collect();
     let checkout_workdir = routing.target_for(&routing.logical_path_for(&workdir)?);
-    let checkout_files = spawn_blocking(move || -> Result<Vec<String>> {
+    let checkout_files = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
         let mut files = Vec::new();
         for entry in &checkout_entries {
             for path in crate::materialize::virtual_checkout::git::walk_owned_files(
@@ -143,7 +142,7 @@ pub async fn execute(cli: &CLI) -> Result<()> {
         let blocking_repo_root = routing.target_for(&rel_path);
         let blocking_overlay_root = overlay_root_canonical.clone();
         let source = overlay.root.clone();
-        spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             find_unapplied_files_routed(
                 &overlay_subdir,
                 &blocking_repo_root,

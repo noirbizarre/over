@@ -25,7 +25,6 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tokio::task::spawn_blocking;
 
 /// A document that can be persisted under `$XDG_STATE_HOME/over`.
 ///
@@ -102,7 +101,7 @@ where
     pub async fn load(&self) -> Result<T> {
         let path = self.path.clone();
         let lock_path = self.lock_path();
-        spawn_blocking(move || Self::load_blocking_at(&path, &lock_path)).await?
+        tokio::task::spawn_blocking(move || Self::load_blocking_at(&path, &lock_path)).await?
     }
 
     /// Synchronous equivalent of [`Self::load`], for callers that can't be
@@ -125,7 +124,7 @@ where
     /// Async snapshot counterpart for inspection that must remain strictly read-only.
     pub async fn inspect(&self) -> Result<T> {
         let path = self.path.clone();
-        spawn_blocking(move || Self::read(&path)).await?
+        tokio::task::spawn_blocking(move || Self::read(&path)).await?
     }
 
     fn load_blocking_at(path: &std::path::Path, lock_path: &std::path::Path) -> Result<T> {
@@ -146,7 +145,7 @@ where
     pub async fn save(&self, value: T) -> Result<()> {
         let path = self.path.clone();
         let lock_path = self.lock_path();
-        spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let lock_file = Self::open_lock_file(&lock_path)?;
             lock_file
                 .lock()
@@ -168,7 +167,7 @@ where
     ) -> Result<()> {
         let path = self.path.clone();
         let lock_path = self.lock_path();
-        spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             // `lock`/`lock_shared` are blocking syscalls; running the whole
             // read-modify-write sequence inside this one `spawn_blocking`
             // closure keeps the lock held across the mutation without ever

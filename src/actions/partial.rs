@@ -25,7 +25,6 @@ use async_trait::async_trait;
 
 use noyalib::compat::serde_yaml as serde_yml;
 use serde::{Deserialize, Serialize};
-use tokio::task::spawn_blocking;
 
 use crate::diff::ContentDiff;
 use crate::exec::{Action, Ctx};
@@ -639,7 +638,7 @@ impl Action for EnsurePartialBlock {
         let content = self.content.clone();
         let permissions = self.permissions;
         let ctx2 = ctx.clone();
-        spawn_blocking(move || -> Result<()> {
+        tokio::task::spawn_blocking(move || -> Result<()> {
             match actual::inspect(&target)? {
                 ActualState::Missing => {
                     if let Some(parent) = target.parent() {

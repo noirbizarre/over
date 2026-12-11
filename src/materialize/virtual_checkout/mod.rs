@@ -33,7 +33,6 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
-use tokio::task::spawn_blocking;
 
 use crate::actions::fs::remove_target;
 use crate::actions::symlink::LinkType;
@@ -252,7 +251,7 @@ impl Materializer for VirtualCheckoutMaterializer {
                 );
             }
             let target = step.entry.target.clone();
-            spawn_blocking(move || remove_target(&target)).await??;
+            tokio::task::spawn_blocking(move || remove_target(&target)).await??;
         }
 
         let Provenance::Overlay { overlay, source } = &step.entry.provenance else {
@@ -272,7 +271,7 @@ impl Materializer for VirtualCheckoutMaterializer {
             .as_ref()
             .is_some_and(|links| !links.is_empty());
         let mut final_entry = step.entry.clone();
-        let record = spawn_blocking(move || {
+        let record = tokio::task::spawn_blocking(move || {
             initial::initialize(&ctx, &target, &overlay, &source, scope, |record| {
                 if migrating {
                     final_entry.intent =
@@ -288,7 +287,7 @@ impl Materializer for VirtualCheckoutMaterializer {
             return Ok(());
         }
         let entry = step.entry.clone();
-        spawn_blocking(move || metadata::apply(&entry)).await??;
+        tokio::task::spawn_blocking(move || metadata::apply(&entry)).await??;
         state::persist(&step.entry.target, record).await
     }
 }
