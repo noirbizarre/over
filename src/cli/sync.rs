@@ -15,12 +15,12 @@ use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         help = "Name of the overlay to sync (infer active context; host_overlay requires sync.default_to_host)"
     )]
     name: Option<String>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -29,10 +29,10 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(long, help = "Skip dependency operations, retaining dependency data")]
+    #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
 
-    #[clap(
+    #[arg(
         long,
         short,
         conflicts_with = "name",
@@ -40,52 +40,52 @@ pub struct Params {
     )]
     all: bool,
 
-    #[clap(
+    #[arg(
         long,
         conflicts_with = "no_pull",
         help = "Fetch and rebase the Over source repository before local sync"
     )]
     pull: bool,
 
-    #[clap(
+    #[arg(
         long,
         conflicts_with = "pull",
         help = "Disable source-repository pull for this invocation"
     )]
     no_pull: bool,
 
-    #[clap(
+    #[arg(
         long,
         conflicts_with = "no_push",
         help = "Push existing source-repository commits after successful local sync"
     )]
     push: bool,
 
-    #[clap(
+    #[arg(
         long,
         conflicts_with = "push",
         help = "Disable source-repository push for this invocation"
     )]
     no_push: bool,
 
-    #[clap(
+    #[arg(
         long,
         conflicts_with = "push_only",
         help = "Only refresh virtual checkouts from the local source"
     )]
     pull_only: bool,
 
-    #[clap(
+    #[arg(
         long,
         conflicts_with = "pull_only",
         help = "Only record virtual-checkout changes in the local source"
     )]
     push_only: bool,
 
-    #[clap(long, short = 'n', help = "Report what would happen without syncing")]
+    #[arg(long, short = 'n', help = "Report what would happen without syncing")]
     dry_run: bool,
 
-    #[clap(
+    #[arg(
         long,
         help = "Never prompt for overlay selection or to commit local changes; report local changes as blocked instead"
     )]

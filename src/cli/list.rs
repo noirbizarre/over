@@ -11,7 +11,7 @@ use crate::ui;
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(short, long, help = "Display as tree")]
+    #[arg(short, long, help = "Display as tree")]
     tree: bool,
 }
 

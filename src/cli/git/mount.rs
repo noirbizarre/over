@@ -21,7 +21,7 @@ use super::{
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         short,
         long,
         help = "Select the target overlay (otherwise infer from repository context)"

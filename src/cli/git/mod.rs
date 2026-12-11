@@ -14,27 +14,27 @@ mod status;
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
-    #[clap(about = "Add files from the current git repository to an overlay")]
+    #[command(about = "Add files from the current git repository to an overlay")]
     Add(add::Params),
-    #[clap(
+    #[command(
         subcommand,
         about = "Round-trip repository Git settings with an overlay"
     )]
     Config(config::Commands),
     // Existing local Git configs must keep working until unlock refreshes their commands.
-    #[clap(
+    #[command(
         subcommand,
         hide = true,
         about = "Run the repository encryption filter"
     )]
     Filter(FilterCommand),
-    #[clap(hide = true, about = "Run the long-lived Git encryption filter")]
+    #[command(hide = true, about = "Run the long-lived Git encryption filter")]
     FilterProcess,
-    #[clap(about = "Mount the current git repository to an overlay")]
+    #[command(about = "Mount the current git repository to an overlay")]
     Mount(mount::Params),
-    #[clap(about = "Show overlay status for the current git repository")]
+    #[command(about = "Show overlay status for the current git repository")]
     Status,
-    #[clap(hide = true, about = "Convert an encrypted Git file for diff display")]
+    #[command(hide = true, about = "Convert an encrypted Git file for diff display")]
     Textconv { file: PathBuf },
 }
 

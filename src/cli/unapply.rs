@@ -16,12 +16,12 @@ use crate::unapply::{Outcome, Report};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         help = "Name of the overlay to unapply (otherwise infer active context or choose interactively)"
     )]
     name: Option<String>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -30,25 +30,25 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(
+    #[arg(
         long,
         short = 'n',
         help = "Report what would be removed without removing anything"
     )]
     dry_run: bool,
 
-    #[clap(
+    #[arg(
         long,
         help = "Discard owned real checkouts, including local files and Git history"
     )]
     discard_checkout: bool,
 
-    #[clap(
+    #[arg(
         long,
         help = "Disable prompts; require --yes and leave unapproved risky checkouts untouched"
     )]
     no_prompt: bool,
-    #[clap(
+    #[arg(
         long,
         help = "Approve unapply without approving real-checkout disposal"
     )]

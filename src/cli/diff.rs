@@ -14,13 +14,13 @@ use crate::ui;
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         value_name = "OVERLAY_OR_PATH",
         help = "Diff overlays or matching source/target paths (defaults to active context, host_overlay, or all overlays)"
     )]
     name: Vec<String>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -29,17 +29,17 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(long, help = "Skip dependency operations, retaining dependency data")]
+    #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
 
-    #[clap(
+    #[arg(
         long,
         short,
         help = "Diff every overlay, retaining configured host_overlay data"
     )]
     all: bool,
 
-    #[clap(
+    #[arg(
         long,
         alias = "cached",
         conflicts_with = "all_changes",
@@ -47,10 +47,10 @@ pub struct Params {
     )]
     staged: bool,
 
-    #[clap(long, help = "Show both staged and unstaged changes")]
+    #[arg(long, help = "Show both staged and unstaged changes")]
     all_changes: bool,
 
-    #[clap(long, help = "Use Git's configured difftool")]
+    #[arg(long, help = "Use Git's configured difftool")]
     difftool: bool,
 }
 

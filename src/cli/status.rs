@@ -23,13 +23,13 @@ use crate::ui::{self, emojis, style};
 
 #[derive(Args, Clone, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         value_name = "OVERLAY_OR_PATH",
         help = "Check overlays or matching source/target paths (defaults to active context, host_overlay, or all applied overlays)"
     )]
     name: Vec<String>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -38,19 +38,19 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(long, help = "Skip dependency operations, retaining dependency data")]
+    #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
 
-    #[clap(
+    #[arg(
         long,
         short,
         help = "Check every applied overlay, retaining configured host_overlay data"
     )]
     all: bool,
 
-    #[clap(short = 's', long, help = "Show stable staged/unstaged file rows only")]
+    #[arg(short = 's', long, help = "Show stable staged/unstaged file rows only")]
     short: bool,
-    #[clap(long, help = "Use sudo to inspect privileged targets")]
+    #[arg(long, help = "Use sudo to inspect privileged targets")]
     sudo: bool,
 }
 

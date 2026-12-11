@@ -17,19 +17,19 @@ use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         value_name = "NAME_OR_REVISION",
         help = "Select an overlay or Git revision/range (overlay names take precedence)"
     )]
     name: Option<String>,
 
-    #[clap(
+    #[arg(
         long,
         help = "Select an overlay explicitly, interpreting the positional argument as a revision"
     )]
     overlay: Option<String>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -38,7 +38,7 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(
+    #[arg(
         short = 'n',
         long,
         default_value_t = 20,

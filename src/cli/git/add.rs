@@ -16,20 +16,20 @@ use super::{
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(required = true, help = "Files, directories, or glob patterns to add")]
+    #[arg(required = true, help = "Files, directories, or glob patterns to add")]
     files: Vec<String>,
 
-    #[clap(
+    #[arg(
         short,
         long,
         help = "Select the target overlay (otherwise infer from file context or choose interactively)"
     )]
     overlay: Option<String>,
 
-    #[clap(long, short = 'n', help = "Run without applying changes")]
+    #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[clap(long, short, help = "Overwrite without prompting")]
+    #[arg(long, short, help = "Overwrite without prompting")]
     force: bool,
 }
 

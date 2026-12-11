@@ -12,19 +12,19 @@ use crate::ui;
 use crate::ui::{emojis, style};
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         help = "Names of overlays to compose (infer active context; host_overlay requires apply.default_to_host)"
     )]
     names: Vec<String>,
 
-    #[clap(
+    #[arg(
         long,
         value_name = "NAME_OR_GLOB",
         help = "Skip overlay deployment by canonical name or glob (repeatable; quote 'workspace/*')"
     )]
     skip: Vec<String>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -33,38 +33,38 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(long, short = 'n', help = "Run without applying changes")]
+    #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[clap(
+    #[arg(
         long,
         help = "Apply without source writes or persistent Over state (hooks and Git dependencies still run)"
     )]
     read_only: bool,
 
-    #[clap(
+    #[arg(
         long,
         short,
         help = "Overwrite ordinary filesystem conflicts without prompting"
     )]
     force: bool,
 
-    #[clap(
+    #[arg(
         long,
         help = "Discard owned real checkouts, including local files and Git history"
     )]
     discard_checkout: bool,
 
-    #[clap(long, help = "Fail on conflict instead of prompting")]
+    #[arg(long, help = "Fail on conflict instead of prompting")]
     no_prompt: bool,
 
-    #[clap(long, help = "Skip dependency operations, retaining dependency data")]
+    #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
 
-    #[clap(long, short, help = "Run root and overlay install lifecycle hooks")]
+    #[arg(long, short, help = "Run root and overlay install lifecycle hooks")]
     install: bool,
 
-    #[clap(
+    #[arg(
         long,
         value_name = "REV",
         conflicts_with = "read_only",

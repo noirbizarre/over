@@ -8,7 +8,7 @@ use crate::ui::json::{JsonErrorContext, print_json_with_context};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         help = "Select an overlay (infer active context, then host_overlay); emit local data, dependency overlays, and resolved host values"
     )]
     name: Option<String>,

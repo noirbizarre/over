@@ -14,19 +14,19 @@ use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         long = "overlay",
         help = "Select the overlay (otherwise infer from paths or active context, then choose interactively)"
     )]
     name: Option<String>,
 
-    #[clap(
+    #[arg(
         value_name = "PATH",
         help = "Select an overlay name or paths to commit"
     )]
     paths: Vec<PathBuf>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -35,10 +35,10 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(short, long, help = "Commit message")]
+    #[arg(short, long, help = "Commit message")]
     message: Option<String>,
 
-    #[clap(
+    #[arg(
         long,
         help = "Never prompt; use --message or an auto-generated message"
     )]

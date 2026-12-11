@@ -16,23 +16,23 @@ use crate::ui::style;
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         long,
         conflicts_with = "patch",
         help = "Declare crypt policy and stage encrypted content"
     )]
     crypt: bool,
-    #[clap(required = true, help = "Files, directories, or glob patterns to add")]
+    #[arg(required = true, help = "Files, directories, or glob patterns to add")]
     files: Vec<String>,
 
-    #[clap(
+    #[arg(
         short,
         long,
         help = "Select the target overlay (otherwise infer from file context or choose interactively)"
     )]
     overlay: Option<String>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -41,13 +41,13 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(long, short = 'n', help = "Run without applying changes")]
+    #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[clap(long, short, help = "Overwrite without prompting")]
+    #[arg(long, short, help = "Overwrite without prompting")]
     force: bool,
 
-    #[clap(
+    #[arg(
         short = 'p',
         long,
         help = "Interactively stage virtual-checkout changes by hunk"

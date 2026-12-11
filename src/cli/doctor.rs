@@ -12,7 +12,7 @@ use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -21,16 +21,16 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(long, help = "Skip dependency operations, retaining dependency data")]
+    #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
 
-    #[clap(
+    #[arg(
         long,
         help = "Repair malformed git-exclude blocks and checkouts whose base commit no longer exists"
     )]
     fix: bool,
 
-    #[clap(
+    #[arg(
         long,
         value_name = "REV",
         requires = "fix",
@@ -38,7 +38,7 @@ pub struct Params {
     )]
     rebase_base: Option<String>,
 
-    #[clap(
+    #[arg(
         long,
         help = "Inspect every overlay and rewrite the cached list of applied overlays"
     )]
