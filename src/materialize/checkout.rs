@@ -19,7 +19,6 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
-use tokio::task::spawn_blocking;
 
 use crate::actions;
 use crate::actions::symlink::LinkType;
@@ -179,7 +178,7 @@ impl Materializer for CheckoutMaterializer {
         if matches!(step.operation, Operation::Migrate { blocked: None, .. }) && !ctx.dry_run {
             let target = step.entry.target.clone();
             let source = actions::git::legacy_source(&ctx, overlay, &target)?;
-            spawn_blocking(move || {
+            tokio::task::spawn_blocking(move || {
                 actions::git::remove_legacy_materialization(&target, Some(&source))
             })
             .await??;

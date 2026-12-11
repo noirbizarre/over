@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
@@ -30,6 +31,7 @@ pub enum Commands {
     Remove {
         #[arg(required = true)]
         paths: Vec<String>,
+        /// Approve stopping protection and staging plaintext without prompting
         #[arg(long)]
         yes: bool,
     },
@@ -50,8 +52,10 @@ pub struct Unlock {
     /// Read a standard Age identity file
     #[arg(short = 'i', long)]
     pub identity: Vec<PathBuf>,
+    /// Restrict candidate access envelopes to this user
     #[arg(long)]
     pub user: Option<String>,
+    /// Restrict candidate access envelopes to this key name
     #[arg(long)]
     pub key: Option<String>,
 }
@@ -542,7 +546,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
     // Publish a generated identity before granting access; a failure leaves recovery material.
     if let Some((path, identity, _)) = &generated {
         use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
+        let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         {

@@ -1,6 +1,7 @@
 //! Shared operand and path selection for read-only reports.
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -69,10 +70,10 @@ impl Paths {
                 }
             }
             for candidate in candidates {
-                let source = match std::fs::canonicalize(&candidate) {
+                let source = match fs::canonicalize(&candidate) {
                     Ok(path) => path,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        if let Ok(link) = std::fs::read_link(&candidate) {
+                        if let Ok(link) = fs::read_link(&candidate) {
                             mapping::absolute(
                                 &candidate.parent().unwrap_or(Path::new(".")).join(link),
                             )?

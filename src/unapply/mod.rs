@@ -20,7 +20,6 @@ use std::io;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
-use tokio::task::spawn_blocking;
 
 use crate::actions::partial::{self, BlockState};
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent};
@@ -373,7 +372,7 @@ impl Report {
             {
                 let recipe = recipe.clone();
                 let prompt = !ctx.no_prompt;
-                spawn_blocking(move || recipe.read(prompt)).await??;
+                tokio::task::spawn_blocking(move || recipe.read(prompt)).await??;
             }
         }
         for (entry_outcome, guard) in executed.entries.iter_mut().zip(&executed.guards).rev() {
@@ -388,7 +387,7 @@ impl Report {
             ) {
                 use crate::materialize::Materializer;
                 let entry = entry_outcome.entry.clone();
-                entry_outcome.outcome = spawn_blocking(move || {
+                entry_outcome.outcome = tokio::task::spawn_blocking(move || {
                     let operation =
                         crate::materialize::rendered::RenderedMaterializer.classify(&entry)?;
                     rendered_outcome(&entry, &operation)
@@ -401,7 +400,7 @@ impl Report {
             ) {
                 use crate::materialize::Materializer;
                 let entry = entry_outcome.entry.clone();
-                let operation = spawn_blocking(move || {
+                let operation = tokio::task::spawn_blocking(move || {
                     crate::materialize::encrypted::EncryptedFileMaterializer.classify(&entry)
                 })
                 .await??;
@@ -520,7 +519,7 @@ fn rendered_outcome(entry: &DesiredEntry, operation: &Operation) -> Result<Outco
 async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
     if entry.access.fs.is_privileged() && !entry.intent.is_virtual_checkout() {
         let entry = entry.clone();
-        return spawn_blocking(move || -> Result<()> {
+        return tokio::task::spawn_blocking(move || -> Result<()> {
             use crate::materialize::MaterializerRegistry;
             let registry = MaterializerRegistry::default();
             let operation = registry
@@ -582,7 +581,7 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
         }
         MaterializationIntent::EncryptedFile(_) => {
             let entry = entry.clone();
-            spawn_blocking(move || -> Result<()> {
+            tokio::task::spawn_blocking(move || -> Result<()> {
                 use crate::materialize::Materializer;
                 if matches!(
                     crate::materialize::encrypted::EncryptedFileMaterializer.classify(&entry)?,
@@ -607,7 +606,7 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
             let source = source.clone();
             let target = entry.target.clone();
             let entry = entry.clone();
-            spawn_blocking(move || -> Result<()> {
+            tokio::task::spawn_blocking(move || -> Result<()> {
                 if target.is_file()
                     && crate::materialize::symlink::hard_link_matches(&entry, &source)?
                 {
@@ -640,7 +639,7 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
 /// both treated as success: there's nothing more to do, and it is never an
 /// error for unapply to leave a non-empty directory in place.
 async fn remove_dir_if_empty(path: PathBuf) -> Result<()> {
-    spawn_blocking(move || match fs::remove_dir(&path) {
+    tokio::task::spawn_blocking(move || match fs::remove_dir(&path) {
         Ok(()) => Ok(()),
         Err(e)
             if matches!(
@@ -662,7 +661,7 @@ async fn remove_dir_if_empty(path: PathBuf) -> Result<()> {
 /// classification) is silently left alone: never remove something that no
 /// longer matches exactly what this overlay would have linked here.
 async fn remove_symlink_if_unchanged(target: PathBuf, source: PathBuf) -> Result<()> {
-    spawn_blocking(move || match actual::inspect(&target)? {
+    tokio::task::spawn_blocking(move || match actual::inspect(&target)? {
         ActualState::Symlink { points_to } if points_to == source => {
             if target.is_dir() {
                 symlink::remove_symlink_dir(&target)?;
@@ -693,7 +692,7 @@ async fn remove_partial_block_if_unchanged(
     marker: String,
     expected: String,
 ) -> Result<()> {
-    spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let metadata = match fs::symlink_metadata(&target) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -736,7 +735,8 @@ async fn remove_partial_block_if_unchanged(
 /// actually started from.
 async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
     let _ownership =
-        spawn_blocking(crate::materialize::virtual_checkout::state::mutation_guard).await??;
+        tokio::task::spawn_blocking(crate::materialize::virtual_checkout::state::mutation_guard)
+            .await??;
     let Some(record) = crate::materialize::virtual_checkout::state::record_for_entry(&entry)?
     else {
         return Ok(());
@@ -744,7 +744,7 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
     let association_key =
         crate::materialize::virtual_checkout::state::association_key(&entry.target, &record)?;
     let inspect_entry = entry.clone();
-    let is_clean = spawn_blocking(move || {
+    let is_clean = tokio::task::spawn_blocking(move || {
         anyhow::Ok(matches!(
             status::virtual_checkout::inspect(&inspect_entry)?,
             Status::Applied
@@ -756,7 +756,7 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
     }
     let target = entry.target.clone();
     let removal_entry = entry.clone();
-    spawn_blocking(move || -> Result<()> {
+    tokio::task::spawn_blocking(move || -> Result<()> {
         use crate::materialize::virtual_checkout::{git, state};
         let Some(record) = state::record_for_entry(&removal_entry)? else {
             return Ok(());

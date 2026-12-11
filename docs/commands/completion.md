@@ -10,7 +10,7 @@ Arguments:
   <SHELL>  Shell to generate completions for [possible values: bash, elvish, fish, powershell, zsh]
 
 Options:
-  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME]
+  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -d, --debug            Toggle debug traces
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file

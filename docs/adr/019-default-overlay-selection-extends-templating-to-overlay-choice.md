@@ -1,6 +1,7 @@
 # ADR-019: `default_overlay` extends templating to overlay selection, amending ADR-010
 
-**Status:** accepted
+**Status:** naming and command selection superseded by
+[ADR-032](032-host-context-is-distinct-from-deployment-selection.md)
 
 **Amended by #228:** [Contextual overlay selection](../usage/selection.md) now
 precedes the configured default. Missing single-overlay selection reports an

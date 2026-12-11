@@ -1,6 +1,7 @@
 //! Resolve owned Git comparisons independently of reconciliation health.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
@@ -187,7 +188,7 @@ impl Report {
                                         .context("rendered target has no parent")?
                                         .join(points_to)
                                 };
-                                std::fs::read(source).map_err(anyhow::Error::from)
+                                fs::read(source).map_err(anyhow::Error::from)
                             }
                             ActualState::Missing => {
                                 Err(std::io::Error::from(std::io::ErrorKind::NotFound).into())
@@ -793,7 +794,7 @@ mod tests {
         Repository::init(td.path()).unwrap();
         let source = td.path().join("source");
         let target = td.path().join("target");
-        std::fs::write(&source, "same content").unwrap();
+        fs::write(&source, "same content").unwrap();
         let referent = if alias {
             let alias = td.path().join("alias");
             std::os::unix::fs::symlink(&source, &alias).unwrap();
@@ -826,7 +827,7 @@ mod tests {
         let report = Report::build(&desired, &[]).unwrap();
         assert_eq!(report.diagnostics.len(), 1);
         assert!(report.diagnostics[0].contains("misdirected symlink"));
-        assert_eq!(std::fs::read_link(target).unwrap(), referent);
+        assert_eq!(fs::read_link(target).unwrap(), referent);
     }
 
     #[test]
@@ -835,8 +836,8 @@ mod tests {
         let source = td.path().join("source");
         let target = td.path().join("target");
         let missing_target = td.path().join("missing-target");
-        std::fs::write(&source, "retained hard-link content").unwrap();
-        std::fs::hard_link(&source, &target).unwrap();
+        fs::write(&source, "retained hard-link content").unwrap();
+        fs::hard_link(&source, &target).unwrap();
         let entry = DesiredEntry {
             access: Default::default(),
             target: target.clone(),
@@ -852,7 +853,7 @@ mod tests {
         };
         let mut second = entry.clone();
         second.target = missing_target.clone();
-        std::fs::remove_file(&source).unwrap();
+        fs::remove_file(&source).unwrap();
         let desired = DesiredTree::from_entries(vec![entry, second]);
         let report = Report::build(&desired, &[]).unwrap();
         assert_eq!(report.diagnostics.len(), 2);
@@ -867,7 +868,7 @@ mod tests {
                 .any(|diagnostic| { diagnostic.contains(&missing_target.display().to_string()) })
         );
         assert_eq!(
-            std::fs::read_to_string(target).unwrap(),
+            fs::read_to_string(target).unwrap(),
             "retained hard-link content"
         );
     }
@@ -885,7 +886,7 @@ mod tests {
         Repository::init(td.path()).unwrap();
         let source = td.path().join("source");
         let target = td.path().join("target");
-        std::fs::write(&source, "same content").unwrap();
+        fs::write(&source, "same content").unwrap();
         let entry = DesiredEntry {
             access: Default::default(),
             target: target.clone(),
@@ -926,8 +927,8 @@ mod tests {
             crate::status::Status::Applied
         );
         assert!(Report::build(&desired, &[]).unwrap().diagnostics.is_empty());
-        std::fs::remove_file(&target).unwrap();
-        std::fs::write(&target, "same content").unwrap();
+        fs::remove_file(&target).unwrap();
+        fs::write(&target, "same content").unwrap();
         assert!(
             crate::status::Report::build(&desired).unwrap().entries()[0]
                 .status

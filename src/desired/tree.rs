@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1380,7 +1381,7 @@ fn walk_overlay_tree(
                 let bytes = if purpose == EntryPurpose::History {
                     Vec::new()
                 } else {
-                    std::fs::read(path)?
+                    fs::read(path)?
                 };
                 let (destination, content) = super::content::transform(
                     ctx, overlay, rel_path, &bytes, mode,
@@ -1729,18 +1730,15 @@ mod tests {
             assert!(!root.exists());
         } else {
             overlay.apply(&context).await.unwrap();
-            let content = std::fs::read_to_string(root.join("shell")).unwrap();
+            let content = fs::read_to_string(root.join("shell")).unwrap();
             assert!(content.contains("first"), "{content}");
             assert!(content.contains("second"), "{content}");
             assert_eq!(
-                std::fs::read_to_string(root.join("mapped/file")).unwrap(),
+                fs::read_to_string(root.join("mapped/file")).unwrap(),
                 "mapped content"
             );
             overlay.apply(&context).await.unwrap();
-            assert_eq!(
-                std::fs::read_to_string(root.join("shell")).unwrap(),
-                content
-            );
+            assert_eq!(fs::read_to_string(root.join("shell")).unwrap(), content);
         }
     }
 

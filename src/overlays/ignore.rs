@@ -1,5 +1,6 @@
 //! Operation-local source selection shared by filesystem and Git-object views.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
@@ -187,7 +188,7 @@ impl SourcePolicy {
         }
         self.rule_sources.push((
             path.clone(),
-            std::fs::read(&path).with_context(|| format!("failed to read '{}'", path.display()))?,
+            fs::read(&path).with_context(|| format!("failed to read '{}'", path.display()))?,
         ));
         self.rules.push((directory.to_path_buf(), builder.build()?));
         Ok(())

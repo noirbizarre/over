@@ -16,6 +16,7 @@
 //!   read-only inspections of an atomic old-or-new snapshot. They create no
 //!   lock file or state directory and migrate older schemas only in memory.
 
+use std::fs;
 use std::fs::OpenOptions;
 use std::path::PathBuf;
 // `std::fs::File::lock`/`lock_shared`/`unlock` (stable since Rust 1.89) give
@@ -25,7 +26,6 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tokio::task::spawn_blocking;
 
 /// A document that can be persisted under `$XDG_STATE_HOME/over`.
 ///
@@ -102,7 +102,7 @@ where
     pub async fn load(&self) -> Result<T> {
         let path = self.path.clone();
         let lock_path = self.lock_path();
-        spawn_blocking(move || Self::load_blocking_at(&path, &lock_path)).await?
+        tokio::task::spawn_blocking(move || Self::load_blocking_at(&path, &lock_path)).await?
     }
 
     /// Synchronous equivalent of [`Self::load`], for callers that can't be
@@ -125,7 +125,7 @@ where
     /// Async snapshot counterpart for inspection that must remain strictly read-only.
     pub async fn inspect(&self) -> Result<T> {
         let path = self.path.clone();
-        spawn_blocking(move || Self::read(&path)).await?
+        tokio::task::spawn_blocking(move || Self::read(&path)).await?
     }
 
     fn load_blocking_at(path: &std::path::Path, lock_path: &std::path::Path) -> Result<T> {
@@ -146,7 +146,7 @@ where
     pub async fn save(&self, value: T) -> Result<()> {
         let path = self.path.clone();
         let lock_path = self.lock_path();
-        spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let lock_file = Self::open_lock_file(&lock_path)?;
             lock_file
                 .lock()
@@ -168,7 +168,7 @@ where
     ) -> Result<()> {
         let path = self.path.clone();
         let lock_path = self.lock_path();
-        spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             // `lock`/`lock_shared` are blocking syscalls; running the whole
             // read-modify-write sequence inside this one `spawn_blocking`
             // closure keeps the lock held across the mutation without ever
@@ -202,9 +202,9 @@ where
     /// Opens (creating if needed) the lock sentinel file, creating its
     /// parent directory first since XDG state dirs aren't guaranteed to
     /// pre-exist.
-    fn open_lock_file(lock_path: &std::path::Path) -> Result<std::fs::File> {
+    fn open_lock_file(lock_path: &std::path::Path) -> Result<fs::File> {
         if let Some(parent) = lock_path.parent() {
-            std::fs::create_dir_all(parent)
+            fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create {}", parent.display()))?;
         }
         OpenOptions::new()
@@ -218,7 +218,7 @@ where
     /// Reads and parses the document, applying [`VersionedState::migrate`]
     /// if it was written by an older schema version. Missing file → default.
     fn read(path: &std::path::Path) -> Result<T> {
-        let contents = match std::fs::read_to_string(path) {
+        let contents = match fs::read_to_string(path) {
             Ok(contents) => contents,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
             Err(err) => {
@@ -258,7 +258,7 @@ where
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."));
-        std::fs::create_dir_all(parent)
+        fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
 
         let envelope = Envelope {
@@ -273,9 +273,9 @@ where
             path.file_name().and_then(|n| n.to_str()).unwrap_or("state"),
             std::process::id()
         ));
-        std::fs::write(&tmp_path, contents)
+        fs::write(&tmp_path, contents)
             .with_context(|| format!("failed to write {}", tmp_path.display()))?;
-        std::fs::rename(&tmp_path, path).with_context(|| {
+        fs::rename(&tmp_path, path).with_context(|| {
             format!(
                 "failed to atomically replace {} with {}",
                 path.display(),
@@ -313,10 +313,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("state.toml");
         let contents = "version = 1\n[state]\ncount = 7\n";
-        std::fs::write(&path, contents).unwrap();
+        fs::write(&path, contents).unwrap();
         let state: StateFile<Migrated> = StateFile::new(&path);
         assert_eq!(state.inspect_blocking().unwrap().count, 7);
-        assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
+        assert_eq!(fs::read_to_string(path).unwrap(), contents);
         assert!(!state.lock_path().exists());
     }
 
@@ -326,10 +326,10 @@ mod tests {
     fn inspecting_invalid_or_newer_state_fails_without_writing(#[case] contents: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("state.toml");
-        std::fs::write(&path, contents).unwrap();
+        fs::write(&path, contents).unwrap();
         let state: StateFile<Counter> = StateFile::new(&path);
         assert!(state.inspect_blocking().is_err());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
+        assert_eq!(fs::read_to_string(path).unwrap(), contents);
         assert!(!state.lock_path().exists());
     }
 
@@ -395,7 +395,7 @@ mod tests {
     async fn load_migrates_an_older_schema_version() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("state.toml");
-        std::fs::write(&path, "version = 1\n\n[state]\ncount = 7\n").unwrap();
+        fs::write(&path, "version = 1\n\n[state]\ncount = 7\n").unwrap();
         let state_file: StateFile<Migrated> = StateFile::new(path);
 
         let value = state_file.load().await.unwrap();
@@ -413,7 +413,7 @@ mod tests {
     async fn load_rejects_a_newer_schema_version() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("state.toml");
-        std::fs::write(&path, "version = 99\n\n[state]\ncount = 1\n").unwrap();
+        fs::write(&path, "version = 99\n\n[state]\ncount = 1\n").unwrap();
         let state_file: StateFile<Counter> = StateFile::new(path);
 
         let err = state_file.load().await.unwrap_err();

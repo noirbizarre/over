@@ -11,7 +11,7 @@ Arguments:
 
 Options:
   -f, --format <FORMAT>  Overlay descriptor format [possible values: toml, yaml]
-  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME]
+  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -d, --debug            Toggle debug traces
   -n, --dry-run          Run without applying changes
       --force            Overwrite without prompting

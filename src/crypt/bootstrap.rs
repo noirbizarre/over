@@ -1,5 +1,6 @@
 //! Explicit committed metadata for the initial checkout's smudge children only.
 
+use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
@@ -71,7 +72,7 @@ pub(crate) fn initial_checkout_registry(
         return Ok(None);
     }
     let lock = repo.path().join("index.lock");
-    match std::fs::symlink_metadata(lock) {
+    match fs::symlink_metadata(lock) {
         Ok(metadata) => ensure!(
             metadata.is_file() && !metadata.is_symlink(),
             "initial checkout index lock must be a regular file"

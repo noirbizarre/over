@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -16,19 +17,19 @@ use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         value_name = "NAME_OR_REVISION",
         help = "Select an overlay or Git revision/range (overlay names take precedence)"
     )]
     name: Option<String>,
 
-    #[clap(
+    #[arg(
         long,
         help = "Select an overlay explicitly, interpreting the positional argument as a revision"
     )]
     overlay: Option<String>,
 
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -37,7 +38,7 @@ pub struct Params {
     )]
     root: Option<PathBuf>,
 
-    #[clap(
+    #[arg(
         short = 'n',
         long,
         default_value_t = 20,
@@ -93,7 +94,7 @@ fn select_input<'a>(
     if let Some(input) = args.name.as_deref() {
         // Follow directory symlinks like Repository::get, but do not let ordinary files shadow revisions.
         // Load selected directories later so malformed overlay errors retain precedence.
-        let directory = match std::fs::metadata(repo.root.join(input)) {
+        let directory = match fs::metadata(repo.root.join(input)) {
             Ok(metadata) => metadata.is_dir(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(error.into()),

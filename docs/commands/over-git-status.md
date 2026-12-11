@@ -9,7 +9,7 @@ mapped elsewhere are not listed as unapplied in the current repository.
 Usage: over git status [OPTIONS]
 
 Options:
-  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME]
+  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -d, --debug            Toggle debug traces
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file

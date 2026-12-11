@@ -18,6 +18,7 @@
 //! all.
 
 use std::fmt;
+use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
@@ -514,7 +515,7 @@ fn commit_blocking(
                     crate::crypt::policy::bootstrap_equal(
                         &relative,
                         repo.find_blob(entry.id)?.content(),
-                        &std::fs::read(crate::crypt::access::root(&repo)?.join(&relative))?
+                        &fs::read(crate::crypt::access::root(&repo)?.join(&relative))?
                     ),
                     "resolve unstaged crypt metadata before committing"
                 );

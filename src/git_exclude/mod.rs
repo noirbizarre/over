@@ -1606,7 +1606,7 @@ mod tests {
     fn a_symlinked_file_is_excluded_as_a_single_line() {
         let (td, repo) = temp_git_repo();
         let target = td.path().join("dotfile");
-        std::fs::write(&target, "content").unwrap();
+        fs::write(&target, "content").unwrap();
 
         let targets = vec![ManagedTarget {
             target,
@@ -1625,7 +1625,7 @@ mod tests {
     fn a_directory_target_excludes_the_whole_subtree_with_one_line() {
         let (td, repo) = temp_git_repo();
         let dir = td.path().join("checkout");
-        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        fs::create_dir_all(dir.join("nested")).unwrap();
 
         let targets = vec![ManagedTarget {
             target: dir,
@@ -1647,8 +1647,8 @@ mod tests {
     fn unmanaged_files_in_the_same_repo_are_never_touched() {
         let (td, repo) = temp_git_repo();
         let managed = td.path().join("managed");
-        std::fs::write(&managed, "x").unwrap();
-        std::fs::write(td.path().join("unmanaged"), "y").unwrap();
+        fs::write(&managed, "x").unwrap();
+        fs::write(td.path().join("unmanaged"), "y").unwrap();
 
         reconcile(&[ManagedTarget {
             target: managed,
@@ -1664,7 +1664,7 @@ mod tests {
     fn a_tracked_path_is_never_excluded_and_is_reported() {
         let (td, repo) = temp_git_repo();
         let target = td.path().join("tracked");
-        std::fs::write(&target, "content").unwrap();
+        fs::write(&target, "content").unwrap();
         {
             let mut index = repo.index().unwrap();
             index.add_path(Path::new("tracked")).unwrap();
@@ -1691,8 +1691,8 @@ mod tests {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
         let b = td.path().join("b");
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
 
         reconcile(&[ManagedTarget {
             target: a,
@@ -1716,13 +1716,13 @@ mod tests {
     fn reapplying_one_overlay_never_touches_another_overlays_block_or_hand_written_content() {
         let (td, repo) = temp_git_repo();
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
-        std::fs::write(&exclude_path, "*.bak\n").unwrap();
+        fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
+        fs::write(&exclude_path, "*.bak\n").unwrap();
 
         let a = td.path().join("a");
         let b = td.path().join("b");
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
 
         reconcile(&[ManagedTarget {
             target: a.clone(),
@@ -1770,7 +1770,7 @@ mod tests {
         let wt_repo = Repository::open_from_worktree(&worktree).unwrap();
 
         let target = worktree_dir.join("dotfile");
-        std::fs::write(&target, "content").unwrap();
+        fs::write(&target, "content").unwrap();
 
         reconcile(&[ManagedTarget {
             target,
@@ -1963,8 +1963,8 @@ mod tests {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
         let b = td.path().join("b");
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
 
         reconcile(&[
             ManagedTarget {
@@ -1995,7 +1995,7 @@ mod tests {
     fn an_empty_desired_set_removes_the_block_entirely() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         reconcile(&[ManagedTarget {
             target: a,
@@ -2016,11 +2016,11 @@ mod tests {
     fn a_malformed_block_is_left_untouched_and_reported() {
         let (td, repo) = temp_git_repo();
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
-        std::fs::write(&exclude_path, "# >>> over: exclude:demo >>>\n/stray\n").unwrap();
+        fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
+        fs::write(&exclude_path, "# >>> over: exclude:demo >>>\n/stray\n").unwrap();
 
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let report = reconcile(&[ManagedTarget {
             target: a,
@@ -2065,7 +2065,7 @@ mod tests {
     fn unreconcile_removes_the_overlay_block() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let targets = [ManagedTarget {
             target: a,
@@ -2086,7 +2086,7 @@ mod tests {
         // parent directory (and thus the repo) still exists.
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let targets = [ManagedTarget {
             target: a.clone(),
@@ -2095,7 +2095,7 @@ mod tests {
         reconcile(&targets).unwrap();
         assert!(exclude_content(&repo).contains("exclude:demo"));
 
-        std::fs::remove_file(&a).unwrap();
+        fs::remove_file(&a).unwrap();
         let report = unreconcile(&targets).unwrap();
         assert_eq!(report.updated.len(), 1);
         assert!(!exclude_content(&repo).contains("exclude:demo"));
@@ -2105,13 +2105,13 @@ mod tests {
     fn unreconcile_leaves_another_overlays_block_and_hand_written_content_intact() {
         let (td, repo) = temp_git_repo();
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
-        std::fs::write(&exclude_path, "*.bak\n").unwrap();
+        fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
+        fs::write(&exclude_path, "*.bak\n").unwrap();
 
         let a = td.path().join("a");
         let b = td.path().join("b");
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
 
         reconcile(&[ManagedTarget {
             target: a.clone(),
@@ -2145,7 +2145,7 @@ mod tests {
         // untouched, rather than asserting emptiness (a false negative).
         let before = exclude_content(&repo);
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         // Never excluded (or already unapplied once) — must not error or
         // write anything.
@@ -2164,11 +2164,11 @@ mod tests {
     fn unreconcile_reports_a_malformed_block_and_leaves_it_untouched() {
         let (td, repo) = temp_git_repo();
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
-        std::fs::write(&exclude_path, "# >>> over: exclude:demo >>>\n/stray\n").unwrap();
+        fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
+        fs::write(&exclude_path, "# >>> over: exclude:demo >>>\n/stray\n").unwrap();
 
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let report = unreconcile(&[ManagedTarget {
             target: a,
@@ -2188,7 +2188,7 @@ mod tests {
     fn diagnose_reports_missing_when_no_exclude_file_exists_yet() {
         let (td, _repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let diagnoses = diagnose(&[ManagedTarget {
             target: a,
@@ -2206,7 +2206,7 @@ mod tests {
     fn diagnose_never_creates_or_writes_the_exclude_file() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let exclude_path = repo.commondir().join("info").join("exclude");
         let existed_before = exclude_path.exists();
 
@@ -2225,7 +2225,7 @@ mod tests {
     fn diagnose_reports_ok_when_the_block_matches_expected_content() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let targets = [ManagedTarget {
             target: a,
@@ -2244,7 +2244,7 @@ mod tests {
     fn diagnose_reports_modified_when_the_block_has_drifted() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let targets = [ManagedTarget {
             target: a,
@@ -2254,7 +2254,7 @@ mod tests {
 
         // Hand-edit the block's content without touching the markers.
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::write(
+        fs::write(
             &exclude_path,
             "# >>> over: exclude:demo >>>\n/something-else\n# <<< over: exclude:demo <<<\n",
         )
@@ -2276,11 +2276,11 @@ mod tests {
     fn diagnose_reports_malformed_and_leaves_it_untouched() {
         let (td, repo) = temp_git_repo();
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
-        std::fs::write(&exclude_path, "# >>> over: exclude:demo >>>\n/stray\n").unwrap();
+        fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
+        fs::write(&exclude_path, "# >>> over: exclude:demo >>>\n/stray\n").unwrap();
 
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let diagnoses = diagnose(&[ManagedTarget {
             target: a,
@@ -2309,7 +2309,7 @@ mod tests {
         let td = TempDir::new().unwrap();
         git2::Repository::init_bare(td.path()).unwrap();
         let target = td.path().join("some-file");
-        std::fs::write(&target, "x").unwrap();
+        fs::write(&target, "x").unwrap();
 
         let targets = [ManagedTarget {
             target,
@@ -2328,15 +2328,15 @@ mod tests {
     fn repair_rewrites_a_malformed_block_as_a_fresh_well_formed_one() {
         let (td, repo) = temp_git_repo();
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
-        std::fs::write(
+        fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
+        fs::write(
             &exclude_path,
             "unrelated\n# >>> over: exclude:demo >>>\n/stray-stale-line\n",
         )
         .unwrap();
 
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let targets = [ManagedTarget {
             target: a,
             overlay: "demo".into(),
@@ -2362,13 +2362,13 @@ mod tests {
     fn repair_drops_stray_markers_without_appending_when_nothing_is_expected() {
         let (td, repo) = temp_git_repo();
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
-        std::fs::write(&exclude_path, "# >>> over: exclude:demo >>>\nstray\n").unwrap();
+        fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
+        fs::write(&exclude_path, "# >>> over: exclude:demo >>>\nstray\n").unwrap();
 
         // The only "target" is already tracked, so expected content is
         // empty — nothing left to manage, no fresh block should appear.
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         {
             let mut index = repo.index().unwrap();
             index.add_path(Path::new("a")).unwrap();
@@ -2388,7 +2388,7 @@ mod tests {
     fn repair_never_touches_a_group_that_is_not_malformed() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let targets = [ManagedTarget {
             target: a,
             overlay: "demo".into(),
@@ -2406,7 +2406,7 @@ mod tests {
     fn repair_never_touches_a_modified_block() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let targets = [ManagedTarget {
             target: a,
             overlay: "demo".into(),
@@ -2415,7 +2415,7 @@ mod tests {
         // Hand-edit the block's content without touching the markers —
         // `Modified`, not `Malformed`.
         let exclude_path = repo.commondir().join("info").join("exclude");
-        std::fs::write(
+        fs::write(
             &exclude_path,
             "# >>> over: exclude:demo >>>\n/something-else\n# <<< over: exclude:demo <<<\n",
         )
@@ -2431,7 +2431,7 @@ mod tests {
     fn repair_is_a_no_op_when_the_exclude_file_does_not_exist() {
         let (td, _repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let targets = [ManagedTarget {
             target: a,
             overlay: "demo".into(),
@@ -2445,7 +2445,7 @@ mod tests {
     fn diagnose_reports_orphaned_when_every_managed_target_becomes_tracked() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
 
         let targets = [ManagedTarget {
             target: a.clone(),
@@ -2478,8 +2478,8 @@ mod tests {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
         let tracked = td.path().join("tracked");
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&tracked, "content").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&tracked, "content").unwrap();
         {
             let mut index = repo.index().unwrap();
             index.add_path(Path::new("tracked")).unwrap();

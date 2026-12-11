@@ -3,7 +3,6 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
-use tokio::task::spawn_blocking;
 
 use crate::actions::fs::{EnsureDirLink, remove_target};
 use crate::actions::symlink::LinkType;
@@ -162,10 +161,12 @@ impl Materializer for SymlinkMaterializer {
         {
             let source = source.clone();
             let access = step.entry.access.clone();
-            if spawn_blocking(move || access.needs_independent_link_ownership(&source)).await?? {
+            if tokio::task::spawn_blocking(move || access.needs_independent_link_ownership(&source))
+                .await??
+            {
                 if !ctx.dry_run {
                     let entry = step.entry.clone();
-                    spawn_blocking(move || -> Result<()> {
+                    tokio::task::spawn_blocking(move || -> Result<()> {
                         let MaterializationIntent::SymlinkFile { source, .. } = &entry.intent
                         else {
                             unreachable!("the enclosing check already matched a SymlinkFile intent")
@@ -196,7 +197,7 @@ impl Materializer for SymlinkMaterializer {
                 return Ok(());
             }
             let step = step.clone();
-            return spawn_blocking(move || materialize_privileged(ctx, &step)).await?;
+            return tokio::task::spawn_blocking(move || materialize_privileged(ctx, &step)).await?;
         }
         match &step.operation {
             Operation::Migrate {
@@ -529,7 +530,7 @@ async fn materialize_migration(
 
     if !matches!(from, MaterializationIntent::Checkout) {
         let target = entry.target.clone();
-        spawn_blocking(move || remove_target(&target)).await??;
+        tokio::task::spawn_blocking(move || remove_target(&target)).await??;
     }
 
     build_action(ctx.clone(), entry).execute(ctx).await?;
@@ -765,7 +766,7 @@ mod tests {
         use assert_fs::TempDir;
         let td = TempDir::new().unwrap();
         let blocked = td.path().join("blocked");
-        std::fs::write(&blocked, "in the way").unwrap();
+        fs::write(&blocked, "in the way").unwrap();
         let m = SymlinkMaterializer;
         let e = DesiredEntry {
             target: blocked,
@@ -873,7 +874,7 @@ mod tests {
     /// `virtual_checkout_migration` tests below.
     async fn setup_virtual_checkout(source_root: &std::path::Path, target: &std::path::Path) {
         let repo = git2::Repository::open(source_root).unwrap();
-        std::fs::create_dir_all(target).unwrap();
+        fs::create_dir_all(target).unwrap();
         let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
         crate::materialize::virtual_checkout::git::checkout_subtree(&repo, &head_tree, target)
             .unwrap();

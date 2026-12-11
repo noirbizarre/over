@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
@@ -20,7 +21,7 @@ use super::{
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(
+    #[arg(
         short,
         long,
         help = "Select the target overlay (otherwise infer from repository context)"
@@ -613,7 +614,7 @@ fn update_descriptor_toml(
 ) -> Result<()> {
     let creating = !descriptor_path.exists();
     let content = if !creating {
-        std::fs::read_to_string(descriptor_path)?
+        fs::read_to_string(descriptor_path)?
     } else {
         String::new()
     };
@@ -667,7 +668,7 @@ fn update_descriptor_toml(
         output
     };
     if output != content || creating {
-        std::fs::write(descriptor_path, output)?;
+        fs::write(descriptor_path, output)?;
     }
 
     Ok(())
@@ -680,7 +681,7 @@ fn update_descriptor_yaml(
 ) -> Result<()> {
     let creating = !descriptor_path.exists();
     let content = if !creating {
-        std::fs::read_to_string(descriptor_path)?
+        fs::read_to_string(descriptor_path)?
     } else {
         String::new()
     };
@@ -732,7 +733,7 @@ fn update_descriptor_yaml(
         output
     };
     if output != content || creating {
-        std::fs::write(descriptor_path, output)?;
+        fs::write(descriptor_path, output)?;
     }
 
     Ok(())
@@ -1206,11 +1207,11 @@ mod tests {
         };
         let descriptor = td.path().join("over.yaml");
         if header_only {
-            std::fs::write(&descriptor, "# $schema: ./overlay.json\n").unwrap();
+            fs::write(&descriptor, "# $schema: ./overlay.json\n").unwrap();
         }
         update_descriptor_yaml(&descriptor, "projects/myapp", &config).unwrap();
 
-        let content = std::fs::read_to_string(&descriptor).unwrap();
+        let content = fs::read_to_string(&descriptor).unwrap();
         if !header_only {
             assert!(content.starts_with(
                 "# $schema: https://noirbizarre.github.io/over/schemas/overlay.json\n"
@@ -1249,7 +1250,7 @@ mod tests {
         let descriptor = td.path().join("over.yaml");
         update_descriptor_yaml(&descriptor, "my/repo", &config).unwrap();
 
-        let content = std::fs::read_to_string(&descriptor).unwrap();
+        let content = fs::read_to_string(&descriptor).unwrap();
         // Should preserve existing content
         assert!(content.contains("target"));
         assert!(content.contains("base"));
@@ -1279,7 +1280,7 @@ mod tests {
         let descriptor = td.path().join("over.toml");
         update_descriptor_toml(&descriptor, "projects/myapp", &config).unwrap();
 
-        let content = std::fs::read_to_string(&descriptor).unwrap();
+        let content = fs::read_to_string(&descriptor).unwrap();
         assert!(
             content
                 .starts_with("#:schema https://noirbizarre.github.io/over/schemas/overlay.json\n")
@@ -1317,7 +1318,7 @@ mod tests {
         let descriptor = td.path().join("over.toml");
         update_descriptor_toml(&descriptor, "my/repo", &config).unwrap();
 
-        let content = std::fs::read_to_string(&descriptor).unwrap();
+        let content = fs::read_to_string(&descriptor).unwrap();
         // Should preserve existing content
         assert!(content.contains("target"));
         assert!(content.contains("base"));
@@ -1343,13 +1344,13 @@ mod tests {
     ) {
         let td = TempDir::new().unwrap();
         let descriptor = td.path().join(format!("over.{extension}"));
-        std::fs::write(&descriptor, original).unwrap();
+        fs::write(&descriptor, original).unwrap();
         let config: GitRepoConfig = toml::from_str("url = 'new'").unwrap();
         update_overlay_descriptor(td.path(), "my/repo", &config).unwrap();
         let expected = original.replace("'old'", "'new'");
-        assert_eq!(std::fs::read_to_string(&descriptor).unwrap(), expected);
+        assert_eq!(fs::read_to_string(&descriptor).unwrap(), expected);
         update_overlay_descriptor(td.path(), "my/repo", &config).unwrap();
-        assert_eq!(std::fs::read_to_string(&descriptor).unwrap(), expected);
+        assert_eq!(fs::read_to_string(&descriptor).unwrap(), expected);
     }
 
     #[test]
@@ -1372,7 +1373,7 @@ mod tests {
         };
         update_overlay_descriptor(td.path(), "my/path", &config).unwrap();
 
-        let content = std::fs::read_to_string(td.path().join("over.yaml")).unwrap();
+        let content = fs::read_to_string(td.path().join("over.yaml")).unwrap();
         assert!(content.contains("my/path"));
         assert!(content.contains("https://example.com/repo.git"));
     }
@@ -1397,7 +1398,7 @@ mod tests {
         };
         update_overlay_descriptor(td.path(), "my/path", &config).unwrap();
 
-        let content = std::fs::read_to_string(td.path().join("over.toml")).unwrap();
+        let content = fs::read_to_string(td.path().join("over.toml")).unwrap();
         assert!(content.contains("my/path"));
         assert!(content.contains("https://example.com/repo.git"));
     }
@@ -1695,7 +1696,7 @@ mod tests {
 
         // Create worktree config directory and file
         let wt_dir = td.path().join(".git/worktrees/myworktree");
-        std::fs::create_dir_all(&wt_dir).unwrap();
+        fs::create_dir_all(&wt_dir).unwrap();
         let config_path = wt_dir.join("config.worktree");
         let mut cfg = git2::Config::open(&config_path).unwrap();
         cfg.set_str("user.name", "WT Test").unwrap();

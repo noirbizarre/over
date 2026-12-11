@@ -2715,8 +2715,8 @@ mod tests {
         let repo = init_committed_repo(src_td.path());
         let from_tree = repo.head().unwrap().peel_to_tree().unwrap();
 
-        std::fs::write(src_td.path().join("a.txt"), "advanced").unwrap();
-        std::fs::write(src_td.path().join("b.txt"), "new file").unwrap();
+        fs::write(src_td.path().join("a.txt"), "advanced").unwrap();
+        fs::write(src_td.path().join("b.txt"), "new file").unwrap();
         {
             let sig = Signature::now("Test", "test@test.com").unwrap();
             let mut index = repo.index().unwrap();
@@ -2736,18 +2736,18 @@ mod tests {
         let target_td = TempDir::new().unwrap();
         checkout_subtree(&repo, &from_tree, target_td.path()).unwrap();
         assert_eq!(
-            std::fs::read_to_string(target_td.path().join("a.txt")).unwrap(),
+            fs::read_to_string(target_td.path().join("a.txt")).unwrap(),
             "original"
         );
 
         apply_tree_diff(&repo, target_td.path(), &from_tree, &to_tree).unwrap();
 
         assert_eq!(
-            std::fs::read_to_string(target_td.path().join("a.txt")).unwrap(),
+            fs::read_to_string(target_td.path().join("a.txt")).unwrap(),
             "advanced"
         );
         assert_eq!(
-            std::fs::read_to_string(target_td.path().join("b.txt")).unwrap(),
+            fs::read_to_string(target_td.path().join("b.txt")).unwrap(),
             "new file"
         );
     }
@@ -2760,7 +2760,7 @@ mod tests {
         let repo = init_committed_repo(src_td.path());
         let from_tree = repo.head().unwrap().peel_to_tree().unwrap();
 
-        std::fs::remove_file(src_td.path().join("b.txt")).unwrap();
+        fs::remove_file(src_td.path().join("b.txt")).unwrap();
         {
             let sig = Signature::now("Test", "test@test.com").unwrap();
             let mut index = repo.index().unwrap();
@@ -2795,7 +2795,7 @@ mod tests {
         let repo = init_committed_repo(src_td.path());
         let from_tree = repo.head().unwrap().peel_to_tree().unwrap();
 
-        std::fs::remove_file(src_td.path().join("b.txt")).unwrap();
+        fs::remove_file(src_td.path().join("b.txt")).unwrap();
         {
             let sig = Signature::now("Test", "test@test.com").unwrap();
             let mut index = repo.index().unwrap();
@@ -2812,7 +2812,7 @@ mod tests {
         let target_td = TempDir::new().unwrap();
         checkout_subtree(&repo, &from_tree, target_td.path()).unwrap();
         // Already gone at `target` before `apply_tree_diff` even runs.
-        std::fs::remove_file(target_td.path().join("b.txt")).unwrap();
+        fs::remove_file(target_td.path().join("b.txt")).unwrap();
 
         apply_tree_diff(&repo, target_td.path(), &from_tree, &to_tree).unwrap();
 
@@ -2848,8 +2848,8 @@ mod tests {
         let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
         checkout_subtree(&repo, &head_tree, target_td.path()).unwrap();
         let script = target_td.path().join("run.sh");
-        std::fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
         let changes = vec![FileChange {
             path: PathBuf::from("run.sh"),
@@ -2882,7 +2882,7 @@ mod tests {
         let target_td = TempDir::new().unwrap();
         let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
         checkout_subtree(&repo, &head_tree, target_td.path()).unwrap();
-        std::fs::remove_file(target_td.path().join("b.txt")).unwrap();
+        fs::remove_file(target_td.path().join("b.txt")).unwrap();
 
         let changes = vec![FileChange {
             path: PathBuf::from("b.txt"),
@@ -3028,9 +3028,9 @@ mod tests {
         let repo = init_committed_repo(td.path());
         let base = repo.head().unwrap().peel_to_commit().unwrap().id();
 
-        std::fs::write(td.path().join("a.txt"), "aa").unwrap();
+        fs::write(td.path().join("a.txt"), "aa").unwrap();
         commit_all(&repo, "second");
-        std::fs::write(td.path().join("a.txt"), "aaa").unwrap();
+        fs::write(td.path().join("a.txt"), "aaa").unwrap();
         commit_all(&repo, "third");
         let head = repo.head().unwrap().peel_to_commit().unwrap().id();
 

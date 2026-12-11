@@ -1,5 +1,6 @@
 //! Desired-versus-desired ownership, independent of deployment state or ordering.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
@@ -170,7 +171,7 @@ pub(crate) fn validate_directory_ancestors(path: &Path) -> anyhow::Result<()> {
         .skip(1)
         .filter(|path| !path.as_os_str().is_empty())
     {
-        match std::fs::metadata(ancestor) {
+        match fs::metadata(ancestor) {
             Ok(metadata) => {
                 anyhow::ensure!(
                     metadata.is_dir(),
@@ -622,6 +623,8 @@ fn ownership_conflicts(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use rstest::rstest;
@@ -635,7 +638,7 @@ mod tests {
     fn ancestor_inspection_error_names_the_attempted_path() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("file");
-        std::fs::write(&file, "").unwrap();
+        fs::write(&file, "").unwrap();
         let ancestor = file.join("child");
 
         let error = super::validate_directory_ancestors(&ancestor.join("leaf")).unwrap_err();
@@ -879,10 +882,10 @@ mod tests {
         overlay.apply(&context).await.unwrap();
         assert!(!context.root.join("first").is_symlink());
         assert_eq!(
-            std::fs::read_to_string(context.root.join("first/settings")).unwrap(),
+            fs::read_to_string(context.root.join("first/settings")).unwrap(),
             "first managed file"
         );
-        let foreign = std::fs::read_to_string(temp.path().join("foreign/settings")).unwrap();
+        let foreign = fs::read_to_string(temp.path().join("foreign/settings")).unwrap();
         if external_partial {
             // Only the explicitly external partial may edit the old referent.
             assert!(foreign.starts_with("foreign content\n"));
@@ -892,7 +895,7 @@ mod tests {
             assert_eq!(foreign, "foreign content\n");
             assert!(!context.root.join("second").is_symlink());
             assert_eq!(
-                std::fs::read_to_string(context.root.join("second/settings")).unwrap(),
+                fs::read_to_string(context.root.join("second/settings")).unwrap(),
                 "second managed file"
             );
         }
@@ -910,7 +913,7 @@ mod tests {
     ) {
         let (temp, context) = fixture();
         // Keep the alias outside managed scaffolds so it survives reconciliation.
-        std::fs::create_dir_all(context.root.join("real/nested")).unwrap();
+        fs::create_dir_all(context.root.join("real/nested")).unwrap();
         std::os::unix::fs::symlink(context.root.join("real"), context.root.join("alias")).unwrap();
         write(
             &temp,
@@ -930,7 +933,7 @@ mod tests {
                 "target: '~/alias/nested/settings'\nmarker: shared\ncontent: dependency",
             );
             if applied {
-                std::fs::write(
+                fs::write(
                     context.root.join("real/nested/settings"),
                     "existing partial content",
                 )
@@ -1113,12 +1116,12 @@ mod tests {
         let overlay = context.repository.get("selected").unwrap();
         let desired = crate::desired::DesiredTree::build(&context, &overlay).unwrap();
         let path = temp.path().join(format!("source/selected/{rejected}"));
-        let permissions = std::fs::metadata(&path).unwrap().permissions();
+        let permissions = fs::metadata(&path).unwrap().permissions();
         // Restrict only this fixture, and restore it before any fallible assertions.
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o0)).unwrap();
-        let unreadable = std::fs::read_dir(&path).is_err();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+        let unreadable = fs::read_dir(&path).is_err();
         let result = desired.validate_ownership();
-        std::fs::set_permissions(&path, permissions).unwrap();
+        fs::set_permissions(&path, permissions).unwrap();
         if !unreadable {
             // Root can bypass fixture permissions, so cannot reproduce this failure.
             tracing::warn!("permission regression requires an unprivileged test process");

@@ -9,19 +9,19 @@ use crate::overlays::{Overlay, Repository};
 use crate::restore::{self, RestoreOptions};
 
 #[derive(Args, Debug)]
-#[clap(
+#[command(
     after_help = "Discard selected changes permanently. By default, restore the worktree from the index.\nWith --staged, default to HEAD. With --source REV, default to worktree only;\nhistorical recovery remains unstaged unless --staged is requested.\nPaths are literal files, including deleted tracked files; directories and globs are not expanded."
 )]
 pub struct Params {
-    #[clap(required = true, help = "Explicit file paths to restore (destructive)")]
+    #[arg(required = true, help = "Explicit file paths to restore (destructive)")]
     files: Vec<PathBuf>,
-    #[clap(
+    #[arg(
         short,
         long,
         help = "Select an overlay (otherwise infer from paths or choose interactively)"
     )]
     overlay: Option<String>,
-    #[clap(
+    #[arg(
         short = 'r',
         long = "target",
         value_name = "TARGET",
@@ -29,26 +29,26 @@ pub struct Params {
         help = "Set the target directory (defaults to ~)"
     )]
     root: Option<PathBuf>,
-    #[clap(
+    #[arg(
         long,
         value_name = "REV",
         help = "Restore from a Git revision instead of the default source"
     )]
     source: Option<String>,
-    #[clap(
+    #[arg(
         long,
         help = "Restore the source repository index (default source: HEAD)"
     )]
     staged: bool,
-    #[clap(long, help = "Restore materialized working-tree files")]
+    #[arg(long, help = "Restore materialized working-tree files")]
     worktree: bool,
-    #[clap(
+    #[arg(
         short = 'n',
         long,
         help = "Show destructive effects without applying changes"
     )]
     dry_run: bool,
-    #[clap(long, help = "Approve discarding selected changes without prompting")]
+    #[arg(long, help = "Approve discarding selected changes without prompting")]
     yes: bool,
 }
 

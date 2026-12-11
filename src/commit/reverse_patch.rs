@@ -1,5 +1,6 @@
 //! Conservative textual translation: rendered output is never treated as source.
 
+use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -242,7 +243,7 @@ struct Check {
     path: PathBuf,
     bytes: Vec<u8>,
     guard: PathGuard,
-    permissions: std::fs::Permissions,
+    permissions: fs::Permissions,
 }
 
 #[derive(Default)]
@@ -340,7 +341,7 @@ impl Prepared {
                     .collect(),
                 index_before: git2::Oid::hash_object(
                     git2::ObjectType::Blob,
-                    &std::fs::read(repo.path().join("index"))?,
+                    &fs::read(repo.path().join("index"))?,
                 )?
                 .to_string(),
                 sources_before: files
@@ -366,9 +367,9 @@ impl Prepared {
 
     fn capture(&mut self, path: &Path) -> Result<Vec<u8>> {
         let guard = PathGuard::capture(path)?;
-        let metadata = std::fs::symlink_metadata(path)?;
+        let metadata = fs::symlink_metadata(path)?;
         ensure!(metadata.is_file(), "reverse patches require regular files");
-        let bytes = std::fs::read(path)?;
+        let bytes = fs::read(path)?;
         self.checks.push(Check {
             path: path.to_path_buf(),
             bytes: bytes.clone(),
@@ -392,14 +393,14 @@ impl Prepared {
         self.ordinary.verify()?;
         for check in &self.checks {
             check.guard.verify()?;
-            let metadata = std::fs::symlink_metadata(&check.path)?;
+            let metadata = fs::symlink_metadata(&check.path)?;
             ensure!(
                 metadata.is_file() && metadata.permissions() == check.permissions,
                 "reverse-patch input '{}' changed kind or permissions; retry",
                 check.path.display()
             );
             ensure!(
-                std::fs::read(&check.path)? == check.bytes,
+                fs::read(&check.path)? == check.bytes,
                 "reverse-patch input '{}' changed while preparing the commit; retry",
                 check.path.display()
             );
@@ -483,7 +484,7 @@ pub(crate) fn recover(entries: &[DesiredEntry]) -> Result<()> {
             ensure!(
                 git2::Oid::hash_object(
                     git2::ObjectType::Blob,
-                    &std::fs::read(repo.path().join("index"))?
+                    &fs::read(repo.path().join("index"))?
                 )?
                 .to_string()
                     == pending.index_before,
@@ -495,8 +496,8 @@ pub(crate) fn recover(entries: &[DesiredEntry]) -> Result<()> {
                     path,
                 )?;
                 ensure!(
-                    std::fs::symlink_metadata(path)?.is_file()
-                        && git2::Oid::hash_object(git2::ObjectType::Blob, &std::fs::read(path)?)?
+                    fs::symlink_metadata(path)?.is_file()
+                        && git2::Oid::hash_object(git2::ObjectType::Blob, &fs::read(path)?)?
                             .to_string()
                             == *expected,
                     "reverse commit interrupted before HEAD publication; inspect source template '{}' before recovery",
@@ -769,7 +770,7 @@ pub(crate) fn prepare(
                 let stored_indexed = protection.encode(&repo, indexed_text.as_bytes())?;
                 // Capture raw bytes too: equivalent canonical content must not hide a prompt-time edit.
                 ensure!(
-                    std::fs::read(template_source)? == physical,
+                    fs::read(template_source)? == physical,
                     "source changed during reverse-patch preparation"
                 );
                 Ok(Some(File {

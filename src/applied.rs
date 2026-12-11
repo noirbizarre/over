@@ -12,6 +12,7 @@
 //! machine or by a command that does not update the list is still found.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -136,7 +137,7 @@ fn listed_in(state: &AppliedState, collection: &Path, target: &Path) -> BTreeSet
                 // Only a definite "not found" shows removal; any other failure keeps
                 // the overlay listed so that it is inspected rather than hidden.
                 !matches!(
-                    std::fs::symlink_metadata(witness),
+                    fs::symlink_metadata(witness),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound
                 )
             })
@@ -385,7 +386,7 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(temp.path().join("nowhere"), &link).unwrap();
         #[cfg(not(unix))]
-        std::fs::write(&link, "").unwrap();
+        fs::write(&link, "").unwrap();
         let state = scope_with("a", Some(link));
         assert_eq!(listed_in(&state, Path::new("/c"), Path::new("/t")).len(), 1);
     }
@@ -423,7 +424,7 @@ mod tests {
     fn isolated(temp: &tempfile::TempDir) -> Repository {
         unsafe { std::env::set_var("XDG_CACHE_HOME", temp.path().join("cache")) };
         let collection = temp.path().join("collection");
-        std::fs::create_dir_all(&collection).unwrap();
+        fs::create_dir_all(&collection).unwrap();
         Repository::new(collection)
     }
 

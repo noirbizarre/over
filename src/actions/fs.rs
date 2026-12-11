@@ -11,7 +11,6 @@ use async_trait::async_trait;
 use symlink::{remove_symlink_dir, remove_symlink_file, symlink_dir, symlink_file};
 
 use tokio::fs::rename;
-use tokio::task::spawn_blocking;
 use walkdir::WalkDir;
 
 use crate::exec::{Action, Ctx};
@@ -83,7 +82,7 @@ fn conflict_menu<'a>(
     target: &Path,
     source_read_only: bool,
 ) -> Select<'a, ConflictChoice> {
-    let prompt = if let Ok(link) = std::fs::read_link(target) {
+    let prompt = if let Ok(link) = fs::read_link(target) {
         format!(
             "Destination symlink {} exists (link to {})",
             style::path(short_path(&target.to_string_lossy())).for_stderr(),
@@ -799,7 +798,7 @@ async fn collect_directory_files(
     let walk_overlay = overlay.clone();
     let walk_routing = routing.clone();
     let walk_policy = policy.clone();
-    spawn_blocking(move || -> Result<Vec<PathBuf>> {
+    tokio::task::spawn_blocking(move || -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
         let mut walker = WalkDir::new(&walk_source).min_depth(1).into_iter();
         while let Some(entry) = walker.next() {
@@ -889,7 +888,7 @@ pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
         }
         let force = ctx.force;
         copied.push(target.clone());
-        spawn_blocking(move || -> Result<()> {
+        tokio::task::spawn_blocking(move || -> Result<()> {
             if target.exists() {
                 // Overwriting different overlay content would silently discard it.
                 if fs::read(&file)? == fs::read(&target)? {
@@ -916,7 +915,7 @@ pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
     // Applied checkouts stage their additions in the source index; do the same
     // so the new files show up as staged, ready for `over commit` or `git commit`.
     let overlay_root = overlay.root.clone();
-    spawn_blocking(move || -> Result<()> {
+    tokio::task::spawn_blocking(move || -> Result<()> {
         // An overlay outside any Git repository has no index to stage into.
         let Ok((repo, managed)) =
             crate::materialize::virtual_checkout::git::discover_source(&overlay_root)
@@ -1015,7 +1014,7 @@ impl Action for EnsureLink {
         let source = self.source.clone();
         let target = self.target.clone();
         let ctx2 = ctx.clone();
-        spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             if target.exists() || target.is_symlink() {
                 if target.is_symlink() {
                     let linked_source = fs::read_link(target.as_path())?;
@@ -1067,7 +1066,7 @@ impl Action for EnsureDir {
     async fn execute(&self, ctx: Ctx) -> Result<()> {
         if !ctx.dry_run {
             let path = self.path.clone();
-            spawn_blocking(move || -> Result<()> {
+            tokio::task::spawn_blocking(move || -> Result<()> {
                 if path.is_symlink() || (path.exists() && !path.is_dir()) {
                     // Stop on decline so children cannot follow this parent.
                     ensure_unprotected_target(&path)?;
@@ -1139,7 +1138,7 @@ impl Action for SetPermissions {
             use std::os::unix::fs::PermissionsExt;
             let path = self.path.clone();
             let mode = self.mode.bits();
-            spawn_blocking(move || -> Result<()> {
+            tokio::task::spawn_blocking(move || -> Result<()> {
                 // A chmod of a shared inode would affect paths outside ownership.
                 let metadata = fs::symlink_metadata(&path)?;
                 anyhow::ensure!(metadata.is_file(), "permission target changed type");
@@ -1230,7 +1229,7 @@ impl Action for EnsureDirLink {
         let source = self.source.clone();
         let target = self.target.clone();
         let ctx2 = ctx.clone();
-        spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             if target.exists() || target.is_symlink() {
                 if target.is_symlink() {
                     let linked_source = fs::read_link(target.as_path())?;

@@ -18,19 +18,19 @@ use super::CLI;
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[clap(help = "Overlay path within the repository (e.g. apps/myapp)")]
+    #[arg(help = "Overlay path within the repository (e.g. apps/myapp)")]
     path: Option<String>,
 
-    #[clap(help = "Target directory for the overlay")]
+    #[arg(help = "Target directory for the overlay")]
     target: Option<String>,
 
-    #[clap(long, short, value_enum, help = "Overlay descriptor format")]
+    #[arg(long, short, value_enum, help = "Overlay descriptor format")]
     format: Option<Format>,
 
-    #[clap(long, short = 'n', help = "Run without applying changes")]
+    #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[clap(long, help = "Overwrite without prompting")]
+    #[arg(long, help = "Overwrite without prompting")]
     force: bool,
 }
 

@@ -1,5 +1,6 @@
 //! Invocation-scoped privileged effects. Configuration and content preparation stay in the caller.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -147,7 +148,7 @@ pub(crate) struct MetadataIdentity {
 }
 
 impl MetadataIdentity {
-    pub(crate) fn capture(metadata: &std::fs::Metadata) -> Result<Self> {
+    pub(crate) fn capture(metadata: &fs::Metadata) -> Result<Self> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -168,7 +169,7 @@ impl MetadataIdentity {
         })
     }
 
-    pub(crate) fn verify(&self, metadata: &std::fs::Metadata) -> Result<()> {
+    pub(crate) fn verify(&self, metadata: &fs::Metadata) -> Result<()> {
         anyhow::ensure!(
             *self == Self::capture(metadata)?,
             "target changed since metadata inspection; rerun to re-evaluate"
@@ -484,7 +485,7 @@ impl Access {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let metadata = std::fs::metadata(source)?;
+            let metadata = fs::metadata(source)?;
             let owner = self
                 .permissions
                 .owner
@@ -760,7 +761,7 @@ impl TargetFs {
 
     pub fn read(&self, path: &Path) -> Result<Vec<u8>> {
         if !self.elevates_reads() {
-            return std::fs::read(path).with_context(|| self.inspection_context(path));
+            return fs::read(path).with_context(|| self.inspection_context(path));
         }
         match self.request(Request::Read {
             path: WirePath::new(path),
@@ -770,12 +771,12 @@ impl TargetFs {
         }
     }
 
-    pub fn metadata(&self, path: &Path, follow: bool) -> Result<std::fs::Metadata> {
+    pub fn metadata(&self, path: &Path, follow: bool) -> Result<fs::Metadata> {
         if !self.elevates_reads() {
             return (if follow {
-                std::fs::metadata(path)
+                fs::metadata(path)
             } else {
-                std::fs::symlink_metadata(path)
+                fs::symlink_metadata(path)
             })
             .with_context(|| self.inspection_context(path));
         }
@@ -814,7 +815,7 @@ impl TargetFs {
 
     pub fn read_link(&self, path: &Path) -> Result<PathBuf> {
         if !self.elevates_reads() {
-            return Ok(std::fs::read_link(path)?);
+            return Ok(fs::read_link(path)?);
         }
         match self.request(Request::ReadLink {
             path: WirePath::new(path),
@@ -826,9 +827,7 @@ impl TargetFs {
 
     pub fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>> {
         if !self.elevates_reads() {
-            return std::fs::read_dir(path)?
-                .map(|entry| Ok(entry?.path()))
-                .collect();
+            return fs::read_dir(path)?.map(|entry| Ok(entry?.path())).collect();
         }
         match self.request(Request::ReadDir {
             path: WirePath::new(path),
@@ -851,7 +850,7 @@ impl TargetFs {
             "read-only target access cannot create directories"
         );
         if !self.sudo {
-            return Ok(std::fs::create_dir_all(path)?);
+            return Ok(fs::create_dir_all(path)?);
         }
         self.effect(Request::CreateDir {
             path: WirePath::new(path),
@@ -878,7 +877,7 @@ impl TargetFs {
             "read-only target access cannot create links"
         );
         if !self.sudo {
-            return Ok(std::fs::hard_link(source, target)?);
+            return Ok(fs::hard_link(source, target)?);
         }
         self.effect(Request::HardLink {
             source: WirePath::new(source),
@@ -892,7 +891,7 @@ impl TargetFs {
             "read-only target access cannot remove files"
         );
         if !self.sudo {
-            return Ok(std::fs::remove_file(path)?);
+            return Ok(fs::remove_file(path)?);
         }
         self.effect(Request::RemoveFile {
             path: WirePath::new(path),
@@ -905,7 +904,7 @@ impl TargetFs {
             "read-only target access cannot remove directories"
         );
         if !self.sudo {
-            return Ok(std::fs::remove_dir(path)?);
+            return Ok(fs::remove_dir(path)?);
         }
         self.effect(Request::RemoveDir {
             path: WirePath::new(path),
@@ -1077,7 +1076,7 @@ fn replace(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
         #[cfg(unix)]
         if let Some(mode) = mode {
             use std::os::unix::fs::PermissionsExt;
-            return std::fs::Permissions::from_mode(mode);
+            return fs::Permissions::from_mode(mode);
         }
         #[cfg(not(unix))]
         let _ = mode;
@@ -1127,7 +1126,7 @@ fn repair_metadata(
     {
         let _ = (path, mode);
         if let Some(expected) = expected {
-            expected.verify(&std::fs::symlink_metadata(path)?)?;
+            expected.verify(&fs::symlink_metadata(path)?)?;
         }
         anyhow::ensure!(
             owner.is_none() && group.is_none(),
@@ -1161,7 +1160,7 @@ mod tests {
             crate::overlays::mapping::absolute(&directory.path().canonicalize().unwrap()).unwrap();
         let file = root.join("file");
         let link = root.join("link");
-        std::fs::write(&file, "content").unwrap();
+        fs::write(&file, "content").unwrap();
         symlink::symlink_file(&file, &link).unwrap();
         let session = Arc::new(Session::default());
         // A closed session catches accidental helper use without launching real sudo.

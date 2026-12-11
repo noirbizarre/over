@@ -31,7 +31,7 @@ the install request stays stable so locked installs remain valid.
 
 ```bash
 mise exec -- cargo build --locked
-mise exec -- cargo nextest run
+mise run test
 mise exec -- mbx doctor
 ```
 

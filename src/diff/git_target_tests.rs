@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use crate::target_fs::{Access, Session};
 #[case(true)]
 fn target_enumeration_uses_entry_access_instead_of_stale_scope_access(#[case] projected: bool) {
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("owned"), "content").unwrap();
+    fs::write(root.path().join("owned"), "content").unwrap();
     let mut stale_access = Access::default();
     let session = Arc::new(Session::default());
     session.shutdown().unwrap();
@@ -31,9 +32,9 @@ fn target_enumeration_uses_entry_access_instead_of_stale_scope_access(#[case] pr
 #[test]
 fn projected_enumeration_ignores_unowned_siblings_and_missing_leaves() {
     let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir(root.path().join("nested")).unwrap();
-    std::fs::write(root.path().join("nested/owned"), "content").unwrap();
-    std::fs::write(root.path().join("foreign"), "unrelated").unwrap();
+    fs::create_dir(root.path().join("nested")).unwrap();
+    fs::write(root.path().join("nested/owned"), "content").unwrap();
+    fs::write(root.path().join("foreign"), "unrelated").unwrap();
     let scope = CheckoutScope {
         projection: Some(Box::new(BTreeSet::from([
             PathBuf::from("nested/owned"),
@@ -45,13 +46,13 @@ fn projected_enumeration_ignores_unowned_siblings_and_missing_leaves() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o111)).unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o111)).unwrap();
     }
     let result = target_files(root.path(), &scope, &Access::default());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
     }
     assert_eq!(result.unwrap(), vec![PathBuf::from("nested/owned")]);
 }
@@ -62,7 +63,7 @@ fn projected_enumeration_ignores_unowned_siblings_and_missing_leaves() {
 fn target_enumeration_preserves_source_target_and_metadata_exclusions(#[case] projected: bool) {
     let root = tempfile::tempdir().unwrap();
     for name in ["owned", "source-hole", "target-hole", "over.yaml"] {
-        std::fs::write(root.path().join(name), "content").unwrap();
+        fs::write(root.path().join(name), "content").unwrap();
     }
     let scope = CheckoutScope {
         source_excludes: vec![PathBuf::from("source-hole")],

@@ -1,6 +1,7 @@
 # ADR-008: `uses` composition is a flat union of independent trees, not a layered override
 
-**Status:** accepted
+**Status:** package-union behavior superseded by
+[ADR-027](027-installation-is-an-opt-in-hook-event.md)
 
 The historical package-union behavior below was replaced by install hooks in
 [ADR-027](027-installation-is-an-opt-in-hook-event.md). Hook participation follows

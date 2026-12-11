@@ -1,4 +1,5 @@
 use std::fmt;
+use std::fs;
 
 use anyhow::{Context as _, Result};
 
@@ -181,7 +182,7 @@ fn classify_layout(
         let owned = match source {
             Some((source, policy)) => {
                 let matches = if entry.target.is_symlink() {
-                    std::fs::read_link(&entry.target)? == source
+                    fs::read_link(&entry.target)? == source
                 } else {
                     crate::materialize::symlink::directory_is_symlink_mirror(
                         &entry.target,
@@ -905,12 +906,12 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let first = td.path().join("first");
         let second = td.path().join("second");
-        std::fs::create_dir_all(&first).unwrap();
-        std::fs::create_dir_all(&second).unwrap();
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
         let alias = td.path().join("alias");
         std::os::unix::fs::symlink(&first, &alias).unwrap();
         let source = td.path().join("source");
-        std::fs::write(&source, "overlay").unwrap();
+        fs::write(&source, "overlay").unwrap();
         let desired = DesiredTree::from_entries(vec![DesiredEntry {
             access: Default::default(),
             target: alias.join("file"),
@@ -925,7 +926,7 @@ mod tests {
             permissions: None,
         }]);
         let plan = Plan::build(&desired).unwrap();
-        std::fs::remove_file(&alias).unwrap();
+        fs::remove_file(&alias).unwrap();
         std::os::unix::fs::symlink(&second, &alias).unwrap();
         assert!(
             plan.execute(Context::builder().force(true).build())
@@ -2223,10 +2224,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let target = temp.path().join("private");
         let alias = temp.path().join("unowned");
-        std::fs::write(&target, "private").unwrap();
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::fs::hard_link(&target, &alias).unwrap();
-        let uid = std::fs::metadata(&target).unwrap().uid();
+        fs::write(&target, "private").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::hard_link(&target, &alias).unwrap();
+        let uid = fs::metadata(&target).unwrap().uid();
         let mut access = crate::target_fs::Access::default();
         access.permissions.owner =
             Some(crate::overlays::Identity::Id(if uid == 0 { 1 } else { 0 }));
@@ -2251,7 +2252,7 @@ mod tests {
                 .to_string()
                 .contains("hard-linked encrypted")
         );
-        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 2);
-        assert_eq!(std::fs::metadata(target).unwrap().nlink(), 2);
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+        assert_eq!(fs::metadata(target).unwrap().nlink(), 2);
     }
 }

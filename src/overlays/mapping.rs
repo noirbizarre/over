@@ -1,6 +1,7 @@
 //! Bidirectional rule routing, resolved before materialization strategy.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -138,7 +139,7 @@ pub(crate) fn location(path: &Path) -> Result<PathBuf> {
 /// An already-deployed managed symlink owns its link location, not its source.
 pub(crate) fn physical_destination(target: &Path, source: &Path) -> Result<PathBuf> {
     if target.is_symlink() {
-        let referent = std::fs::read_link(target)?;
+        let referent = fs::read_link(target)?;
         let referent = if referent.is_absolute() {
             referent
         } else {
@@ -633,7 +634,7 @@ mod tests {
     fn physical_inspection_error_names_the_attempted_path() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("file");
-        std::fs::write(&file, "").unwrap();
+        fs::write(&file, "").unwrap();
         let path = file.join("child");
 
         let error = physical(&path).unwrap_err();
