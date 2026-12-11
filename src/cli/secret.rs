@@ -12,6 +12,7 @@ pub enum Commands {
     /// Read and encrypt a named secret
     Add {
         name: String,
+        /// Replace the secret if it already exists
         #[arg(long)]
         replace: bool,
     },

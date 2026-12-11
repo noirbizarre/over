@@ -31,6 +31,7 @@ pub enum Commands {
     Remove {
         #[arg(required = true)]
         paths: Vec<String>,
+        /// Approve stopping protection and staging plaintext without prompting
         #[arg(long)]
         yes: bool,
     },
@@ -51,8 +52,10 @@ pub struct Unlock {
     /// Read a standard Age identity file
     #[arg(short = 'i', long)]
     pub identity: Vec<PathBuf>,
+    /// Restrict candidate access envelopes to this user
     #[arg(long)]
     pub user: Option<String>,
+    /// Restrict candidate access envelopes to this key name
     #[arg(long)]
     pub key: Option<String>,
 }
