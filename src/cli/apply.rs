@@ -9,7 +9,7 @@ use crate::exec::Context;
 use crate::overlays::exclusions::Exclusions;
 use crate::overlays::{Overlay, Repository};
 use crate::ui;
-use crate::ui::{emojis, style};
+use crate::ui::style;
 #[derive(Args, Debug)]
 pub struct Params {
     #[clap(
@@ -208,21 +208,20 @@ pub async fn execute(
         log.event(&format!("apply execution overlays={}", overlays.len()))?;
     }
 
+    // The final error display prints the whole chain, so the failure is added as context
+    // rather than printed here, which would show every cause a second time.
     Overlay::apply_many(&overlays, &ctx)
         .await
-        .inspect_err(|e| {
-            ui::warn(format!(
-                "{} {} {}: {}",
-                emojis::crossmark().for_stderr(),
+        .with_context(|| {
+            format!(
+                "{} {}",
                 style::heading("Failed to apply overlays").for_stderr(),
                 overlays
                     .iter()
                     .map(|overlay| style::overlay(&overlay.name).for_stderr().to_string())
                     .collect::<Vec<_>>()
                     .join(", "),
-                e,
-            ))
-            .ok();
+            )
         })?;
 
     Ok(())
