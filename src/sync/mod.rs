@@ -16,6 +16,7 @@ use crate::materialize::virtual_checkout::state as vc_state;
 use crate::plan::DirectoryMetadata;
 use crate::status::{self, Status};
 use crate::ui::prompt::Prompts;
+use crate::ui::rich::{Rich, command, rich};
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
 
@@ -61,7 +62,36 @@ pub enum SyncOutcome {
     /// Source and target contain incompatible changes requiring manual resolution.
     Conflict { path: PathBuf },
     /// Refused to act — local changes need consent, or the association needs repair.
-    Blocked { path: PathBuf, reason: String },
+    /// `issue` states what prevents the sync; `hint` says what to do about it.
+    Blocked {
+        path: PathBuf,
+        issue: String,
+        hint: Option<Rich>,
+    },
+}
+
+/// A blocked outcome; `hint` is kept apart from `issue` so that each is styled by its role.
+fn blocked(path: PathBuf, issue: impl Into<String>, hint: Option<Rich>) -> SyncOutcome {
+    SyncOutcome::Blocked {
+        path,
+        issue: issue.into(),
+        hint,
+    }
+}
+
+/// The hint for local changes that sync may not commit by itself.
+fn commit_hint() -> Rich {
+    rich![
+        "run ",
+        command("over commit"),
+        " or re-run without ",
+        command("--pull-only")
+    ]
+}
+
+/// The hint for a checkout that only `over apply` can set up or repair.
+fn apply_hint(before: &str, after: &str) -> Rich {
+    rich![before, command("over apply"), after]
 }
 
 impl SyncOutcome {
@@ -89,14 +119,28 @@ impl SyncOutcome {
 
 impl fmt::Display for SyncOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let target = style::path(self.path().display());
+        self.write_line(f, None)
+    }
+}
+
+impl SyncOutcome {
+    /// Render one line about an overlay, or about the target when no overlay is
+    /// given (the lines grouped under an overlay name). The overlay leads
+    /// because a shared target such as `~` does not say which overlay is concerned.
+    fn write_line(&self, f: &mut fmt::Formatter<'_>, overlay: Option<&str>) -> fmt::Result {
+        let target = match overlay {
+            Some(overlay) => style::overlay(overlay).to_string(),
+            None => style::path(self.path().display()).to_string(),
+        };
+        // Parentheses are dimmed; the hint's own commands keep the command style.
+        let hint = |hint: &Rich| format!(" {}{hint}{}", style::dim("("), style::dim(")"));
         match self {
             SyncOutcome::Preview { action, .. } => write!(f, "would {action}: {target}"),
             SyncOutcome::UpToDate { .. } => {
                 write!(
                     f,
                     "{} {} {}",
-                    emojis::checkmark(),
+                    emojis::unchanged(),
                     style::white("up to date:"),
                     target
                 )
@@ -110,44 +154,74 @@ impl fmt::Display for SyncOutcome {
             ),
             SyncOutcome::Committed { files, .. } => write!(
                 f,
-                "{} {} {} ({} file{} committed)",
+                "{} {} {} {}",
                 emojis::SPARKLE,
                 style::white("committed:"),
                 target,
-                files,
-                if *files == 1 { "" } else { "s" },
+                style::annotation(format!(
+                    "({files} file{} committed)",
+                    if *files == 1 { "" } else { "s" }
+                )),
             ),
+            // Both stop the sync with a failing exit status, hence the red cross.
             SyncOutcome::Conflict { .. } => write!(
                 f,
-                "{} {} {} ({})",
-                emojis::warning(),
-                style::yellow("conflict:"),
+                "{} {} {}{}",
+                emojis::crossmark(),
+                style::red("conflict:"),
                 target,
-                style::white("resolve the conflicting files manually, then rerun synchronization"),
+                hint(&rich![
+                    "resolve the conflicting files manually, then rerun synchronization"
+                ]),
             ),
-            SyncOutcome::Blocked { reason, .. } => write!(
+            SyncOutcome::Blocked {
+                issue,
+                hint: advice,
+                ..
+            } => write!(
                 f,
-                "{} {} {} ({})",
-                emojis::warning(),
-                style::yellow("blocked:"),
+                "{} {} {}: {issue}{}",
+                emojis::crossmark(),
+                style::red("blocked:"),
                 target,
-                reason,
+                advice.as_ref().map(hint).unwrap_or_default(),
             ),
         }
+    }
+}
+
+/// A [`SyncOutcome`] together with the overlay that declares the checkout.
+///
+/// A selected overlay can pull checkouts in through `uses`, and most of them
+/// share the same target (`~`), so the target alone cannot tell the user which
+/// overlay needs attention.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverlayOutcome {
+    pub overlay: String,
+    pub outcome: SyncOutcome,
+}
+
+impl fmt::Display for OverlayOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.outcome.write_line(f, Some(&self.overlay))
     }
 }
 
 /// Reconcile local working copies without managing overlay-declared Git repositories.
 pub async fn sync_local(desired: &DesiredTree, opts: &SyncOptions) -> Result<Vec<SyncOutcome>> {
     let mut outcomes = sync_local_many(std::slice::from_ref(desired), opts).await?;
-    Ok(outcomes.remove(0))
+    Ok(outcomes
+        .remove(0)
+        .into_iter()
+        .map(|item| item.outcome)
+        .collect())
 }
 
 /// Keep each root's rendered inventory while coordinating shared physical containers.
 pub(crate) async fn sync_local_many(
     desired: &[DesiredTree],
     opts: &SyncOptions,
-) -> Result<Vec<Vec<SyncOutcome>>> {
+) -> Result<Vec<Vec<OverlayOutcome>>> {
     // Reuse resolved trees so metadata coordination cannot alter each root's template context.
     let mut metadata = DirectoryMetadata::prepare_many(desired)?;
     let mut outcomes = Vec::new();
@@ -173,7 +247,7 @@ async fn sync_local_deferred(
     desired: &DesiredTree,
     opts: &SyncOptions,
     metadata: &mut DirectoryMetadata,
-) -> Result<Vec<SyncOutcome>> {
+) -> Result<Vec<OverlayOutcome>> {
     let maintain_exclusions = opts.pull
         && !opts.dry_run
         && desired
@@ -194,13 +268,17 @@ async fn sync_local_deferred(
                 let mut scope = entry.intent.checkout_scope();
                 scope.defer_directory_metadata = true;
                 entry.intent = MaterializationIntent::ScopedVirtualCheckout(scope);
-                outcomes.push(sync_virtual_checkout_deferred(&entry, opts, metadata).await?);
+                outcomes.push(OverlayOutcome {
+                    // The declaring overlay, not the selected one: `uses` dependencies share targets.
+                    overlay: entry.provenance.overlay().to_string(),
+                    outcome: sync_virtual_checkout_deferred(&entry, opts, metadata).await?,
+                });
             }
             _ => {}
         }
     }
 
-    if maintain_exclusions && !outcomes.iter().any(SyncOutcome::needs_attention) {
+    if maintain_exclusions && !outcomes.iter().any(|item| item.outcome.needs_attention()) {
         let desired = desired.clone();
         tokio::task::spawn_blocking(move || crate::git_exclude::reconcile_desired(&desired))
             .await??;
@@ -236,22 +314,26 @@ async fn sync_virtual_checkout_deferred(
     // Reconcile also initializes during apply; sync must not acquire deployment authority that way.
     let actual = crate::plan::actual::inspect_with(&entry.target, &entry.access.fs)?;
     let record = vc_state::record_for_entry(entry)?;
-    let blocked = match (&actual, &record) {
-        (crate::plan::ActualState::Missing, _) => Some("not materialized yet; run `over apply`"),
-        (crate::plan::ActualState::Directory, None) => {
-            Some("virtual checkout association is broken; run `over apply` to re-adopt it")
+    let unready = match (&actual, &record) {
+        (crate::plan::ActualState::Missing, _) => {
+            Some(("not materialized yet", apply_hint("run ", "")))
         }
-        (crate::plan::ActualState::Directory, Some(record)) if record.initializing => {
-            Some("checkout initialization was interrupted; rerun over apply before syncing")
-        }
+        (crate::plan::ActualState::Directory, None) => Some((
+            "virtual checkout association is broken",
+            apply_hint("run ", " to re-adopt it"),
+        )),
+        (crate::plan::ActualState::Directory, Some(record)) if record.initializing => Some((
+            "checkout initialization was interrupted",
+            apply_hint("rerun ", " before syncing"),
+        )),
         (crate::plan::ActualState::Directory, Some(_)) => None,
-        _ => Some("virtual checkout target is not a directory; run `over apply` to repair it"),
+        _ => Some((
+            "virtual checkout target is not a directory",
+            apply_hint("run ", " to repair it"),
+        )),
     };
-    if let Some(reason) = blocked {
-        return Ok(SyncOutcome::Blocked {
-            path,
-            reason: reason.into(),
-        });
+    if let Some((issue, hint)) = unready {
+        return Ok(blocked(path, issue, Some(hint)));
     }
     // Report the selected target's apply requirement before checking an older deployment's mapping.
     vc_state::verify_live_target(entry)?;
@@ -283,7 +365,11 @@ async fn sync_virtual_checkout_deferred(
             if opts.dry_run {
                 reconcile_virtual_checkout(entry, true).await?;
                 if has_independent_virtual_changes(entry)? {
-                    return Ok(SyncOutcome::Blocked { path, reason: "would refresh from source; remaining local changes require an explicit commit".into() });
+                    return Ok(blocked(
+                        path,
+                        "would refresh from source, local changes remain",
+                        Some(rich!["commit them with ", command("over commit")]),
+                    ));
                 }
                 return Ok(SyncOutcome::Preview {
                     path,
@@ -297,33 +383,30 @@ async fn sync_virtual_checkout_deferred(
         }
         Status::Modified => {
             if !opts.push {
-                return Ok(SyncOutcome::Blocked {
-                    path,
-                    reason: "uncommitted changes (run `over commit`, or re-run without \
-                             --pull-only)"
-                        .to_string(),
-                });
+                return Ok(blocked(path, "uncommitted changes", Some(commit_hint())));
             }
             if opts.dry_run {
                 // Never prompts, never mutates under dry-run (mirrors
                 // `EnsureGitRepository`'s own `!ctx.dry_run` gate).
-                return Ok(SyncOutcome::Blocked {
+                return Ok(blocked(
                     path,
-                    reason: "uncommitted changes; would prompt to commit".to_string(),
-                });
+                    "uncommitted changes",
+                    Some(rich!["would prompt to commit"]),
+                ));
             }
             commit_virtual_checkout_interactively(entry, opts).await
         }
         Status::Conflict => Ok(SyncOutcome::Conflict { path }),
-        Status::Missing => Ok(SyncOutcome::Blocked {
+        Status::Missing => Ok(blocked(
             path,
-            reason: "not materialized yet; run `over apply`".to_string(),
-        }),
-        Status::Broken => Ok(SyncOutcome::Blocked {
+            "not materialized yet",
+            Some(apply_hint("run ", "")),
+        )),
+        Status::Broken => Ok(blocked(
             path,
-            reason: "virtual checkout association is broken; run `over apply` to re-adopt it"
-                .to_string(),
-        }),
+            "virtual checkout association is broken",
+            Some(apply_hint("run ", " to re-adopt it")),
+        )),
         Status::Ahead(_) => unreachable!(
             "status::virtual_checkout::inspect never reports Ahead \
              (there's no notion of the target being ahead of the source)"
@@ -372,10 +455,11 @@ async fn finish_virtual_checkout_sync(
         return Ok(clean);
     }
     if !opts.push {
-        return Ok(SyncOutcome::Blocked {
-            path: entry.target.clone(),
-            reason: "uncommitted changes; run `over commit` or re-run without --pull-only".into(),
-        });
+        return Ok(blocked(
+            entry.target.clone(),
+            "uncommitted changes",
+            Some(commit_hint()),
+        ));
     }
     commit_virtual_checkout_interactively(entry, opts).await
 }
@@ -413,10 +497,8 @@ async fn sync_generated_virtual_checkout(
         }) {
             Ok(outcome) => prospective_changes = outcome.prospective_changes,
             Err(error) => {
-                return Ok(SyncOutcome::Blocked {
-                    path,
-                    reason: error.to_string(),
-                });
+                // The error text is the issue itself; it carries no known remedy.
+                return Ok(blocked(path, error.to_string(), None));
             }
         }
     }
@@ -436,14 +518,15 @@ async fn sync_generated_virtual_checkout(
         return Ok(if staged.is_empty() && unstaged.is_empty() {
             clean
         } else {
-            SyncOutcome::Blocked {
-                path: entry.target.clone(),
-                reason: if opts.push {
-                    "uncommitted changes; would prompt to commit".into()
+            blocked(
+                entry.target.clone(),
+                "uncommitted changes",
+                Some(if opts.push {
+                    rich!["would prompt to commit"]
                 } else {
-                    "uncommitted changes; run `over commit` or re-run without --pull-only".into()
-                },
-            }
+                    commit_hint()
+                }),
+            )
         });
     }
     finish_virtual_checkout_sync(entry, opts, clean).await
@@ -517,31 +600,44 @@ async fn commit_virtual_checkout_with_prompt(
         tokio::task::spawn_blocking(move || commit::snapshot(&[snapshot_entry])).await??;
     let (pending, unstaged) = ordinary_virtual_checkout_changes(entry)?;
     if pending.is_empty() || !unstaged.is_empty() {
-        return Ok(SyncOutcome::Blocked {
+        return Ok(blocked(
             path,
-            reason: "uncommitted changes; stage selected paths with `over add`, then run `over commit`; unstaged edits are preserved".to_string(),
-        });
+            "uncommitted changes, unstaged edits are preserved",
+            Some(rich![
+                "stage selected paths with ",
+                command("over add"),
+                ", then run ",
+                command("over commit")
+            ]),
+        ));
     }
     if opts.dry_run {
-        return Ok(SyncOutcome::Blocked {
+        return Ok(blocked(
             path,
-            reason: "uncommitted changes; would prompt to commit".into(),
-        });
+            "uncommitted changes",
+            Some(rich!["would prompt to commit"]),
+        ));
     }
     if opts.no_prompt {
-        return Ok(SyncOutcome::Blocked {
+        return Ok(blocked(
             path,
-            reason: "uncommitted changes; run `over commit` (--no-prompt disables the sync-time \
-                     confirmation)"
-                .to_string(),
-        });
+            "uncommitted changes",
+            Some(rich![
+                "run ",
+                command("over commit"),
+                ", as ",
+                command("--no-prompt"),
+                " disables the confirmation"
+            ]),
+        ));
     }
 
     let Some(message) = prompt(&pending, &path)? else {
-        return Ok(SyncOutcome::Blocked {
+        return Ok(blocked(
             path,
-            reason: "local changes not committed (declined)".to_string(),
-        });
+            "local changes not committed (declined)",
+            None,
+        ));
     };
     let message = if message.trim().is_empty() {
         None

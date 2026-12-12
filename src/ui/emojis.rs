@@ -15,6 +15,11 @@ pub fn warning() -> StyledObject<&'static str> {
     style::yellow("⚠")
 }
 
+// Nothing to change: dimmed so that it reads as neutral next to the green check.
+pub fn unchanged() -> StyledObject<&'static str> {
+    style::dim("●")
+}
+
 // Unicode
 pub static DIRECTORY: Emoji<'_, '_> = Emoji("📁", "");
 pub static LINK: Emoji<'_, '_> = Emoji("🔗", "");

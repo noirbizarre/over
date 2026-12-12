@@ -9,19 +9,19 @@ use super::style;
 
 /// One part of a [`Rich`] text, with the role that decides how it is styled.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Span {
+pub enum Span {
     Text(String),
     Key(String),
     Command(String),
 }
 
 /// A configuration key, such as `uses` or `hooks.install`.
-pub(crate) fn config_key(value: impl fmt::Display) -> Span {
+pub fn config_key(value: impl fmt::Display) -> Span {
     Span::Key(value.to_string())
 }
 
 /// A command a user can run, such as `over apply`.
-pub(crate) fn command(value: impl fmt::Display) -> Span {
+pub fn command(value: impl fmt::Display) -> Span {
     Span::Command(value.to_string())
 }
 
@@ -45,7 +45,7 @@ impl From<String> for Span {
 
 /// A sequence of [`Span`]s.
 #[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Rich(Vec<Span>);
+pub struct Rich(Vec<Span>);
 
 impl Rich {
     pub(crate) fn from_parts(parts: impl IntoIterator<Item = Span>) -> Self {
