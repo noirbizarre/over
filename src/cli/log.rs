@@ -339,7 +339,16 @@ impl LogEntry {
         let decorations = self
             .decorations
             .iter()
-            .map(|decoration| decoration.label.clone())
+            .map(|decoration| {
+                // Tags and branches are told apart by color, as `git log` does.
+                if decoration.tag {
+                    style::tag_ref(&decoration.label)
+                } else {
+                    style::branch_ref(&decoration.label)
+                }
+                .force_styling(colors)
+                .to_string()
+            })
             .collect::<Vec<_>>();
         let refs = if decorations.is_empty() {
             String::new()
@@ -348,12 +357,75 @@ impl LogEntry {
         };
         format!(
             "{} {}{} {}",
-            self.short_oid,
-            style::bold(&self.summary).force_styling(colors),
+            style::commit_id(&self.short_oid).force_styling(colors),
+            render_summary(&self.summary, colors),
             refs,
             style::dim(format!("— ({}, {})", self.author, self.when)).force_styling(colors),
         )
     }
+}
+
+/// A commit subject split as `type(scope)!: description`.
+struct ConventionalSubject<'a> {
+    kind: &'a str,
+    scope: Option<&'a str>,
+    breaking: bool,
+    description: &'a str,
+}
+
+/// Split a Conventional Commit subject, or return `None` for any other subject
+/// so free-form messages are never partially colored.
+fn parse_conventional(summary: &str) -> Option<ConventionalSubject<'_>> {
+    let (head, description) = summary.split_once(": ")?;
+    let (head, breaking) = match head.strip_suffix('!') {
+        Some(head) => (head, true),
+        None => (head, false),
+    };
+    let (kind, scope) = match head.split_once('(') {
+        // An unterminated or empty scope is prose, not a Conventional Commit.
+        Some((kind, rest)) => {
+            let scope = rest.strip_suffix(')').filter(|scope| !scope.is_empty())?;
+            (kind, Some(scope))
+        }
+        None => (head, None),
+    };
+    // Types are short lowercase words; this rejects subjects such as "Note: ...".
+    let valid_kind = !kind.is_empty()
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    // A scope holding spaces or nested parentheses is ordinary text.
+    let valid_scope = scope.is_none_or(|scope| !scope.contains(['(', ')']));
+    (valid_kind && valid_scope).then_some(ConventionalSubject {
+        kind,
+        scope,
+        breaking,
+        description,
+    })
+}
+
+fn render_summary(summary: &str, colors: bool) -> String {
+    let Some(subject) = parse_conventional(summary) else {
+        return style::bold(summary).force_styling(colors).to_string();
+    };
+    let mut rendered = style::commit_type(subject.kind)
+        .force_styling(colors)
+        .to_string();
+    if let Some(scope) = subject.scope {
+        rendered.push('(');
+        rendered.push_str(&style::commit_scope(scope).force_styling(colors).to_string());
+        rendered.push(')');
+    }
+    if subject.breaking {
+        rendered.push('!');
+    }
+    rendered.push_str(": ");
+    rendered.push_str(
+        &style::bold(subject.description)
+            .force_styling(colors)
+            .to_string(),
+    );
+    rendered
 }
 
 impl LogEntry {
@@ -503,6 +575,8 @@ fn configure_walk(
 
 struct Decoration {
     label: String,
+    // Selects the tag color; branches and HEAD share another.
+    tag: bool,
 }
 
 fn reference_decorations(repo: &GitRepository) -> Result<BTreeMap<git2::Oid, Vec<Decoration>>> {
@@ -549,7 +623,10 @@ fn reference_decorations(repo: &GitRepository) -> Result<BTreeMap<git2::Oid, Vec
         decorations
             .entry(object.id())
             .or_default()
-            .push(Decoration { label });
+            .push(Decoration {
+                label,
+                tag: reference.is_tag(),
+            });
     }
     if repo.head_detached()?
         && let Some(head) = head
@@ -561,6 +638,7 @@ fn reference_decorations(repo: &GitRepository) -> Result<BTreeMap<git2::Oid, Vec
                 0,
                 Decoration {
                     label: "HEAD".into(),
+                    tag: false,
                 },
             );
     }
@@ -724,6 +802,40 @@ mod tests {
         let mut commits = walk.collect::<std::result::Result<Vec<_>, _>>().unwrap();
         commits.sort();
         commits
+    }
+
+    #[rstest]
+    #[case("fix(log): restore colors", "fix(log): restore colors")]
+    #[case("feat!: drop the flag", "feat!: drop the flag")]
+    #[case("feat(cli)!: drop the flag", "feat(cli)!: drop the flag")]
+    #[case("Note: not conventional", "Note: not conventional")]
+    #[case("fix(): empty scope", "fix(): empty scope")]
+    #[case("no separator", "no separator")]
+    fn summaries_keep_their_text_when_colors_are_added(
+        #[case] summary: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            console::strip_ansi_codes(&render_summary(summary, true)),
+            expected
+        );
+        assert_eq!(render_summary(summary, false), expected);
+    }
+
+    #[rstest]
+    #[case("fix(log): restore", true)]
+    #[case("feat!: drop", true)]
+    #[case("Note: prose", false)]
+    #[case("fix(): empty", false)]
+    #[case("fix(a(b)): nested", false)]
+    #[case("plain subject", false)]
+    fn only_conventional_subjects_get_a_colored_type(#[case] summary: &str, #[case] typed: bool) {
+        // Blue (SGR 34) marks the type; free-form subjects only get bold.
+        assert_eq!(
+            render_summary(summary, true).starts_with("\x1b[34m"),
+            typed,
+            "{summary}"
+        );
     }
 
     #[test]
@@ -902,7 +1014,9 @@ mod tests {
         let plain = entries[0].render(false);
         assert!(plain.contains("Test"));
         assert!(!plain.contains('\x1b'));
-        assert!(entries[0].render(true).contains('\x1b'));
+        let colored = entries[0].render(true);
+        // The hash must be magenta (SGR 35), not just styled elsewhere on the line.
+        assert!(colored.starts_with("\x1b[35m"), "{colored:?}");
         assert!(
             log_scoped_entries(&repo, &scopes, 0, Some(&range))
                 .unwrap()
