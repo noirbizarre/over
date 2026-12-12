@@ -1633,3 +1633,164 @@ fn failed_source_preparation_preserves_head_sources_index_targets_and_checkpoint
     );
     assert_eq!(fs::read(checkpoint).unwrap(), checkpoint_before);
 }
+
+fn committed(repo: &git2::Repository, path: &str) -> Option<Vec<u8>> {
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    tree.get_path(Path::new(path))
+        .ok()
+        .map(|entry| repo.find_blob(entry.id()).unwrap().content().to_vec())
+}
+
+#[test]
+fn all_commits_modified_and_deleted_tracked_files_without_staging_them() {
+    let fixture = Fixture::with_paths(&["other", "deleted", "untouched"]);
+    fixture.apply();
+    fs::write(fixture.target.join("file"), "edited").unwrap();
+    fs::write(fixture.target.join("other"), "edited too").unwrap();
+    fs::remove_file(fixture.target.join("deleted")).unwrap();
+    // A file Git does not track yet needs `over add`, as with `git commit -a`.
+    fs::write(fixture.target.join("fresh"), "new").unwrap();
+    // The overlay is inferred from the directory, so nothing names it.
+    fixture
+        .inferred_commit_command()
+        .arg("--all")
+        .assert()
+        .success();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    assert_eq!(committed(&repo, "ov/file").unwrap(), b"edited");
+    assert_eq!(committed(&repo, "ov/other").unwrap(), b"edited too");
+    assert_eq!(committed(&repo, "ov/untouched").unwrap(), b"original");
+    assert!(committed(&repo, "ov/deleted").is_none());
+    assert!(committed(&repo, "ov/fresh").is_none());
+}
+
+#[test]
+fn all_commits_the_current_contents_of_a_file_that_is_also_staged() {
+    let fixture = Fixture::with_paths(&["other"]);
+    fixture.apply();
+    fs::write(fixture.target.join("file"), "staged").unwrap();
+    fixture.add();
+    fs::write(fixture.target.join("file"), "later edit").unwrap();
+    fixture
+        .inferred_commit_command()
+        .arg("-a")
+        .assert()
+        .success();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    assert_eq!(committed(&repo, "ov/file").unwrap(), b"later edit");
+}
+
+#[test]
+fn all_leaves_a_path_that_was_admitted_but_not_staged_uncommitted() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    fs::write(fixture.target.join("file"), "edited").unwrap();
+    // Intent-to-add reserves the path without staging content: it is not tracked yet.
+    fs::write(fixture.source.join("ov/fresh"), "new").unwrap();
+    fs::write(fixture.target.join("fresh"), "new").unwrap();
+    let output = std::process::Command::new("git")
+        .current_dir(&fixture.source)
+        .env("GIT_CONFIG_GLOBAL", fixture.temp.path().join("gitconfig"))
+        .args(["add", "--intent-to-add", "ov/fresh"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    fixture
+        .inferred_commit_command()
+        .arg("--all")
+        .assert()
+        .success();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    assert_eq!(committed(&repo, "ov/file").unwrap(), b"edited");
+    assert!(committed(&repo, "ov/fresh").is_none());
+}
+
+#[test]
+fn all_with_a_path_commits_only_that_path() {
+    let fixture = Fixture::with_paths(&["other"]);
+    fixture.apply();
+    fs::write(fixture.target.join("file"), "edited").unwrap();
+    fs::write(fixture.target.join("other"), "left alone").unwrap();
+    fixture
+        .command("commit")
+        .args([
+            "--overlay",
+            "ov",
+            "--all",
+            "--no-prompt",
+            "--message",
+            "one file",
+        ])
+        .arg("--target")
+        .arg(&fixture.home)
+        .arg(fixture.target.join("file"))
+        .assert()
+        .success();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    assert_eq!(committed(&repo, "ov/file").unwrap(), b"edited");
+    assert_eq!(committed(&repo, "ov/other").unwrap(), b"original");
+}
+
+#[test]
+fn all_with_nothing_modified_commits_nothing() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    let before = repo.head().unwrap().peel_to_commit().unwrap().id();
+    fixture
+        .inferred_commit_command()
+        .arg("--all")
+        .assert()
+        .success()
+        .stdout(contains("nothing to commit").or(contains("Nothing to commit")));
+    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().id(), before);
+}
+
+/// A deployment recorded before projections owns its whole target, and used to be walked.
+fn without_projection(fixture: &Fixture) {
+    let path = fixture.temp.path().join("state/over/virtual_checkout.toml");
+    let mut document: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    document["version"] = 2.into();
+    let records = document["state"]["checkouts"].as_table_mut().unwrap();
+    let key = records.keys().next().unwrap().clone();
+    let mut record = records.remove(&key).unwrap();
+    record["scope"].as_table_mut().unwrap().remove("projection");
+    records.insert(key, record);
+    fs::write(&path, toml::to_string(&document).unwrap()).unwrap();
+}
+
+#[rstest]
+#[case::named_overlay(false)]
+#[case::all(true)]
+fn committing_a_deployment_without_a_projection_never_reads_a_nested_repository(#[case] all: bool) {
+    let fixture = Fixture::new();
+    fixture.apply();
+    without_projection(&fixture);
+    fs::write(fixture.target.join("file"), "edited").unwrap();
+    // A clone nested in the checkout holds a file nobody may read. Reading it would fail the
+    // command, or, on a real workspace, spend minutes on every file of every clone.
+    let clone = fixture.target.join("clone");
+    fs::create_dir_all(clone.join(".git")).unwrap();
+    fs::create_dir_all(clone.join(".venv/bin")).unwrap();
+    let unreadable = clone.join(".venv/bin/activate.bat");
+    fs::write(&unreadable, "@echo off\r\n").unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+    let mut command = if all {
+        let mut command = fixture.inferred_commit_command();
+        command.arg("--all");
+        command
+    } else {
+        let mut command = fixture.command("commit");
+        command
+            .args(["ov", "--no-prompt", "--message", "selected", "--target"])
+            .arg(&fixture.home);
+        command
+    };
+    let result = command.assert();
+    // Restore access first so the temporary directory can always be removed.
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).unwrap();
+    result.success();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    assert_eq!(committed(&repo, "ov/file").unwrap(), b"edited");
+    assert!(committed(&repo, "ov/clone/.venv/bin/activate.bat").is_none());
+}

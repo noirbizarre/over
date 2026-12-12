@@ -23,6 +23,7 @@ Options:
   -d, --debug              Toggle debug traces
   -m, --message <MESSAGE>  Commit message
       --no-prompt          Never prompt; use --message or an auto-generated message
+  -a, --all                Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every overlay)
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
   -h, --help               Print help
@@ -60,6 +61,12 @@ For generated files, operands select current rendered edits for conservative
 [reverse patching](#rendered-file-edits). Naming an overlay without paths selects
 all its current owned changes and compatible rendered edits. Without an explicit
 overlay or paths, all owned staged changes and compatible rendered edits are selected.
+With `--all` (`-a`), as with `git commit -a`, the commit includes every modified or
+deleted tracked file in the overlay's checkouts, plus what is already staged, without
+staging them first. The overlay is inferred as usual, so it does not need a name. A file
+that Git does not track yet is not included, even one that `over add` admitted without
+staging its content: stage it with `over add` first. Path operands limit `--all` to those
+paths. Rendered files with compatible edits are included, as when an overlay is named.
 Directory operands select descendants;
 shell-expanded glob matches are accepted as multiple paths. Quoted wildcard
 expressions are not expanded by `over commit`.
@@ -93,8 +100,10 @@ the prompt without committing. Sync-time commit prompts use the same editor.
 For ordinary files in the named overlay's own virtual checkout entries (never a `uses`
 dependency's — that content belongs to a different overlay):
 
-1. With an explicit overlay and no paths, or with path operands, captures current
-   target contents for the selected owned files. Otherwise, selects files staged with
+1. With an explicit overlay and no paths, with `--all`, or with path operands, captures current
+   target contents for the selected owned files. Only tracked paths, admitted paths and
+   named files are read: the checkout is never listed to look for other files, so
+   repositories nested in it are not read. Otherwise, selects files staged with
    [`over add`](add.md) in the source repository's Git index.
 2. If a selected file changed both locally and in the source repository, to
    different content, refuses to commit at all — resolve the conflicting
@@ -151,7 +160,8 @@ commit has no dry-run flag. See [Safety and recovery](../usage/safety.md).
 Without an explicit overlay or path operands, `over commit` does not include ordinary
 unstaged target changes. Use `over add` to stage a snapshot first, or name the files
 directly in `over commit PATH...` to commit their current contents. Naming an overlay
-without paths selects all its current owned changes instead.
+without paths selects all its current owned changes instead, and `--all` selects all
+modified or deleted tracked files without naming the overlay.
 
 The resulting commit is entirely ordinary: inspect it with `git log`/`git
 show`/`git diff` directly in the overlay's source repository, and push it

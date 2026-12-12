@@ -42,6 +42,9 @@ pub struct CommitOptions {
     pub message: Option<String>,
     /// Absolute source or target prefixes; empty selects all owned staged paths.
     pub paths: Vec<PathBuf>,
+    /// Commit every modified or deleted tracked file, like `git commit -a`. A file that
+    /// was added with `over add` but never committed is left for staging.
+    pub all: bool,
 }
 
 pub(crate) fn selects(entry: &DesiredEntry, path: &std::path::Path, paths: &[PathBuf]) -> bool {

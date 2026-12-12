@@ -43,6 +43,13 @@ pub struct Params {
         help = "Never prompt; use --message or an auto-generated message"
     )]
     no_prompt: bool,
+
+    #[arg(
+        short = 'a',
+        long,
+        help = "Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every overlay)"
+    )]
+    all: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -88,7 +95,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             selection_paths.remove(0);
         }
     }
-    let whole_overlay = name.is_some() && selection_paths.is_empty();
+    // Naming an overlay captures every current owned change; `--all` does the same for tracked
+    // files, with the overlay inferred as usual.
+    let named_overlay = name.is_some() && selection_paths.is_empty();
+    let whole_overlay = named_overlay || args.all;
     let selection = tokio::task::spawn_blocking(move || {
         super::selection::commit(&selection_ctx, name.as_deref(), &selection_paths)
     })
@@ -181,8 +191,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    if whole_overlay {
-        // A named overlay captures current contents rather than only staged snapshots.
+    if named_overlay || (args.all && paths.is_empty()) {
+        // A named overlay (or `--all`) captures current contents rather than only staged snapshots.
+        // `--all` with explicit paths stays within them.
         paths.push(overlay.root.clone());
     }
     for path in &paths {
@@ -206,6 +217,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
     let mut options = CommitOptions {
         paths,
+        all: args.all,
         ..Default::default()
     };
     // Only bother asking for a message once we know there's actually
@@ -517,6 +529,7 @@ mod tests {
             root: Some(root),
             message: message.map(String::from),
             no_prompt: message.is_none(),
+            all: false,
         }
     }
 
