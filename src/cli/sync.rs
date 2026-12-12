@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use clap::Args;
 use dirs::home_dir;
 
@@ -9,7 +9,7 @@ use crate::cli::CLI;
 use crate::desired::DesiredTree;
 use crate::exec::Context;
 use crate::overlays::{Overlay, Repository, SyncConfig};
-use crate::sync::{self, SyncOptions, SyncOutcome};
+use crate::sync::{self, OverlayOutcome, SyncOptions, SyncOutcome};
 use crate::ui;
 use crate::ui::{emojis, style};
 
@@ -201,7 +201,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         needs_attention |= report_sync_overlay(cli, overlay, target, outcomes)?;
     }
     if needs_attention {
-        bail!("one or more checkouts need attention — see `conflict`/`blocked` entries above");
+        // The report above already says what needs attention; repeating it as an error would duplicate it.
+        return Err(super::StatusReportDisplayed.into());
     }
     if remote.push {
         let _progress = ui::progress::current().phase("Pushing source repository");
@@ -296,7 +297,7 @@ fn report_sync_overlay(
     cli: &CLI,
     overlay: &Overlay,
     target: &Path,
-    outcomes: &[SyncOutcome],
+    outcomes: &[OverlayOutcome],
 ) -> Result<bool> {
     if outcomes.is_empty() {
         if cli.verbose {
@@ -326,11 +327,31 @@ fn report_sync_overlay(
     // `--verbose` — only the noisier per-checkout lines below are gated.
     ui::info(format!("  {}", summarize(outcomes))).ok();
 
-    let mut needs_attention = false;
-    for outcome in outcomes {
-        needs_attention |= outcome.needs_attention();
-        if cli.verbose || !matches!(outcome, SyncOutcome::UpToDate { .. }) {
-            ui::info(format!("  {outcome}")).ok();
+    let needs_attention = outcomes.iter().any(|item| item.outcome.needs_attention());
+    if cli.verbose {
+        // Group by declaring overlay: the selected overlay first, then the
+        // overlays it uses in the order their checkouts were reconciled.
+        let mut groups: Vec<(&str, Vec<&SyncOutcome>)> = vec![(overlay.name.as_str(), Vec::new())];
+        for item in outcomes {
+            match groups.iter_mut().find(|(name, _)| *name == item.overlay) {
+                Some((_, group)) => group.push(&item.outcome),
+                None => groups.push((item.overlay.as_str(), vec![&item.outcome])),
+            }
+        }
+        for (name, group) in groups.into_iter().filter(|(_, group)| !group.is_empty()) {
+            ui::info(format!("  {}", style::overlay(name))).ok();
+            for outcome in group {
+                ui::info(format!("    {outcome}")).ok();
+            }
+        }
+    } else {
+        // Without --verbose only what needs a decision is listed, each line
+        // naming its overlay because the target alone is often just `~`.
+        for item in outcomes
+            .iter()
+            .filter(|item| !matches!(item.outcome, SyncOutcome::UpToDate { .. }))
+        {
+            ui::info(format!("  {item}")).ok();
         }
     }
     ui::info("").ok();
@@ -338,19 +359,14 @@ fn report_sync_overlay(
     Ok(needs_attention)
 }
 
-/// One-line digest of every outcome for an overlay, e.g. "1 up to date, 1
-/// committed, 1 conflict(s)". Only non-zero counts are listed.
-fn summarize(outcomes: &[SyncOutcome]) -> String {
-    let mut counts: Vec<(&str, usize)> = vec![
-        ("up to date", 0),
-        ("fast-forwarded", 0),
-        ("committed", 0),
-        ("conflict(s)", 0),
-        ("blocked", 0),
-        ("preview(s)", 0),
-    ];
-    for outcome in outcomes {
-        let idx = match outcome {
+/// One-line digest of every outcome for an overlay, e.g. "✔ 1 up to date, ✔ 1
+/// committed, ✘ 1 conflict(s)". Only non-zero counts are listed. Glyphs and
+/// colors follow `over doctor`'s closing line: green for success, red for what
+/// makes the command fail.
+fn summarize(outcomes: &[OverlayOutcome]) -> String {
+    let mut counts = [0usize; 6];
+    for item in outcomes {
+        let idx = match item.outcome {
             SyncOutcome::UpToDate { .. } => 0,
             SyncOutcome::FastForwarded { .. } => 1,
             SyncOutcome::Committed { .. } => 2,
@@ -358,12 +374,28 @@ fn summarize(outcomes: &[SyncOutcome]) -> String {
             SyncOutcome::Blocked { .. } => 4,
             SyncOutcome::Preview { .. } => 5,
         };
-        counts[idx].1 += 1;
+        counts[idx] += 1;
     }
+    let labels = [
+        ("up to date", style::Severity::Success),
+        ("fast-forwarded", style::Severity::Success),
+        ("committed", style::Severity::Success),
+        ("conflict(s)", style::Severity::Error),
+        ("blocked", style::Severity::Error),
+        ("preview(s)", style::Severity::Warning),
+    ];
     counts
         .into_iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(label, n)| format!("{n} {label}"))
+        .zip(labels)
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, (label, severity))| {
+            let glyph = match severity {
+                style::Severity::Success => "✔",
+                style::Severity::Error => "✘",
+                _ => "⚠",
+            };
+            style::severity(format!("{glyph} {n} {label}"), severity).to_string()
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -371,6 +403,7 @@ fn summarize(outcomes: &[SyncOutcome]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::rich::{command, rich};
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use clap::Parser;
@@ -635,22 +668,121 @@ mod tests {
         assert!(opts.push);
     }
 
+    fn outcome(overlay: &str, outcome: SyncOutcome) -> OverlayOutcome {
+        OverlayOutcome {
+            overlay: overlay.into(),
+            outcome,
+        }
+    }
+
+    fn up_to_date(path: &str) -> SyncOutcome {
+        SyncOutcome::UpToDate {
+            path: PathBuf::from(path),
+        }
+    }
+
+    fn blocked(path: &str) -> SyncOutcome {
+        SyncOutcome::Blocked {
+            path: PathBuf::from(path),
+            issue: "uncommitted changes".into(),
+            hint: Some(rich![
+                "stage selected paths with ",
+                command("over add"),
+                ", then run ",
+                command("over commit")
+            ]),
+        }
+    }
+
     #[test]
     fn summarize_lists_only_non_zero_counts() {
         let outcomes = vec![
-            SyncOutcome::UpToDate {
-                path: PathBuf::from("/a"),
-            },
-            SyncOutcome::UpToDate {
-                path: PathBuf::from("/b"),
-            },
-            SyncOutcome::Committed {
-                path: PathBuf::from("/c"),
-                files: 1,
-            },
+            outcome("a", up_to_date("/a")),
+            outcome("a", up_to_date("/b")),
+            outcome(
+                "a",
+                SyncOutcome::Committed {
+                    path: PathBuf::from("/c"),
+                    files: 1,
+                },
+            ),
         ];
-        let summary = summarize(&outcomes);
-        assert_eq!(summary, "2 up to date, 1 committed");
+        let summary = console::strip_ansi_codes(&summarize(&outcomes)).to_string();
+        assert_eq!(summary, "✔ 2 up to date, ✔ 1 committed");
+    }
+
+    #[test]
+    fn summarize_colors_successes_green_and_failures_red() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        // Isolate console's global color switch from concurrently rendered tests.
+        console::set_colors_enabled(true);
+        let summary = summarize(&[outcome("a", up_to_date("/a")), outcome("a", blocked("/b"))]);
+        assert!(summary.contains("\x1b[32m✔ 1 up to date\x1b[0m"));
+        assert!(summary.contains("\x1b[31m✘ 1 blocked\x1b[0m"));
+    }
+
+    #[test]
+    fn a_blocked_line_names_its_overlay_before_the_shared_target() {
+        let line = outcome("apps/kitty", blocked("/home/me")).to_string();
+        let plain = console::strip_ansi_codes(&line).to_string();
+        assert_eq!(
+            plain,
+            "✘ blocked: apps/kitty: uncommitted changes (stage selected paths with over add, then run over commit)"
+        );
+    }
+
+    #[test]
+    fn a_blocked_line_in_a_group_names_its_target() {
+        let line = console::strip_ansi_codes(&blocked("/home/me").to_string()).to_string();
+        assert!(
+            line.starts_with("✘ blocked: /home/me: uncommitted changes"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_blocked_line_shows_no_backticks_and_styles_commands() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        // Isolate console's global color switch from concurrently rendered tests.
+        console::set_colors_enabled(true);
+        let line = outcome("apps/kitty", blocked("/home/me")).to_string();
+        assert!(!line.contains('`'), "{line}");
+        assert!(
+            line.contains(&style::command("over add").to_string()),
+            "{line}"
+        );
+        assert!(
+            line.contains(&style::command("over commit").to_string()),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_blocked_line_without_a_hint_has_no_empty_parentheses() {
+        let line = outcome(
+            "apps/kitty",
+            SyncOutcome::Blocked {
+                path: PathBuf::from("/home/me"),
+                issue: "local changes not committed (declined)".into(),
+                hint: None,
+            },
+        )
+        .to_string();
+        let plain = console::strip_ansi_codes(&line).to_string();
+        assert_eq!(
+            plain,
+            "✘ blocked: apps/kitty: local changes not committed (declined)"
+        );
+    }
+
+    #[test]
+    fn an_unchanged_line_uses_a_neutral_glyph_instead_of_the_success_check() {
+        let line = console::strip_ansi_codes(&up_to_date("/a").to_string()).to_string();
+        assert!(line.starts_with("● up to date:"), "{line}");
     }
 
     #[test]

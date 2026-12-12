@@ -3768,10 +3768,12 @@ fn index_only_ordinary_paths_are_inspected_without_adopting_untracked_siblings(
         .arg("--push-only")
         .assert()
         .failure()
+        // The report already names the problem, so no closing error repeats it.
+        .stderr("")
         .stdout(contains(if unstaged.is_some() {
             "unstaged edits are preserved"
         } else {
-            "no-prompt disables the sync-time"
+            "--no-prompt disables the confirmation"
         }));
     assert_eq!(repo.head().unwrap().target(), head);
     assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
@@ -4308,7 +4310,7 @@ fn syncing_staged_ordinary_files_requires_consent_even_when_generated_edits_exis
     command
         .assert()
         .failure()
-        .stdout(contains("no-prompt disables the sync-time"));
+        .stdout(contains("--no-prompt disables the confirmation"));
     assert_eq!(fixture.repo().head().unwrap().target(), head);
     assert_eq!(
         fs::read(fixture.target.join("config")).unwrap(),

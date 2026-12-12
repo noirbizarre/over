@@ -149,6 +149,32 @@ Reconciliation outcomes:
 - Different changes to the same file → report conflict without auto-resolution;
   edit target/source as needed, then rerun.
 
+### Reading the output
+
+Each selected overlay prints a summary line, then the checkouts that need
+attention. A checkout declared by an overlay that the selected overlay pulls in
+with `uses` is listed under that overlay's name, because most checkouts share the
+same target (such as `~`).
+
+- `✔` (green): the checkout was refreshed or committed, or the summary counts
+  such outcomes.
+- `●` (dimmed): nothing changed. These lines appear only with `--verbose`.
+- `✘` (red): the checkout is blocked or in conflict. The command exits with a
+  failure status and prints no closing error, because the lines above already
+  say what needs attention.
+
+A blocked line names the overlay, the issue, and, in parentheses, what to do:
+
+```text
+✘ blocked: apps/kitty: uncommitted changes (stage selected paths with over add, then run over commit)
+```
+
+With `--verbose`, the lines grouped under an overlay name show the target
+instead (for example `● up to date: ~`).
+
+With `--verbose`, every checkout is listed, grouped by the overlay that declares
+it: the selected overlay first, then the overlays it uses.
+
 Dry-run never prompts or mutates virtual checkouts. Refresh preserves private
 access restrictions such as `0600`, while applying Git's executable bit.
 See [Safety and recovery](../usage/safety.md) and
