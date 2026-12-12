@@ -157,7 +157,12 @@ pub(crate) fn prepare_private(repo: &git2::Repository) -> Result<PathBuf> {
             }
         }
         #[cfg(not(unix))]
-        fs::create_dir_all(&path)?;
+        fs::create_dir_all(&path).with_context(|| {
+            format!(
+                "cannot create directory {}",
+                std::path::Path::new(&path).display()
+            )
+        })?;
         #[cfg(windows)]
         windows_acl(&path, true)?;
     }
@@ -299,7 +304,12 @@ fn open_guard(repo: &git2::Repository, exclusive: bool, create: bool) -> Result<
                     entry.metadata()?.len() <= 96,
                     "unexpected interrupted key-write format; inspect private administrative state before continuing"
                 );
-                fs::remove_file(entry.path())?;
+                fs::remove_file(entry.path()).with_context(|| {
+                    format!(
+                        "cannot remove {}",
+                        std::path::Path::new(&entry.path()).display()
+                    )
+                })?;
             }
         }
         #[cfg(unix)]
@@ -368,7 +378,9 @@ pub(crate) fn save(repo: &git2::Repository, registry: &Registry) -> Result<()> {
             if let Some(bytes) = bytes {
                 atomic_write(&path, &bytes)?;
             } else {
-                fs::remove_file(path)?;
+                fs::remove_file(&path).with_context(|| {
+                    format!("cannot remove {}", std::path::Path::new(&path).display())
+                })?;
             }
         }
         return Ok(());
@@ -470,8 +482,11 @@ pub fn identity_hint(repo: &git2::Repository, recipient: &str) -> Result<Option<
         return Ok(None);
     }
     check_private(repo, &file, false)?;
-    let identities: BTreeMap<String, PathBuf> = serde_json::from_slice(&fs::read(file)?)
-        .map_err(|_| anyhow::anyhow!("invalid local identity hints"))?;
+    let identities: BTreeMap<String, PathBuf> = serde_json::from_slice(
+        &fs::read(&file)
+            .with_context(|| format!("cannot read {}", std::path::Path::new(&file).display()))?,
+    )
+    .map_err(|_| anyhow::anyhow!("invalid local identity hints"))?;
     Ok(identities.get(recipient).cloned())
 }
 
@@ -645,7 +660,9 @@ pub fn add_keys<C: age::Callbacks>(
         }
         match previous {
             Some(bytes) => atomic_write(&path, &bytes)?,
-            None => fs::remove_file(&path)?,
+            None => fs::remove_file(&path).with_context(|| {
+                format!("cannot remove {}", std::path::Path::new(&path).display())
+            })?,
         }
         return Err(error);
     }
@@ -1125,11 +1142,15 @@ pub fn configure_filters(repo: &git2::Repository) -> Result<()> {
     }
     // Keep the copy beside the real config so relative include paths keep meaning.
     let mut copy = tempfile::NamedTempFile::new_in(repo.commondir())?;
-    copy.write_all(&fs::read(&path)?)?;
+    copy.write_all(
+        &fs::read(&path)
+            .with_context(|| format!("cannot read {}", std::path::Path::new(&path).display()))?,
+    )?;
     // libgit2 replaces this path through its own lockfile; Windows cannot replace
     // the destination while NamedTempFile still holds its open handle.
     let copy = copy.into_temp_path();
-    let source = fs::read_to_string(&copy)?;
+    let source = fs::read_to_string(&copy)
+        .with_context(|| format!("cannot read {}", std::path::Path::new(&copy).display()))?;
     {
         // Preserve Git's single-value validation (notably duplicate-filter refusal)
         // while keeping its normalized rendering confined to the unpublished copy.
@@ -1151,7 +1172,8 @@ pub fn configure_filters(repo: &git2::Repository) -> Result<()> {
         )
         .collect();
     let edited = crate::document_edit::git::edit(&source, &edits)?;
-    fs::write(&copy, &edited)?;
+    fs::write(&copy, &edited)
+        .with_context(|| format!("cannot write {}", std::path::Path::new(&copy).display()))?;
     let config = git2::Config::open(&copy)?;
     // Included later values must not silently shadow commands written to the copy.
     for (name, command) in &commands {

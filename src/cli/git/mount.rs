@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use choisir::SearchMode;
 use clap::Args;
 use dirs::home_dir;
@@ -633,7 +633,12 @@ fn update_descriptor_toml(
 ) -> Result<()> {
     let creating = !descriptor_path.exists();
     let content = if !creating {
-        fs::read_to_string(descriptor_path)?
+        fs::read_to_string(descriptor_path).with_context(|| {
+            format!(
+                "cannot read {}",
+                std::path::Path::new(&descriptor_path).display()
+            )
+        })?
     } else {
         String::new()
     };
@@ -687,7 +692,12 @@ fn update_descriptor_toml(
         output
     };
     if output != content || creating {
-        fs::write(descriptor_path, output)?;
+        fs::write(descriptor_path, output).with_context(|| {
+            format!(
+                "cannot write {}",
+                std::path::Path::new(&descriptor_path).display()
+            )
+        })?;
     }
 
     Ok(())
@@ -700,7 +710,12 @@ fn update_descriptor_yaml(
 ) -> Result<()> {
     let creating = !descriptor_path.exists();
     let content = if !creating {
-        fs::read_to_string(descriptor_path)?
+        fs::read_to_string(descriptor_path).with_context(|| {
+            format!(
+                "cannot read {}",
+                std::path::Path::new(&descriptor_path).display()
+            )
+        })?
     } else {
         String::new()
     };
@@ -752,7 +767,12 @@ fn update_descriptor_yaml(
         output
     };
     if output != content || creating {
-        fs::write(descriptor_path, output)?;
+        fs::write(descriptor_path, output).with_context(|| {
+            format!(
+                "cannot write {}",
+                std::path::Path::new(&descriptor_path).display()
+            )
+        })?;
     }
 
     Ok(())

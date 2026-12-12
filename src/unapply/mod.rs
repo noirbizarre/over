@@ -587,7 +587,12 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
                     crate::materialize::encrypted::EncryptedFileMaterializer.classify(&entry)?,
                     Operation::Noop | Operation::Repair { .. }
                 ) {
-                    fs::remove_file(&entry.target)?;
+                    fs::remove_file(&entry.target).with_context(|| {
+                        format!(
+                            "cannot remove {}",
+                            std::path::Path::new(&entry.target).display()
+                        )
+                    })?;
                 }
                 Ok(())
             })
@@ -610,7 +615,9 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
                 if target.is_file()
                     && crate::materialize::symlink::hard_link_matches(&entry, &source)?
                 {
-                    fs::remove_file(&target)?;
+                    fs::remove_file(&target).with_context(|| {
+                        format!("cannot remove {}", std::path::Path::new(&target).display())
+                    })?;
                 }
                 Ok(())
             })

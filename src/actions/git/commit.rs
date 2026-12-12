@@ -63,7 +63,12 @@ impl PreparedCommit {
         message: &str,
         expected_parent: Option<Oid>,
     ) -> Result<Self> {
-        let head = fs::read(repo.path().join("HEAD"))?;
+        let head = fs::read(repo.path().join("HEAD")).with_context(|| {
+            format!(
+                "cannot read {}",
+                std::path::Path::new(&repo.path().join("HEAD")).display()
+            )
+        })?;
         let parent = match repo.head() {
             Ok(head) => Some(head.peel_to_commit()?.id()),
             Err(error) if error.code() == git2::ErrorCode::UnbornBranch => None,
@@ -78,7 +83,12 @@ impl PreparedCommit {
         let index = IndexSnapshot::read(&repo.path().join("index"))?;
         let temporary = tempfile::tempdir_in(repo.path())?;
         let objects = temporary.path().join("objects");
-        fs::create_dir(&objects)?;
+        fs::create_dir(&objects).with_context(|| {
+            format!(
+                "cannot create directory {}",
+                std::path::Path::new(&objects).display()
+            )
+        })?;
         let common = checked(command(repo)?.args(["rev-parse", "--git-common-dir"]))?;
         let common = String::from_utf8(common.stdout)?;
         let common = repo
@@ -99,7 +109,12 @@ impl PreparedCommit {
         };
         checked(private()?.args(["read-tree", &tree.to_string()]))?;
         let message_path = temporary.path().join("message");
-        fs::write(&message_path, message)?;
+        fs::write(&message_path, message).with_context(|| {
+            format!(
+                "cannot write {}",
+                std::path::Path::new(&message_path).display()
+            )
+        })?;
         for (hook, arguments) in [
             ("pre-commit", Vec::new()),
             (
@@ -145,9 +160,19 @@ impl PreparedCommit {
             if cleanup == "strip" {
                 strip.arg("--strip-comments");
             }
-            fs::write(&message_path, checked(&mut strip)?.stdout)?;
+            fs::write(&message_path, checked(&mut strip)?.stdout).with_context(|| {
+                format!(
+                    "cannot write {}",
+                    std::path::Path::new(&message_path).display()
+                )
+            })?;
         }
-        let rendered = fs::read_to_string(&message_path)?;
+        let rendered = fs::read_to_string(&message_path).with_context(|| {
+            format!(
+                "cannot read {}",
+                std::path::Path::new(&message_path).display()
+            )
+        })?;
         ensure!(
             !rendered.trim().is_empty() && !rendered.contains('\0'),
             "commit message must be nonempty and contain no NUL"
@@ -192,7 +217,10 @@ impl PreparedCommit {
 
     pub(crate) fn validate(&self, repo: &Repository) -> Result<()> {
         ensure!(
-            fs::read(repo.path().join("HEAD"))? == self.head,
+            fs::read(repo.path().join("HEAD")).with_context(|| format!(
+                "cannot read {}",
+                std::path::Path::new(&repo.path().join("HEAD")).display()
+            ))? == self.head,
             "HEAD changed while preparing commit"
         );
         ensure!(
@@ -209,7 +237,10 @@ impl PreparedCommit {
     /// Publish the exact signed object recorded by the caller's recovery journal.
     pub(crate) fn publish(&self, repo: &Repository) -> Result<Oid> {
         ensure!(
-            fs::read(repo.path().join("HEAD"))? == self.head,
+            fs::read(repo.path().join("HEAD")).with_context(|| format!(
+                "cannot read {}",
+                std::path::Path::new(&repo.path().join("HEAD")).display()
+            ))? == self.head,
             "HEAD changed before commit publication"
         );
         let reference = std::str::from_utf8(&self.head)?
