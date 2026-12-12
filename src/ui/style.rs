@@ -96,6 +96,28 @@ pub fn config<K: fmt::Display, V: fmt::Display>(name: K, value: V) -> String {
 pub fn command<D>(value: D) -> StyledObject<D> {
     style(value).magenta().italic()
 }
+/// A commit identifier in a history listing. History lines are mostly commit
+/// content rather than reports, so identifiers get a color of their own
+/// instead of the semantic roles above.
+pub fn commit_id<D>(value: D) -> StyledObject<D> {
+    style(value).magenta()
+}
+/// The type of a Conventional Commit subject (`fix` in `fix(log): ...`).
+pub fn commit_type<D>(value: D) -> StyledObject<D> {
+    style(value).blue().bold()
+}
+/// The scope of a Conventional Commit subject (`log` in `fix(log): ...`).
+pub fn commit_scope<D>(value: D) -> StyledObject<D> {
+    style(value).cyan()
+}
+/// A branch or `HEAD` label next to a commit in a history listing.
+pub fn branch_ref<D>(value: D) -> StyledObject<D> {
+    style(value).green()
+}
+/// A tag label next to a commit in a history listing.
+pub fn tag_ref<D>(value: D) -> StyledObject<D> {
+    style(value).yellow()
+}
 pub fn path<D: fmt::Display>(value: D) -> StyledObject<String> {
     style(label(&crate::utils::short_path(&value.to_string()))).blue()
 }
