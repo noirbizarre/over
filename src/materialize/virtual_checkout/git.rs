@@ -1578,7 +1578,8 @@ pub(crate) fn commit_selected_prepared(
             } else {
                 entries_match(current, old) || entries_match(current, new)
             },
-            "source file '{}' has unstaged edits",
+            "source file '{}' has unstaged edits in the source repository checkout, not in the \
+             virtual checkout; commit or discard them in the source repository, then re-run",
             file.display()
         );
         if let Some(entry) = staged {
