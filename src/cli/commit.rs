@@ -269,6 +269,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             Ok((pending_paths, conflicts, snapshot, reverse))
         })
         .await??;
+    // Committing replaces these source edits, so nothing is written before the user agrees.
+    confirm_source_edits(&reverse.ordinary.source_edits, !args.no_prompt)?;
     if args.message.is_some()
         || args.no_prompt
         || pending_paths.is_empty()
@@ -312,6 +314,51 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         );
     }
 
+    Ok(())
+}
+
+/// `--all` commits checkout content over unstaged edits made in the source repository.
+/// Interactively the user decides; without a terminal the edits are reported and nothing
+/// is committed, because a script cannot answer the question.
+fn confirm_source_edits(files: &[PathBuf], prompt_allowed: bool) -> Result<()> {
+    use std::io::IsTerminal as _;
+
+    let Some(first) = files.first() else {
+        return Ok(());
+    };
+    let interactive =
+        prompt_allowed && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    if !interactive {
+        // One message per file would repeat the hint; name the first and count the rest.
+        let others = files.len() - 1;
+        let message = commit::ordinary::source_edit_message(first);
+        if others > 0 {
+            bail!("{message} ({others} more source file(s) have unstaged edits)");
+        }
+        bail!("{message}");
+    }
+    let list = files
+        .iter()
+        .map(|file| {
+            format!(
+                "  {}",
+                style::path(crate::utils::short_path(&file.to_string_lossy())).for_stderr()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let confirmed = ui::prompt::Prompts::default()
+        .confirm()
+        .with_prompt(format!(
+            "These files have unstaged edits in the source repository checkout (not in the \
+             virtual checkout). Committing replaces them with the checkout content:\n{list}\nReplace them?"
+        ))
+        .default(false)
+        .interact()
+        .map_err(|e| anyhow!("confirmation prompt failed: {}", e))?;
+    if !confirmed {
+        bail!("commit aborted: unstaged edits in the source repository were kept");
+    }
     Ok(())
 }
 
@@ -764,5 +811,94 @@ mod tests {
             fs::read_to_string(root.path().join("a.txt")).unwrap(),
             "local edit\n"
         );
+    }
+
+    /// Applies `dotfiles` with one tracked file, then edits it in the checkout and,
+    /// separately, in the source repository without staging.
+    async fn unstaged_source_edit_fixture(tmp: &TempDir) -> (PathBuf, PathBuf) {
+        let ov = tmp.path().join("dotfiles");
+        fs::create_dir_all(&ov).unwrap();
+        fs::write(ov.join("over.toml"), "target = \"~\"\nmode = \"checkout\"").unwrap();
+        fs::write(ov.join("a.txt"), "original\n").unwrap();
+        init_committed_repo(&ov);
+
+        let root = tmp.child("root");
+        root.create_dir_all().unwrap();
+        let repo = Repository::new(tmp.path().to_path_buf());
+        let overlay = repo.get("dotfiles").unwrap();
+        let ctx = Context::builder()
+            .root(root.path().to_path_buf())
+            .repository(repo)
+            .overlay(overlay.clone())
+            .build();
+        overlay.apply(&ctx).await.unwrap();
+
+        fs::write(root.path().join("a.txt"), "checkout edit\n").unwrap();
+        fs::write(ov.join("a.txt"), "source edit\n").unwrap();
+        (ov, root.path().to_path_buf())
+    }
+
+    #[tokio::test]
+    async fn all_without_a_terminal_names_the_source_repository_and_keeps_every_edit() {
+        let _xdg = isolate_xdg_state();
+        let tmp = TempDir::new().unwrap();
+        let (ov, root) = unstaged_source_edit_fixture(&tmp).await;
+        let head = git2::Repository::open(&ov)
+            .unwrap()
+            .head()
+            .unwrap()
+            .target();
+        let mut args = params(Some("dotfiles"), root.clone(), Some("attempt"));
+        args.all = true;
+
+        let error = execute(&make_cli(tmp.path().to_path_buf()), &args)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        // The hint is that the edit is in the source repository, not in the checkout.
+        assert!(
+            error.contains("unstaged edits in the source repository checkout"),
+            "{error}"
+        );
+        assert!(error.contains("not in the virtual checkout"), "{error}");
+        assert_eq!(
+            fs::read_to_string(ov.join("a.txt")).unwrap(),
+            "source edit\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt")).unwrap(),
+            "checkout edit\n"
+        );
+        assert_eq!(
+            git2::Repository::open(&ov)
+                .unwrap()
+                .head()
+                .unwrap()
+                .target(),
+            head
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unstaged_source_edit_still_blocks_a_commit_without_all() {
+        let _xdg = isolate_xdg_state();
+        let tmp = TempDir::new().unwrap();
+        let (ov, root) = unstaged_source_edit_fixture(&tmp).await;
+        let mut args = params(Some("dotfiles"), root, Some("attempt"));
+        args.paths = vec![PathBuf::from("a.txt")];
+
+        let result = execute(&make_cli(tmp.path().to_path_buf()), &args).await;
+
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read_to_string(ov.join("a.txt")).unwrap(),
+            "source edit\n"
+        );
+    }
+
+    #[test]
+    fn confirming_without_source_edits_never_asks() {
+        assert!(confirm_source_edits(&[], true).is_ok());
     }
 }

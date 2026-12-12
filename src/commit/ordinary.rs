@@ -29,7 +29,19 @@ struct Check {
 pub(crate) struct Prepared {
     pub files: Vec<File>,
     pub selected_sources: BTreeSet<PathBuf>,
+    /// Source files whose worktree content matches neither HEAD nor the index, so committing
+    /// the checkout would replace edits made directly in the source repository.
+    pub source_edits: Vec<PathBuf>,
     checks: Vec<Check>,
+}
+
+/// Names where the edit lives: users look for it in the checkout and never find it there.
+pub(crate) fn source_edit_message(path: &std::path::Path) -> String {
+    format!(
+        "source file '{}' has unstaged edits in the source repository checkout, not in the \
+         virtual checkout; commit or discard them in the source repository, then re-run",
+        path.display()
+    )
 }
 
 impl Prepared {
@@ -150,10 +162,14 @@ pub(crate) fn prepare(
                 .map(|entry| (entry.id, entry.mode as i32));
             let expected = snapshot::canonical_source_entry(&repo, &path)?;
             // Replacing staging is intentional; overwriting independent source work is not.
+            let source_edited =
+                !(git::entries_match(expected, old) || git::entries_match(expected, indexed));
+            // `--all` hands the decision to the caller, which can ask the user before the
+            // edit is replaced. Without it, nothing may overwrite the edit.
             ensure!(
-                git::entries_match(expected, old) || git::entries_match(expected, indexed),
-                "source file '{}' has unstaged edits",
-                source.join(&relative).display()
+                !source_edited || opts.all,
+                "{}",
+                source_edit_message(&source.join(&relative))
             );
             crate::desired::content::validate_selection(entry, &[entry.target.join(&relative)])?;
             let content = snapshot::target_content(&entry.target, &relative, &entry.access)?;
@@ -178,6 +194,11 @@ pub(crate) fn prepare(
                     (Some(_), None) => git::FileChangeKind::Deleted,
                     _ => git::FileChangeKind::Modified,
                 };
+                // Only a file the commit would rewrite puts the source edit at risk; an
+                // unchanged checkout file leaves it alone, so asking about it would be noise.
+                if source_edited {
+                    prepared.source_edits.push(source.join(&relative));
+                }
                 prepared.files.push(File {
                     target: entry.target.clone(),
                     relative: relative.clone(),
