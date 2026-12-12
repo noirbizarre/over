@@ -77,6 +77,21 @@ Aggregates with case-colliding destination names (or mutations introducing a col
 are rejected; the failed secret mutation leaves the original store, index, and
 HEAD unchanged.
 
+### Passphrase for legacy Age data
+
+Legacy encrypted data uses a single Age passphrase instead of the repository
+key. Set the `OVER_SECRET` environment variable to that passphrase to read legacy
+data, to migrate it, or to let `over status` verify it. Over reads the variable
+only for legacy data; it does not unlock the repository key or Git encryption.
+
+- The value must be valid Unicode. Over fails with an error otherwise.
+- An empty value counts as unset.
+- When the variable is unset or empty, Over prompts for the passphrase if the
+  terminal is interactive. Without a terminal, the data stays locked and
+  `over status` reports it as locked.
+- Status and plan output show "set OVER_SECRET to verify" for entries that are
+  locked.
+
 Existing JSON-backed native entries remain readable alongside binary entries.
 They convert to the binary representation only when actually rewritten, including
 key rotation. Reads and identical-value replacements leave their bytes unchanged;

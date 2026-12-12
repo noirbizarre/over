@@ -111,7 +111,8 @@ over secret get github-token --identity /run/credentials/identity | consuming-pr
 ```
 
 Missing identities, cancelled prompts, or invalid credentials fail without
-printing plaintext. `OVER_SECRET` is not a repository-key passphrase source.
+printing plaintext. `OVER_SECRET` is not a repository-key passphrase source; it only supplies the
+[legacy Age passphrase](../usage/secrets.md#passphrase-for-legacy-age-data).
 Encrypted identities and hardware plugins may require terminal interaction.
 
 Over creates no lock files, temporary files, keys, identity hints, or other
