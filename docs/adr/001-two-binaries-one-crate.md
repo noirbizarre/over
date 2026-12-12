@@ -1,6 +1,6 @@
 # ADR-001: Two binaries, one crate
 
-**Status:** superseded by ADR-023
+**Status:** superseded by [ADR-023](023-merge-git-over-into-over.md)
 
 ## Context
 

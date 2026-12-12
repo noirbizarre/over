@@ -30,6 +30,7 @@ MSRV jobs. Mise still ensures its stable install and declared components exist;
 the install request stays stable so locked installs remain valid.
 
 ```bash
+# Direct Cargo form; `mise run build` is the project task for a full build.
 mise exec -- cargo build --locked
 mise run test
 mise exec -- mbx doctor

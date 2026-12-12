@@ -404,7 +404,7 @@ child `post-clone`, `post-init`, and `post-install` declarations are accepted bu
 | --- | --- | --- | --- | --- |
 | `hooks.post-clone` | Root | List of hooks | `[]` | After a fresh unlocked init clone, before child discovery. |
 | `hooks.post-init` | Root | List of hooks | `[]` | After successful unlocked init, following any post-clone hooks. |
-| `hooks.install` | Both | List of hooks | `[]` | Root: once before deployment. Overlay: after all overlays reconcile. Only with `over apply --install` or `-i`. |
+| `hooks.install` | Both | List of hooks | `[]` | Root: once before deployment. Overlay: after all overlays reconcile, including Git provisioning and Git-exclude reconciliation. Only with `over apply --install` or `-i`. |
 | `hooks.post-apply` | Both | List of hooks | `[]` | After successful reconciliation and any overlay install hooks; root first, then overlays dependency-first. |
 | `hooks.post-install` | Root | List of hooks | `[]` | Once after all overlays and post-apply hooks succeed, only with `--install` or `-i`. |
 

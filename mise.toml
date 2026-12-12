@@ -193,10 +193,10 @@ run = "gh ship validate"
 # This project is rendered from https://github.com/noirbizarre/rust.tpl
 # To update it:
 #
-#   mise tpl:check       # has it moved?
-#   mise tpl:update      # bring the rendered ref up to date
-#   mise tpl:diff        # read what merging it would change
-#   mise tpl:merge       # take it
+#   mise run tpl:check     # has it moved?
+#   mise run tpl:update    # bring the rendered ref up to date
+#   mise run tpl:diff      # read what merging it would change
+#   mise run tpl:merge     # take it
 
 [tasks."tpl:update"]
 description = "Advance refs/tpl/<id>; may save migrated answers without merging rendered files"
