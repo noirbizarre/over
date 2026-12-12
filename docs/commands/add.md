@@ -17,8 +17,8 @@ Options:
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
   -f, --force              Overwrite without prompting
-   -p, --patch             Interactively stage virtual-checkout changes by hunk
-       --crypt             Declare crypt policy and stage encrypted content
+  -p, --patch              Interactively stage virtual-checkout changes by hunk
+      --crypt              Declare crypt policy and stage encrypted content
   -h, --help               Print help
 ```
 
