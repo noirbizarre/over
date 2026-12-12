@@ -4,6 +4,42 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0](https://github.com/noirbizarre/over/compare/0.14.1..0.15.0) - 2026-12-12
+
+### 💫 Features
+
+- **add** Ask which nested repositories to track and which of their files to add - ([f140f1e](https://github.com/noirbizarre/over/commit/f140f1ee85783e8539ff056eaa0a3955d229d162))
+- **checkout** Choose a new base when a virtual checkout's base commit is gone ([#469](https://github.com/noirbizarre/over/issues/469)) - ([27f23c7](https://github.com/noirbizarre/over/commit/27f23c751d492bdac7442030ed4470e4007cb90d))
+
+### 🐛 Bug Fixes
+
+- **add** Match repository paths in the caller's path form and fix Windows test paths - ([ee9b124](https://github.com/noirbizarre/over/commit/ee9b124b358ddfd69f61624e4232a2375dea8492))
+- **checkout** Read only tracked paths and ask about nested repositories in `over add` ([#473](https://github.com/noirbizarre/over/issues/473)) - ([00a5044](https://github.com/noirbizarre/over/commit/00a50444b52ef20786ddd882002930f60f61a38d))
+- **checkout** Read only tracked paths and list new files only in `over add` - ([1e1eacb](https://github.com/noirbizarre/over/commit/1e1eacb6e932785ad7743b14491ffa0f1db720d5))
+- **commit** Stop listing the checkout and add `--all` to commit modified tracked files ([#474](https://github.com/noirbizarre/over/issues/474)) - ([41268b8](https://github.com/noirbizarre/over/commit/41268b8f4bb9777ccbd1937cdc4062a6cb814d1a))
+- **git** Report each failed clone once with its cause and keep clone progress aligned ([#470](https://github.com/noirbizarre/over/issues/470)) - ([3b562eb](https://github.com/noirbizarre/over/commit/3b562ebb6d70a5415d87a972b8e0748be654ea67))
+- **log** Color the commit hash, references and conventional commit type and scope ([#475](https://github.com/noirbizarre/over/issues/475)) - ([9192f2b](https://github.com/noirbizarre/over/commit/9192f2b1123da559340197f8b352d3bf1f1f0de7))
+- **sync** Name the overlay on each outcome and drop the duplicate closing error ([#476](https://github.com/noirbizarre/over/issues/476)) - ([8428053](https://github.com/noirbizarre/over/commit/8428053e840aa18c707733645fe6644ee138aa82))
+
+### 🔨 Refactor
+
+- Fix documentation and code consistency findings ([#472](https://github.com/noirbizarre/over/issues/472)) - ([44388e3](https://github.com/noirbizarre/over/commit/44388e380833b2ab00db2d6e4e337541b262a69b))
+- Refer to std::fs through the fs module - ([897d79e](https://github.com/noirbizarre/over/commit/897d79e3110c04df419169490baae61e4bd2b11c))
+- Call tokio::task::spawn_blocking by its full path - ([5906743](https://github.com/noirbizarre/over/commit/59067432f34b6afac304ceb10cf432d752d75461))
+
+### 📚 Documentation
+
+- **cli** Add help text to undocumented flags - ([b47bd80](https://github.com/noirbizarre/over/commit/b47bd80037a6371f79d8c3a0970f8bac3411700c))
+- Match clap's env format in command help blocks - ([e696c47](https://github.com/noirbizarre/over/commit/e696c475720906c3b6a0d591cdfdd1814debca91))
+- Align ADR status wording with partial supersession - ([75031b3](https://github.com/noirbizarre/over/commit/75031b38b0662eb42700611e99752c3ff1cc4a9e))
+- Mark ADR 019 naming and command selection as superseded by ADR 032 - ([74731d4](https://github.com/noirbizarre/over/commit/74731d46515ad657ee89b126b345c71e672e7b37))
+- Use mise run test in CONTRIBUTING - ([495c3cf](https://github.com/noirbizarre/over/commit/495c3cfb2be5217748a26e269d1c62abd538e6cb))
+- Add ADR 034 to the navigation - ([7dc5a8e](https://github.com/noirbizarre/over/commit/7dc5a8ea18ecec12461c97677c68dde8ff690208))
+
+### 🎨 Style
+
+- **cli** Use clap's #[arg] and #[command] attributes throughout - ([bf8426c](https://github.com/noirbizarre/over/commit/bf8426c43e58e9d7ec58635354d2dc93a3126821))
+
 ## [0.14.1](https://github.com/noirbizarre/over/compare/0.14.0..0.14.1) - 2026-12-10
 
 ### 🐛 Bug Fixes
