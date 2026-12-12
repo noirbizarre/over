@@ -6,6 +6,7 @@ pub(crate) mod diagnostics;
 pub(crate) mod diff;
 pub(crate) mod index;
 pub mod init;
+pub(crate) mod layout;
 pub(crate) mod patch;
 pub(crate) mod restore;
 pub(crate) mod source_sync;
@@ -42,13 +43,24 @@ pub async fn clone_repositories(ctx: Ctx, overlay: &Overlay) -> Result<()> {
     let routing = overlay.resolve_mappings(&ctx)?;
     if let Some(git_repos) = &overlay.git {
         let _progress = ctx.ui_progress.phase("Cloning repositories");
-        let results = join_all(git_repos.iter().map(|(path, repo_config)| {
-            let target = if path == ROOT_PATH {
-                routing.target_for(Path::new(""))
-            } else {
-                routing.target_for(Path::new(path))
-            };
-            let repo_config = repo_config.clone();
+        let declared: Vec<(PathBuf, GitRepoConfig)> = git_repos
+            .iter()
+            .map(|(path, repo_config)| {
+                let target = if path == ROOT_PATH {
+                    routing.target_for(Path::new(""))
+                } else {
+                    routing.target_for(Path::new(path))
+                };
+                (target, repo_config.clone())
+            })
+            .collect();
+        // Existing repositories with the wrong layout are settled before any clone starts: the
+        // questions and file moves cannot share the concurrent tasks below.
+        let (declared, mut errors) = {
+            let ctx = ctx.clone();
+            spawn_blocking(move || layout::resolve_all(&ctx, declared)).await?
+        };
+        let results = join_all(declared.into_iter().map(|(target, repo_config)| {
             let overlay_name = overlay.name.clone();
             let ctx = ctx.clone();
             spawn(async move {
@@ -57,7 +69,6 @@ pub async fn clone_repositories(ctx: Ctx, overlay: &Overlay) -> Result<()> {
             })
         }))
         .await;
-        let mut errors: Vec<anyhow::Error> = Vec::new();
         for result in results {
             match result {
                 Ok(Ok(())) => {}
