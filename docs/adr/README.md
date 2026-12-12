@@ -64,3 +64,4 @@ semantics, use the [configuration reference](../configuration.md) and
 | [032](032-host-context-is-distinct-from-deployment-selection.md) | Host context is distinct from deployment selection, superseding ADR-019 |
 | [033](033-share-invocation-scoped-sudo-between-target-effects-and-explicit-hooks.md) | Invocation-scoped sudo for target effects and explicitly elevated command hooks |
 | [034](034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md) | A cached list of applied overlays limits what doctor and status inspect, with a probe for everything else |
+| [035](035-checkout-commands-read-tracked-paths-and-only-add-lists-new-files.md) | Checkout commands read tracked paths, and only `over add` lists new files |

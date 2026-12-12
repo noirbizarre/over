@@ -101,9 +101,13 @@ in the source would be empty. The comparison header identifies that baseline.
 Use [`over status`](status.md) to inspect source drift and checkout health.
 
 Both views preserve staged content independently of subsequent edits. Git
-renders text, binary, added/deleted files, and executable-mode changes. Owned
-new target files appear as additions even before staging. Source attributes
-and clean filters apply to the target's logical source paths.
+renders text, binary, added/deleted files, and executable-mode changes. Only
+paths the source repository tracks or that you admitted with `over add` appear:
+`over diff` does not list the target to find new files, so a new file you have
+not added with `over add` is not shown. Source commits the checkout has not
+received yet are not shown as unstaged changes either; the unstaged view
+contains only edits made in the target. Source attributes and clean filters
+apply to the target's logical source paths.
 
 Rule targets are projected back to source-repository paths. Each unit
 respects its managed ownership boundaries and protected target namespaces;

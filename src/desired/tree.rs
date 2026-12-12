@@ -1079,17 +1079,33 @@ fn finalize_entries(
 }
 
 fn attach_target_exclusions(entries: &mut [DesiredEntry]) {
+    // A repository declared by the overlay is not a hole in its own checkout: the
+    // overlay's files inside it (for example an untracked `.config/mise.toml`) are
+    // materialized as a separate operation, and the repository's own files are never owned.
     let independent: Vec<_> = entries
         .iter()
         .filter(|entry| !matches!(entry.intent, MaterializationIntent::Directory))
-        .map(|entry| entry.target.clone())
+        .map(|entry| {
+            let declared_by = match &entry.provenance {
+                Provenance::Git { overlay, .. } => Some(overlay.clone()),
+                _ => None,
+            };
+            (entry.target.clone(), declared_by)
+        })
         .collect();
     for entry in entries
         .iter_mut()
         .filter(|entry| entry.intent.is_virtual_checkout())
     {
+        let owner = match &entry.provenance {
+            Provenance::Overlay { overlay, .. } => Some(overlay.clone()),
+            _ => None,
+        };
         let mut scope = entry.intent.checkout_scope();
-        for target in &independent {
+        for (target, declared_by) in &independent {
+            if declared_by.is_some() && *declared_by == owner {
+                continue;
+            }
             if target != &entry.target
                 && let Ok(relative) = target.strip_prefix(&entry.target)
             {

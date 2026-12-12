@@ -9,7 +9,7 @@ use crate::overlays::{Overlay, Repository};
 
 mod add;
 mod config;
-mod mount;
+pub(crate) mod mount;
 mod status;
 
 #[derive(Subcommand, Debug)]

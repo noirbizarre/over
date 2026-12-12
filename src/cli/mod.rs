@@ -5,7 +5,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, crate_name};
 
 use crate::ui::style::clap_styles;
 
-mod add;
+pub mod add;
 mod apply;
 mod cd;
 mod commit;

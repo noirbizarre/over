@@ -760,13 +760,10 @@ fn virtual_staged_changes_use_the_recorded_base_after_source_head_advances() {
             .git(&["diff", "HEAD~1", "HEAD", "--", "ov/file"])
             .stdout
     );
+    // The target still holds the recorded base. The newer source commit is not a
+    // local edit, so it must not appear as an unstaged change.
     let unstaged = fixture.over("diff", &[]);
-    assert_eq!(
-        unstaged.stdout,
-        fixture
-            .git(&["diff", "HEAD", "HEAD~1", "--", "ov/file"])
-            .stdout
-    );
+    assert!(unstaged.stdout.is_empty());
     assert!(String::from_utf8_lossy(&staged.stderr).contains("recorded base"));
 }
 
@@ -1307,6 +1304,50 @@ fn directory_links_use_source_git_and_report_breakage_after_source_deletion() {
 }
 
 #[test]
+fn adding_a_checkout_directory_stages_untracked_files_but_not_nested_repositories() {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.target.join("fresh"), "fresh\n").unwrap();
+    fs::write(fixture.target.join("ignored"), "ignored\n").unwrap();
+    // The source repository's own ignore rules apply to files found below the directory.
+    fs::write(fixture.source.join(".gitignore"), "ov/ignored\n").unwrap();
+    // Another repository's files are its own history, never staged into the overlay.
+    fs::create_dir_all(fixture.target.join("clone/.git")).unwrap();
+    fs::write(
+        fixture.target.join("clone/.git/HEAD"),
+        "ref: refs/heads/main\n",
+    )
+    .unwrap();
+    fs::write(fixture.target.join("clone/inner"), "inner\n").unwrap();
+
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    fixture.environment(&mut command);
+    let output = checked(
+        command
+            .arg("--home")
+            .arg(&fixture.source)
+            .arg("add")
+            .arg("--overlay")
+            .arg("ov")
+            .arg("--target")
+            .arg(&fixture.target)
+            .arg(&fixture.target)
+            .output()
+            .unwrap(),
+    );
+
+    let staged = String::from_utf8(fixture.git(&["ls-files", "--stage"]).stdout).unwrap();
+    assert!(staged.contains("ov/fresh"), "{staged}");
+    assert!(!staged.contains("ov/ignored"), "{staged}");
+    assert!(!staged.contains("ov/clone"), "{staged}");
+    let messages = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(
+        messages.contains("skipped nested repository") && messages.contains("over git mount"),
+        "{messages}"
+    );
+}
+
+#[test]
 fn intent_to_add_stays_unstaged_in_virtual_checkout_views() {
     let fixture = Fixture::new(true);
     fs::write(fixture.source.join("ov/new"), "intent content\n").unwrap();
@@ -1327,7 +1368,7 @@ fn intent_to_add_stays_unstaged_in_virtual_checkout_views() {
 #[rstest]
 #[case(true)]
 #[case(false)]
-fn virtual_file_directory_replacements_show_deleted_and_added_content(
+fn virtual_file_directory_replacements_show_only_the_tracked_deletion(
     #[case] directory_replaces_file: bool,
 ) {
     let fixture = Fixture::new(true);
@@ -1355,8 +1396,8 @@ fn virtual_file_directory_replacements_show_deleted_and_added_content(
     let output = fixture.over("diff", &[]);
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("deleted file mode 100644"));
-    assert!(text.contains("new file mode 100644"));
-    assert!(text.contains("-base\n"));
-    assert!(text.contains("+replacement\n"));
+    // The replacement path is not tracked, so its content is never discovered.
+    assert!(!text.contains("new file mode"), "{text}");
+    assert!(!text.contains("+replacement"), "{text}");
     assert_eq!(before, inventory(&fixture.target));
 }

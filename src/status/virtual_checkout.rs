@@ -49,8 +49,8 @@ pub(crate) fn inspect_tracked_cached(
     entry: &DesiredEntry,
     snapshots: &mut Snapshots,
 ) -> Result<Inspection> {
-    // Destructive/sync callers retain broader discovery in inspect; reporting
-    // must never make an untracked target addition look safe to remove.
+    // Reporting reads only tracked paths, as `inspect` does; the two differ in
+    // how they summarize local edits, not in which files they read.
     inspect_with_details(entry, true, snapshots, None)
 }
 
@@ -203,6 +203,7 @@ fn inspect_with_details(
             &managed_path,
             &entry.target,
             &[&base_entries, &head_entries, &owned],
+            None,
             &entry.access,
         )?;
         // Local edits are Git changes; only source updates still absent from the target need reconciliation.
@@ -211,13 +212,24 @@ fn inspect_with_details(
         }) && base_entries
             .keys()
             .all(|path| head_entries.contains_key(path) || !local.contains_key(path));
+        // Source commits newer than the base are in the index but not in the target
+        // yet; only entries the user staged differ from the base the target holds.
+        let baseline = git::staged_baseline(&base_entries, &head_entries, &index, &local);
         (
             git::entry_changes(&base_entries, &local),
-            git::entry_changes(&index, &local),
+            git::entry_changes(&baseline, &local),
         )
     } else {
+        let reserved = indexed_entries_from(index_snapshot, &managed_path, &scope, true)?;
         (
-            git::diff_canonical_target(&repo, &managed_path, &entry.target, &base_entries, &scope)?,
+            git::diff_canonical_target(
+                &repo,
+                &managed_path,
+                &entry.target,
+                &base_entries,
+                &reserved,
+                &scope,
+            )?,
             Vec::new(),
         )
     };
@@ -310,8 +322,14 @@ fn conflicts(entry: &DesiredEntry) -> Result<Vec<PathBuf>> {
 
     let base_tree = git::base_tree(&repo, Some(&record.base_oid))?;
     let base_entries = git::scoped_entries(&repo, &base_tree, &managed_path, &scope)?;
-    let local_changes =
-        git::diff_canonical_target(&repo, &managed_path, &entry.target, &base_entries, &scope)?;
+    let local_changes = git::diff_canonical_target(
+        &repo,
+        &managed_path,
+        &entry.target,
+        &base_entries,
+        &Default::default(),
+        &scope,
+    )?;
 
     let head_tree = git::base_tree(&repo, None)?;
     let head_entries = git::scoped_entries(&repo, &head_tree, &managed_path, &scope)?;
@@ -351,6 +369,7 @@ pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Resul
         &managed,
         &entry.target,
         &[&base_entries, &head_entries],
+        None,
         &entry.access,
     )?;
     Ok(conflicting_paths(
@@ -383,7 +402,14 @@ pub(crate) fn file_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> {
     let (repo, managed_path) = git::discover_source(source)?;
     let base_tree = git::base_tree(&repo, Some(&record.base_oid))?;
     let base_entries = git::scoped_entries(&repo, &base_tree, &managed_path, &scope)?;
-    git::diff_canonical_target(&repo, &managed_path, &entry.target, &base_entries, &scope)
+    git::diff_canonical_target(
+        &repo,
+        &managed_path,
+        &entry.target,
+        &base_entries,
+        &Default::default(),
+        &scope,
+    )
 }
 
 pub(crate) fn staged_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> {
@@ -412,8 +438,32 @@ pub(crate) fn unstaged_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> 
     };
     let (repo, managed) = git::discover_source(source)?;
     let scope = entry.intent.checkout_scope();
-    let blobs = indexed_entries(&repo, &managed, &scope, false)?;
-    git::diff_canonical_target(&repo, &managed, &entry.target, &blobs, &scope)
+    let index = indexed_entries(&repo, &managed, &scope, false)?;
+    let head = git::scoped_entries(&repo, &git::base_tree(&repo, None)?, &managed, &scope)?;
+    // Without a record there is no older base, so HEAD is the only reference.
+    let base = match state::record_for_entry(entry)? {
+        Some(record) => git::scoped_entries(
+            &repo,
+            &git::base_tree(&repo, Some(&record.base_oid))?,
+            &managed,
+            &scope,
+        )?,
+        None => head.clone(),
+    };
+    let reserved = indexed_entries(&repo, &managed, &scope, true)?;
+    let local = git::tracked_target_entries(
+        &repo,
+        &managed,
+        &entry.target,
+        &[&base, &head, &index, &reserved],
+        Some(&scope),
+        &scope.access,
+    )?;
+    let baseline = git::staged_baseline(&base, &head, &index, &local);
+    let mut changes = git::entry_changes(&baseline, &local);
+    // `over`'s own metadata names are never content, even when a tree lists them.
+    changes.retain(|change| !git::is_overlay_metadata(&change.path));
+    Ok(changes)
 }
 
 fn indexed_entries(
@@ -706,7 +756,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn added_local_file_is_modified_not_conflict() {
+    async fn an_untracked_local_file_is_not_a_change() {
         let _xdg = isolate_xdg_state();
         let td = TempDir::new().unwrap();
         td.child("a.txt").write_str("a").unwrap();
@@ -714,9 +764,109 @@ mod tests {
         let target = TempDir::new().unwrap();
         materialize_and_record(td.path(), target.path()).await;
 
+        // A file the source repository does not track is not the overlay's content
+        // until `over add` admits it, so it must not be read or reported.
+        fs::write(target.path().join("new.txt"), "new").unwrap();
+
+        let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
+        assert_eq!(inspect(&e).unwrap(), Status::Applied);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_nested_repository_inside_the_target_is_never_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _xdg = isolate_xdg_state();
+        let td = TempDir::new().unwrap();
+        td.child("a.txt").write_str("a").unwrap();
+        init_committed_repo(td.path());
+        let target = TempDir::new().unwrap();
+        materialize_and_record(td.path(), target.path()).await;
+
+        // A clone (with an environment that would trip Git's line-ending warnings) lives
+        // inside the checkout. Reading any of its files would fail on the unreadable one.
+        let clone = target.path().join("clone");
+        fs::create_dir_all(clone.join(".git")).unwrap();
+        fs::create_dir_all(clone.join(".venv/bin")).unwrap();
+        let unreadable = clone.join(".venv/bin/activate.bat");
+        fs::write(&unreadable, "@echo off\r\n").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
+        let full = inspect(&e);
+        let tracked = inspect_tracked_cached(&e, &mut Snapshots::default());
+        // Restore access first so the temporary directory can always be removed.
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(full.unwrap(), Status::Applied);
+        assert_eq!(tracked.unwrap().status, Status::Applied);
+    }
+
+    #[tokio::test]
+    async fn an_intent_to_add_local_file_is_modified_not_conflict() {
+        let _xdg = isolate_xdg_state();
+        let td = TempDir::new().unwrap();
+        td.child("a.txt").write_str("a").unwrap();
+        init_committed_repo(td.path());
+        let target = TempDir::new().unwrap();
+        materialize_and_record(td.path(), target.path()).await;
+
+        // Intent-to-add is an explicit admission of the path without staged content.
+        fs::write(td.path().join("new.txt"), "new").unwrap();
+        let output = std::process::Command::new("git")
+            .current_dir(td.path())
+            .args(["add", "--intent-to-add", "new.txt"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
         fs::write(target.path().join("new.txt"), "new").unwrap();
 
         let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
         assert_eq!(inspect(&e).unwrap(), Status::Modified);
+    }
+
+    #[tokio::test]
+    async fn source_commits_the_target_has_not_received_are_not_unstaged_changes() {
+        let _xdg = isolate_xdg_state();
+        let td = TempDir::new().unwrap();
+        td.child("a.txt").write_str("a").unwrap();
+        let repo = init_committed_repo(td.path());
+        let target = TempDir::new().unwrap();
+        materialize_and_record(td.path(), target.path()).await;
+
+        // One source commit modifies a tracked file and another adds a file; the
+        // target holds neither yet, so neither is a local edit or a local deletion.
+        fs::write(td.path().join("a.txt"), "advanced").unwrap();
+        fs::write(td.path().join("added.txt"), "added").unwrap();
+        commit_all(&repo, "advance the source");
+
+        let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
+        assert!(unstaged_changes(&e).unwrap().is_empty());
+        assert!(matches!(inspect(&e).unwrap(), Status::Behind(_)));
+        let mut snapshots = Snapshots::default();
+        let inspection = inspect_tracked_cached(&e, &mut snapshots).unwrap();
+        assert!(inspection.unstaged.is_empty());
+        assert!(matches!(inspection.status, Status::Behind(_)));
+    }
+
+    #[tokio::test]
+    async fn a_staged_deletion_is_not_an_unstaged_change() {
+        let _xdg = isolate_xdg_state();
+        let td = TempDir::new().unwrap();
+        td.child("a.txt").write_str("a").unwrap();
+        td.child("b.txt").write_str("b").unwrap();
+        let repo = init_committed_repo(td.path());
+        let target = TempDir::new().unwrap();
+        materialize_and_record(td.path(), target.path()).await;
+
+        // Stage the removal of b.txt in the source index; the target still holds it.
+        let mut index = repo.index().unwrap();
+        index.remove_path(std::path::Path::new("b.txt")).unwrap();
+        index.write().unwrap();
+        fs::remove_file(target.path().join("b.txt")).unwrap();
+
+        let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
+        assert!(unstaged_changes(&e).unwrap().is_empty());
+        assert_eq!(staged_changes(&e).unwrap().len(), 1);
     }
 }

@@ -124,11 +124,24 @@ pub async fn execute(cli: &CLI) -> Result<()> {
     let checkout_files = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
         let mut files = Vec::new();
         for entry in &checkout_entries {
-            for path in crate::materialize::virtual_checkout::git::walk_owned_files(
-                &entry.target,
-                &entry.intent.checkout_scope(),
-            )? {
-                if let Ok(relative) = entry.target.join(path).strip_prefix(&checkout_workdir) {
+            let crate::desired::Provenance::Overlay { source, .. } = &entry.provenance else {
+                continue;
+            };
+            // Tracked paths that exist in the checkout are the applied ones; listing
+            // the checkout would also read every repository nested inside it.
+            let (repo, managed) =
+                crate::materialize::virtual_checkout::git::discover_source(source)?;
+            let scope = entry.intent.checkout_scope();
+            let head = crate::materialize::virtual_checkout::git::base_tree(&repo, None)?;
+            for path in crate::materialize::virtual_checkout::git::scoped_entries(
+                &repo, &head, &managed, &scope,
+            )?
+            .into_keys()
+            {
+                let applied = entry.target.join(path);
+                if applied.symlink_metadata().is_ok()
+                    && let Ok(relative) = applied.strip_prefix(&checkout_workdir)
+                {
                     files.push(relative.display().to_string());
                 }
             }

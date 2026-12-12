@@ -788,15 +788,6 @@ pub(crate) fn diff_target_against_tree(
     target: &Path,
     tracked: &BTreeMap<PathBuf, Oid>,
 ) -> Result<Vec<FileChange>> {
-    diff_scoped_target(target, tracked, &CheckoutScope::default())
-}
-
-#[cfg(test)]
-fn diff_scoped_target(
-    target: &Path,
-    tracked: &BTreeMap<PathBuf, Oid>,
-    scope: &CheckoutScope,
-) -> Result<Vec<FileChange>> {
     let mut changes = Vec::new();
 
     for (rel_path, expected_oid) in tracked {
@@ -822,88 +813,106 @@ fn diff_scoped_target(
         }
     }
 
-    for path in walk_owned_files(target, scope)? {
-        // Never propose committing a stray file that happens to be named
-        // like `over`'s own metadata (e.g. a user-created `over.toml`
-        // inside the checkout) — at the managed path's own root, that
-        // name collides with the real overlay descriptor's path.
-        if !tracked.contains_key(&path) && !is_overlay_metadata(&path) {
-            let local_oid = hash_file(&target.join(&path))?;
-            changes.push(FileChange {
-                local_mode: Some(i32::from(on_disk_filemode(&target.join(&path))?)),
-                path,
-                kind: FileChangeKind::Added,
-                local_oid: Some(local_oid),
-            });
-        }
-    }
-
+    // Only tracked paths are compared: a target file Git does not track is not
+    // this overlay's content until `over add` stages it, and listing the target
+    // to find such files reads (and filters) unrelated working trees nested in it.
     changes.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(changes)
 }
 
 /// Shared status/commit/sync view: both content and executable changes use the
 /// source repository's attributes and configuration, never the host repository's.
+///
+/// Only `tracked` paths are read. Target files that Git does not track are never
+/// discovered here, so nested repositories below the target stay untouched.
 pub(crate) fn diff_canonical_target(
     repo: &Repository,
     managed: &Path,
     target: &Path,
     tracked: &BTreeMap<PathBuf, (Oid, i32)>,
+    reserved: &BTreeMap<PathBuf, (Oid, i32)>,
     scope: &CheckoutScope,
 ) -> Result<Vec<FileChange>> {
-    let mut paths: std::collections::BTreeSet<_> = tracked.keys().cloned().collect();
-    paths.extend(walk_owned_files(target, scope)?);
-    let scratch = crate::actions::git::diff::Scratch::new(repo)?;
     // Target publication can succeed before its checkpoint is persisted. Accept
     // raw HEAD blobs too, or retrying would clean them twice and invent conflicts.
     let head = base_tree(repo, None)?;
     let head_entries = scoped_entries(repo, &head, managed, scope)?;
-    let mut changes = Vec::new();
+    // `reserved` paths (intent-to-add) are explicit admissions with no staged baseline.
+    let local = tracked_target_entries(
+        repo,
+        managed,
+        target,
+        &[tracked, &head_entries, reserved],
+        Some(scope),
+        &scope.access,
+    )?;
+    // `over`'s own metadata names are never content, even when a tree lists them.
+    let mut changes = entry_changes(tracked, &local);
+    changes.retain(|change| !is_overlay_metadata(&change.path));
+    Ok(changes)
+}
+
+/// The content a target is expected to hold before any local edit: the checkout's
+/// base commit, plus only the changes the user staged in the source index.
+///
+/// Source commits made after the base are in the index but not yet in the target,
+/// so comparing the target with the raw index would report each new source file as
+/// a deleted target file. An index entry equal to HEAD is not a staged change and
+/// therefore falls back to the base entry, unless the target already holds the
+/// source's newer content: a local edit that converged on it is not a change.
+pub(crate) fn staged_baseline(
+    base: &BTreeMap<PathBuf, (Oid, i32)>,
+    head: &BTreeMap<PathBuf, (Oid, i32)>,
+    index: &BTreeMap<PathBuf, (Oid, i32)>,
+    local: &BTreeMap<PathBuf, (Oid, i32)>,
+) -> BTreeMap<PathBuf, (Oid, i32)> {
+    let paths: std::collections::BTreeSet<_> =
+        base.keys().chain(head.keys()).chain(index.keys()).collect();
+    let mut baseline = BTreeMap::new();
     for path in paths {
-        if is_overlay_metadata(&path) {
-            continue;
-        }
-        let expected = tracked.get(&path).copied();
-        let local = match super::snapshot::target_content(target, &path, &scope.access)? {
-            Some((content, mode)) => Some(super::snapshot::canonical_entry(
-                repo,
-                &scratch,
-                &managed.join(&path),
-                &content,
-                mode,
-                &[expected, head_entries.get(&path).copied()],
-            )?),
-            None => None,
+        let indexed = index.get(path).copied();
+        let entry = if !entries_match(indexed, head.get(path).copied())
+            || (indexed.is_some() && entries_match(local.get(path).copied(), indexed))
+        {
+            indexed
+        } else {
+            base.get(path).copied()
         };
-        if !entries_match(local, expected) {
-            changes.push(FileChange {
-                path,
-                kind: match (expected, local) {
-                    (_, None) => FileChangeKind::Deleted,
-                    (None, _) => FileChangeKind::Added,
-                    _ => FileChangeKind::Modified,
-                },
-                local_oid: local.map(|entry| entry.0),
-                local_mode: local.map(|entry| entry.1),
-            });
+        if let Some(entry) = entry {
+            baseline.insert(path.clone(), entry);
         }
     }
-    Ok(changes)
+    baseline
 }
 
 /// Inspect only explicitly tracked paths: status must not import unrelated target
 /// content or invoke the overlay's clean filters on mounted repositories.
+///
+/// `admitted` are leaves a projected checkout owns because `over add` admitted
+/// them, even if the index no longer lists them (for example after `git reset`).
 pub(crate) fn tracked_target_entries(
     repo: &Repository,
     managed: &Path,
     target: &Path,
     references: &[&BTreeMap<PathBuf, (Oid, i32)>],
+    admitted: Option<&CheckoutScope>,
     access: &crate::target_fs::Access,
 ) -> Result<BTreeMap<PathBuf, (Oid, i32)>> {
-    let paths: std::collections::BTreeSet<_> = references
+    let mut paths: std::collections::BTreeSet<_> = references
         .iter()
         .flat_map(|entries| entries.keys().cloned())
         .collect();
+    if let Some(scope) = admitted {
+        paths.extend(
+            scope
+                .projection
+                .iter()
+                .flat_map(|leaves| leaves.iter())
+                .filter(|path| scope.owns_target(path) && scope.owns_source(path))
+                .filter(|path| !is_overlay_metadata(path))
+                .cloned(),
+        );
+    }
     let scratch = crate::actions::git::diff::Scratch::new(repo)?;
     let mut entries = BTreeMap::new();
     for path in paths {
@@ -967,74 +976,156 @@ pub(crate) fn commits_between(repo: &Repository, from: Oid, to: Oid) -> Result<u
     Ok(walk.count())
 }
 
-/// Every regular file under `root`, recursively, as paths relative to
-/// `root` — used to detect files added directly at a virtual checkout's
-/// target that aren't tracked at all yet.
-pub(crate) fn walk_owned_files(root: &Path, scope: &CheckoutScope) -> Result<Vec<PathBuf>> {
+/// Whether `relative` (below the checkout `root`) is the root of another Git
+/// working tree, repository or linked worktree. Its content belongs to that
+/// repository's own history, never to the overlay. The checkout root itself is
+/// never a nested repository.
+fn is_nested_repository(root: &Path, relative: &Path, scope: &CheckoutScope) -> Result<bool> {
+    if relative.as_os_str().is_empty() {
+        return Ok(false);
+    }
+    match scope
+        .access
+        .child(relative, true)
+        .fs
+        .metadata(&root.join(relative).join(".git"), false)
+    {
+        Ok(_) => Ok(true),
+        Err(error) if crate::target_fs::is_not_found(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Files `over add` may stage that the source repository does not track yet,
+/// and the nested repositories it refused to enter.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Untracked {
+    /// Regular files, relative to the checkout root.
+    pub files: Vec<PathBuf>,
+    /// Directories (relative to the checkout root) that are Git working trees of
+    /// their own. They are recorded with `over git mount`, not staged as files.
+    pub nested_repositories: Vec<PathBuf>,
+}
+
+/// Lists untracked files below `start` (relative to `root`; empty for the whole
+/// checkout), for `over add` only. No other command lists the target: reporting
+/// and synchronization read tracked paths, so unrelated content never costs time
+/// or triggers Git filters.
+///
+/// `ignored` reports whether the source repository's ignore rules exclude a path.
+/// It applies to files found by the walk, not to a file named explicitly.
+pub(crate) fn untracked_files_below(
+    root: &Path,
+    scope: &CheckoutScope,
+    start: &Path,
+    ignored: &dyn Fn(&Path, bool) -> Result<bool>,
+) -> Result<Untracked> {
+    let mut found = Untracked::default();
     if let Some(paths) = &scope.projection {
-        // Never walk a shared home to discover additions belonging to somebody else.
-        let mut existing = Vec::new();
-        for path in paths.iter().filter(|path| scope.owns_target(path)) {
+        // A projected checkout owns finite leaves, never the shared container's content.
+        for path in paths
+            .iter()
+            .filter(|path| path.starts_with(start) && scope.owns_target(path))
+        {
             match scope
                 .access
                 .child(path, false)
                 .fs
                 .metadata(&root.join(path), false)
             {
-                Ok(metadata) if metadata.is_file() => existing.push(path.clone()),
+                Ok(metadata) if metadata.is_file() => found.files.push(path.clone()),
                 Ok(_) => {}
                 Err(error) if crate::target_fs::is_not_found(&error) => {}
                 Err(error) => return Err(error),
             }
         }
-        return Ok(existing);
+        return Ok(found);
     }
-    let mut files = Vec::new();
-    for (path, metadata) in walk_target(root, scope, false)? {
-        if metadata.is_file()
-            && let Ok(rel) = path.strip_prefix(root)
-        {
-            files.push(rel.to_path_buf());
+    // A path inside a nested repository is that repository's content, however
+    // deep the named path is.
+    let mut ancestor = PathBuf::new();
+    for component in start.components() {
+        ancestor.push(component);
+        let is_directory = scope
+            .access
+            .child(&ancestor, false)
+            .fs
+            .metadata(&root.join(&ancestor), false)
+            .map(|metadata| metadata.is_dir());
+        match is_directory {
+            Ok(true) if is_nested_repository(root, &ancestor, scope)? => {
+                found.nested_repositories.push(ancestor);
+                return Ok(found);
+            }
+            Ok(_) => {}
+            // A missing path has nothing to list; the caller reports the selection.
+            Err(error) if crate::target_fs::is_not_found(&error) => return Ok(found),
+            Err(error) => return Err(error),
         }
     }
-    Ok(files)
-}
-
-/// Diff must see unsupported nodes too, so they cannot masquerade as deletions.
-pub(crate) fn walk_owned_target_entries(
-    root: &Path,
-    scope: &CheckoutScope,
-) -> Result<Vec<(PathBuf, fs::Metadata)>> {
-    let selected = |relative: &Path, is_dir: bool| {
-        scope.owns_source_kind(relative, is_dir) && !is_overlay_metadata(relative)
-    };
-    if let Some(paths) = &scope.projection {
-        // A projected checkout owns finite leaves, never the shared container's inventory.
-        let mut entries = Vec::new();
-        for relative in paths
-            .iter()
-            .filter(|path| scope.owns_target(path) && selected(path, false))
+    let mut pending = vec![start.to_path_buf()];
+    while let Some(relative) = pending.pop() {
+        let path = root.join(&relative);
+        let metadata = match scope
+            .access
+            .child(&relative, false)
+            .fs
+            .metadata(&path, false)
         {
-            let path = root.join(relative);
-            match scope
+            Ok(metadata) => metadata,
+            Err(error) if crate::target_fs::is_not_found(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        if metadata.is_file() {
+            // An explicit selection is the user's own decision, so ignore rules do not veto it.
+            if relative == start && scope.owns_target(&relative) {
+                found.files.push(relative);
+            }
+            continue;
+        }
+        if !metadata.is_dir() {
+            continue;
+        }
+        for child in scope.access.child(&relative, true).fs.read_dir(&path)? {
+            let child = child.strip_prefix(root)?.to_owned();
+            let child_metadata = match scope
                 .access
-                .child(relative, false)
+                .child(&child, false)
                 .fs
-                .metadata(&path, false)
+                .metadata(&root.join(&child), false)
             {
-                Ok(metadata) => entries.push((path, metadata)),
-                Err(error) if crate::target_fs::is_not_found(&error) => {}
+                Ok(metadata) => metadata,
+                // Removed while listing: it can no longer be staged.
+                Err(error) if crate::target_fs::is_not_found(&error) => continue,
                 Err(error) => return Err(error),
+            };
+            if !scope.owns_target_kind(&child, child_metadata.is_dir())
+                || ignored(&child, child_metadata.is_dir())?
+            {
+                continue;
+            }
+            if child_metadata.is_dir() {
+                if is_nested_repository(root, &child, scope)? {
+                    found.nested_repositories.push(child);
+                } else {
+                    pending.push(child);
+                }
+            } else if child_metadata.is_file() {
+                found.files.push(child);
             }
         }
-        return Ok(entries);
     }
-    walk_target_selected(root, scope, false, &selected)
+    found.files.sort();
+    found.nested_repositories.sort();
+    Ok(found)
 }
 
+/// Whether disposal would touch content beyond tracked files. A nested
+/// repository counts as content: it is never listed file by file, and removing
+/// its directory would destroy a working tree the overlay does not own.
 pub(crate) fn has_owned_content(root: &Path, scope: &CheckoutScope) -> Result<bool> {
-    for (_, metadata) in walk_target(root, scope, false)? {
-        if !metadata.is_dir() {
+    for (path, metadata) in walk_target(root, scope, false)? {
+        if !metadata.is_dir() || is_nested_repository(root, path.strip_prefix(root)?, scope)? {
             return Ok(true);
         }
     }
@@ -1045,26 +1136,23 @@ pub(crate) fn has_owned_content(root: &Path, scope: &CheckoutScope) -> Result<bo
 /// intentionally says nothing about ignored or independently owned content.
 pub(crate) fn has_unowned_content(root: &Path, scope: &CheckoutScope) -> Result<bool> {
     for (path, metadata) in walk_target(root, scope, true)? {
-        if !scope.owns_target_kind(path.strip_prefix(root)?, metadata.is_dir()) {
+        let relative = path.strip_prefix(root)?;
+        if !scope.owns_target_kind(relative, metadata.is_dir())
+            || (metadata.is_dir() && is_nested_repository(root, relative, scope)?)
+        {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
+/// Raw inventory for disposal checks. It lists a nested repository's directory
+/// but never its content: nothing inside it is the overlay's, and reading it
+/// would make every removal check cost as much as the repository is large.
 fn walk_target(
     root: &Path,
     scope: &CheckoutScope,
     include_unowned: bool,
-) -> Result<Vec<(PathBuf, fs::Metadata)>> {
-    walk_target_selected(root, scope, include_unowned, &|_, _| true)
-}
-
-fn walk_target_selected(
-    root: &Path,
-    scope: &CheckoutScope,
-    include_unowned: bool,
-    selected: &impl Fn(&Path, bool) -> bool,
 ) -> Result<Vec<(PathBuf, fs::Metadata)>> {
     let mut result = Vec::new();
     let mut pending = vec![PathBuf::new()];
@@ -1086,12 +1174,11 @@ fn walk_target_selected(
         };
         if !relative.as_os_str().is_empty()
             && !include_unowned
-            && (!scope.owns_target_kind(&relative, metadata.is_dir())
-                || !selected(&relative, metadata.is_dir()))
+            && !scope.owns_target_kind(&relative, metadata.is_dir())
         {
             continue;
         }
-        if metadata.is_dir() {
+        if metadata.is_dir() && !is_nested_repository(root, &relative, scope)? {
             for child in access.fs.read_dir(&path)? {
                 pending.push(child.strip_prefix(root)?.to_owned());
             }
@@ -2672,6 +2759,147 @@ mod tests {
         assert!(!dst_td.path().join(".git").exists());
     }
 
+    /// Target with an ordinary file, an ignored directory and a nested repository.
+    fn target_with_nested_repository() -> TempDir {
+        let target = TempDir::new().unwrap();
+        target.child("plain.txt").write_str("plain").unwrap();
+        target.child("sub/deep.txt").write_str("deep").unwrap();
+        target.child(".venv/lib.py").write_str("ignored").unwrap();
+        // A linked worktree has a `.git` file, a clone a `.git` directory: both count.
+        target.child("clone/.git/HEAD").write_str("ref").unwrap();
+        target.child("clone/file.txt").write_str("clone").unwrap();
+        target
+            .child("worktree/.git")
+            .write_str("gitdir: x")
+            .unwrap();
+        target.child("worktree/file.txt").write_str("tree").unwrap();
+        target
+    }
+
+    fn ignore_venv(path: &Path, _is_directory: bool) -> Result<bool> {
+        Ok(path.file_name().is_some_and(|name| name == ".venv"))
+    }
+
+    #[test]
+    fn untracked_discovery_lists_files_and_skips_ignored_paths_and_nested_repositories() {
+        let target = target_with_nested_repository();
+        let found = untracked_files_below(
+            target.path(),
+            &CheckoutScope::default(),
+            Path::new(""),
+            &ignore_venv,
+        )
+        .unwrap();
+        assert_eq!(
+            found.files,
+            vec![PathBuf::from("plain.txt"), PathBuf::from("sub/deep.txt")]
+        );
+        assert_eq!(
+            found.nested_repositories,
+            vec![PathBuf::from("clone"), PathBuf::from("worktree")]
+        );
+    }
+
+    #[test]
+    fn untracked_discovery_only_looks_below_the_named_path() {
+        let target = target_with_nested_repository();
+        let found = untracked_files_below(
+            target.path(),
+            &CheckoutScope::default(),
+            Path::new("sub"),
+            &ignore_venv,
+        )
+        .unwrap();
+        assert_eq!(found.files, vec![PathBuf::from("sub/deep.txt")]);
+        assert!(found.nested_repositories.is_empty());
+    }
+
+    #[test]
+    fn untracked_discovery_names_a_path_inside_a_nested_repository_instead_of_listing_it() {
+        let target = target_with_nested_repository();
+        let found = untracked_files_below(
+            target.path(),
+            &CheckoutScope::default(),
+            Path::new("clone/file.txt"),
+            &ignore_venv,
+        )
+        .unwrap();
+        assert!(found.files.is_empty());
+        assert_eq!(found.nested_repositories, vec![PathBuf::from("clone")]);
+    }
+
+    #[test]
+    fn an_explicitly_named_ignored_file_is_still_listed() {
+        let target = target_with_nested_repository();
+        let found = untracked_files_below(
+            target.path(),
+            &CheckoutScope::default(),
+            Path::new(".venv/lib.py"),
+            &|_, _| Ok(true),
+        )
+        .unwrap();
+        assert_eq!(found.files, vec![PathBuf::from(".venv/lib.py")]);
+    }
+
+    #[test]
+    fn untracked_discovery_of_a_missing_path_finds_nothing() {
+        let target = TempDir::new().unwrap();
+        let found = untracked_files_below(
+            target.path(),
+            &CheckoutScope::default(),
+            Path::new("missing/file"),
+            &ignore_venv,
+        )
+        .unwrap();
+        assert_eq!(found, Untracked::default());
+    }
+
+    #[test]
+    fn a_nested_repository_is_content_that_blocks_disposal_without_being_entered() {
+        let target = target_with_nested_repository();
+        let scope = CheckoutScope::default();
+        assert!(has_owned_content(target.path(), &scope).unwrap());
+        assert!(has_unowned_content(target.path(), &scope).unwrap());
+        // The raw inventory lists the nested directory but nothing inside it.
+        let listed: Vec<_> = walk_target(target.path(), &scope, true)
+            .unwrap()
+            .into_iter()
+            .map(|(path, _)| path.strip_prefix(target.path()).unwrap().to_path_buf())
+            .collect();
+        assert!(listed.contains(&PathBuf::from("clone")));
+        assert!(!listed.contains(&PathBuf::from("clone/file.txt")));
+        assert!(!listed.contains(&PathBuf::from("worktree/file.txt")));
+    }
+
+    #[test]
+    fn staged_baseline_keeps_source_only_changes_out_of_the_target_baseline() {
+        let blob = |byte: u8| (Oid::from_bytes(&[byte; 20]).unwrap(), 0o100644);
+        let entries = |items: &[(&str, u8)]| -> BTreeMap<PathBuf, (Oid, i32)> {
+            items
+                .iter()
+                .map(|(path, byte)| (PathBuf::from(path), blob(*byte)))
+                .collect()
+        };
+        // `new` and `moved` came from later source commits; `staged` is a user edit
+        // and `gone` is a staged deletion; `converged` was edited to match the source.
+        let base = entries(&[("moved", 1), ("staged", 1), ("gone", 1), ("converged", 1)]);
+        let head = entries(&[
+            ("new", 2),
+            ("moved", 2),
+            ("staged", 1),
+            ("gone", 1),
+            ("converged", 2),
+        ]);
+        let index = entries(&[("new", 2), ("moved", 2), ("staged", 3), ("converged", 2)]);
+        let local = entries(&[("moved", 1), ("staged", 3), ("converged", 2)]);
+        let baseline = staged_baseline(&base, &head, &index, &local);
+        assert_eq!(
+            baseline,
+            entries(&[("moved", 1), ("staged", 3), ("converged", 2)])
+        );
+        assert!(entry_changes(&baseline, &local).is_empty());
+    }
+
     #[test]
     fn hash_file_matches_the_committed_blob_oid() {
         let src_td = TempDir::new().unwrap();
@@ -2943,7 +3171,7 @@ mod tests {
     }
 
     #[test]
-    fn diff_target_against_tree_detects_modified_added_and_deleted() {
+    fn diff_target_against_tree_detects_modified_and_deleted_and_never_lists_untracked_files() {
         let src_td = TempDir::new().unwrap();
         src_td.child("a.txt").write_str("a").unwrap();
         src_td.child("b.txt").write_str("b").unwrap();
@@ -2956,7 +3184,8 @@ mod tests {
         dst_td.child("a.txt").write_str("a").unwrap(); // unchanged
         dst_td.child("b.txt").write_str("changed").unwrap(); // modified
         // c.txt deliberately absent -> deleted
-        dst_td.child("new.txt").write_str("new").unwrap(); // added
+        // An untracked file is not the overlay's content, so it is never listed.
+        dst_td.child("new.txt").write_str("new").unwrap();
 
         let changes = diff_target_against_tree(dst_td.path(), &tracked).unwrap();
         let summary: Vec<_> = changes.iter().map(|c| (c.path.clone(), c.kind)).collect();
@@ -2965,7 +3194,6 @@ mod tests {
             vec![
                 (PathBuf::from("b.txt"), FileChangeKind::Modified),
                 (PathBuf::from("c.txt"), FileChangeKind::Deleted),
-                (PathBuf::from("new.txt"), FileChangeKind::Added),
             ]
         );
         // Every non-`Deleted` change carries the on-disk file's current
