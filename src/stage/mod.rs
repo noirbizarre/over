@@ -82,9 +82,12 @@ pub(super) struct GitIgnore {
 impl GitIgnore {
     pub(super) fn open(root: &Path) -> Self {
         let repo = git2::Repository::open(root).ok();
+        // The caller's own path form, not libgit2's resolved one: on macOS a temporary
+        // directory under `/var` resolves to `/private/var`, and a path built from `root`
+        // would then never sit below the working directory.
         let workdir = repo
             .as_ref()
-            .and_then(|repo| repo.workdir().map(Path::to_path_buf));
+            .and_then(|repo| repo.workdir().map(|_| root.to_path_buf()));
         // Rooted at the working directory, so paths below it are matched, not just `.git/info`.
         let exclude = repo
             .as_ref()
@@ -906,6 +909,20 @@ mod git_ignore_tests {
     fn the_repository_info_exclude_file_applies() {
         let (temp, ignore) = repository();
         assert!(ignore.excludes(&temp.path().join("personal-notes"), false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_repository_reached_through_a_symlink_still_matches_its_own_paths() {
+        // macOS temporary directories live under `/var`, a symlink to `/private/var`.
+        let (temp, _) = repository();
+        let alias = tempfile::tempdir().unwrap();
+        let link = alias.path().join("alias");
+        std::os::unix::fs::symlink(temp.path(), &link).unwrap();
+        let ignore = GitIgnore::open(&link);
+        assert!(ignore.excludes(&link.join("debug.log"), false));
+        assert!(ignore.excludes(&link.join("personal-notes"), false));
+        assert!(!ignore.excludes(&link.join("main.rs"), false));
     }
 
     #[test]

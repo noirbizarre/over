@@ -150,10 +150,10 @@ pub fn untracked_files(
         // ignore file does not: it hides personal files such as a project's `mise.toml`,
         // which are exactly what an overlay manages.
         let index = repo.index()?;
-        let workdir = repo
-            .workdir()
-            .context("repository has no working directory")?
-            .to_path_buf();
+        // The repository's directory in the caller's path form. libgit2's own working
+        // directory is resolved (`/var` becomes `/private/var` on macOS), so paths built
+        // from the selection would not sit below it and every file would look untracked.
+        let workdir = repository.path.clone();
         for root in &roots {
             let walker = ignore::WalkBuilder::new(root)
                 .hidden(false)
