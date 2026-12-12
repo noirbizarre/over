@@ -177,7 +177,7 @@ failure without guessing which targets are safe to inspect.
 Status never applies, repairs, installs, runs hooks, fetches, or writes target
 files, Git objects/index/config/excludes, or XDG state/lock files. Virtual-checkout
 association metadata is read as a snapshot; older state schemas migrate only in
-memory. `NO_COLOR` and redirected stdout produce readable output without ANSI
+memory. A nonempty `NO_COLOR` and redirected stdout produce readable output without ANSI
 color escapes, even if color is otherwise forced.
 
 Protected-content inspection shares the existing crypt operation lock without

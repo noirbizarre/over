@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
@@ -490,7 +490,9 @@ fn write_short_failure(overlay: &str, details: &[String]) -> Result<()> {
 fn write_diagnostic(message: &str) -> Result<()> {
     let _pause = ui::progress::pause()?;
     let mut stderr = std::io::stderr().lock();
-    if !stderr.is_terminal() || std::env::var_os("NO_COLOR").is_some() {
+    // The shared check ignores an empty `NO_COLOR`, as the convention says, so every
+    // command agrees on when color is off.
+    if !style::colors_for_terminal(style::Stream::Stderr) {
         stderr.write_all(console::strip_ansi_codes(message).as_bytes())?;
     } else {
         stderr.write_all(message.as_bytes())?;
@@ -878,7 +880,7 @@ fn render_health(health: &Result<Report>, verbose: bool, lines: &mut Vec<String>
 fn write_output(output: &str) -> Result<()> {
     let _pause = ui::progress::pause()?;
     // Even forced console color must not leak ANSI escapes into captured status.
-    if !std::io::stdout().is_terminal() || std::env::var_os("NO_COLOR").is_some() {
+    if !style::colors_for_terminal(style::Stream::Stdout) {
         ui::info(console::strip_ansi_codes(output))
     } else {
         ui::info(output)
