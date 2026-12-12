@@ -74,46 +74,37 @@ pub(crate) fn prepare(
         let mut candidates: BTreeSet<_> = tracked.keys().cloned().collect();
         // HEAD and index together retain deleted paths and staged acquisitions absent on disk.
         for indexed in index.iter() {
+            // `--all` is limited to tracked files: an intent-to-add path is admitted but not
+            // tracked yet, so it still has to be staged to be committed.
+            if opts.all
+                && git2::IndexEntryExtendedFlag::from_bits_truncate(indexed.flags_extended)
+                    .is_intent_to_add()
+            {
+                continue;
+            }
             let path = PathBuf::from(std::str::from_utf8(&indexed.path)?);
             if let Ok(relative) = path.strip_prefix(&managed) {
                 candidates.insert(relative.to_path_buf());
             }
         }
-        if let Some(projection) = &scope.projection {
-            candidates.extend(projection.iter().cloned());
-        } else {
-            // Legacy exclusive checkouts may own new files; walk only named subtrees.
+        if !opts.all {
+            // Admitted leaves are owned even before Git tracks them. Nothing else is looked
+            // for: listing the target to discover files would read (and run Git filters on)
+            // every file of the nested repositories it contains, and a new file is only
+            // committed after `over add` admits it.
+            if let Some(projection) = &scope.projection {
+                candidates.extend(projection.iter().cloned());
+            }
+            // A file named explicitly is committed even if it is not tracked yet.
             for prefix in &opts.paths {
                 let target = prefix
                     .strip_prefix(source)
                     .map_or_else(|_| prefix.clone(), |relative| entry.target.join(relative));
-                let target = if entry.target.starts_with(&target) {
-                    entry.target.clone()
-                } else {
-                    target
-                };
-                if !target.starts_with(&entry.target) {
-                    continue;
-                }
-                if !target.is_dir() {
-                    candidates.insert(target.strip_prefix(&entry.target)?.to_path_buf());
-                    continue;
-                }
-                for item in walkdir::WalkDir::new(&target)
-                    .into_iter()
-                    .filter_entry(|item| {
-                        item.path()
-                            .strip_prefix(&entry.target)
-                            .is_ok_and(|relative| {
-                                scope.owns_source_kind(relative, item.file_type().is_dir())
-                                    && scope.owns_target_kind(relative, item.file_type().is_dir())
-                            })
-                    })
+                if let Ok(relative) = target.strip_prefix(&entry.target)
+                    && !relative.as_os_str().is_empty()
+                    && !target.is_dir()
                 {
-                    let item = item?;
-                    if !item.file_type().is_dir() {
-                        candidates.insert(item.path().strip_prefix(&entry.target)?.to_path_buf());
-                    }
+                    candidates.insert(relative.to_path_buf());
                 }
             }
         }
