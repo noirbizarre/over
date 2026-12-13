@@ -74,27 +74,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
 
     let selection_ctx = ctx.clone();
-    let mut name = args.name.clone();
-    let mut selection_paths = args.paths.clone();
-    if name.is_none()
-        && let Some(path) = selection_paths.first()
-        && let Some(candidate) = path.to_str()
-        && !candidate.starts_with("./")
-        && path
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)))
-    {
-        let directory = ctx.repository.root.join(path);
-        // Probe only this name so ordinary path inference stays bounded.
-        if crate::overlays::EXTENSIONS
-            .iter()
-            .any(|ext| directory.join(format!("over.{ext}")).is_file())
-            || ctx.repository.declared_overlay_dirs().contains(&directory)
-        {
-            name = Some(candidate.to_owned());
-            selection_paths.remove(0);
-        }
-    }
+    let (name, selection_paths) =
+        super::common::split_overlay_operand(&ctx, args.name.clone(), args.paths.clone());
     // Naming an overlay captures every current owned change; `--all` does the same for tracked
     // files, with the overlay inferred as usual.
     let named_overlay = name.is_some() && selection_paths.is_empty();

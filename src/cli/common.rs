@@ -116,6 +116,45 @@ pub(crate) fn resolve_inputs_with_missing(
     Ok(resolved)
 }
 
+/// Let the first operand name an overlay instead of a path, as `over commit` does.
+///
+/// An overlay wins over a path of the same name; `./name` or an absolute path forces the
+/// path reading. Only the name is probed, so ordinary path inference stays bounded.
+pub(super) fn split_overlay_operand(
+    ctx: &exec::Context,
+    name: Option<String>,
+    mut paths: Vec<PathBuf>,
+) -> (Option<String>, Vec<PathBuf>) {
+    if name.is_some() {
+        return (name, paths);
+    }
+    let Some(path) = paths.first() else {
+        return (None, paths);
+    };
+    let Some(candidate) = path.to_str() else {
+        return (None, paths);
+    };
+    // Only bare relative names can be overlays; anything else is spelled as a path.
+    if candidate.starts_with("./")
+        || !path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return (None, paths);
+    }
+    let directory = ctx.repository.root.join(path);
+    if crate::overlays::EXTENSIONS
+        .iter()
+        .any(|ext| directory.join(format!("over.{ext}")).is_file())
+        || ctx.repository.declared_overlay_dirs().contains(&directory)
+    {
+        let candidate = candidate.to_owned();
+        paths.remove(0);
+        return (Some(candidate), paths);
+    }
+    (None, paths)
+}
+
 /// Resolve single-overlay commands, asking for deliberate selection when necessary.
 pub fn select_overlay(ctx: &exec::Context, name: Option<&str>) -> Result<Overlay> {
     super::selection::select(ctx, name, &[], false)
@@ -378,5 +417,27 @@ mod tests {
         // that would hang the test suite waiting on stdin.
         let result = select_overlay(&ctx, None);
         assert!(result.is_err());
+    }
+
+    #[rstest]
+    #[case::a_bare_name_selects_the_overlay("apps", Some("apps"), 0)]
+    #[case::dot_slash_forces_the_path_reading("./apps", None, 1)]
+    #[case::an_absolute_path_is_never_an_overlay("/apps", None, 1)]
+    #[case::an_unknown_name_stays_a_path("other", None, 1)]
+    fn the_first_operand_names_an_overlay_only_when_one_exists_by_that_name(
+        #[case] operand: &str,
+        #[case] expected: Option<&str>,
+        #[case] remaining: usize,
+    ) {
+        let tmp = TempDir::new().unwrap();
+        tmp.child("apps/over.toml")
+            .write_str("target = \"~\"")
+            .unwrap();
+        let ctx = exec::Context::builder()
+            .repository(Repository::new(tmp.path().to_path_buf()))
+            .build();
+        let (name, paths) = split_overlay_operand(&ctx, None, vec![PathBuf::from(operand)]);
+        assert_eq!(name.as_deref(), expected);
+        assert_eq!(paths.len(), remaining);
     }
 }
