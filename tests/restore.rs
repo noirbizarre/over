@@ -947,7 +947,8 @@ fn the_files_to_restore_are_listed_on_stderr_before_the_approval(
         command.arg(fixture.target.join("file"));
     }
     let output = checked(command.output().unwrap());
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Windows prints backslashes; without this the nested-path check could never match there.
+    let stderr = String::from_utf8_lossy(&output.stderr).replace('\\', "/");
     assert!(stderr.contains("Would restore"), "{stderr}");
     assert!(stderr.contains("file"), "{stderr}");
     assert_eq!(stderr.contains("sub/file"), !explicit, "{stderr}");
