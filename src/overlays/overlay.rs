@@ -583,8 +583,7 @@ impl Overlay {
                 ui::warn(format!(
                     "{} could not update the list of applied overlays: {error:#}",
                     emojis::warning().for_stderr()
-                ))
-                .ok();
+                ));
             }
         }
         // Participant plans leave shared partials and restrictive directory metadata unfinished.
@@ -597,8 +596,7 @@ impl Overlay {
                 style::overlay(&overlay.name),
                 style::white_b("to"),
                 style::path(short_path(&target.to_string_lossy())),
-            ))
-            .ok();
+            ));
         }
         if !run_hooks {
             return Ok(());
@@ -718,7 +716,7 @@ impl Overlay {
         verify_checkout_links(composed, &desired, Some(&self.name))?;
         let mut plan = Plan::build(&desired)?;
         if ctx.verbose || ctx.dry_run {
-            ui::info(format!("{plan}")).ok();
+            ui::info(format!("{plan}"));
         }
         plan.validate_boundaries()?;
         if self.git.is_some() && plan.has_blocked_children() {

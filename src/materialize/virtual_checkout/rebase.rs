@@ -353,7 +353,7 @@ pub(crate) fn prompt_revision(missing: &MissingBase, remaining: usize) -> Result
             Ok((_, described)) => described,
             Err(error) => {
                 // Offer the choice again rather than ending the whole apply.
-                crate::ui::warn(format!("{error:#}"))?;
+                crate::ui::warn(format!("{error:#}"));
                 continue;
             }
         };

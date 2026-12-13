@@ -69,7 +69,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let entries = log_scoped_entries(&git_repo, &managed_path, args.limit, revision)?;
     let colors = log_colors_enabled();
 
-    ui::info(format!(
+    ui::literal(format!(
         "{} {} {}",
         emojis::THREAD,
         style::bold("History for").force_styling(colors),

@@ -721,12 +721,12 @@ async fn add_file_selected(
         file
     };
     if ctx.debug {
-        ui::info(format!("{:#?}", source_path)).ok();
+        ui::info(format!("{:#?}", source_path));
     }
     let routing = overlay.resolve_mappings(&ctx)?;
     let root = &routing.base;
     if ctx.debug {
-        ui::info(format!("{:#?}", root)).ok();
+        ui::info(format!("{:#?}", root));
     }
     let rel_path = routing.logical_path_for(source_path)?;
     let target = overlay.root.join(rel_path);
@@ -742,7 +742,7 @@ async fn add_file_selected(
     {
         let dir_action = EnsureDir::new(parent.to_path_buf());
         if ctx.verbose || ctx.dry_run {
-            ui::info(format!("{}", dir_action)).ok();
+            ui::info(format!("{}", dir_action));
         }
         dir_action.execute(ctx.clone()).await?;
     }
@@ -751,12 +751,12 @@ async fn add_file_selected(
     let link_action = EnsureLink::new(ctx.clone(), target.clone(), source_path.to_path_buf());
 
     if ctx.verbose || ctx.dry_run {
-        ui::info(format!("{}", move_action)).ok();
+        ui::info(format!("{}", move_action));
     }
     move_action.execute(ctx.clone()).await?;
 
     if ctx.verbose || ctx.dry_run {
-        ui::info(format!("{}", link_action)).ok();
+        ui::info(format!("{}", link_action));
     }
     if let Err(e) = link_action.execute(ctx.clone()).await {
         // Rollback: move file back to original location
@@ -811,7 +811,7 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
         {
             let dir_action = EnsureDir::new(parent.to_path_buf());
             if ctx.verbose || ctx.dry_run {
-                ui::info(format!("{}", dir_action)).ok();
+                ui::info(format!("{}", dir_action));
             }
             dir_action.execute(ctx.clone()).await?;
         }
@@ -820,12 +820,12 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
         let link_action = EnsureDirLink::new(ctx.clone(), target, source_path);
 
         if ctx.verbose || ctx.dry_run {
-            ui::info(format!("{}", move_action)).ok();
+            ui::info(format!("{}", move_action));
         }
         move_action.execute(ctx.clone()).await?;
 
         if ctx.verbose || ctx.dry_run {
-            ui::info(format!("{}", link_action)).ok();
+            ui::info(format!("{}", link_action));
         }
         link_action.execute(ctx.clone()).await?;
     } else {
@@ -935,8 +935,7 @@ pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
                 style::white("copy:"),
                 file.display(),
                 target.display()
-            ))
-            .ok();
+            ));
         }
         if ctx.dry_run {
             continue;

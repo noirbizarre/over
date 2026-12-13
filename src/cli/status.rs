@@ -160,7 +160,7 @@ fn execute_blocking(
         }
         paths.check()?;
         if !args.short {
-            ui::info(if not_applied > 0 {
+            ui::literal(if not_applied > 0 {
                 "No applied overlays found."
             } else {
                 "No overlays found."
@@ -881,9 +881,9 @@ fn write_output(output: &str) -> Result<()> {
     let _pause = ui::progress::pause()?;
     // Even forced console color must not leak ANSI escapes into captured status.
     if !style::colors_for_terminal(style::Stream::Stdout) {
-        ui::info(console::strip_ansi_codes(output))
+        ui::literal(console::strip_ansi_codes(output))
     } else {
-        ui::info(output)
+        ui::literal(output)
     }
 }
 

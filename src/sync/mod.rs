@@ -810,7 +810,7 @@ async fn reconcile_virtual_checkout(entry: &DesiredEntry, dry_run: bool) -> Resu
                             "replace"
                         },
                         target.join(relative).display()
-                    ))?;
+                    ));
                 }
                 if let Some(base) = base {
                     updates_from.insert(relative.clone(), base);

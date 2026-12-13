@@ -114,16 +114,15 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         style::overlay(&overlay.name),
         style::white_b("->"),
         style::path(target.display()),
-    ))
-    .ok();
-    ui::info(format!("  {}", report.counts())).ok();
+    ));
+    ui::info(format!("  {}", report.counts()));
 
     for entry_outcome in report.entries() {
         if cli.verbose || !matches!(entry_outcome.outcome, Outcome::AlreadyAbsent) {
-            ui::info(format!("  {entry_outcome}")).ok();
+            ui::info(format!("  {entry_outcome}"));
         }
     }
-    ui::info("").ok();
+    ui::info("");
 
     if !ctx.dry_run {
         let message = format!(
@@ -140,9 +139,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
     let report = report.execute(ctx.clone()).await?;
     if !ctx.dry_run {
-        ui::info("Unapply results:").ok();
+        ui::info("Unapply results:");
         for outcome in report.entries() {
-            ui::info(format!("  {outcome}")).ok();
+            ui::info(format!("  {outcome}"));
         }
     }
 
@@ -185,8 +184,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ui::warn(format!(
             "{} could not update the list of applied overlays: {error:#}",
             emojis::warning().for_stderr()
-        ))
-        .ok();
+        ));
     }
 
     if report.needs_attention() {

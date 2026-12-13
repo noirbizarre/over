@@ -37,12 +37,22 @@ fn error_frame(error: &(dyn std::error::Error + 'static)) -> String {
     }
 }
 
-/// Write human-readable output. Format path and overlay fields at the call site.
-pub fn info(msg: impl AsRef<str>) -> Result<()> {
-    literal(msg)
+/// Write a progress or diagnostic line to stdout, on a best-effort basis.
+///
+/// A failed write (for example a closed pipe) never changes whether a command
+/// succeeds: aborting a half-finished `apply` because a message could not be
+/// printed would leave the target partially reconciled. The failure is traced at
+/// debug level instead of being dropped. Use [`literal`] for a command's main
+/// result, where a failed write must reach the caller. Format path and overlay
+/// fields at the call site.
+pub fn info(msg: impl AsRef<str>) {
+    if let Err(error) = literal(msg) {
+        tracing::debug!("could not write to stdout: {error:#}");
+    }
 }
 
-/// Write literal content without interpreting home-looking strings as path labels.
+/// Write a command's main result to stdout, returning the write error to the
+/// caller. Home-looking strings are not interpreted as path labels.
 pub fn literal(msg: impl AsRef<str>) -> Result<()> {
     let msg = msg.as_ref();
     let term = Term::stdout();
@@ -50,13 +60,14 @@ pub fn literal(msg: impl AsRef<str>) -> Result<()> {
     Ok(())
 }
 
-/// Write a warning-level line to stderr — the `eprintln!` equivalent of
-/// [`info`], for user-facing warnings that aren't a full error chain (see
-/// [`display_error`] for that).
-pub fn warn(msg: impl AsRef<str>) -> Result<()> {
+/// Write a warning-level line to stderr on a best-effort basis, with the same
+/// failure policy as [`info`]. It is the `eprintln!` equivalent for user-facing
+/// warnings that aren't a full error chain (see [`display_error`] for that).
+pub fn warn(msg: impl AsRef<str>) {
     let term = Term::stderr();
-    super::progress::with_output(|| term.write_line(msg.as_ref()))?;
-    Ok(())
+    if let Err(error) = super::progress::with_output(|| term.write_line(msg.as_ref())) {
+        tracing::debug!("could not write to stderr: {error:#}");
+    }
 }
 
 /// Initialize the tracing subscriber with the given verbosity level.

@@ -984,7 +984,7 @@ pub fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
         }
         Commands::List => {
             for finding in policy::inspect(&repository(cli)?)? {
-                crate::ui::info(finding.to_string())?;
+                crate::ui::literal(finding.to_string())?;
             }
             Ok(())
         }

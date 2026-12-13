@@ -130,7 +130,7 @@ fn run_with(
             crate::ui::info(format!(
                 "{}: select owned virtual-checkout changes only; other materializations are skipped",
                 path.display()
-            ))?;
+            ));
         }
     }
     let mut repositories: BTreeMap<PathBuf, Prepared> = BTreeMap::new();

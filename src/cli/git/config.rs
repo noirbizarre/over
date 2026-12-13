@@ -241,7 +241,7 @@ fn select_keys(
         }
         if ignored.is_match(key) && !snapshot.desired.contains_key(key) {
             if !includes.is_empty() {
-                ui::info(format!(
+                ui::literal(format!(
                     "Ignored {} (use --no-ignore to include it)",
                     escaped(key)
                 ))?;
@@ -403,7 +403,7 @@ fn selection_summary(keys: &BTreeSet<String>) -> String {
 fn finish(snapshot: &Snapshot, edits: Edits, live: bool, dry_run: bool) -> Result<()> {
     let plan = snapshot.plan(&edits, live)?;
     for file in &plan.files {
-        ui::info(format!(
+        ui::literal(format!(
             "{} {}",
             if dry_run { "Would update" } else { "Update" },
             crate::ui::style::path(file.path.display())

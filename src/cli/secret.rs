@@ -155,7 +155,7 @@ pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
                         "{} Secret {} read",
                         crate::ui::emojis::checkmark().for_stderr(),
                         crate::ui::style::yellow(names.join(", ")).for_stderr(),
-                    ))?;
+                    ));
                 }
             }
             Commands::Remove { name, yes } => {

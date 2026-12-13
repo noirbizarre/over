@@ -142,15 +142,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         style::heading("Created overlay directory"),
         style::path(&path),
         style::white_b(&format!("({})", format)),
-    ))
-    .ok();
+    ));
 
     if args.dry_run {
         ui::info(format!(
             "{}",
             style::heading("Descriptor content (dry-run):")
-        ))
-        .ok();
+        ));
         ui::literal(&content).ok();
     } else {
         fs::write(&descriptor, &content).with_context(|| {
@@ -193,8 +191,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 },
             )
         },
-    ))
-    .ok();
+    ));
 
     Ok(())
 }

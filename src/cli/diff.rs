@@ -101,7 +101,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     if overlays.is_empty() {
         paths.check()?;
-        ui::info("No overlays found.").ok();
+        ui::info("No overlays found.");
         return Ok(());
     }
 
@@ -121,7 +121,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         let overlay = match overlay {
             Ok(overlay) => overlay,
             Err(error) => {
-                ui::warn(format!("{error:#}"))?;
+                ui::warn(format!("{error:#}"));
                 failures += 1;
                 continue;
             }
@@ -143,14 +143,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         {
             Ok(report) => report,
             Err(error) => {
-                ui::warn(format!("Overlay {}: {error:#}", overlay.name))?;
+                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
                 failures += 1;
                 continue;
             }
         };
         let _pause = ui::progress::pause()?;
         for diagnostic in &report.diagnostics {
-            ui::warn(diagnostic)?;
+            ui::warn(diagnostic);
         }
         for comparison in report.comparisons {
             if comparison.scope.is_empty() {
@@ -184,7 +184,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ui::warn(format!(
             "Diff — overlays {}",
             owners.into_iter().collect::<Vec<_>>().join(", ")
-        ))?;
+        ));
     }
     for (_, (overlay, comparison)) in comparisons {
         // A header above an empty diff is noise that buries real output.
@@ -192,7 +192,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             Ok(true) => {}
             Ok(false) => continue,
             Err(error) => {
-                ui::warn(format!("Overlay {overlay}: {error:#}"))?;
+                ui::warn(format!("Overlay {overlay}: {error:#}"));
                 failures += 1;
                 continue;
             }
@@ -212,10 +212,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                     .as_ref()
                     .map(|base| format!(" ({base})"))
                     .unwrap_or_default()
-            ))?;
+            ));
         }
         if let Err(error) = comparison.present(args.difftool).await {
-            ui::warn(format!("Overlay {overlay}: {error:#}"))?;
+            ui::warn(format!("Overlay {overlay}: {error:#}"));
             failures += 1;
         }
     }

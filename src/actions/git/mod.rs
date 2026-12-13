@@ -304,7 +304,7 @@ impl Action for EnsureGitRepository {
                         }
                     )];
                     report.extend(lines);
-                    ui::info(report.join("\n")).ok();
+                    ui::info(report.join("\n"));
                 }
                 result
             })
@@ -385,7 +385,7 @@ fn verbose_line(line: String) {
         None => Some(line),
     });
     if let Some(line) = unbuffered {
-        ui::info(line).ok();
+        ui::info(line);
     }
 }
 

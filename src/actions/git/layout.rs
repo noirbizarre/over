@@ -288,8 +288,7 @@ pub(crate) fn resolve(
                 mismatch.target.display(),
                 mismatch.found,
                 mismatch.declared,
-            ))
-            .ok();
+            ));
             Ok(Resolution::Skip)
         }
     }
