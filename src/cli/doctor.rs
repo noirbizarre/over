@@ -70,24 +70,24 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     };
     let report = doctor::check(&repo, &opts).await?;
 
-    ui::info(format!("{}", style::heading("Context")))?;
+    ui::literal(format!("{}", style::heading("Context")))?;
     for line in render_context(&report.context).lines() {
-        ui::info(line)?;
+        ui::literal(line)?;
     }
-    ui::info("")?;
+    ui::literal("")?;
     print_section(
         cli,
         &format!("{} Environment", emojis::STETHOSCOPE),
         &report.environment,
     );
-    ui::info(format!(
+    ui::literal(format!(
         "{}",
         style::heading(format!("{} Overlay health", emojis::PACKAGE))
     ))?;
     for line in render_overlay_health(&report.overlay_health, cli.verbose).lines() {
-        ui::info(line)?;
+        ui::literal(line)?;
     }
-    ui::info("")?;
+    ui::literal("")?;
     print_section(
         cli,
         &format!("{} XDG state", emojis::DIRECTORY),
@@ -95,18 +95,18 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     );
 
     if !report.fixed.is_empty() {
-        ui::info(format!("{}", style::heading("Fixed"))).ok();
+        ui::info(format!("{}", style::heading("Fixed")));
         for line in &report.fixed {
-            ui::info(format!("  {} {line}", emojis::checkmark())).ok();
+            ui::info(format!("  {} {line}", emojis::checkmark()));
         }
-        ui::info("").ok();
+        ui::info("");
     }
 
     // Shown whatever `--verbose` says: it reports a write the user asked for.
     if let Some(difference) = &report.refreshed {
-        ui::info(format!("{}", style::heading("Applied overlays list"))).ok();
-        ui::info(format!("  {}", render_refresh(difference))).ok();
-        ui::info("").ok();
+        ui::info(format!("{}", style::heading("Applied overlays list")));
+        ui::info(format!("  {}", render_refresh(difference)));
+        ui::info("");
     }
 
     print_summary(&report);
@@ -205,26 +205,26 @@ fn render_overlay_health(overlays: &[OverlayHealth], verbose: bool) -> String {
 }
 
 fn print_section(cli: &CLI, title: &str, findings: &[Finding]) {
-    ui::info(format!("{}", style::heading(title))).ok();
+    ui::info(format!("{}", style::heading(title)));
     let visible: Vec<&Finding> = findings
         .iter()
         .filter(|f| cli.verbose || f.needs_attention())
         .collect();
     if visible.is_empty() {
-        ui::info(format!("  {}", style::green("No issues found"))).ok();
+        ui::info(format!("  {}", style::green("No issues found")));
     } else {
         for finding in visible {
-            ui::info(format!("  {finding}")).ok();
+            ui::info(format!("  {finding}"));
         }
     }
-    ui::info("").ok();
+    ui::info("");
 }
 
 fn print_summary(report: &Report) {
     let errors = report.error_count();
     let warnings = report.warning_count();
     if errors == 0 && warnings == 0 {
-        ui::info(format!("{}", style::green("No issues found"))).ok();
+        ui::info(format!("{}", style::green("No issues found")));
         return;
     }
     let mut parts = Vec::new();
@@ -246,7 +246,7 @@ fn print_summary(report: &Report) {
             ))
         ));
     }
-    ui::info(format!("{} found", parts.join(", "))).ok();
+    ui::info(format!("{} found", parts.join(", ")));
 }
 
 #[cfg(test)]

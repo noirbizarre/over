@@ -111,13 +111,13 @@ impl Exclusions {
             ui::info(format!(
                 "Skipped overlay {} (--skip)",
                 ui::style::overlay(name)
-            ))?;
+            ));
         }
         for (index, (pattern, _)) in self.patterns.iter().enumerate() {
             if !self.matched.contains(&index) {
                 ui::warn(format!(
                     "--skip '{pattern}' matched no overlay in this apply selection"
-                ))?;
+                ));
             }
         }
         Ok(())

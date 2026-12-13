@@ -29,10 +29,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         let tree = build_tree(&root_label, overlays.iter().map(|o| o.name.as_str()));
         // `tree.to_string()` already ends with a trailing newline; trim it
         // so `ui::info`'s own `write_line` doesn't double it up.
-        ui::info(tree.to_string().trim_end()).ok();
+        ui::info(tree.to_string().trim_end());
     } else {
         for overlay in &overlays {
-            ui::info(ui::style::overlay(&overlay.name).to_string()).ok();
+            ui::info(ui::style::overlay(&overlay.name).to_string());
         }
     }
 

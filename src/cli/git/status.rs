@@ -43,37 +43,32 @@ pub async fn execute(cli: &CLI) -> Result<()> {
         emojis::PACKAGE,
         style::heading("Repository:"),
         style::repository(short_path(&repo_root.to_string_lossy())),
-    ))
-    .ok();
+    ));
     if is_worktree {
         ui::info(format!(
             "  {} {}",
             style::key("Worktree:"),
             style::path(short_path(&workdir.to_string_lossy())),
-        ))
-        .ok();
+        ));
     } else if is_bare {
         ui::info(format!(
             "  {} {}",
             style::key("Mode:"),
             style::mode("worktree workspace (bare)"),
-        ))
-        .ok();
+        ));
     }
     ui::info(format!(
         "  {} {} {}",
         style::key("Overlay:"),
         style::overlay(&overlay.name),
         style::path(format!("({})", short_path(&overlay.root.to_string_lossy()))),
-    ))
-    .ok();
+    ));
     ui::info(format!(
         "  {} {}",
         style::key("Relative path:"),
         style::path(rel_path.display()),
-    ))
-    .ok();
-    ui::info("").ok();
+    ));
+    ui::info("");
 
     // ── Overlay-managed files in worktree ────────────────────────────────
     // Walk the repo working tree, find symlinks pointing into the overlay root.
@@ -178,8 +173,7 @@ pub async fn execute(cli: &CLI) -> Result<()> {
             "  {} {}",
             emojis::checkmark(),
             style::white("No overlay-managed files found"),
-        ))
-        .ok();
+        ));
         return Ok(());
     }
 
@@ -189,26 +183,24 @@ pub async fn execute(cli: &CLI) -> Result<()> {
             emojis::LINK,
             style::heading("Managed files"),
             managed_files.len(),
-        ))
-        .ok();
+        ));
         for file in &managed_files {
-            ui::info(format!("  {} {}", emojis::checkmark(), style::path(file))).ok();
+            ui::info(format!("  {} {}", emojis::checkmark(), style::path(file)));
         }
     }
 
     if !unapplied_files.is_empty() {
         if !managed_files.is_empty() {
-            ui::info("").ok();
+            ui::info("");
         }
         ui::info(format!(
             "{} {} ({})",
             emojis::PACKAGE,
             style::heading("Overlay files not applied"),
             unapplied_files.len(),
-        ))
-        .ok();
+        ));
         for file in &unapplied_files {
-            ui::info(format!("  {} {}", style::yellow("?"), style::path(file))).ok();
+            ui::info(format!("  {} {}", style::yellow("?"), style::path(file)));
         }
     }
 

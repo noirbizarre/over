@@ -113,8 +113,7 @@ pub(crate) async fn mount_repository(
         style::repository(short_path(&repo_root.to_string_lossy())),
         style::white("to overlay"),
         style::overlay(&overlay.name),
-    ))
-    .ok();
+    ));
 
     // ── Inspect local repo properties ────────────────────────────────────
 
@@ -266,11 +265,10 @@ pub(crate) async fn mount_repository(
             emojis::PACKAGE,
             style::heading("Overlay already has a git entry for"),
             style::path(rel_path_str),
-        ))
-        .ok();
-        ui::info(format!("  url: {}", style::repository(&existing.url))).ok();
+        ));
+        ui::info(format!("  url: {}", style::repository(&existing.url)));
         if let Some(ref branch) = existing.branch {
-            ui::info(format!("  branch: {branch}")).ok();
+            ui::info(format!("  branch: {branch}"));
         }
         if let Some(ref remotes) = existing.remotes {
             for (name, remote) in remotes {
@@ -278,24 +276,23 @@ pub(crate) async fn mount_repository(
                     "  remote {}: {}",
                     name,
                     style::repository(&remote.url)
-                ))
-                .ok();
+                ));
             }
         }
         if let Some(ref config) = existing.config {
             for (key, value) in &config.entries {
-                ui::info(format!("  config {key}: {value}")).ok();
+                ui::info(format!("  config {key}: {value}"));
             }
         }
         if existing.per_worktree_config {
-            ui::info("  per_worktree_config: true").ok();
+            ui::info("  per_worktree_config: true");
         }
         if let Some(ref wt_config) = existing.worktree_config {
             for (key, value) in &wt_config.entries {
-                ui::info(format!("  worktree_config {key}: {value}")).ok();
+                ui::info(format!("  worktree_config {key}: {value}"));
             }
         }
-        ui::info("").ok();
+        ui::info("");
     }
 
     // ── Prompt user to select properties to export ───────────────────────
@@ -305,8 +302,7 @@ pub(crate) async fn mount_repository(
             "{} {}",
             emojis::checkmark(),
             style::white("No exportable properties found in local repo"),
-        ))
-        .ok();
+        ));
     } else {
         let labels: Vec<&str> = exportable.iter().map(|p| p.label.as_str()).collect();
         let defaults: Vec<bool> = exportable
@@ -348,8 +344,7 @@ pub(crate) async fn mount_repository(
                 "{} {}",
                 emojis::checkmark(),
                 style::white("No properties selected, skipping export"),
-            ))
-            .ok();
+            ));
         } else {
             // Build the GitRepoConfig from selected properties
             let mut url = String::new();
@@ -451,8 +446,7 @@ pub(crate) async fn mount_repository(
                 style::path(rel_path_str),
                 style::white_b("to overlay"),
                 style::overlay(&overlay.name),
-            ))
-            .ok();
+            ));
         }
     }
 
@@ -464,8 +458,7 @@ pub(crate) async fn mount_repository(
         emojis::checkmark(),
         style::key("Set over.overlay ="),
         style::overlay(&overlay.name),
-    ))
-    .ok();
+    ));
 
     Ok(())
 }

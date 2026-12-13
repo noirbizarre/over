@@ -1073,8 +1073,7 @@ fn reconcile_expectation_with(
              (would hide a tracked file from `git status`)",
             conflict.path.display(),
             conflict.repo_root.display(),
-        ))
-        .ok();
+        ));
     }
     report
         .tracked_conflicts
@@ -1118,8 +1117,7 @@ fn reconcile_expectation_with(
                  untouched",
                 exclude_path.display(),
                 expectation.marker,
-            ))
-            .ok();
+            ));
             None
         }
         BlockState::Absent if expectation.expected_content.is_empty() => None,
@@ -1325,8 +1323,7 @@ fn repair_expectation(
         "repaired malformed 'over: {}' exclude block in '{}'",
         expectation.marker,
         exclude_path.display(),
-    ))
-    .ok();
+    ));
     report
         .repaired
         .push((exclude_path.clone(), overlay.to_string()));
@@ -1358,8 +1355,7 @@ fn remove_group_block(repo: &Repository, overlay: &str, report: &mut ExcludeRepo
                  untouched",
                 exclude_path.display(),
                 marker,
-            ))
-            .ok();
+            ));
             Ok(())
         }
         BlockState::Found(_) => {

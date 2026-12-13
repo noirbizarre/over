@@ -89,7 +89,7 @@ fn setup_configuration(
             ui::info(format!(
                 "Existing configuration {} preserved; --mode only creates missing configuration. Existing repository and overlay policy remains authoritative.",
                 path.display()
-            ))?;
+            ));
         }
         return Ok(());
     }
@@ -134,11 +134,11 @@ fn setup_configuration(
             "Created {} with repository default {}; nearer overlay and rule policy still takes precedence. No deployed files were changed.",
             path.display(),
             mode.description()
-        ))?;
+        ));
     } else {
         ui::info(
             "Root configuration creation skipped. Implicit materialization remains symlink unless child policy overrides it; only discovered child overlays are available. Create configuration later with over init --mode checkout or --mode symlink.",
-        )?;
+        );
     }
     Ok(())
 }
@@ -146,7 +146,7 @@ fn setup_configuration(
 fn wants_unlock(params: &Params, encrypted: bool) -> Result<bool> {
     if !encrypted {
         if params.unlock {
-            ui::info("There is no encrypted content to unlock.")?;
+            ui::info("There is no encrypted content to unlock.");
         }
         return Ok(false);
     }
@@ -170,7 +170,7 @@ fn wants_unlock(params: &Params, encrypted: bool) -> Result<bool> {
         Err(error) => {
             ui::info(format!(
                 "Unlock confirmation unavailable or cancelled ({error}); continuing locked."
-            ))?;
+            ));
             Ok(false)
         }
     }
@@ -196,7 +196,7 @@ fn credentials(
             ui::info(format!(
                 "Repository key acquisition failed ({error:#}); continuing with a locked checkout. Run over --home {} unlock later.",
                 git.workdir().context("missing worktree")?.display()
-            ))?;
+            ));
             Ok(None)
         }
     }
@@ -213,7 +213,7 @@ fn initialize_existing_encryption(destination: &std::path::Path, params: &Params
                     .ciphertext_paths
                     .is_empty()
             {
-                ui::info("There is no encrypted content to unlock.")?;
+                ui::info("There is no encrypted content to unlock.");
             }
             return crate::crypt::policy::refresh(&git, false);
         }
@@ -307,7 +307,7 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
             "Repository encryption is locked; bootstrap hooks were skipped. Run over --home {} unlock, then over --home {} init (retries run post-init; recover post-clone-only steps explicitly).",
             result.destination.display(),
             result.destination.display()
-        ))?;
+        ));
     }
     // Bootstrap must not discover encrypted children before unlock hooks execute.
     let templates = crate::exec::Context::builder()
@@ -347,24 +347,24 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
             "Validated existing"
         },
         ui::style::repository(result.destination.display())
-    ))?;
+    ));
     if params.source.is_some() && !result.cloned {
-        ui::info("Existing checkout reused; source was not cloned or fetched")?;
+        ui::info("Existing checkout reused; source was not cloned or fetched");
     }
     ui::info(format!(
         "origin: {}",
         result.origin.as_deref().unwrap_or("<not configured>")
-    ))?;
+    ));
     if let Some(push_url) = result.push_url {
-        ui::info(format!("Explicit origin push URL preserved: {push_url}"))?;
+        ui::info(format!("Explicit origin push URL preserved: {push_url}"));
     }
     if skip_hooks {
         ui::info(format!(
             "Next: over --home {} unlock",
             shell_words::quote(&result.destination.to_string_lossy())
-        ))?;
+        ));
     } else {
-        ui::info("Next: over apply [NAME]")?;
+        ui::info("Next: over apply [NAME]");
     }
     Ok(())
 }

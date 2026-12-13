@@ -267,8 +267,7 @@ async fn resolve_nested_repositories(
             ui::warn(format!(
                 "skipped nested repository '{}'; run `over add` in a terminal to be asked, or `over git mount` to track it",
                 repository.path.display()
-            ))
-            .ok();
+            ));
         }
         return Ok(unchanged(selections));
     };
@@ -457,8 +456,7 @@ fn add_symlink(
         style::heading("Created symlink config"),
         style::path(config_path.display()),
         style::white_b("in overlay"),
-    ))
-    .ok();
+    ));
 
     Ok(())
 }

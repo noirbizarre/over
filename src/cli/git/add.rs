@@ -84,8 +84,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         style::path(short_path(&workdir.to_string_lossy())),
         style::white("to overlay"),
         style::overlay(&overlay.name),
-    ))
-    .ok();
+    ));
 
     // Build execution context with the overlay's target as root
     let ctx = Context::builder()
@@ -125,8 +124,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 emojis::checkmark(),
                 style::key("Updated git exclude:"),
                 updated.join(", "),
-            ))
-            .ok();
+            ));
         }
     }
 
@@ -154,8 +152,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         style::white_b("file(s) to overlay"),
         style::overlay(&overlay.name),
         added_display.join(", "),
-    ))
-    .ok();
+    ));
 
     Ok(())
 }

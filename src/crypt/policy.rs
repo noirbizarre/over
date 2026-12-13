@@ -1491,7 +1491,7 @@ impl Refresh {
                     crate::ui::warn(format!(
                         "over: historical protected plaintext at {}; run over doctor before staging",
                         path.display()
-                    ))?;
+                    ));
                     continue;
                 }
                 format::inspect(blob.content())?;

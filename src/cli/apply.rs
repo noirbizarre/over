@@ -122,10 +122,10 @@ async fn recover_missing_bases(
             "{} {}",
             emojis::checkmark(),
             rebase::describe_rebased(rebased, dry_run)
-        ))?;
+        ));
     }
     if !dry_run && !outcome.rebased.is_empty() {
-        ui::info("Review the differences with `over diff` before committing or syncing")?;
+        ui::info("Review the differences with `over diff` before committing or syncing");
     }
     if dry_run {
         for missing in &outcome.unresolved {
@@ -134,7 +134,7 @@ async fn recover_missing_bases(
                 emojis::crossmark().for_stderr(),
                 missing.base_oid,
                 style::overlay(&missing.overlay).for_stderr(),
-            ))?;
+            ));
         }
     }
     Ok(())
@@ -245,7 +245,7 @@ pub async fn execute(
             recover_missing_bases(args, ctx.repository.clone(), &overlays).await?;
             return Overlay::apply_many(&overlays, &ctx).await;
         }
-        ui::info("No overlays to apply after exclusions")?;
+        ui::info("No overlays to apply after exclusions");
         return Ok(());
     }
     let overlays = tokio::task::spawn_blocking(move || -> Result<Vec<Overlay>> {

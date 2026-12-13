@@ -149,7 +149,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             .as_ref()
             .expect("upstream validation requires a source");
         if args.dry_run {
-            ui::info("Would fetch and rebase the Over source repository (remote state may have changed since the last fetch).").ok();
+            ui::info(
+                "Would fetch and rebase the Over source repository (remote state may have changed since the last fetch).",
+            );
         } else {
             source
                 .pull(upstream.as_ref().expect("validated upstream"))
@@ -184,7 +186,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     };
 
     if overlays.is_empty() {
-        ui::info("No overlays found.").ok();
+        ui::info("No overlays found.");
     }
 
     let mut targets = Vec::new();
@@ -209,8 +211,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         if args.dry_run {
             ui::info(
                 "Would push existing Over source commits after successful local reconciliation.",
-            )
-            .ok();
+            );
         } else {
             source
                 .as_ref()
@@ -307,8 +308,7 @@ fn report_sync_overlay(
                 style::heading("Overlay"),
                 style::overlay(&overlay.name),
                 style::white("has no virtual checkout to reconcile"),
-            ))
-            .ok();
+            ));
         }
         return Ok(false);
     }
@@ -320,12 +320,11 @@ fn report_sync_overlay(
         style::overlay(&overlay.name),
         style::white_b("->"),
         style::path(target.display()),
-    ))
-    .ok();
+    ));
     // Unconditional summary (mirrors `status::Report::counts()`), so a
     // plain `over sync` still reports e.g. "1 up to date" without needing
     // `--verbose` — only the noisier per-checkout lines below are gated.
-    ui::info(format!("  {}", summarize(outcomes))).ok();
+    ui::info(format!("  {}", summarize(outcomes)));
 
     let needs_attention = outcomes.iter().any(|item| item.outcome.needs_attention());
     if cli.verbose {
@@ -339,9 +338,9 @@ fn report_sync_overlay(
             }
         }
         for (name, group) in groups.into_iter().filter(|(_, group)| !group.is_empty()) {
-            ui::info(format!("  {}", style::overlay(name))).ok();
+            ui::info(format!("  {}", style::overlay(name)));
             for outcome in group {
-                ui::info(format!("    {outcome}")).ok();
+                ui::info(format!("    {outcome}"));
             }
         }
     } else {
@@ -351,10 +350,10 @@ fn report_sync_overlay(
             .iter()
             .filter(|item| !matches!(item.outcome, SyncOutcome::UpToDate { .. }))
         {
-            ui::info(format!("  {item}")).ok();
+            ui::info(format!("  {item}"));
         }
     }
-    ui::info("").ok();
+    ui::info("");
 
     Ok(needs_attention)
 }

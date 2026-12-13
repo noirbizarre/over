@@ -233,7 +233,7 @@ pub(crate) fn restore_paths(
                 "Remove"
             },
             target.request.root.join(&target.request.relative).display()
-        ))?;
+        ));
     }
     for (path, present) in &index_updates {
         crate::ui::info(format!(
@@ -241,7 +241,7 @@ pub(crate) fn restore_paths(
             if dry_run { "Would " } else { "" },
             if *present { "Restore" } else { "Remove" },
             path.display()
-        ))?;
+        ));
     }
     if dry_run || (targets.is_empty() && index_updates.is_empty()) {
         return Ok(());

@@ -482,7 +482,7 @@ impl Plan {
                         "inspect '{}' after replacing scaffold '{}'",
                         step.entry.target.display(),
                         parent.display()
-                    ))?;
+                    ));
                     continue;
                 }
                 anyhow::ensure!(
@@ -517,7 +517,7 @@ impl Plan {
             }
 
             if ctx.verbose || ctx.dry_run {
-                crate::ui::info(format!("{step}"))?;
+                crate::ui::info(format!("{step}"));
                 if matches!(step.operation, Operation::Conflict { .. }) {
                     crate::ui::info(format!(
                         "  {} '{}': {}",
@@ -534,7 +534,7 @@ impl Plan {
                         } else {
                             "requires interactive skip/overwrite/absorb choice before destructive action"
                         }
-                    ))?;
+                    ));
                 }
             }
             progress.set_message(format!("{step}"));

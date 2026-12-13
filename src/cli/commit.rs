@@ -283,8 +283,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             style::overlay(&overlay.name),
             style::white_b("->"),
             style::path(target.display()),
-        ))
-        .ok();
+        ));
     }
     let outcome = if !conflicting_files.is_empty() {
         CommitOutcome::Blocked { conflicting_files }
@@ -304,7 +303,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         commit::commit_entries_prepared(&owned_entries, &options, Some(snapshot), Some(reverse))
             .await?
     };
-    ui::info(format!("  {} {}", style::path(target.display()), outcome)).ok();
+    ui::info(format!("  {} {}", style::path(target.display()), outcome));
     needs_attention |= outcome.needs_attention();
 
     if needs_attention {

@@ -745,7 +745,7 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
                 template
                     .map(|file| file.source.display().to_string())
                     .unwrap_or_default()
-            ))?;
+            ));
         }
     }
     // Check every changed leaf before publishing any update: rename and unlink
@@ -794,7 +794,7 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
             crate::ui::info(format!(
                 "would {action}: {}",
                 entry.target.join(path).display()
-            ))?;
+            ));
         }
         for path in analysis.conflicts.keys() {
             let template = analysis.template_source(
@@ -809,7 +809,7 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
                 template
                     .map(|source| source.display().to_string())
                     .unwrap_or_default()
-            ))?;
+            ));
         }
         return Ok(outcome);
     }
