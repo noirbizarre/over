@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.2](https://github.com/noirbizarre/over/compare/0.15.1..0.15.2) - 2026-12-13
+
+### 🐛 Bug Fixes
+
+- **doctor** Report findings only on the overlay that owns them ([#482](https://github.com/noirbizarre/over/issues/482)) - ([b7f04fa](https://github.com/noirbizarre/over/commit/b7f04fa529dd699137c0cc6ce388fdcac81ca9f9))
+- **restore** Accept an overlay name and ask for sudo only when writing ([#484](https://github.com/noirbizarre/over/issues/484)) - ([0e153e2](https://github.com/noirbizarre/over/commit/0e153e203bab0b477cb92a61db5a089f583f7726))
+
 ## [0.15.1](https://github.com/noirbizarre/over/compare/0.15.0..0.15.1) - 2026-12-13
 
 ### 🐛 Bug Fixes
