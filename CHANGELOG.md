@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.1](https://github.com/noirbizarre/over/compare/0.15.0..0.15.1) - 2026-12-13
+
+### 🐛 Bug Fixes
+
+- **commit** Ask before `--all` replaces unstaged edits in the source repository ([#479](https://github.com/noirbizarre/over/issues/479)) - ([7185d1a](https://github.com/noirbizarre/over/commit/7185d1af3c6969719e25555fa811ce942f319af3))
+- **crypt** Report a failed home resolution instead of discovering from an empty path - ([971bd1b](https://github.com/noirbizarre/over/commit/971bd1b3fd1809146ea4e90d54415e5efa71eb85))
+- **git** Ask what to do when an existing repository has a different layout ([#477](https://github.com/noirbizarre/over/issues/477)) - ([491d764](https://github.com/noirbizarre/over/commit/491d76454c0c5910afe3a891e71a5a5ff7d856af))
+- **status** Ignore an empty NO_COLOR like every other command - ([8feee89](https://github.com/noirbizarre/over/commit/8feee8932648d53969e9fb21374c29f012b745ff))
+- Resolve consistency review findings ([#480](https://github.com/noirbizarre/over/issues/480)) - ([a5ebe31](https://github.com/noirbizarre/over/commit/a5ebe313fb77ce815f110e3560e6753755fda2f0))
+- Name the path in filesystem errors - ([d40cde9](https://github.com/noirbizarre/over/commit/d40cde9beb29c570016c20f679daa8ff3cef9a67))
+
+### 🔨 Refactor
+
+- **ui** Make info and warn best-effort ([#481](https://github.com/noirbizarre/over/issues/481)) - ([f63d659](https://github.com/noirbizarre/over/commit/f63d65927345b9fd6bf71aa0193e962c626ae982))
+
+### 📚 Documentation
+
+- **secret** Document OVER_SECRET as the legacy Age passphrase - ([283e067](https://github.com/noirbizarre/over/commit/283e067f670711dcd930e3bb524ad5bbd59e8917))
+- **user** Show every key option in the crypt synopsis and align the add help block - ([d451ad4](https://github.com/noirbizarre/over/commit/d451ad4b5111c3bcdc48e9f9cebc0f1cccebbe53))
+- Align ADR link, hook lifecycle, build command and mise task wording - ([48768c3](https://github.com/noirbizarre/over/commit/48768c33a12696e536fbe45d1ea775205e51a105))
+
 ## [0.15.0](https://github.com/noirbizarre/over/compare/0.14.1..0.15.0) - 2026-12-12
 
 ### 💫 Features
