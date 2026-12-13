@@ -57,10 +57,7 @@ pub(crate) fn owner<'a>(
                 .iter()
                 .any(|entry| entry.intent.is_virtual_checkout() && entry.target == path);
             if is_root {
-                bail!(
-                    "'{}' is a checkout root; name the overlay '{overlay}' to restore all of its files, or give files inside it",
-                    path.display()
-                )
+                bail!(checkout_root_message(path, overlay))
             }
             bail!(
                 "'{}' is not inside a checkout of overlay '{overlay}'; pass --overlay NAME to select another overlay",
@@ -77,6 +74,13 @@ pub(crate) fn owner<'a>(
                 .join(", ")
         ),
     }
+}
+
+fn checkout_root_message(path: &Path, overlay: &str) -> String {
+    format!(
+        "'{}' is a checkout root; name the overlay '{overlay}' to restore all of its files, or give files inside it",
+        path.display()
+    )
 }
 
 /// Everything restore needs, gathered without changing anything.
@@ -268,16 +272,18 @@ fn collect(
         );
         let entry = owner(&tree, &target, &overlay.name)?;
         let relative = target.strip_prefix(&entry.target)?;
+        // A directory root can have an owner, so the root is rejected here as well as in `owner`.
+        ensure!(
+            !relative.as_os_str().is_empty(),
+            "{}",
+            checkout_root_message(&target, &overlay.name)
+        );
         if crate::materialize::virtual_checkout::generated::generated_paths(entry)?
             .contains(relative)
         {
             ensure!(
                 !options.staged && options.source.is_none(),
                 "generated output can only be restored from its generated desired snapshot; edit the source template for source changes"
-            );
-            ensure!(
-                !relative.as_os_str().is_empty(),
-                "specify generated destination files to restore"
             );
             generated_requests
                 .entry(entry.target.clone())
