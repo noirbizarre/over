@@ -114,10 +114,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ));
         return Ok(());
     }
-    if whole_overlay && !args.dry_run {
-        // The approval question is only meaningful if the user can see what it covers.
+    if !args.dry_run {
+        // The approval question is only meaningful if the user can see what it covers. This
+        // holds for explicit paths too: a generated entry expands to files the user never
+        // typed. The list goes to stderr, next to the prompt, so redirecting stdout cannot
+        // separate the two.
         for file in &files {
-            crate::ui::info(format!("Would restore {}", file.display()));
+            crate::ui::warn(format!(
+                "Would restore {}",
+                crate::ui::style::path(file.display()).for_stderr()
+            ));
         }
     }
     if !args.dry_run {
@@ -128,15 +134,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 crate::ui::style::overlay(&overlay.name).for_stderr()
             )
         } else {
+            // The count covers resolved files, which can exceed the typed paths.
             format!(
-                "{} for overlay {}",
-                paths
-                    .iter()
-                    .map(|path| crate::ui::style::path(path.display())
-                        .for_stderr()
-                        .to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                "{} files of overlay {}",
+                files.len(),
                 crate::ui::style::overlay(&overlay.name).for_stderr(),
             )
         };

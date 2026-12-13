@@ -929,3 +929,27 @@ fn an_overlay_wide_staged_restore_unstages_only_the_staged_files() {
         b"worktree only\n"
     );
 }
+
+#[rstest]
+#[case::explicit_paths(&["--overlay", "ov"], true)]
+#[case::whole_overlay(&["ov"], false)]
+fn the_files_to_restore_are_listed_on_stderr_before_the_approval(
+    #[case] selection: &[&str],
+    #[case] explicit: bool,
+) {
+    let fixture = Fixture::new();
+    fs::write(fixture.target.join("file"), "edited\n").unwrap();
+    fs::write(fixture.target.join("sub/file"), "edited\n").unwrap();
+    let mut command = fixture.command("restore");
+    command.args(selection);
+    if explicit {
+        // Only one of the two edited files is named, so the list must not widen the request.
+        command.arg(fixture.target.join("file"));
+    }
+    let output = checked(command.output().unwrap());
+    // Windows prints backslashes; without this the nested-path check could never match there.
+    let stderr = String::from_utf8_lossy(&output.stderr).replace('\\', "/");
+    assert!(stderr.contains("Would restore"), "{stderr}");
+    assert!(stderr.contains("file"), "{stderr}");
+    assert_eq!(stderr.contains("sub/file"), !explicit, "{stderr}");
+}
