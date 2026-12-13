@@ -129,7 +129,7 @@ symlink = "0.1"
 # Already used by walkdir; hard-link ownership needs portable inode identity.
 same-file = "1.0"
 minijinja = { version = "3.0", features = ["serde"] }
-walkdir = "2"
+walkdir = "3"
 termtree = "1.0"
 tokio = { version = "1.52", features = [
   "rt",

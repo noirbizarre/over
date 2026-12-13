@@ -1142,7 +1142,10 @@ fn read_only_sources_can_be_diffed_without_repository_or_target_writes(#[case] c
     let mut permissions = Vec::new();
     for entry in walkdir::WalkDir::new(&fixture.source) {
         let entry = entry.unwrap();
-        let mode = entry.metadata().unwrap().permissions().mode();
+        let mode = std::fs::symlink_metadata(entry.path())
+            .unwrap()
+            .permissions()
+            .mode();
         permissions.push((entry.path().to_path_buf(), mode));
         fs::set_permissions(entry.path(), fs::Permissions::from_mode(mode & !0o222)).unwrap();
     }
