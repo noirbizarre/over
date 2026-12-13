@@ -1060,7 +1060,11 @@ pub(crate) fn prepare_update(
             // creation policy rather than inheriting public target access bits.
             for entry in walkdir::WalkDir::new(scratch.path().join("new")) {
                 let entry = entry?;
-                let mode = entry.metadata()?.permissions().mode();
+                // walkdir 3 returns its own `Metadata`/`Permissions` types, whose
+                // `mode()` needs a different trait; read through `std::fs` so the
+                // `PermissionsExt` import above keeps covering both calls. walkdir
+                // does not follow symlinks, so `symlink_metadata` matches its view.
+                let mode = fs::symlink_metadata(entry.path())?.permissions().mode();
                 fs::set_permissions(
                     entry.path(),
                     fs::Permissions::from_mode(
