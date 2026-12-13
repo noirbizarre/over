@@ -561,8 +561,9 @@ impl Report {
     }
 
     /// Stable issue identities let doctor count a shared dependency once while
-    /// still marking every composition that depends on it as unhealthy.
-    pub fn health_issues(&self) -> Vec<(String, configuration::Severity)> {
+    /// still attributing each issue to the overlay that owns it. The owner is `None`
+    /// when the failure names no entry, so the caller decides who it belongs to.
+    pub fn health_issues(&self) -> Vec<(String, configuration::Severity, Option<String>)> {
         let mut issues = Vec::new();
         for entry in self
             .entries
@@ -573,7 +574,11 @@ impl Report {
                 continue;
             };
             let claim = identity::ClaimIdentity::new(&entry.entry);
-            issues.push((format!("{claim:?}:{:?}", entry.status), severity));
+            issues.push((
+                format!("{claim:?}:{:?}", entry.status),
+                severity,
+                Some(entry.entry.provenance.overlay().to_string()),
+            ));
         }
         issues.extend(self.inspection_failures.iter().map(|failure| {
             (
@@ -583,13 +588,19 @@ impl Report {
                     failure.detail
                 ),
                 configuration::Severity::Error,
+                failure
+                    .entry
+                    .as_ref()
+                    .map(|entry| entry.provenance.overlay().to_string()),
             )
         }));
-        issues.extend(
-            self.git_configuration
-                .iter()
-                .map(|issue| (format!("{issue:?}"), issue.severity)),
-        );
+        issues.extend(self.git_configuration.iter().map(|issue| {
+            (
+                format!("{issue:?}"),
+                issue.severity,
+                Some(issue.overlay.clone()),
+            )
+        }));
         issues
     }
 

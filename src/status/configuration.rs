@@ -956,7 +956,7 @@ mod tests {
             report
                 .health_issues()
                 .iter()
-                .all(|(_, severity)| *severity == Severity::Warning)
+                .all(|(_, severity, _)| *severity == Severity::Warning)
         );
     }
 
