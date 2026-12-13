@@ -827,3 +827,105 @@ fn a_no_op_does_not_rewrite_the_index_or_target() {
     assert_eq!(inventory(&fixture.source), source);
     assert_eq!(inventory(&fixture.target), target);
 }
+
+#[rstest]
+#[case::positional_overlay_name(&["ov"])]
+#[case::overlay_option(&["--overlay", "ov"])]
+fn naming_only_an_overlay_restores_every_changed_file_of_it(#[case] selection: &[&str]) {
+    let fixture = Fixture::new();
+    fs::write(fixture.target.join("file"), "edited\n").unwrap();
+    fs::write(fixture.target.join("sub/file"), "edited\n").unwrap();
+    fs::remove_file(fixture.target.join("deleted")).unwrap();
+    fs::write(fixture.target.join("untracked"), "keep me\n").unwrap();
+    let mut command = fixture.command("restore");
+    checked(command.args(selection).output().unwrap());
+    assert_eq!(fs::read(fixture.target.join("file")).unwrap(), b"HEAD\n");
+    assert_eq!(
+        fs::read(fixture.target.join("sub/file")).unwrap(),
+        b"historical\n"
+    );
+    assert_eq!(
+        fs::read(fixture.target.join("deleted")).unwrap(),
+        b"historical\n"
+    );
+    assert_eq!(
+        fs::read(fixture.target.join("untracked")).unwrap(),
+        b"keep me\n"
+    );
+}
+
+#[test]
+fn restore_without_an_overlay_or_files_refuses_to_guess_what_to_discard() {
+    let fixture = Fixture::new();
+    fs::write(fixture.target.join("file"), "edited\n").unwrap();
+    let output = fixture
+        .command("restore")
+        .current_dir(&fixture.target)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(fs::read(fixture.target.join("file")).unwrap(), b"edited\n");
+}
+
+#[test]
+fn a_checkout_root_operand_is_rejected_with_advice_naming_the_overlay() {
+    let fixture = Fixture::new();
+    fs::write(fixture.target.join("file"), "edited\n").unwrap();
+    let mut command = fixture.command("restore");
+    let output = command
+        .args(["--overlay", "ov"])
+        .arg(&fixture.target)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("checkout root"), "{stderr}");
+    assert_eq!(fs::read(fixture.target.join("file")).unwrap(), b"edited\n");
+}
+
+#[test]
+fn restoring_an_overlay_with_no_differences_reports_that_nothing_needs_restoring() {
+    let fixture = Fixture::new();
+    let target = inventory(&fixture.target);
+    let mut command = fixture.command("restore");
+    let output = checked(command.arg("ov").output().unwrap());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("Nothing to restore"), "{text}");
+    assert_eq!(inventory(&fixture.target), target);
+}
+
+#[test]
+fn an_overlay_wide_dry_run_lists_only_the_files_that_differ() {
+    let fixture = Fixture::new();
+    fs::write(fixture.target.join("file"), "edited\n").unwrap();
+    let mut command = fixture.command("restore");
+    let output = checked(command.args(["ov", "--dry-run"]).output().unwrap());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("file"), "{text}");
+    assert!(!text.contains("literal[1]"), "{text}");
+    assert!(!text.contains("sub/file"), "{text}");
+    assert_eq!(fs::read(fixture.target.join("file")).unwrap(), b"edited\n");
+}
+
+#[test]
+fn an_overlay_wide_staged_restore_unstages_only_the_staged_files() {
+    let fixture = Fixture::new();
+    fs::write(fixture.source.join("ov/file"), "index\n").unwrap();
+    fixture.git(&["add", "ov/file"]);
+    fs::write(fixture.target.join("sub/file"), "worktree only\n").unwrap();
+    let mut command = fixture.command("restore");
+    checked(command.args(["ov", "--staged"]).output().unwrap());
+    assert_eq!(fixture.git(&["show", ":ov/file"]).stdout, b"HEAD\n");
+    assert_eq!(
+        fs::read(fixture.target.join("sub/file")).unwrap(),
+        b"worktree only\n"
+    );
+}
