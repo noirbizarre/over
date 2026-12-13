@@ -6,7 +6,7 @@ use std::process::Command;
 
 use choisir::{ContextPosition, PromptLayout, Select, SelectItem};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use symlink::{remove_symlink_dir, remove_symlink_file, symlink_dir, symlink_file};
 
@@ -307,7 +307,8 @@ fn replace_file_with_policy(
     // through hard links to unrelated files. New files retain the process umask.
     let scratch = tempfile::tempdir_in(parent)?;
     let prepared = scratch.path().join("content");
-    fs::write(&prepared, data)?;
+    fs::write(&prepared, data)
+        .with_context(|| format!("cannot write {}", std::path::Path::new(&prepared).display()))?;
     let current = existing.as_ref().map_or_else(
         || fs::metadata(&prepared).map(|m| m.permissions()),
         |m| Ok(m.permissions()),
@@ -320,18 +321,35 @@ fn replace_file_with_policy(
         clone_linux_metadata(target, &prepared, metadata, desired)
             .with_context(|| format!("failed to preserve metadata for '{}'", target.display()))?;
     } else {
-        fs::set_permissions(&prepared, desired)?;
+        fs::set_permissions(&prepared, desired).with_context(|| {
+            format!(
+                "cannot set permissions on {}",
+                std::path::Path::new(&prepared).display()
+            )
+        })?;
     }
     #[cfg(not(target_os = "linux"))]
-    fs::set_permissions(&prepared, desired)?;
-    fs::rename(&prepared, target)?;
+    fs::set_permissions(&prepared, desired).with_context(|| {
+        format!(
+            "cannot set permissions on {}",
+            std::path::Path::new(&prepared).display()
+        )
+    })?;
+    fs::rename(&prepared, target).with_context(|| {
+        format!(
+            "cannot rename {} to {}",
+            std::path::Path::new(&prepared).display(),
+            std::path::Path::new(&target).display()
+        )
+    })?;
     Ok(())
 }
 
 /// Metadata repair may detach a readonly inode without authorizing a content write.
 #[cfg(unix)]
 pub(crate) fn detach_for_metadata(path: &Path) -> Result<()> {
-    let bytes = fs::read(path)?;
+    let bytes = fs::read(path)
+        .with_context(|| format!("cannot read {}", std::path::Path::new(&path).display()))?;
     replace_file_with_policy(
         path,
         bytes,
@@ -375,7 +393,12 @@ pub(crate) fn clone_linux_metadata(
     if temporary.uid() != original.uid() || temporary.gid() != original.gid() {
         chown(prepared, Some(original.uid()), Some(original.gid()))?;
     }
-    fs::set_permissions(prepared, original.permissions())?;
+    fs::set_permissions(prepared, original.permissions()).with_context(|| {
+        format!(
+            "cannot set permissions on {}",
+            std::path::Path::new(&prepared).display()
+        )
+    })?;
     // The scratch directory can inherit ACLs/security labels from its parent;
     // replacing a file must not accidentally add those to its existing policy.
     for name in attributes(prepared)?.keys() {
@@ -389,7 +412,12 @@ pub(crate) fn clone_linux_metadata(
     let mode_changed = desired.mode() & 0o7777 != original.permissions().mode() & 0o7777;
     if mode_changed {
         // An explicitly requested mode may intentionally change the ACL mask.
-        fs::set_permissions(prepared, desired.clone())?;
+        fs::set_permissions(prepared, desired.clone()).with_context(|| {
+            format!(
+                "cannot set permissions on {}",
+                std::path::Path::new(&prepared).display()
+            )
+        })?;
     }
     let cloned = fs::metadata(prepared)?;
     anyhow::ensure!(
@@ -450,7 +478,13 @@ fn absorb_file(source: &Path, target: &Path) -> Result<()> {
         .parent()
         .ok_or_else(|| anyhow::anyhow!("source has no parent"))?;
     let prepared = tempfile::NamedTempFile::new_in(parent)?;
-    fs::copy(target, prepared.path())?;
+    fs::copy(target, prepared.path()).with_context(|| {
+        format!(
+            "cannot copy {} to {}",
+            std::path::Path::new(&target).display(),
+            std::path::Path::new(&prepared.path()).display()
+        )
+    })?;
     prepared.persist(source).map_err(|error| error.error)?;
     Ok(())
 }
@@ -467,7 +501,13 @@ fn absorb_dir(source: &Path, target: &Path) -> Result<()> {
     let backup = scratch.path().join("original");
     let had_source = source.exists();
     if had_source {
-        fs::rename(source, &backup)?;
+        fs::rename(source, &backup).with_context(|| {
+            format!(
+                "cannot rename {} to {}",
+                std::path::Path::new(&source).display(),
+                std::path::Path::new(&backup).display()
+            )
+        })?;
     }
     if let Err(error) = fs::rename(&prepared, source) {
         if had_source && let Err(restore) = fs::rename(&backup, source) {
@@ -496,7 +536,12 @@ fn validate_absorb(source: &Path, target: &Path) -> Result<()> {
 
 /// Recursively copy a directory tree from `source` to `target`.
 fn copy_dir_recursive(source: &Path, target: &Path) -> Result<()> {
-    fs::create_dir_all(target)?;
+    fs::create_dir_all(target).with_context(|| {
+        format!(
+            "cannot create directory {}",
+            std::path::Path::new(&target).display()
+        )
+    })?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let source_path = entry.path();
@@ -512,7 +557,13 @@ fn copy_dir_recursive(source: &Path, target: &Path) -> Result<()> {
         } else if entry.file_type()?.is_dir() {
             copy_dir_recursive(&source_path, &target_path)?;
         } else {
-            fs::copy(&source_path, &target_path)?;
+            fs::copy(&source_path, &target_path).with_context(|| {
+                format!(
+                    "cannot copy {} to {}",
+                    std::path::Path::new(&source_path).display(),
+                    std::path::Path::new(&target_path).display()
+                )
+            })?;
         }
     }
     Ok(())
@@ -533,9 +584,13 @@ pub(crate) fn remove_target(target: &Path) -> Result<()> {
             remove_symlink_file(target)?;
         }
     } else if target.is_dir() {
-        fs::remove_dir_all(target)?;
+        fs::remove_dir_all(target).with_context(|| {
+            format!("cannot remove {}", std::path::Path::new(&target).display())
+        })?;
     } else {
-        fs::remove_file(target)?;
+        fs::remove_file(target).with_context(|| {
+            format!("cannot remove {}", std::path::Path::new(&target).display())
+        })?;
     }
     Ok(())
 }
@@ -891,7 +946,7 @@ pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
         tokio::task::spawn_blocking(move || -> Result<()> {
             if target.exists() {
                 // Overwriting different overlay content would silently discard it.
-                if fs::read(&file)? == fs::read(&target)? {
+                if fs::read(&file).with_context(|| format!("cannot read {}", std::path::Path::new(&file).display()))? == fs::read(&target).with_context(|| format!("cannot read {}", std::path::Path::new(&target).display()))? {
                     return Ok(());
                 }
                 anyhow::ensure!(
@@ -904,7 +959,7 @@ pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
                 create_dir_all(parent)?;
             }
             // fs::copy keeps the permission bits, which the checkout records later.
-            fs::copy(&file, &target)?;
+            fs::copy(&file, &target).with_context(|| format!("cannot copy {} to {}", std::path::Path::new(&file).display(), std::path::Path::new(&target).display()))?;
             Ok(())
         })
         .await??;
@@ -1146,12 +1201,21 @@ impl Action for SetPermissions {
                 if metadata.nlink() > 1 {
                     replace_file_with_policy(
                         &path,
-                        fs::read(&path)?,
+                        fs::read(&path).with_context(|| {
+                            format!("cannot read {}", std::path::Path::new(&path).display())
+                        })?,
                         |_| fs::Permissions::from_mode(mode),
                         PreparationPolicy::PermissionRepair,
                     )?;
                 } else {
-                    fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+                    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).with_context(
+                        || {
+                            format!(
+                                "cannot set permissions on {}",
+                                std::path::Path::new(&path).display()
+                            )
+                        },
+                    )?;
                 }
                 Ok(())
             })

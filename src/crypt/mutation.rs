@@ -128,14 +128,25 @@ impl CaseRename {
         );
         // The intermediate spelling forces a real rename on case-folding filesystems
         // and keeps the original file's ACLs and other access metadata intact.
-        fs::rename(&self.source, &self.temporary)?;
+        fs::rename(&self.source, &self.temporary).with_context(|| {
+            format!(
+                "cannot rename {} to {}",
+                std::path::Path::new(&self.source).display(),
+                std::path::Path::new(&self.temporary).display()
+            )
+        })?;
         sync_parent(&self.source)?;
         transaction::worktree_write(&self.temporary, &self.after, None)?;
         // A newly occupied destination must fail rather than overwrite another
         // writer's value between validation and publication.
         fs::hard_link(&self.temporary, &self.destination)?;
         sync_parent(&self.source)?;
-        fs::remove_file(&self.temporary)?;
+        fs::remove_file(&self.temporary).with_context(|| {
+            format!(
+                "cannot remove {}",
+                std::path::Path::new(&self.temporary).display()
+            )
+        })?;
         sync_parent(&self.source)
     }
 
@@ -143,17 +154,34 @@ impl CaseRename {
         let current = self.validate()?;
         if current != self.source {
             if current == self.temporary && exact_exists(&self.destination)? {
-                fs::remove_file(&self.destination)?;
+                fs::remove_file(&self.destination).with_context(|| {
+                    format!(
+                        "cannot remove {}",
+                        std::path::Path::new(&self.destination).display()
+                    )
+                })?;
                 sync_parent(&self.source)?;
             }
             if current != self.temporary {
-                fs::rename(current, &self.temporary)?;
+                fs::rename(&current, &self.temporary).with_context(|| {
+                    format!(
+                        "cannot rename {} to {}",
+                        std::path::Path::new(&current).display(),
+                        std::path::Path::new(&self.temporary).display()
+                    )
+                })?;
                 sync_parent(&self.source)?;
             }
             if optional(&self.temporary)?.as_ref() != Some(&self.before) {
                 transaction::worktree_write(&self.temporary, &self.before, None)?;
             }
-            fs::rename(&self.temporary, &self.source)?;
+            fs::rename(&self.temporary, &self.source).with_context(|| {
+                format!(
+                    "cannot rename {} to {}",
+                    std::path::Path::new(&self.temporary).display(),
+                    std::path::Path::new(&self.source).display()
+                )
+            })?;
             sync_parent(&self.source)?;
         }
         Ok(())
@@ -290,7 +318,12 @@ impl LocalObservation {
         let mut observation = Self {
             directory: repo.path().canonicalize()?,
             root: access::root(repo)?.to_path_buf(),
-            head: fs::read(repo.path().join("HEAD"))?,
+            head: fs::read(repo.path().join("HEAD")).with_context(|| {
+                format!(
+                    "cannot read {}",
+                    std::path::Path::new(&repo.path().join("HEAD")).display()
+                )
+            })?,
             parent: parent(repo)?,
             metadata: access_storage::worktree(repo)?,
             observed: SensitiveFiles::default(),
@@ -356,7 +389,11 @@ impl LocalObservation {
     fn validate(&self) -> Result<()> {
         let repo = Repository::open(&self.directory)?;
         ensure!(
-            fs::read(self.directory.join("HEAD"))? == self.head && parent(&repo)? == self.parent,
+            fs::read(self.directory.join("HEAD")).with_context(|| format!(
+                "cannot read {}",
+                std::path::Path::new(&self.directory.join("HEAD")).display()
+            ))? == self.head
+                && parent(&repo)? == self.parent,
             "participating worktree HEAD changed during rotation preparation"
         );
         ensure!(
@@ -399,7 +436,9 @@ fn optional(path: &Path) -> Result<Option<Vec<u8>>> {
                 metadata.is_file() && !metadata.is_symlink(),
                 "mutation paths must be real regular files"
             );
-            Ok(Some(fs::read(path)?))
+            Ok(Some(fs::read(path).with_context(|| {
+                format!("cannot read {}", std::path::Path::new(&path).display())
+            })?))
         }
         Err(error)
             if matches!(
@@ -440,7 +479,12 @@ impl Mutation {
             "finish the current Git operation before changing encrypted state"
         );
         let root = access::root(repo)?;
-        let head = fs::read(repo.path().join("HEAD"))?;
+        let head = fs::read(repo.path().join("HEAD")).with_context(|| {
+            format!(
+                "cannot read {}",
+                std::path::Path::new(&repo.path().join("HEAD")).display()
+            )
+        })?;
         let parent = parent(repo)?;
         let base = match parent {
             Some(oid) => repo.find_commit(oid)?.tree()?,
@@ -809,7 +853,11 @@ impl Mutation {
             ancestry.verify()?;
         }
         ensure!(
-            fs::read(repo.path().join("HEAD"))? == self.head && parent(repo)? == self.parent,
+            fs::read(repo.path().join("HEAD")).with_context(|| format!(
+                "cannot read {}",
+                std::path::Path::new(&repo.path().join("HEAD")).display()
+            ))? == self.head
+                && parent(repo)? == self.parent,
             "HEAD changed while preparing mutation; retry"
         );
         ensure!(
@@ -853,7 +901,10 @@ impl Mutation {
         }
         for (path, (head, old)) in &self.heads {
             ensure!(
-                fs::read(path.join("HEAD"))? == *head
+                fs::read(path.join("HEAD")).with_context(|| format!(
+                    "cannot read {}",
+                    std::path::Path::new(&path.join("HEAD")).display()
+                ))? == *head
                     && parent(&Repository::open(path)?)?.map(|oid| oid.to_string()) == *old,
                 "participating worktree HEAD changed"
             );
@@ -975,7 +1026,13 @@ impl Mutation {
                 rename.publish()?;
             }
             for shape in &journal.shapes {
-                fs::rename(&shape.source, &shape.backup)?;
+                fs::rename(&shape.source, &shape.backup).with_context(|| {
+                    format!(
+                        "cannot rename {} to {}",
+                        std::path::Path::new(&shape.source).display(),
+                        std::path::Path::new(&shape.backup).display()
+                    )
+                })?;
                 #[cfg(unix)]
                 {
                     File::open(
@@ -999,7 +1056,9 @@ impl Mutation {
                         transaction::worktree_write(path, bytes, None)?;
                     }
                 } else if path.try_exists()? {
-                    fs::remove_file(path)?;
+                    fs::remove_file(path).with_context(|| {
+                        format!("cannot remove {}", std::path::Path::new(&path).display())
+                    })?;
                 }
             }
             drop(guard);
@@ -1099,7 +1158,15 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
             <= (super::format::MAX_BYTES + super::format::HEADER_LEN + 16) as u64,
         "mutation journal exceeds the supported size limit"
     );
-    let plaintext = key.decrypt(&fs::read(&journal_path)?, 1)?;
+    let plaintext = key.decrypt(
+        &fs::read(&journal_path).with_context(|| {
+            format!(
+                "cannot read {}",
+                std::path::Path::new(&journal_path).display()
+            )
+        })?,
+        1,
+    )?;
     let mut journal: Journal =
         serde_json::from_slice(&plaintext).context("invalid mutation journal")?;
     ensure!(
@@ -1123,7 +1190,9 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
                 current == *token,
                 "index is locked by another writer; inspect that process before recovery"
             );
-            fs::remove_file(path)?;
+            fs::remove_file(path).with_context(|| {
+                format!("cannot remove {}", std::path::Path::new(&path).display())
+            })?;
             #[cfg(unix)]
             File::open(path.parent().context("index lock has no parent")?)?.sync_all()?;
         }
@@ -1133,7 +1202,10 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
             continue;
         }
         ensure!(
-            fs::read(path.join("HEAD"))? == *head
+            fs::read(path.join("HEAD")).with_context(|| format!(
+                "cannot read {}",
+                std::path::Path::new(&path.join("HEAD")).display()
+            ))? == *head
                 && parent(&Repository::open(path)?)?.map(|oid| oid.to_string()) == *old,
             "participating worktree changed before recovery"
         );
@@ -1157,7 +1229,10 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
         }
     } else {
         ensure!(
-            fs::read(journal.origin.join("HEAD"))? == journal.head
+            fs::read(journal.origin.join("HEAD")).with_context(|| format!(
+                "cannot read {}",
+                std::path::Path::new(&journal.origin.join("HEAD")).display()
+            ))? == journal.head
                 && parent(&origin)?.map(|oid| oid.to_string()) == journal.parent,
             "HEAD changed before recovery; preserve that branch first"
         );
@@ -1299,11 +1374,22 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
             }
             if shape.source.try_exists()? {
                 for child in children(&shape.source)?.keys() {
-                    fs::remove_file(shape.source.join(child))?;
+                    fs::remove_file(shape.source.join(child)).with_context(|| {
+                        format!(
+                            "cannot remove {}",
+                            std::path::Path::new(&shape.source.join(child)).display()
+                        )
+                    })?;
                 }
                 fs::remove_dir(&shape.source)?;
             }
-            fs::rename(&shape.backup, &shape.source)?;
+            fs::rename(&shape.backup, &shape.source).with_context(|| {
+                format!(
+                    "cannot rename {} to {}",
+                    std::path::Path::new(&shape.backup).display(),
+                    std::path::Path::new(&shape.source).display()
+                )
+            })?;
         }
         for rename in &journal.renames {
             rename.restore()?;
@@ -1325,10 +1411,19 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
                 #[cfg(unix)]
                 if let Some(mode) = old.mode {
                     use std::os::unix::fs::PermissionsExt as _;
-                    fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+                    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).with_context(
+                        || {
+                            format!(
+                                "cannot set permissions on {}",
+                                std::path::Path::new(&path).display()
+                            )
+                        },
+                    )?;
                 }
             } else if path.try_exists()? {
-                fs::remove_file(path)?;
+                fs::remove_file(&path).with_context(|| {
+                    format!("cannot remove {}", std::path::Path::new(&path).display())
+                })?;
             }
         }
         journal
@@ -1346,10 +1441,20 @@ pub(crate) fn recover_locked(repo: &Repository) -> Result<()> {
             }
         }
     }
-    fs::remove_file(directory.join(JOURNAL))?;
+    fs::remove_file(directory.join(JOURNAL)).with_context(|| {
+        format!(
+            "cannot remove {}",
+            std::path::Path::new(&directory.join(JOURNAL)).display()
+        )
+    })?;
     #[cfg(unix)]
     File::open(&directory)?.sync_all()?;
-    fs::remove_file(key_path)?;
+    fs::remove_file(&key_path).with_context(|| {
+        format!(
+            "cannot remove {}",
+            std::path::Path::new(&key_path).display()
+        )
+    })?;
     #[cfg(unix)]
     File::open(&directory)?.sync_all()?;
     Ok(())
@@ -1363,7 +1468,8 @@ pub(crate) fn cleanup_orphan(repo: &Repository) -> Result<()> {
             fs::metadata(&path)?.len() == 96,
             "unexpected pending mutation key"
         );
-        fs::remove_file(path)?;
+        fs::remove_file(&path)
+            .with_context(|| format!("cannot remove {}", std::path::Path::new(&path).display()))?;
     }
     Ok(())
 }

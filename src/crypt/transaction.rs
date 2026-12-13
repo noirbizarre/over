@@ -71,7 +71,12 @@ pub(crate) fn worktree_write(path: &Path, bytes: &[u8], git_mode: Option<u32>) -
         Err(error) => return Err(error.into()),
     };
     let parent = path.parent().context("worktree path has no parent")?;
-    fs::create_dir_all(parent)?;
+    fs::create_dir_all(parent).with_context(|| {
+        format!(
+            "cannot create directory {}",
+            std::path::Path::new(&parent).display()
+        )
+    })?;
     let directory = tempfile::tempdir_in(parent)?;
     #[cfg(windows)]
     access::windows_acl(directory.path(), true)?;
@@ -116,7 +121,13 @@ pub(crate) fn worktree_write(path: &Path, bytes: &[u8], git_mode: Option<u32>) -
     let _ = git_mode;
     output.sync_all()?;
     drop(output);
-    fs::rename(&prepared, path)?;
+    fs::rename(&prepared, path).with_context(|| {
+        format!(
+            "cannot rename {} to {}",
+            std::path::Path::new(&prepared).display(),
+            std::path::Path::new(&path).display()
+        )
+    })?;
     #[cfg(unix)]
     fs::File::open(parent)?.sync_all()?;
     Ok(())
@@ -221,7 +232,9 @@ impl FileTransaction {
             if let Some((bytes, mode)) = update {
                 worktree_write(path, bytes, Some(*mode))?;
             } else if path.try_exists()? {
-                fs::remove_file(path)?;
+                fs::remove_file(path).with_context(|| {
+                    format!("cannot remove {}", std::path::Path::new(&path).display())
+                })?;
             }
         }
         Ok(())

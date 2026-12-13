@@ -178,9 +178,12 @@ pub fn repository(cli: &super::CLI) -> Result<git2::Repository> {
     if cli.home.is_some() || std::env::var_os("OVER_HOME").is_some() {
         Ok(git2::Repository::discover(cli.resolve_home()?)?)
     } else {
-        git2::Repository::discover(".")
-            .or_else(|_| git2::Repository::discover(cli.resolve_home().unwrap_or_default()))
-            .map_err(Into::into)
+        match git2::Repository::discover(".") {
+            Ok(repo) => Ok(repo),
+            // Resolve the home only now, and report a failure to resolve it instead of
+            // searching from an empty path and hiding why discovery failed.
+            Err(_) => Ok(git2::Repository::discover(cli.resolve_home()?)?),
+        }
     }
 }
 

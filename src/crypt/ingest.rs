@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 
 pub(crate) struct Ingestion {
     moves: Vec<(PathBuf, PathBuf, zeroize::Zeroizing<Vec<u8>>)>,
@@ -62,12 +62,23 @@ impl Ingestion {
                 "ingestion input changed; retry"
             );
             if let Some(parent) = source.parent() {
-                fs::create_dir_all(parent)?;
+                fs::create_dir_all(parent).with_context(|| {
+                    format!(
+                        "cannot create directory {}",
+                        std::path::Path::new(&parent).display()
+                    )
+                })?;
             }
             if source.try_exists()? {
                 anyhow::bail!("source appeared during ingestion; preserve it and retry");
             }
-            fs::rename(input, source)?;
+            fs::rename(input, source).with_context(|| {
+                format!(
+                    "cannot rename {} to {}",
+                    std::path::Path::new(&input).display(),
+                    std::path::Path::new(&source).display()
+                )
+            })?;
             symlink::symlink_file(source, input)?;
         }
         Ok(())

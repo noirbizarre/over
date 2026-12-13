@@ -421,17 +421,22 @@ Interactive approval requires terminal stdin and stderr; use each command's
 `--yes` flag for explicit approval in scripts. Recovery-key safeguards still apply.
 
 ```text
-over user list
-over user show <user>
-over user add <user> [<name>] [--recipient <age-recipient> | --identity-output <path> | --passphrase]
-over user key list <user>
-over user key add <user> [<name>] [--recipient <age-recipient> | --identity-output <path> | --passphrase]
+over user list [--json]
+over user show <user> [--json]
+over user add <user> [<name>] [KEY-OPTIONS]
+over user key list <user> [--json]
+over user key add <user> [<name>] [KEY-OPTIONS]
 over user key detach <user> <key>
 over user key revoke <user> <key>
 over user revoke <user>
 over user delete <user>
 over key rotate
 ```
+
+`KEY-OPTIONS` are the options for adding a key: `--name`, `--name-prefix`,
+`--recipient`, `--recipients-file`, `--identity-output`, `--x25519` and
+`--passphrase`. See [`over user`](../commands/user.md#add-a-user-or-key) for
+what each one does and which ones conflict.
 
 `user key detach` and `user key revoke` also accept a combined `<user>/<key>`
 reference, for example `over user key revoke alice/laptop`.

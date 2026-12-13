@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use choisir::{DefaultDisplay, PromptLayout, SearchMode};
 use clap::Args;
 use config::{Config, File, FileFormat};
@@ -130,7 +130,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     // Create the overlay directory
     if !args.dry_run {
-        fs::create_dir_all(&overlay_root)?;
+        fs::create_dir_all(&overlay_root).with_context(|| {
+            format!(
+                "cannot create directory {}",
+                std::path::Path::new(&overlay_root).display()
+            )
+        })?;
     }
     ui::info(format!(
         "{} {} {}",
@@ -148,7 +153,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .ok();
         ui::literal(&content).ok();
     } else {
-        fs::write(&descriptor, &content)?;
+        fs::write(&descriptor, &content).with_context(|| {
+            format!(
+                "cannot write {}",
+                std::path::Path::new(&descriptor).display()
+            )
+        })?;
     }
 
     // Absorb selected files/directories
