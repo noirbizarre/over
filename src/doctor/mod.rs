@@ -13,8 +13,8 @@
 //! sign of a deployment are not inspected unless an applied overlay uses them
 //! (ADR-034); `--refresh` inspects all of them and rewrites that list.
 //!
-//! Summary rows are distinct from unique findings, so a shared dependency can
-//! affect several compositions without inflating the warning/error totals.
+//! Each finding is reported on the overlay that owns it. An overlay that uses a
+//! broken overlay is not listed for it, because only the broken overlay can be fixed.
 
 pub mod checks;
 
@@ -422,25 +422,25 @@ fn inspect_candidate(
         cache,
         crate::status::overlay::InspectionMode::Health,
     );
-    let mut owners = BTreeSet::from([overlay.name.clone()]);
     // An overlay whose state cannot be read is kept: hiding it would hide the failure.
     let mut deployed = true;
     let runtime = match snapshot {
         Ok(snapshot) => {
-            if !opts.no_uses {
-                owners.extend(snapshot.dependencies.iter().map(|item| item.name.clone()));
-            }
             if let Ok(health) = &snapshot.health {
                 deployed = is_deployed(health, &overlay.name);
             }
-            snapshot.health.map(|health| health.health_issues())
+            snapshot
+                .health
+                .map(|health| own_issues(health.health_issues(), &overlay.name))
         }
         Err(error) => Err(error),
     };
+    // Only the overlay's own findings: a broken dependency is reported on its own row,
+    // because there is nothing to fix in the overlay that uses it.
     let static_findings: Vec<_> = config
         .diagnostics
         .iter()
-        .filter(|diagnostic| owners.contains(&diagnostic.overlay))
+        .filter(|diagnostic| diagnostic.overlay == overlay.name)
         .collect();
     let static_errors = static_findings
         .iter()
@@ -469,6 +469,20 @@ fn inspect_candidate(
         static_warnings,
         issues,
     }
+}
+
+/// Keep the issues that belong to `overlay`. Issues from the overlays it uses are
+/// dropped so that they are reported only against their own overlay. An issue with
+/// no owner cannot be placed elsewhere, so it stays with the inspected overlay.
+fn own_issues(
+    issues: Vec<(String, RuntimeSeverity, Option<String>)>,
+    overlay: &str,
+) -> Vec<(String, RuntimeSeverity)> {
+    issues
+        .into_iter()
+        .filter(|(_, _, owner)| owner.as_deref().is_none_or(|owner| owner == overlay))
+        .map(|(key, severity, _)| (key, severity))
+        .collect()
 }
 
 /// The overlay's own entries, for choosing a witness. `None` when they cannot be
@@ -595,6 +609,24 @@ mod tests {
     }
     fn err(line: &str) -> Finding {
         Finding::error(line)
+    }
+
+    #[test]
+    fn issues_of_used_overlays_are_not_counted_for_the_overlay_using_them() {
+        let issues = vec![
+            ("own".to_string(), RuntimeSeverity::Error, Some("a".into())),
+            (
+                "dependency".to_string(),
+                RuntimeSeverity::Warning,
+                Some("b".into()),
+            ),
+            ("unowned".to_string(), RuntimeSeverity::Error, None),
+        ];
+        let kept: Vec<_> = own_issues(issues, "a")
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(kept, ["own", "unowned"]);
     }
 
     #[test]

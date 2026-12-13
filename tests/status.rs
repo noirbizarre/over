@@ -114,7 +114,7 @@ fn globally_ignored_overlay_files_need_no_managed_exclusion_in_status_or_doctor(
 }
 
 #[test]
-fn doctor_marks_every_affected_composition_but_counts_a_shared_problem_once() {
+fn doctor_reports_a_shared_problem_only_on_the_overlay_that_owns_it() {
     let temp = TempDir::new().unwrap();
     let source = temp.path().join("source");
     let root = temp.path().join("home");
@@ -143,8 +143,9 @@ fn doctor_marks_every_affected_composition_but_counts_a_shared_problem_once() {
         .env("XDG_STATE_HOME", temp.path().join("state"))
         .assert()
         .success()
-        .stdout(contains("alpha: ⚠ 1 warning(s)"))
-        .stdout(contains("beta: ⚠ 1 warning(s)"))
+        // Nothing can be fixed in the overlays that use it, so they are not listed.
+        .stdout(contains("alpha: ").not())
+        .stdout(contains("beta: ").not())
         .stdout(contains("shared: ⚠ 1 warning(s)"))
         .stdout(contains("1 warning found"));
 }
