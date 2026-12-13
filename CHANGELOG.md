@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.3](https://github.com/noirbizarre/over/compare/0.15.2..0.15.3) - 2026-12-13
+
+### 🐛 Bug Fixes
+
+- **restore** List the files to restore before asking for approval ([#489](https://github.com/noirbizarre/over/issues/489)) - ([a4187a2](https://github.com/noirbizarre/over/commit/a4187a2fc664ae484eb2f70c02a7b690578a2ce9))
+
+### 🏗️ Build
+
+- **deps** Bump walkdir from 2.5.1 to 3.1.0 ([#487](https://github.com/noirbizarre/over/issues/487)) - ([bfd2a3b](https://github.com/noirbizarre/over/commit/bfd2a3b9b049a25386dbf48b6effa91d1882cb1c))
+- **deps** Bump the rust-dependencies group with 7 updates ([#485](https://github.com/noirbizarre/over/issues/485)) - ([132b129](https://github.com/noirbizarre/over/commit/132b1295182f97ff67a3fe409dbb41c34c69895a))
+- **deps** Bump jsonschema from 0.64.1 to 0.65.0 ([#486](https://github.com/noirbizarre/over/issues/486)) - ([7075aa8](https://github.com/noirbizarre/over/commit/7075aa86332bdc6ecb38f8491a523dbb275a906d))
+- **deps** Bump noyalib from 0.0.64 to 0.0.65 ([#488](https://github.com/noirbizarre/over/issues/488)) - ([19da9ec](https://github.com/noirbizarre/over/commit/19da9ec451187d3ad5f09b26f96c8c27570c905f))
+
 ## [0.15.2](https://github.com/noirbizarre/over/compare/0.15.1..0.15.2) - 2026-12-13
 
 ### 🐛 Bug Fixes
