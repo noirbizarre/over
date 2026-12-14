@@ -280,8 +280,15 @@ async fn sync_local_deferred(
 
     if maintain_exclusions && !outcomes.iter().any(|item| item.outcome.needs_attention()) {
         let desired = desired.clone();
-        tokio::task::spawn_blocking(move || crate::git_exclude::reconcile_desired(&desired))
-            .await??;
+        // Piped input and --no-prompt must never answer a question that deletes a file.
+        let interactive = !opts.no_prompt
+            && std::io::IsTerminal::is_terminal(&std::io::stdin())
+            && std::io::IsTerminal::is_terminal(&std::io::stderr());
+        tokio::task::spawn_blocking(move || {
+            let report = crate::git_exclude::reconcile_desired(&desired)?;
+            crate::git_exclude::tracked::offer_removal(&desired, &report, interactive)
+        })
+        .await??;
     }
     Ok(outcomes)
 }

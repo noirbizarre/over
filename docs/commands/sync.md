@@ -128,6 +128,10 @@ When targets are inside a host Git worktree, sync establishes managed
 protection if reconciliation fails, then reconciles the inventory after success.
 Malformed managed blocks must be repaired before syncing. Dry-run does not change
 exclusions, and unrelated neighboring files remain visible to host Git.
+When the host Git repository already tracks a managed file, an interactive sync
+asks, once per path, whether to remove the file from the overlay (default: no);
+see [files tracked by Git and managed by over](status.md#files-tracked-by-git-and-managed-by-over).
+`--no-prompt` or a non-interactive run only warns.
 Known generated conflicts require attention and a nonzero exit status in both
 dry-run and real sync; preview still preserves files, Git objects/refs, and state.
 

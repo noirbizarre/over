@@ -98,8 +98,11 @@ Options:
   target are added to that repository's `.git/info/exclude`, in a block
   scoped to the applied overlay, so its own `git status` stops listing them
   as untracked. Skipped on `--dry-run`; a path already tracked by that
-  repository is never excluded. See [`over status`](status.md#git-configuration)
-  for missing effective protection, tracked conflicts and malformed markers.
+  repository is never excluded. In an interactive terminal, apply asks for each
+  such path whether to remove the file from the overlay; see
+  [files tracked by Git and managed by over](status.md#files-tracked-by-git-and-managed-by-over).
+  See [`over status`](status.md#git-configuration)
+  for missing effective protection and malformed markers.
   Linked worktrees share this file but maintain separate overlay contributions,
   so applying or unapplying one worktree preserves the others. Older unscoped
   overlay blocks are retained when migrating because their worktree ownership

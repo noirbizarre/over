@@ -858,15 +858,30 @@ fn render_health(health: &Result<Report>, verbose: bool, lines: &mut Vec<String>
                     }
                 }
             }
-            if !report.git_configuration().is_empty() {
+            // A file that Git and an overlay both track is a conflict between two
+            // owners, not a missing Git setting, so it gets its own section.
+            let (conflicts, configuration): (Vec<_>, Vec<_>) = report
+                .git_configuration()
+                .iter()
+                .cloned()
+                .partition(|issue| {
+                    issue.kind == crate::status::configuration::Kind::TrackedConflict
+                });
+            if !conflicts.is_empty() {
+                lines.push(format!(
+                    "{} {}",
+                    emojis::warning(),
+                    style::heading("Tracked by Git and managed by over:")
+                ));
+                lines.push(crate::status::configuration::grouped(&conflicts));
+            }
+            if !configuration.is_empty() {
                 lines.push(format!(
                     "{} {}",
                     emojis::LINK,
                     style::heading("Git configuration:")
                 ));
-                lines.push(crate::status::configuration::grouped(
-                    report.git_configuration(),
-                ));
+                lines.push(crate::status::configuration::grouped(&configuration));
             }
         }
         Err(error) => {

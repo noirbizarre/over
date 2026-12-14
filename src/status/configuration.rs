@@ -22,7 +22,9 @@ pub enum Severity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Exclusion,
-    Tracked,
+    /// Git and an overlay both track the same file. It is not a configuration
+    /// prerequisite: it is two owners for one path, so it is reported on its own.
+    TrackedConflict,
     Malformed,
     Configuration,
     Association,
@@ -47,13 +49,25 @@ pub struct Issue {
 enum Detail {
     None,
     Missing(PathBuf),
-    Tracked(PathBuf),
+    TrackedConflict(PathBuf),
     Malformed,
     Inspection,
     Config { state: &'static str, key: String },
 }
 
 impl Detail {
+    /// What the user can do about the finding, when over can name a fix.
+    fn hint(&self) -> Option<String> {
+        match self {
+            Self::TrackedConflict(path) => Some(format!(
+                "Git and over both track this file, so an exclude entry cannot hide it. \
+                 Remove it from the overlay (apply and sync offer to), or untrack it with {}.",
+                style::command(format!("git rm --cached {}", path.display()))
+            )),
+            _ => None,
+        }
+    }
+
     fn render(&self, severity: style::Severity) -> String {
         let (glyph, heading, subject) = match self {
             Self::None => return String::new(),
@@ -62,9 +76,9 @@ impl Detail {
                 "exclude missing:".into(),
                 style::path(path.display()).to_string(),
             ),
-            Self::Tracked(path) => (
-                emojis::LOCK.to_string(),
-                "tracked:".into(),
+            Self::TrackedConflict(path) => (
+                emojis::warning().to_string(),
+                "tracked by Git and managed by over:".into(),
                 style::path(path.display()).to_string(),
             ),
             Self::Malformed => (
@@ -86,11 +100,20 @@ impl Detail {
                 style::key(key).to_string(),
             ),
         };
+        // The glyph alone does not say how serious a finding is, and doctor counts
+        // warnings and errors separately, so the row must name its severity too.
+        let label = style::severity(
+            match severity {
+                style::Severity::Error => "error:",
+                _ => "warning:",
+            },
+            severity,
+        );
         let heading = style::severity(heading, severity);
         if subject.is_empty() {
-            format!("{glyph} {heading}")
+            format!("{glyph} {label} {heading}")
         } else {
-            format!("{glyph} {heading} {subject}")
+            format!("{glyph} {label} {heading} {subject}")
         }
     }
 }
@@ -136,12 +159,18 @@ fn inspect_protection(desired: &DesiredTree) -> Result<Vec<Issue>> {
                 Detail::Missing as fn(PathBuf) -> Detail,
                 diagnosis.missing,
             ),
-            (Kind::Tracked, Detail::Tracked, diagnosis.tracked),
+            (
+                Kind::TrackedConflict,
+                Detail::TrackedConflict,
+                diagnosis.tracked,
+            ),
         ] {
             for path in paths {
                 issues.insert(Issue {
                     message: match kind {
-                        Kind::Tracked => format!("🔒 tracked: {}", path.display()),
+                        Kind::TrackedConflict => {
+                            format!("⚠ tracked by Git and managed by over: {}", path.display())
+                        }
                         _ => format!("✘ exclude missing: {}", path.display()),
                     },
                     detail: detail(path),
@@ -523,6 +552,9 @@ pub fn grouped(issues: &[Issue]) -> String {
                 Severity::Error => style::Severity::Error,
             };
             lines.push(format!("{indent}{}", issue.detail.render(severity)));
+            if let Some(hint) = issue.detail.hint() {
+                lines.push(format!("{indent}  {hint}"));
+            }
         }
     }
     lines.join("\n")
@@ -612,6 +644,43 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_tracked_file_is_a_conflict_named_as_a_warning_with_the_way_to_fix_it() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let repo = Repository::init(&root).unwrap();
+        fs::write(root.join("mise.toml"), "managed").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("mise.toml")).unwrap();
+        index.write().unwrap();
+
+        let issues = inspect(&artifacts(&root, &["mise.toml"])).unwrap();
+
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].kind, Kind::TrackedConflict);
+        assert_eq!(issues[0].severity, Severity::Warning);
+        let output = console::strip_ansi_codes(&grouped(&issues)).to_string();
+        assert!(output.contains("warning: tracked by Git and managed by over: mise.toml"));
+        assert!(output.contains("git rm --cached mise.toml"));
+        assert!(output.contains("Remove it from the overlay"));
+    }
+
+    #[test]
+    fn every_finding_row_names_its_severity() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        Repository::init(&root).unwrap();
+        fs::write(root.join("file"), "managed").unwrap();
+
+        let issues = inspect(&artifacts(&root, &["file"])).unwrap();
+
+        let output = console::strip_ansi_codes(&grouped(&issues)).to_string();
+        assert!(
+            output.contains("warning: exclude missing: file"),
+            "{output}"
+        );
+    }
+
     fn configuration(extra: &str) -> GitRepoConfig {
         toml::from_str(&format!("url = 'https://example.com/repo.git'\n{extra}")).unwrap()
     }
@@ -660,7 +729,7 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.detail == Detail::Tracked("tracked".into()))
+                .any(|issue| issue.detail == Detail::TrackedConflict("tracked".into()))
         );
         assert_eq!(fs::read(repo.path().join("index")).unwrap(), before);
         git_exclude::reconcile_desired(&desired).unwrap();
