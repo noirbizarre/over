@@ -151,22 +151,19 @@ pub async fn execute(
             args.dry_run, args.read_only, args.no_uses, args.install
         ))?;
     }
-    if cli.debug {
-        tracing::debug!(
-            dry_run = args.dry_run,
-            read_only = args.read_only,
-            "CLI args"
-        );
-    }
+    // Not guarded by --debug: the diagnostic file records debug events regardless.
+    tracing::debug!(
+        dry_run = args.dry_run,
+        read_only = args.read_only,
+        "CLI args"
+    );
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
     if args.read_only {
         crate::materialize::ephemeral::validate_source(&repo.root)?;
     }
-    if cli.debug {
-        tracing::debug!(root = %style::repository(repo.root.display()).for_stderr(), "repository");
-    }
+    tracing::debug!(root = %style::repository(repo.root.display()).for_stderr(), "repository");
 
     let root = args
         .root
@@ -269,14 +266,13 @@ pub async fn execute(
             .collect()
     })
     .await??;
-    if cli.debug {
-        let names = overlays
-            .iter()
-            .map(|overlay| style::overlay(&overlay.name).for_stderr().to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        tracing::debug!(overlays = %names, "resolved overlays");
-    }
+    // Not guarded by --debug: the diagnostic file records debug events regardless.
+    let names = overlays
+        .iter()
+        .map(|overlay| style::overlay(&overlay.name).for_stderr().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    tracing::debug!(overlays = %names, "resolved overlays");
 
     let ctx = ctx.resolve_data_many(&overlays)?;
 
