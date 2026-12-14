@@ -780,12 +780,18 @@ impl Overlay {
         // it only ever touches `over`'s own marker block, never the
         // repo's tracked state.
         if !ctx.dry_run {
-            git_exclude::reconcile_applied(&desired, false).with_context(|| {
+            let report = git_exclude::reconcile_applied(&desired, false).with_context(|| {
                 format!(
                     "failed to reconcile git excludes for overlay '{}'",
                     self.name
                 )
             })?;
+            // A read-only source cannot lose a file, so it is never offered.
+            git_exclude::tracked::offer_removal(
+                &desired,
+                &report,
+                !ctx.source_read_only && actions::git::layout::can_prompt(ctx),
+            )?;
         }
 
         Ok(())

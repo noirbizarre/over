@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use git2::Repository;
 
+pub mod tracked;
+
 use crate::actions::partial::{self, BlockState};
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
 use crate::materialize::virtual_checkout::{git, state};
@@ -54,6 +56,12 @@ pub struct TrackedConflict {
     pub repo_root: PathBuf,
     /// Path relative to `repo_root`.
     pub path: PathBuf,
+    /// The managed target as the desired tree names it. `path` is canonical and
+    /// relative, so it cannot be matched back to a desired entry; without this
+    /// a conflict could not be traced to the overlay file that causes it.
+    pub target: PathBuf,
+    /// The overlay that manages `target`.
+    pub overlay: String,
 }
 
 /// Outcome of a [`reconcile`] pass, across however many (repository,
@@ -1041,6 +1049,8 @@ fn compute_expectation_with(
             tracked_conflicts.push(TrackedConflict {
                 repo_root: workdir.to_path_buf(),
                 path: relative.to_path_buf(),
+                target: target.clone(),
+                overlay: overlay.to_string(),
             });
             continue;
         }

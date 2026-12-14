@@ -415,8 +415,36 @@ overlay-managed paths as untracked (see [`over apply`](apply.md)). `over
 status` reports actual missing protection, not whether a particular managed block
 exists. Effective global ignores, `.gitignore` and handwritten exclusions count;
 Git's ignore precedence and negations still apply. Absent artifacts need no
-exclusion; dangling symlinks do. Tracked paths are reported independently and
-are never removed from the index or hidden from `git status`.
+exclusion; dangling symlinks do. Tracked paths are never removed from the index
+or hidden from `git status`.
+
+Each row begins with its severity (`warning:` or `error:`).
+
+### Files tracked by Git and managed by over
+
+A file that Git tracks and an overlay also manages has two owners. An exclude
+entry cannot hide it, so over reports it in its own section, apart from the Git
+configuration settings:
+
+```text
+⚠ Tracked by Git and managed by over:
+  workspaces/oxyde
+    ~/Workspaces/oxyde/press
+      main
+        ⚠ warning: tracked by Git and managed by over: mise.toml
+          Git and over both track this file, so an exclude entry cannot hide it. Remove it from the overlay (apply and sync offer to), or untrack it with `git rm --cached mise.toml`.
+```
+
+This is a warning. It does not change the exit code of `over status`.
+`over apply` and `over sync` ask, once per path and only in an interactive
+terminal, whether to remove the file from the overlay. The default answer is no.
+Answering yes deletes the file from the overlay's source; the file in the target
+repository stays, and Git keeps tracking it. With `--no-prompt`, `--dry-run`,
+`--read-only` or without a terminal, nothing is asked or deleted. A path whose
+overlay file cannot be named with certainty (for example a generated file) is
+reported but not offered for removal.
+
+### Missing Git settings
 
 Issues are grouped by owning overlay, shared repository and affected worktree:
 
@@ -425,9 +453,8 @@ Git configuration:
   workspaces/oxyde
     ~/Workspaces/oxyde/press
       main
-        ✘ exclude missing: opencode.jsonc
-        🔒 tracked: mise.toml
-      ✘ config missing: remote.upstream.url
+        ✘ warning: exclude missing: opencode.jsonc
+      ✘ warning: config missing: remote.upstream.url
 ```
 
 Flat worktree layouts group under the shared repository, with exclusions stored
