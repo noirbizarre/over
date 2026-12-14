@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.5](https://github.com/noirbizarre/over/compare/0.15.4..0.15.5) - 2026-12-14
+
+### 🐛 Bug Fixes
+
+- **checkout** Ask what to do with files inside a repository the overlay does not declare ([#496](https://github.com/noirbizarre/over/issues/496)) - ([3bd7801](https://github.com/noirbizarre/over/commit/3bd78012303873fffac4db81c95f60e8fe341c11))
+- **git** Ask before replacing a remote URL that differs from the overlay ([#498](https://github.com/noirbizarre/over/issues/498)) - ([f52fddc](https://github.com/noirbizarre/over/commit/f52fddc4e2c8eff4a64dc834d5beca584e2f8181))
+- **status** Report files tracked by Git and managed by over as a conflict ([#497](https://github.com/noirbizarre/over/issues/497)) - ([ab1fb04](https://github.com/noirbizarre/over/commit/ab1fb04d4ab251acdb719061e078d3313970aa36))
+- **ui** Color paths in the overwrite prompt like other paths ([#494](https://github.com/noirbizarre/over/issues/494)) - ([ed92465](https://github.com/noirbizarre/over/commit/ed92465255528562cdb7276b08aeb79dc1a54d6b))
+
 ## [0.15.4](https://github.com/noirbizarre/over/compare/0.15.3..0.15.4) - 2026-12-14
 
 ### 🐛 Bug Fixes
