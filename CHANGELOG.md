@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.6](https://github.com/noirbizarre/over/compare/0.15.5..0.15.6) - 2026-12-14
+
+### 🐛 Bug Fixes
+
+- **git** Accept a URL string for remotes ([#499](https://github.com/noirbizarre/over/issues/499)) - ([9077159](https://github.com/noirbizarre/over/commit/90771597c23855f6e4ff47b11b8ee138f376dbee))
+
+### 🎨 Style
+
+- **status** Show source and staging state in one label ([#500](https://github.com/noirbizarre/over/issues/500)) - ([8641071](https://github.com/noirbizarre/over/commit/8641071a440f3f9f84a3f39d88e23e1c235b5e1b))
+
 ## [0.15.5](https://github.com/noirbizarre/over/compare/0.15.4..0.15.5) - 2026-12-14
 
 ### 🐛 Bug Fixes
