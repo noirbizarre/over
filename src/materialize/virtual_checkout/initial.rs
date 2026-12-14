@@ -189,7 +189,10 @@ struct Initial {
 
 fn declared_git_boundary(directory: &Path, scope: &CheckoutScope) -> Result<bool> {
     for (root, config) in &scope.declared_git {
-        if !config.worktree && directory == root {
+        // The overlay declares this repository, so its own files at the root are
+        // expected: a bare worktree container (`worktree: true`) holds them outside
+        // every worktree, and failing here blocks a fresh install after cloning.
+        if directory == root {
             return Ok(true);
         }
         let Ok(name) = directory.strip_prefix(root) else {
