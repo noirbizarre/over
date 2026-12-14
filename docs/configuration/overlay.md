@@ -630,7 +630,7 @@ routing. A detailed entry requires `url` and supports:
 | `worktree` | Enable bare/worktree provisioning and an automatic default worktree; defaults to `true` when `worktrees` is present |
 | `per_worktree_config` | Enable worktree config; defaults to the effective worktree setting |
 | `worktrees` | Map names to branch strings or `{branch, config}` objects |
-| `remotes` | Extra named remotes with required `url`, optional `fetch`, `push`, `tagopt`, and extra string settings |
+| `remotes` | Extra named remotes, each either a URL string or an object with required `url`, optional `fetch`, `push`, `tagopt`, and extra string settings |
 | `config` | Repository Git configuration; dotted keys or nested sections |
 | `config_ignore` | Key globs excluded from unmanaged config import/diff candidates |
 | `worktree_config` | Bare repository's worktree-level configuration |

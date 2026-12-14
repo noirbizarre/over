@@ -425,7 +425,7 @@ mod tests {
     #[case(json!({"git":{"url":"../source", "branch":"main"}}))]
     #[case(json!({"git":{"vendor":"../source", "other":{"url":"https://example.com/r.git"}}}))]
     #[case(json!({"git":{"url":"../source", "worktrees":{"dev":"main", "test":{"branch":"test", "config":{"user.email":"me@example.com"}}}}}))]
-    #[case(json!({"git":{"url":"../source", "config":{"user":{"email":"me@example.com"}, "remote":{"origin":{"fetch":"refs/*"}}}, "remotes":{"backup":{"url":"../backup", "custom":"value"}}}}))]
+    #[case(json!({"git":{"url":"../source", "config":{"user":{"email":"me@example.com"}, "remote":{"origin":{"fetch":"refs/*"}}}, "remotes":{"backup":{"url":"../backup", "custom":"value"}, "short":"../short"}}}))]
     #[case(json!({"hooks":{"install":["echo hello", {"command":"echo world", "env":{"CUSTOM":"value"}, "cwd":"~", "when":"{{ true }}"}], "post-apply":[]}}))]
     fn supported_authored_shapes_are_valid_in_both_scopes(#[case] value: Value) {
         for validator in VALIDATORS.values() {

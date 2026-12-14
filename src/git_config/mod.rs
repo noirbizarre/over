@@ -473,6 +473,15 @@ impl Snapshot {
 ///
 /// `origin` is declared by the repository's own URL, unless `remotes.origin` overrides it.
 fn replace_declared_url(entry: &mut Value, remote: &str, url: &str) -> bool {
+    // The short form declares the remote as just its URL string.
+    if let Some(slot) = entry
+        .get_mut("remotes")
+        .and_then(|remotes| remotes.get_mut(remote))
+        .filter(|declared| declared.is_string())
+    {
+        *slot = json!(url);
+        return true;
+    }
     if let Some(slot) = entry
         .get_mut("remotes")
         .and_then(|remotes| remotes.get_mut(remote))
@@ -856,6 +865,10 @@ mod tests {
     #[case(
         "yaml",
         "git:\n  url: git@example.org:other.git\n  remotes:\n    origin:\n      url: git@example.org:a.git\ndescription: keep me\n"
+    )]
+    #[case(
+        "yaml",
+        "git:\n  url: git@example.org:other.git\n  remotes:\n    origin: git@example.org:a.git\ndescription: keep me\n"
     )]
     fn a_backported_origin_url_replaces_its_declaration_wherever_it_is_written(
         #[case] extension: &str,

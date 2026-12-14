@@ -246,11 +246,16 @@ impl From<AllWorktreeEntryForms> for WorktreeEntry {
 
 /// Configuration for a git remote.
 ///
+/// Supports two forms:
+/// - **Simple**: just the URL string (e.g. `other: git@github.com:other/repo.git`)
+/// - **Detailed**: an object with `url` and optional settings
+///
 /// Known fields (`url`, `fetch`, `push`, `tagopt`) are typed.
 /// Any additional keys are captured in `extras` to support tools that write
 /// custom options (e.g. `git-delete-merged-branches` adding `dmb-*` keys).
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(with = "AllRemoteConfigForms"))]
 pub struct RemoteConfig {
     /// The remote URL (required).
     pub url: String,
@@ -263,6 +268,61 @@ pub struct RemoteConfig {
     /// Arbitrary additional remote config keys.
     #[serde(flatten)]
     pub extras: HashMap<String, String>,
+}
+
+impl<'de> Deserialize<'de> for RemoteConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Self::from(AllRemoteConfigForms::deserialize(deserializer)?))
+    }
+}
+
+/// Intermediate enum for untagged deserialization of remote entries.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+enum AllRemoteConfigForms {
+    /// Just the remote URL.
+    Simple(String),
+    /// Full object with `url` and optional settings.
+    Detailed {
+        url: String,
+        fetch: Option<String>,
+        push: Option<String>,
+        tagopt: Option<String>,
+        /// Arbitrary additional remote config keys.
+        #[serde(flatten)]
+        extras: HashMap<String, String>,
+    },
+}
+
+impl From<AllRemoteConfigForms> for RemoteConfig {
+    fn from(f: AllRemoteConfigForms) -> Self {
+        match f {
+            AllRemoteConfigForms::Simple(url) => Self {
+                url,
+                fetch: None,
+                push: None,
+                tagopt: None,
+                extras: HashMap::new(),
+            },
+            AllRemoteConfigForms::Detailed {
+                url,
+                fetch,
+                push,
+                tagopt,
+                extras,
+            } => Self {
+                url,
+                fetch,
+                push,
+                tagopt,
+                extras,
+            },
+        }
+    }
 }
 
 /// Arbitrary git config entries.
@@ -649,6 +709,45 @@ remotes:
         let fork = &remotes["fork"];
         assert_eq!(fork.url, "git@github.com:fork/repo.git");
         assert!(fork.fetch.is_none());
+    }
+
+    #[test]
+    fn a_remote_declared_as_a_url_string_has_no_other_settings() {
+        let yaml = r#"
+url: "git@github.com:org/repo.git"
+remotes:
+  other: "git@github.com:other/repo.git"
+  detailed:
+    url: "git@github.com:detailed/repo.git"
+    push: "refs/heads/main"
+"#;
+        let cfg: GitRepoConfig = serde_yml::from_str(yaml).unwrap();
+        let remotes = cfg.remotes.unwrap();
+
+        let other = &remotes["other"];
+        assert_eq!(other.url, "git@github.com:other/repo.git");
+        assert!(other.fetch.is_none());
+        assert!(other.push.is_none());
+        assert!(other.tagopt.is_none());
+        assert!(other.extras.is_empty());
+
+        assert_eq!(remotes["detailed"].push.as_deref(), Some("refs/heads/main"));
+    }
+
+    #[test]
+    fn a_remote_declared_as_a_url_string_parses_from_toml() {
+        let toml = "url = 'git@github.com:org/repo.git'\n[remotes]\nother = 'git@github.com:other/repo.git'\n";
+        let cfg: GitRepoConfig = toml::from_str(toml).unwrap();
+        assert_eq!(
+            cfg.remotes.unwrap()["other"].url,
+            "git@github.com:other/repo.git"
+        );
+    }
+
+    #[test]
+    fn a_remote_object_without_a_url_is_rejected() {
+        let yaml = "url: x\nremotes:\n  other:\n    push: refs/heads/main\n";
+        assert!(serde_yml::from_str::<GitRepoConfig>(yaml).is_err());
     }
 
     #[test]
