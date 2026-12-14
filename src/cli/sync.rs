@@ -196,8 +196,20 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         targets.push(target);
         desired.push(tree);
     }
+    // Remote URLs are settled first: the questions come before any file is refreshed, and a
+    // repository shared by several overlays is asked about once.
+    let mut remote_outcomes = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for tree in &desired {
+        remote_outcomes.push(sync::remotes::sync_remote_urls(
+            &repo, tree, &opts, &mut seen,
+        )?);
+    }
     // Preflight every root before publication while retaining its resolved template context.
-    let outcomes = sync::sync_local_many(&desired, &opts).await?;
+    let mut outcomes = sync::sync_local_many(&desired, &opts).await?;
+    for (outcomes, remote_outcomes) in outcomes.iter_mut().zip(remote_outcomes) {
+        outcomes.extend(remote_outcomes);
+    }
     let mut needs_attention = false;
     for ((overlay, target), outcomes) in overlays.iter().zip(&targets).zip(&outcomes) {
         needs_attention |= report_sync_overlay(cli, overlay, target, outcomes)?;
@@ -363,7 +375,7 @@ fn report_sync_overlay(
 /// colors follow `over doctor`'s closing line: green for success, red for what
 /// makes the command fail.
 fn summarize(outcomes: &[OverlayOutcome]) -> String {
-    let mut counts = [0usize; 6];
+    let mut counts = [0usize; 8];
     for item in outcomes {
         let idx = match item.outcome {
             SyncOutcome::UpToDate { .. } => 0,
@@ -372,6 +384,8 @@ fn summarize(outcomes: &[OverlayOutcome]) -> String {
             SyncOutcome::Conflict { .. } => 3,
             SyncOutcome::Blocked { .. } => 4,
             SyncOutcome::Preview { .. } => 5,
+            SyncOutcome::RemoteOverwritten { .. } => 6,
+            SyncOutcome::RemoteBackported { .. } => 7,
         };
         counts[idx] += 1;
     }
@@ -382,6 +396,14 @@ fn summarize(outcomes: &[OverlayOutcome]) -> String {
         ("conflict(s)", style::Severity::Error),
         ("blocked", style::Severity::Error),
         ("preview(s)", style::Severity::Warning),
+        (
+            "remote URL(s) set from the overlay",
+            style::Severity::Success,
+        ),
+        (
+            "remote URL(s) recorded in the overlay",
+            style::Severity::Success,
+        ),
     ];
     counts
         .into_iter()

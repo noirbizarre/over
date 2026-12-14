@@ -469,6 +469,100 @@ impl Snapshot {
     }
 }
 
+/// Replace the URL a descriptor declares for `remote`, wherever that declaration is written.
+///
+/// `origin` is declared by the repository's own URL, unless `remotes.origin` overrides it.
+fn replace_declared_url(entry: &mut Value, remote: &str, url: &str) -> bool {
+    if let Some(slot) = entry
+        .get_mut("remotes")
+        .and_then(|remotes| remotes.get_mut(remote))
+        .and_then(|remote| remote.get_mut("url"))
+    {
+        *slot = json!(url);
+        return true;
+    }
+    if remote != "origin" {
+        return false;
+    }
+    // The short form declares the URL as the whole entry.
+    if entry.is_string() {
+        *entry = json!(url);
+        return true;
+    }
+    if let Some(slot) = entry.get_mut("url") {
+        *slot = json!(url);
+        return true;
+    }
+    false
+}
+
+/// Plan writing remote URLs found in a repository into the descriptors that declare them.
+///
+/// `urls` maps remote names to the URL to record. The last descriptor declaring a remote
+/// receives the change, because it is the one whose value wins when the overlay is loaded.
+pub fn backport_remote_urls(
+    overlay: &Overlay,
+    logical: &str,
+    urls: &BTreeMap<String, String>,
+) -> Result<ChangeSet> {
+    let mut documents = Vec::new();
+    for scope in &overlay.scopes {
+        let Some(original) = read_bytes(&scope.descriptor)? else {
+            continue;
+        };
+        let value = parse(&scope.descriptor, &original)?;
+        let entry = entry_path(&value, &scope.root, &overlay.root.join(logical));
+        documents.push(Document {
+            path: scope.descriptor.clone(),
+            original,
+            value,
+            entry,
+        });
+    }
+    let mut edited = documents.clone();
+    for (remote, url) in urls {
+        let replaced = edited.iter_mut().rev().any(|document| {
+            document
+                .entry
+                .as_ref()
+                .and_then(|path| at_mut(&mut document.value, path))
+                .is_some_and(|entry| replace_declared_url(entry, remote, url))
+        });
+        ensure!(
+            replaced,
+            "cannot locate the declaration of the URL of remote {remote}"
+        );
+    }
+    let mut files = Vec::new();
+    for (before, after) in documents.iter().zip(&edited) {
+        if before.value == after.value {
+            continue;
+        }
+        let bytes = crate::document_edit::reconcile(
+            &before.path,
+            std::str::from_utf8(&before.original)?,
+            &before.value,
+            &after.value,
+        )?
+        .into_bytes();
+        parse(&before.path, &bytes)?;
+        files.push(FileEdit {
+            path: before.path.clone(),
+            before: Some(before.original.clone()),
+            after: bytes,
+        });
+    }
+    Ok(ChangeSet {
+        files,
+        // Revalidate every descriptor: another process may edit one while the user is choosing.
+        dependencies: documents
+            .iter()
+            .map(|document| (document.path.clone(), Some(document.original.clone())))
+            .collect(),
+        live_check: None,
+    })
+}
+
 fn project_structured(
     config: &GitRepoConfig,
     desired: &mut Settings,
@@ -753,6 +847,51 @@ mod tests {
                 "https://example.org/source"
             }
         );
+    }
+
+    #[rstest]
+    #[case("toml", "git = 'git@example.org:a.git'\ndescription = 'keep me'\n")]
+    #[case("yaml", "git: git@example.org:a.git\ndescription: keep me\n")]
+    #[case("yaml", "git:\n  url: git@example.org:a.git\ndescription: keep me\n")]
+    #[case(
+        "yaml",
+        "git:\n  url: git@example.org:other.git\n  remotes:\n    origin:\n      url: git@example.org:a.git\ndescription: keep me\n"
+    )]
+    fn a_backported_origin_url_replaces_its_declaration_wherever_it_is_written(
+        #[case] extension: &str,
+        #[case] descriptor: &str,
+    ) {
+        let (_directory, _repo, overlay) = fixture(descriptor, extension);
+        backport_remote_urls(
+            &overlay,
+            ".",
+            &BTreeMap::from([("origin".into(), "https://example.org/a.git".into())]),
+        )
+        .unwrap()
+        .publish()
+        .unwrap();
+        let written = fs::read_to_string(overlay.root.join(format!("over.{extension}"))).unwrap();
+        assert!(written.contains("https://example.org/a.git"), "{written}");
+        assert!(!written.contains("git@example.org:a.git"), "{written}");
+        // Only the URL changes: the neighbouring declarations keep their place and value.
+        assert!(written.contains("description"), "{written}");
+        assert_eq!(
+            written.contains("git@example.org:other.git"),
+            descriptor.contains("git@example.org:other.git")
+        );
+    }
+
+    #[test]
+    fn a_backported_url_without_a_declaration_is_refused() {
+        let (_directory, _repo, overlay) = fixture("git = 'https://example.org/a.git'", "toml");
+        let error = backport_remote_urls(
+            &overlay,
+            ".",
+            &BTreeMap::from([("upstream".into(), "https://example.org/b.git".into())]),
+        )
+        .err()
+        .expect("an undeclared remote has nowhere to be recorded");
+        assert!(error.to_string().contains("upstream"), "{error}");
     }
 
     #[test]

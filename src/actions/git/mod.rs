@@ -8,6 +8,7 @@ pub(crate) mod index;
 pub mod init;
 pub(crate) mod layout;
 pub(crate) mod patch;
+pub(crate) mod remote_urls;
 pub(crate) mod restore;
 pub(crate) mod source_sync;
 
@@ -60,6 +61,14 @@ pub async fn clone_repositories(ctx: Ctx, overlay: &Overlay) -> Result<()> {
             let ctx = ctx.clone();
             spawn_blocking(move || layout::resolve_all(&ctx, declared)).await?
         };
+        // A remote URL changed since the clone is settled the same way, and for the same
+        // reason: the question cannot be asked from the concurrent tasks below. It follows the
+        // layout step because replacing a repository there makes its old URL irrelevant.
+        errors.extend({
+            let ctx = ctx.clone();
+            let declared = declared.clone();
+            spawn_blocking(move || remote_urls::resolve_all(&ctx, &declared)).await?
+        });
         let results = join_all(declared.into_iter().map(|(target, repo_config)| {
             let overlay_name = overlay.name.clone();
             let ctx = ctx.clone();
@@ -436,7 +445,9 @@ pub(crate) fn resolve_tag<'repo>(
         .peel_to_commit()?)
 }
 
-/// Ensure extra remotes exist with correct URLs and refspecs.
+/// Ensure extra remotes exist and carry the declared refspecs and settings.
+///
+/// A remote that already exists keeps its URL; see [`remote_urls`].
 fn ensure_remotes(
     repo: &Repository,
     remotes: &HashMap<String, config::RemoteConfig>,
@@ -487,21 +498,8 @@ fn ensure_remotes_inner(
     for (name, remote_config) in remotes {
         let config_path = repo.commondir().join("config");
         if existing_names.contains(&name.as_str()) {
-            // Remote exists — update URL if different
-            let existing = repo.find_remote(name.as_str())?;
-            if existing.url().ok() != Some(remote_config.url.as_str()) {
-                crate::document_edit::git::write(
-                    &config_path,
-                    std::collections::BTreeMap::from([(
-                        format!("remote.{name}.url"),
-                        Some(remote_config.url.clone().into()),
-                    )]),
-                )?;
-                if verbose {
-                    verbose_line(format!("  Updated URL of remote {}", style::key(name)));
-                }
-            }
-            drop(existing);
+            // The URL of an existing remote is left alone: replacing it discards what the user
+            // may have set on purpose, so `remote_urls::resolve_all` asks before `apply` gets here.
         } else {
             // Create new remote
             let fetch = remote_config
@@ -1259,7 +1257,15 @@ mod tests {
         for _ in 0..2 {
             ensure_remotes(&repo, &remotes, false).unwrap();
             let remote = repo.find_remote("managed").unwrap();
-            assert_eq!(remote.url().unwrap(), "https://example.com/new.git");
+            // A created remote takes the declared URL; an existing one keeps its own.
+            assert_eq!(
+                remote.url().unwrap(),
+                if existing {
+                    "https://example.com/old.git"
+                } else {
+                    "https://example.com/new.git"
+                }
+            );
             assert_eq!(
                 remote
                     .fetch_refspecs()
@@ -1332,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn ensure_remotes_updates_url_when_existing_remote_differs() {
+    fn ensure_remotes_keeps_the_url_of_an_existing_remote_that_differs() {
         let (_td, repo) = create_source_repo();
 
         // Add a remote manually
@@ -1358,7 +1364,8 @@ mod tests {
         // Windows when size and mtime look unchanged, so read it through a fresh handle.
         let repo = Repository::open(repo.workdir().unwrap()).unwrap();
         let remote = repo.find_remote("upstream").unwrap();
-        assert_eq!(remote.url().unwrap(), "https://new-url.com/repo.git");
+        // Only the user's answer to the prompt may replace it.
+        assert_eq!(remote.url().unwrap(), "https://old.example.com/repo.git");
     }
 
     #[test]
@@ -2326,27 +2333,6 @@ mod tests {
             },
         );
         // Should not panic with verbose=true
-        ensure_remotes(&repo, &remotes, true).unwrap();
-    }
-
-    #[test]
-    fn ensure_remotes_verbose_logs_when_updating_remote_url() {
-        let (_td, repo) = create_source_repo();
-        // Add remote first
-        repo.remote("upstream", "https://old-url.com/repo.git")
-            .unwrap();
-
-        let mut remotes = HashMap::new();
-        remotes.insert(
-            "upstream".to_string(),
-            config::RemoteConfig {
-                url: "https://new-url.com/repo.git".to_string(),
-                fetch: None,
-                push: None,
-                tagopt: None,
-                extras: HashMap::new(),
-            },
-        );
         ensure_remotes(&repo, &remotes, true).unwrap();
     }
 
