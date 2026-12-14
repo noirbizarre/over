@@ -3824,6 +3824,46 @@ fn virtual_checkout_initial_conflicts_obey_apply_flags(
     Ok(())
 }
 
+#[rstest]
+#[case::no_prompt(&["--no-prompt"])]
+#[case::force(&["--force", "--no-prompt"])]
+fn files_inside_a_repository_the_overlay_does_not_declare_are_skipped_without_failing_the_apply(
+    #[case] flags: &[&str],
+) -> TestResult {
+    let state = TempDir::new()?;
+    let home = TempDir::new()?;
+    let home_path = canonical_for_matching(home.path())?;
+    let overlay = setup_checkout_overlay(&home_path, "dotfiles");
+    fs::create_dir_all(overlay.join("clone"))?;
+    fs::write(overlay.join("clone/inside.txt"), "overlay\n")?;
+    git(&home_path, &["init"]);
+    commit_all(&home_path, "initial");
+    let root = TempDir::new()?;
+    // A clone the user made themselves, which the overlay does not declare.
+    fs::create_dir_all(root.path().join("clone"))?;
+    git(&root.path().join("clone"), &["init"]);
+    fs::write(root.path().join("unrelated"), "keep")?;
+    Command::cargo_bin("over")?
+        .arg("--home")
+        .arg(&home_path)
+        .args(["apply", "dotfiles", "--target"])
+        .arg(root.path())
+        .args(flags)
+        .env("XDG_STATE_HOME", state.path())
+        .assert()
+        .success()
+        .stderr(contains("does not declare it"));
+    // The files outside the repository are applied; the ones inside it are left alone.
+    assert_eq!(
+        fs::read_to_string(root.path().join("file.txt"))?,
+        "original\n"
+    );
+    assert!(!root.path().join("clone/inside.txt").exists());
+    assert!(root.path().join("clone/.git").is_dir());
+    assert_eq!(fs::read_to_string(root.path().join("unrelated"))?, "keep");
+    Ok(())
+}
+
 #[test]
 fn virtual_checkout_status_and_diff_report_local_modification() -> TestResult {
     let xdg_state_home = TempDir::new()?;

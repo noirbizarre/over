@@ -17,6 +17,7 @@
 //! directory resolves only actual path collisions, preserving local content
 //! when the user chooses Skip or Absorb.
 
+pub(crate) mod foreign;
 pub(crate) mod generated;
 pub(crate) mod generated_migration;
 pub(crate) mod generated_snapshot;
