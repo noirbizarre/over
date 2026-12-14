@@ -224,7 +224,12 @@ fn plan_reorganization(
 
 /// Whether the user can be asked: piped input and `--no-prompt` never authorize a change.
 pub(crate) fn can_prompt(ctx: &Context) -> bool {
-    !ctx.no_prompt && std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+    terminal_available(ctx.no_prompt)
+}
+
+/// [`can_prompt`] for callers that have no [`Context`], only the `--no-prompt` choice.
+pub(crate) fn terminal_available(no_prompt: bool) -> bool {
+    !no_prompt && std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
 fn refusal(mismatch: &Mismatch) -> anyhow::Error {

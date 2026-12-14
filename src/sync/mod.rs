@@ -4,6 +4,8 @@
 //! (#231). Provisioning remains in [`crate::materialize::CheckoutMaterializer`];
 //! source-repository remote synchronization is orchestrated separately by the CLI.
 
+pub(crate) mod remotes;
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -59,6 +61,12 @@ pub enum SyncOutcome {
     /// source repository after the user confirmed an interactive prompt
     /// (#141).
     Committed { path: PathBuf, files: usize },
+    /// A repository's remote URL was replaced with the one the overlay declares, after the
+    /// user chose to overwrite it.
+    RemoteOverwritten { path: PathBuf, remote: String },
+    /// A repository's remote URL was recorded in the overlay declaration, after the user
+    /// chose to backport it.
+    RemoteBackported { path: PathBuf, remote: String },
     /// Source and target contain incompatible changes requiring manual resolution.
     Conflict { path: PathBuf },
     /// Refused to act — local changes need consent, or the association needs repair.
@@ -110,6 +118,8 @@ impl SyncOutcome {
             SyncOutcome::UpToDate { path }
             | SyncOutcome::FastForwarded { path }
             | SyncOutcome::Committed { path, .. }
+            | SyncOutcome::RemoteOverwritten { path, .. }
+            | SyncOutcome::RemoteBackported { path, .. }
             | SyncOutcome::Conflict { path }
             | SyncOutcome::Blocked { path, .. } => path,
             SyncOutcome::Preview { path, .. } => path,
@@ -161,6 +171,28 @@ impl SyncOutcome {
                 style::annotation(format!(
                     "({files} file{} committed)",
                     if *files == 1 { "" } else { "s" }
+                )),
+            ),
+            SyncOutcome::RemoteOverwritten { path, remote } => write!(
+                f,
+                "{} {} {} {}",
+                emojis::checkmark(),
+                style::white("set the declared URL:"),
+                target,
+                style::annotation(format!(
+                    "(remote.{remote}.url of {})",
+                    short_path(&path.to_string_lossy())
+                )),
+            ),
+            SyncOutcome::RemoteBackported { path, remote } => write!(
+                f,
+                "{} {} {} {}",
+                emojis::checkmark(),
+                style::white("recorded the repository URL:"),
+                target,
+                style::annotation(format!(
+                    "(remote.{remote}.url of {})",
+                    short_path(&path.to_string_lossy())
                 )),
             ),
             // Both stop the sync with a failing exit status, hence the red cross.
