@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.4](https://github.com/noirbizarre/over/compare/0.15.3..0.15.4) - 2026-12-14
+
+### 🐛 Bug Fixes
+
+- **checkout** Apply overlay files at the root of a declared worktree repository ([#491](https://github.com/noirbizarre/over/issues/491)) - ([163cd2e](https://github.com/noirbizarre/over/commit/163cd2e2e5c31a28b3d779897da9758d6b6ece8e))
+- **cli** Record the command, debug events and errors in the --log-file ([#492](https://github.com/noirbizarre/over/issues/492)) - ([758e4fb](https://github.com/noirbizarre/over/commit/758e4fbb70b09879322dfdea750ad0cbc932b5d0))
+
 ## [0.15.3](https://github.com/noirbizarre/over/compare/0.15.2..0.15.3) - 2026-12-13
 
 ### 🐛 Bug Fixes
