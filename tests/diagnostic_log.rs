@@ -66,20 +66,53 @@ fn diagnostic_logging_appends_summaries_without_changing_terminal_output() {
 }
 
 #[test]
-fn failures_are_recorded_without_copying_secret_arguments_or_errors() {
+fn a_failure_is_recorded_with_its_command_line_and_error_chain() {
     let temp = TempDir::new().unwrap();
     let log = temp.path().join("diagnostic.log");
-    let secret = "PASSWORD-decrypted-private-key-sentinel";
+    // The overlay does not exist, so the run fails with a known error.
     command(temp.path(), temp.path())
-        .arg(secret)
-        .arg("--debug")
+        .arg("missing-overlay")
         .arg("--log-file")
         .arg(&log)
         .assert()
         .failure();
     let content = fs::read_to_string(log).unwrap();
-    assert!(content.contains("run end command=status outcome=failure"));
-    assert!(!content.contains(secret));
+    assert!(content.contains("run start command=status"), "{content}");
+    assert!(content.contains("command line: over --home"), "{content}");
+    assert!(content.contains("missing-overlay"), "{content}");
+    assert!(content.contains("error: "), "{content}");
+    assert!(
+        content.contains("run end command=status outcome=failure"),
+        "{content}"
+    );
+    // ANSI styling is for terminals only.
+    assert!(!content.contains('\u{1b}'), "{content}");
+}
+
+#[test]
+fn credential_commands_do_not_record_their_arguments() {
+    let temp = TempDir::new().unwrap();
+    let log = temp.path().join("diagnostic.log");
+    let secret = "PASSWORD-decrypted-private-key-sentinel";
+    Command::cargo_bin("over")
+        .unwrap()
+        .env("NO_COLOR", "1")
+        .arg("--home")
+        .arg(temp.path())
+        .arg("--log-file")
+        .arg(&log)
+        .arg("unlock")
+        .arg("--user")
+        .arg(secret)
+        .assert()
+        .failure();
+    let content = fs::read_to_string(log).unwrap();
+    let line = content
+        .lines()
+        .find(|line| line.contains("command line:"))
+        .expect("the command line is recorded");
+    assert!(line.contains("unlock (arguments omitted)"), "{line}");
+    assert!(!line.contains(secret), "{line}");
 }
 
 #[test]
@@ -110,6 +143,80 @@ fn apply_logs_selected_operation_milestones() {
     assert!(content.contains("apply preparation dry_run=true"));
     assert!(content.contains("apply execution overlays=1"));
     assert!(content.contains("run end command=apply outcome=success"));
+    // Debug events reach the file although --debug was not passed.
+    assert!(content.contains("resolved overlays"), "{content}");
+    assert!(content.contains("planned steps"), "{content}");
+    assert!(content.contains("overlay applied"), "{content}");
+}
+
+#[test]
+fn a_failed_apply_names_the_overlays_and_the_error() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let target = temp.path().join("target");
+    let log = temp.path().join("diagnostic.log");
+    fs::create_dir_all(source.join("selected")).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(source.join("selected/over.toml"), "target = '~'\n").unwrap();
+    let output = Command::cargo_bin("over")
+        .unwrap()
+        .env("NO_COLOR", "1")
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .arg("--home")
+        .arg(&source)
+        .arg("--log-file")
+        .arg(&log)
+        .arg("apply")
+        .arg("selected")
+        .arg("absent")
+        .arg("--target")
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let content = fs::read_to_string(log).unwrap();
+    assert!(content.contains("command line: over --home"), "{content}");
+    assert!(content.contains("absent"), "{content}");
+    assert!(content.contains("error: "), "{content}");
+    assert!(
+        content.contains("run end command=apply outcome=failure"),
+        "{content}"
+    );
+}
+
+#[test]
+fn terminal_output_is_unchanged_by_the_richer_log() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let target = temp.path().join("target");
+    let log = temp.path().join("diagnostic.log");
+    fs::create_dir_all(source.join("selected")).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(source.join("selected/over.toml"), "target = '~'\n").unwrap();
+    let run = |with_log: bool| {
+        let mut command = Command::cargo_bin("over").unwrap();
+        command
+            .env("NO_COLOR", "1")
+            .env_remove("RUST_LOG")
+            .env("XDG_STATE_HOME", temp.path().join("state"))
+            .arg("--home")
+            .arg(&source);
+        if with_log {
+            command.arg("--log-file").arg(&log);
+        }
+        command
+            .arg("apply")
+            .arg("selected")
+            .arg("--target")
+            .arg(&target)
+            .arg("--dry-run")
+            .output()
+            .unwrap()
+    };
+    let plain = run(false);
+    let recorded = run(true);
+    assert_eq!(plain.stdout, recorded.stdout);
+    assert_eq!(plain.stderr, recorded.stderr);
 }
 
 #[test]

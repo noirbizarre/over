@@ -81,15 +81,25 @@ Every `over` subcommand, including the `git` group, accepts `-H`/`--home`
 `-d`/`--debug`, `-v`/`--verbose` for diagnostics.
 
 Use `--log-file PATH` to append an opt-in diagnostic record, for example
-`over --log-file ./over.log apply laptop`. Each run records timestamps, its
-outcome, and selected operation context; apply and status also record selected
-flags and aggregate counts. Other commands record a generic operation label.
-The file is not a transcript: prompts, terminal output, arbitrary errors,
-configuration values, credentials, and decrypted data are not copied into it.
-Parsing failures and privileged-helper startup are outside its scope.
+`over --log-file ./over.log apply laptop`. Each run records, with timestamps:
 
-Logs can still reveal when and how operations were run. Store them securely and
-manage their retention yourself; runs append and no rotation is performed. On
+- the command name, the version, the full command line and the working directory;
+- the debug-level messages of the run, even without `--debug`, such as the
+  selected overlays, the planned steps for each overlay, and each overlay
+  applied or failed;
+- when an `apply` stops at a failing overlay, the overlays already applied and
+  the overlays left unapplied;
+- on failure, the full error chain as printed on the terminal, without colors;
+- the outcome of the run.
+
+For `crypt`, `key`, `lock`, `secret`, `unlock` and `user`, which handle
+credentials, only the command name is recorded, not its arguments. Prompts,
+decrypted data and generated content are not copied into the file. Paths,
+overlay names and error text are, so the file can contain information about your
+environment. Parsing failures and privileged-helper startup are outside its scope.
+
+Store logs securely and manage their retention yourself; runs append and no
+rotation is performed. On
 Unix, new files are created with owner-only permissions; existing files must not
 be accessible to group or others, and symbolic links are rejected. On other
 platforms, protect the destination using the filesystem's access controls.

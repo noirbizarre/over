@@ -541,15 +541,36 @@ impl Overlay {
         let publication_tree = desired.clone();
         // Freeze the compatible graph-wide union before any participant publishes;
         // metadata-only and Noop participants still contribute independent fields.
+        tracing::debug!(
+            overlays = ?participants.iter().map(|overlay| overlay.name.as_str()).collect::<Vec<_>>(),
+            entries = publication_tree.entries().len(),
+            "applying overlays in dependency order"
+        );
         let mut directory_metadata = crate::plan::DirectoryMetadata::prepare(&publication_tree)?;
         crate::materialize::encrypted::prepare(&publication_tree, ctx).await?;
-        let mut applied = Vec::new();
+        let mut applied: Vec<(&Self, PathBuf)> = Vec::new();
         let publication = async {
-            for overlay in &participants {
+            for (index, overlay) in participants.iter().enumerate() {
                 let overlay_ctx = ctx.with_overlay(overlay.clone());
-                overlay
+                if let Err(error) = overlay
                     .apply_own(&overlay_ctx, &mut directory_metadata, &desired)
-                    .await?;
+                    .await
+                {
+                    // Without this, the file says which overlay failed only through
+                    // the final error text, and never which ones were left undone.
+                    tracing::debug!(overlay = %overlay.name, error = %format!("{error:#}"), "overlay failed to apply");
+                    let not_applied = participants[index + 1..]
+                        .iter()
+                        .map(|overlay| overlay.name.as_str())
+                        .collect::<Vec<_>>();
+                    tracing::debug!(
+                        applied = ?applied.iter().map(|(overlay, _)| overlay.name.as_str()).collect::<Vec<_>>(),
+                        not_applied = ?not_applied,
+                        "apply stopped at the first failing overlay"
+                    );
+                    return Err(error);
+                }
+                tracing::debug!(overlay = %overlay.name, dry_run = ctx.dry_run, "overlay applied");
                 applied.push((overlay, overlay.resolve_target(&overlay_ctx)?));
             }
             if !ctx.dry_run {
@@ -715,6 +736,11 @@ impl Overlay {
         let desired = DesiredTree::build_apply_own(&ctx_with_target, self)?;
         verify_checkout_links(composed, &desired, Some(&self.name))?;
         let mut plan = Plan::build(&desired)?;
+        // Human-readable paths under the home directory are shortened everywhere,
+        // including debug output; the plan goes in its own event so it does not
+        // split the fields of the first one.
+        tracing::debug!(overlay = %self.name, target = %display_target, "planned steps follow");
+        tracing::debug!("{plan}");
         if ctx.verbose || ctx.dry_run {
             ui::info(format!("{plan}"));
         }

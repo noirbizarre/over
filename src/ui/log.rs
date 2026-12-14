@@ -25,7 +25,8 @@ impl fmt::Display for MissingOverlay {
 
 impl std::error::Error for MissingOverlay {}
 
-fn error_frame(error: &(dyn std::error::Error + 'static)) -> String {
+// Shared with the diagnostic file, which strips the styling again.
+pub(super) fn error_frame(error: &(dyn std::error::Error + 'static)) -> String {
     if let Some(missing) = error.downcast_ref::<MissingOverlay>() {
         format!(
             "overlay {} not found (no such directory: {})",
@@ -76,7 +77,23 @@ pub fn warn(msg: impl AsRef<str>) {
 /// - `--verbose`: adds info-level messages
 /// - `--debug`: adds debug-level messages
 pub fn init_tracing(verbose: bool, debug: bool) {
-    use tracing_subscriber::EnvFilter;
+    init_tracing_with_file(verbose, debug, None);
+}
+
+/// Like [`init_tracing`], and also record events in the diagnostic file when one
+/// is given.
+///
+/// The file keeps debug-level events of this crate (and warnings from its
+/// dependencies) whatever the terminal verbosity is: it exists to explain a
+/// failure after the fact, when nobody thought to pass `--debug`.
+pub(crate) fn init_tracing_with_file(
+    verbose: bool,
+    debug: bool,
+    file: Option<&super::diagnostic::Diagnostic>,
+) {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::{EnvFilter, Layer};
 
     let default_level = if debug {
         "debug"
@@ -89,13 +106,29 @@ pub fn init_tracing(verbose: bool, debug: bool) {
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
 
-    tracing_subscriber::fmt()
+    let terminal = tracing_subscriber::fmt::layer()
         .with_writer(super::progress::TraceWriter::default)
-        .with_env_filter(filter)
         .with_target(false)
         // Tracing's built-in palette colors ordinary metadata as well as levels.
         .with_ansi(false)
         .without_time()
+        // The filter is attached to this layer alone, so the file below is not
+        // limited by the terminal verbosity.
+        .with_filter(filter);
+
+    let file = file.map(|diagnostic| {
+        tracing_subscriber::fmt::layer()
+            .with_writer(diagnostic.trace_writer())
+            .with_ansi(false)
+            .with_timer(super::diagnostic::UnixSeconds)
+            // The module path tells which part of an apply emitted the line.
+            .with_target(true)
+            .with_filter(EnvFilter::new("warn,over=debug"))
+    });
+
+    tracing_subscriber::registry()
+        .with(terminal)
+        .with(file)
         .init();
 }
 

@@ -192,10 +192,18 @@ impl std::fmt::Display for StatusReportDisplayed {
 impl std::error::Error for StatusReportDisplayed {}
 
 pub async fn main() -> Result<()> {
+    // The subcommand names as typed (aliases resolved), for the diagnostic file.
+    let mut command_path = Vec::new();
     let args = match interactive_command()
         .try_get_matches()
-        .and_then(|mut matches| CLI::from_arg_matches_mut(&mut matches))
-    {
+        .and_then(|mut matches| {
+            let mut current = &matches;
+            while let Some((name, sub)) = current.subcommand() {
+                command_path.push(name.to_owned());
+                current = sub;
+            }
+            CLI::from_arg_matches_mut(&mut matches)
+        }) {
         Ok(args) => args,
         Err(mut error) => {
             // Clap's automatic exit bypasses our presentation boundary, including env paths in help.
@@ -214,21 +222,39 @@ pub async fn main() -> Result<()> {
         }
     };
 
-    crate::ui::init_tracing(args.verbose, args.debug);
-
+    // Open the file before tracing starts, so the subscriber can write to it from
+    // the first event.
     let diagnostic = args
         .log_file
         .as_deref()
         .map(crate::ui::diagnostic::Diagnostic::open)
         .transpose()?;
-    let command = match &args.cmd {
-        Some(Commands::Apply(_)) => "apply",
-        Some(Commands::Status(_)) => "status",
-        Some(_) => "other",
-        None => "help",
+    crate::ui::log::init_tracing_with_file(args.verbose, args.debug, diagnostic.as_ref());
+
+    let command = if command_path.is_empty() {
+        "help".to_owned()
+    } else {
+        command_path.join(" ")
     };
     if let Some(log) = &diagnostic {
-        log.event(&format!("run start command={command}"))?;
+        let arguments = std::env::args_os()
+            .skip(1)
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        log.event(&format!(
+            "run start command={command} version={}",
+            env!("CARGO_PKG_VERSION")
+        ))?;
+        log.event(&format!(
+            "command line: over {}",
+            crate::ui::diagnostic::command_line(&command_path, &arguments)
+        ))?;
+        // Selection can depend on the working directory, so a failure there is
+        // only explainable with it.
+        match std::env::current_dir() {
+            Ok(cwd) => log.event(&format!("working directory: {}", cwd.display()))?,
+            Err(error) => log.event(&format!("working directory unavailable: {error}"))?,
+        }
     }
 
     let progress_message = match &args.cmd {
@@ -330,7 +356,20 @@ pub async fn main() -> Result<()> {
     .await;
     if let Some(log) = &diagnostic {
         let outcome = if result.is_ok() { "success" } else { "failure" };
-        if let Err(log_error) = log.event(&format!("run end command={command} outcome={outcome}")) {
+        // A status report has already explained itself; any other failure is
+        // recorded with its full chain, which is what the terminal shows.
+        let recorded = (|| -> Result<()> {
+            if let Err(operation_error) = &result
+                && !operation_error.is::<StatusReportDisplayed>()
+            {
+                for line in crate::ui::diagnostic::error_lines(operation_error) {
+                    log.event(&line)?;
+                }
+            }
+            log.event(&format!("run end command={command} outcome={outcome}"))
+        })();
+        // A log failure must not hide the operation's own error from the terminal.
+        if let Err(log_error) = recorded {
             if let Err(operation_error) = &result
                 && !operation_error.is::<StatusReportDisplayed>()
             {
