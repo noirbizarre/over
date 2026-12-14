@@ -73,6 +73,19 @@ Options:
   skipped conflicts are resolved. `--force` overwrites
   without prompting, while `--no-prompt` refuses unresolved conflicts. Replacement
   works in shared targets on Unix without sudo and is unavailable with `--read-only`.
+- When initializing a checkout whose overlay files belong inside a Git repository
+  that the overlay does not declare (for example a clone you made yourself), the
+  prompt asks once per repository and shows how many files it covers. Choose
+  **Add the repository to the overlay** (**A**), which records its origin URL in the
+  overlay descriptor and then applies the files; **Skip these files** (**S**), the
+  default; or **Apply these files anyway** (**Y**), which writes them into the
+  repository's working tree. A skipped file does not stop the other files from
+  being applied. The checkout stays initializing, so the next apply asks again.
+  With `--no-prompt` or `--force`, these files are skipped and a warning names the
+  repository, because `--force` never writes into a protected checkout. A
+  repository without an `origin` remote cannot be added; its files are skipped with
+  a warning. A directory that another overlay's whole-directory checkout owns
+  remains an error.
 - Generated symlink-mode files (templates or extension-stripped outputs) have no
   interactive conflict menu or Absorb/write-back choice. An unmanaged destination
   fails unless `--force` authorizes a non-directory replacement. Directory

@@ -177,6 +177,9 @@ struct Group {
     path: PathBuf,
     before: Inventory,
     conflict: bool,
+    /// Git repositories, relative to the checkout root, that the overlay does not declare
+    /// and that this group's path goes through. The user decides what happens to them.
+    foreign: Vec<PathBuf>,
 }
 
 struct Initial {
@@ -260,6 +263,7 @@ impl Initial {
             }
             let mut current = PathBuf::new();
             let mut obstruction = None;
+            let mut foreign = Vec::new();
             for component in path.components() {
                 current.push(component);
                 match scope
@@ -277,15 +281,22 @@ impl Initial {
                             .child(&current, true)
                             .fs
                             .metadata(&directory.join(".git"), false);
-                        let allowed = match git {
+                        let declared = match git {
                             Ok(_) => declared_git_boundary(&directory, scope)?,
                             Err(error) if crate::target_fs::is_not_found(&error) => true,
                             Err(error) => return Err(error),
                         };
+                        if !declared {
+                            // A repository the user cloned themselves is not a reason to
+                            // refuse the whole overlay: the user is asked what to do with
+                            // its files once all of them are known.
+                            foreign.push(current.clone());
+                        }
+                        // Another overlay's whole-directory checkout owns this directory;
+                        // writing into it would corrupt that overlay's state, so it stays an error.
                         ensure!(
-                            allowed
-                                && super::state::record_for_blocking(&directory)?
-                                    .is_none_or(|record| record.scope.projection.is_some()),
+                            super::state::record_for_blocking(&directory)?
+                                .is_none_or(|record| record.scope.projection.is_some()),
                             "virtual checkout path crosses protected checkout '{}'",
                             directory.display()
                         );
@@ -334,12 +345,14 @@ impl Initial {
                     path: obstruction,
                     before,
                     conflict: true,
+                    foreign,
                 });
             } else {
                 groups.push(Group {
                     path: path.clone(),
                     before: BTreeMap::new(),
                     conflict: false,
+                    foreign,
                 });
             }
         }
@@ -466,6 +479,7 @@ pub(super) fn initialize(
         scope,
         prompt_conflict,
         |source, target, root| show_diff_from(source, target, Some(root)),
+        |directory, files| super::foreign::resolve(ctx, overlay, directory, files),
         finalize,
     )
 }
@@ -478,7 +492,31 @@ fn initialize_with(
     source: &Path,
     scope: CheckoutScope,
     prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
+    diff: impl FnMut(&Path, &Path) -> Result<()>,
+) -> Result<VirtualCheckoutRecord> {
+    initialize_with_foreign(
+        ctx,
+        target,
+        overlay,
+        source,
+        scope,
+        prompt,
+        diff,
+        |directory, _| panic!("unexpected undeclared repository {}", directory.display()),
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn initialize_with_foreign(
+    ctx: &Context,
+    target: &Path,
+    overlay: &str,
+    source: &Path,
+    scope: CheckoutScope,
+    prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
     mut diff: impl FnMut(&Path, &Path) -> Result<()>,
+    foreign: impl FnMut(&Path, usize) -> Result<super::foreign::Decision>,
 ) -> Result<VirtualCheckoutRecord> {
     initialize_with_finalize(
         ctx,
@@ -488,6 +526,7 @@ fn initialize_with(
         scope,
         prompt,
         |source, target, _| diff(source, target),
+        foreign,
         |_| Ok(()),
     )
 }
@@ -501,6 +540,8 @@ fn initialize_with_finalize(
     scope: CheckoutScope,
     mut prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
     mut diff: impl FnMut(&Path, &Path, &Path) -> Result<()>,
+    // Receives the absolute repository directory and the number of overlay files below it.
+    mut foreign: impl FnMut(&Path, usize) -> Result<super::foreign::Decision>,
     finalize: impl FnOnce(&VirtualCheckoutRecord) -> Result<()>,
 ) -> Result<VirtualCheckoutRecord> {
     let initial = Initial::assess(source, target, &scope)?;
@@ -519,7 +560,32 @@ fn initialize_with_finalize(
     let protection = super::safety::SourceProtection::new(&initial.repo)?;
     let mut decisions = Vec::new();
     let mut referents = BTreeMap::new();
+    // Ask once per undeclared repository, not once per file: a repository with many
+    // overlay files would otherwise repeat the same question.
+    let mut foreign_files: BTreeMap<&Path, usize> = BTreeMap::new();
     for group in &initial.groups {
+        let files = initial
+            .entries
+            .keys()
+            .filter(|path| path.starts_with(&group.path))
+            .count();
+        for repository in &group.foreign {
+            *foreign_files.entry(repository).or_default() += files;
+        }
+    }
+    let mut foreign_decisions = BTreeMap::new();
+    for (repository, files) in foreign_files {
+        foreign_decisions.insert(repository, foreign(&target.join(repository), files)?);
+    }
+    for group in &initial.groups {
+        if group.foreign.iter().any(|repository| {
+            foreign_decisions[repository.as_path()] == super::foreign::Decision::Skip
+        }) {
+            // Skipping leaves the checkout incomplete, which is what makes the next
+            // apply ask again instead of treating the skipped files as settled.
+            decisions.push(ConflictChoice::Skip);
+            continue;
+        }
         let mut protected = false;
         for path in initial
             .entries
@@ -694,6 +760,7 @@ fn initialize_with_finalize(
                         path: group.path.clone(),
                         before: inventory(&source.join(&group.path))?,
                         conflict: true,
+                        foreign: Vec::new(),
                     };
                     validate_group(source, &source_group, &scope, true)?;
                     validate_source(&initial, source, &source_group)?;
@@ -1296,6 +1363,22 @@ mod tests {
                 |_, _| panic!("unexpected diff"),
             )
         }
+
+        fn run_with_foreign(
+            &self,
+            foreign: impl FnMut(&Path, usize) -> Result<super::super::foreign::Decision>,
+        ) -> Result<VirtualCheckoutRecord> {
+            initialize_with_foreign(
+                &self.ctx,
+                self.target.path(),
+                "ov",
+                &self.source,
+                CheckoutScope::default(),
+                |_, _| panic!("unexpected collision"),
+                |_, _| panic!("unexpected diff"),
+                foreign,
+            )
+        }
     }
 
     #[test]
@@ -1323,6 +1406,108 @@ mod tests {
             "keep me"
         );
         assert!(!fixture.target.path().join(".git").exists());
+    }
+
+    /// A clone the user made themselves, sitting where the overlay has files.
+    fn undeclared_repository(fixture: &Fixture) {
+        Repository::init(fixture.target.path().join("repo")).unwrap();
+    }
+
+    #[test]
+    fn skipping_an_undeclared_repository_applies_the_other_files_and_leaves_the_checkout_incomplete()
+     {
+        let fixture = Fixture::new(&[("repo/file", "inside"), ("other", "outside")]);
+        undeclared_repository(&fixture);
+        let record = initialize_with_foreign(
+            &fixture.ctx,
+            fixture.target.path(),
+            "ov",
+            &fixture.source,
+            CheckoutScope::default(),
+            |_, _| panic!("no collision"),
+            |_, _| panic!("no diff"),
+            |_, _| Ok(super::super::foreign::Decision::Skip),
+        )
+        .unwrap();
+        assert!(!fixture.target.path().join("repo/file").exists());
+        assert_eq!(
+            fs::read_to_string(fixture.target.path().join("other")).unwrap(),
+            "outside"
+        );
+        // An incomplete checkout is what makes the next apply ask again.
+        assert!(record.initializing);
+    }
+
+    #[test]
+    fn applying_into_an_undeclared_repository_writes_its_files() {
+        let fixture = Fixture::new(&[("repo/file", "inside")]);
+        undeclared_repository(&fixture);
+        let record = initialize_with_foreign(
+            &fixture.ctx,
+            fixture.target.path(),
+            "ov",
+            &fixture.source,
+            CheckoutScope::default(),
+            |_, _| panic!("no collision"),
+            |_, _| panic!("no diff"),
+            |_, _| Ok(super::super::foreign::Decision::Apply),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(fixture.target.path().join("repo/file")).unwrap(),
+            "inside"
+        );
+        assert!(!record.initializing);
+    }
+
+    #[test]
+    fn an_undeclared_repository_is_asked_about_once_with_the_count_of_its_files() {
+        let fixture = Fixture::new(&[("repo/a", "a"), ("repo/sub/b", "b"), ("other", "c")]);
+        undeclared_repository(&fixture);
+        let mut asked = Vec::new();
+        initialize_with_foreign(
+            &fixture.ctx,
+            fixture.target.path(),
+            "ov",
+            &fixture.source,
+            CheckoutScope::default(),
+            |_, _| panic!("no collision"),
+            |_, _| panic!("no diff"),
+            |directory, files| {
+                asked.push((directory.to_path_buf(), files));
+                Ok(super::super::foreign::Decision::Apply)
+            },
+        )
+        .unwrap();
+        assert_eq!(asked, vec![(fixture.target.path().join("repo"), 2)]);
+    }
+
+    #[test]
+    fn a_declared_repository_is_not_asked_about() {
+        let fixture = Fixture::new(&[("repo/file", "inside")]);
+        undeclared_repository(&fixture);
+        let scope = CheckoutScope {
+            declared_git: vec![(
+                fixture.target.path().join("repo"),
+                serde_json::from_value(serde_json::json!("https://example.com/repo.git")).unwrap(),
+            )],
+            ..Default::default()
+        };
+        // The default helper panics if the user is asked.
+        initialize_with(
+            &fixture.ctx,
+            fixture.target.path(),
+            "ov",
+            &fixture.source,
+            scope,
+            |_, _| panic!("no collision"),
+            |_, _| panic!("no diff"),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(fixture.target.path().join("repo/file")).unwrap(),
+            "inside"
+        );
     }
 
     #[cfg(unix)]
@@ -1620,7 +1805,7 @@ mod tests {
     }
 
     #[test]
-    fn initialization_preserves_unrelated_repositories_but_cannot_write_inside_them() {
+    fn initialization_preserves_unrelated_repositories_and_asks_before_writing_inside_them() {
         let fixture = Fixture::new(&[("new", "committed")]);
         Repository::init(fixture.target.path().join("unrelated")).unwrap();
         fixture.run(ConflictChoice::Overwrite).unwrap();
@@ -1628,12 +1813,19 @@ mod tests {
 
         let fixture = Fixture::new(&[("nested/new", "committed")]);
         Repository::init(fixture.target.path().join("nested")).unwrap();
-        assert!(fixture.run(ConflictChoice::Overwrite).is_err());
+        let mut asked = 0;
+        fixture
+            .run_with_foreign(|_, _| {
+                asked += 1;
+                Ok(super::super::foreign::Decision::Skip)
+            })
+            .unwrap();
+        assert_eq!(asked, 1);
         assert!(!fixture.target.path().join("nested/new").exists());
     }
 
     #[test]
-    fn initialization_refuses_an_unrelated_worktree_gitfile() {
+    fn initialization_asks_before_writing_inside_an_unrelated_worktree_gitfile() {
         let fixture = Fixture::new(&[("nested/new", "committed")]);
         fs::create_dir(fixture.target.path().join("nested")).unwrap();
         fs::write(
@@ -1641,7 +1833,14 @@ mod tests {
             "gitdir: elsewhere\n",
         )
         .unwrap();
-        assert!(fixture.run(ConflictChoice::Overwrite).is_err());
+        let mut asked = 0;
+        fixture
+            .run_with_foreign(|_, _| {
+                asked += 1;
+                Ok(super::super::foreign::Decision::Skip)
+            })
+            .unwrap();
+        assert_eq!(asked, 1);
         assert!(!fixture.target.path().join("nested/new").exists());
         assert_eq!(
             fs::read_to_string(fixture.target.path().join("nested/.git")).unwrap(),

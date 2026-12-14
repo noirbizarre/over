@@ -16,7 +16,7 @@ mod data;
 mod diff;
 mod doctor;
 mod edit;
-mod git;
+pub(crate) mod git;
 mod init;
 mod lint;
 mod list;
