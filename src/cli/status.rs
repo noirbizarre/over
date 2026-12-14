@@ -399,17 +399,21 @@ fn render_changes(changes: &BTreeSet<AttributedChange>) -> String {
             previous = group;
         }
         let change = &row.git;
-        let path = match &row.destination {
-            Some(path) => change_path(path),
-            None => format!(
-                "{} (source)",
-                change_path(&change.worktree.join(&change.path))
-            ),
+        let (path, is_source) = match &row.destination {
+            Some(path) => (change_path(path), false),
+            None => (change_path(&change.worktree.join(&change.path)), true),
         };
         // Labels remain explicit in human output; short output combines both columns.
         for (label, state) in [("staged", change.staged), ("unstaged", change.unstaged)] {
             if let Some(state) = state {
-                lines.push(format!("    {} {} ({label})", state.symbol(), path,));
+                // One parenthesis holds every qualifier, so a source path reads
+                // "(source / staged)" rather than two adjacent groups.
+                let qualifier = if is_source {
+                    format!("source / {label}")
+                } else {
+                    label.to_string()
+                };
+                lines.push(format!("    {} {} ({qualifier})", state.symbol(), path));
             }
         }
     }

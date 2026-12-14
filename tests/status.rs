@@ -1549,7 +1549,7 @@ fn native_changes_use_resolved_destinations_and_label_source_only_rows() {
             root.join("mapped").join("deleted").display()
         )))
         .stdout(contains(format!(
-            "D {} (source) (staged)",
+            "D {} (source / staged)",
             worktree_identity(&repo)
                 .join("selected")
                 .join("config")
@@ -1557,7 +1557,7 @@ fn native_changes_use_resolved_destinations_and_label_source_only_rows() {
                 .display()
         )))
         .stdout(contains(format!(
-            "D {} (source) (staged)",
+            "D {} (source / staged)",
             worktree_identity(&repo)
                 .join("selected")
                 .join("mapped")
@@ -1565,7 +1565,7 @@ fn native_changes_use_resolved_destinations_and_label_source_only_rows() {
                 .display()
         )))
         .stdout(contains(format!(
-            "M {} (source) (unstaged)",
+            "M {} (source / unstaged)",
             worktree_identity(&repo)
                 .join("selected")
                 .join("over.yaml")
