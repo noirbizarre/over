@@ -194,8 +194,9 @@ content diffs.
 One ✏️ **Changes** section appears last, after the reconciliation reports, Git
 configuration findings and any overall summary. Files are grouped by owning overlay;
 paths show their deployment destination when known. A descriptor, shared input,
-or file without a reliable destination shows its source path with a `(source)` label.
-Each change is labeled `(staged)` or `(unstaged)`; editing a file
+or file without a reliable destination shows its source path.
+Each change is labeled `(staged)` or `(unstaged)`; a source path is labeled
+`(source / staged)` or `(source / unstaged)`. Editing a file
 again after staging shows both states. A file successfully added with `over add`
 appears here as staged, without a reconciliation warning.
 
