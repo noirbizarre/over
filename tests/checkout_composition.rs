@@ -115,6 +115,50 @@ fn commit_all(repo: &git2::Repository) {
     .unwrap();
 }
 
+// A fresh install clones the declared repository before the overlay's own files
+// are first applied, so those files must be accepted at the clone's root.
+#[rstest::rstest]
+fn a_fresh_apply_places_overlay_files_at_the_root_of_a_declared_repository(
+    #[values(false, true)] worktree: bool,
+) {
+    let fixture = Fixture::new();
+    let upstream = fixture.temp.path().join("upstream");
+    fs::create_dir_all(&upstream).unwrap();
+    let repo = git2::Repository::init(&upstream).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    repo.config().unwrap().set_str("user.name", "Test").unwrap();
+    repo.config()
+        .unwrap()
+        .set_str("user.email", "test@example.com")
+        .unwrap();
+    fs::write(upstream.join("upstream.txt"), "upstream").unwrap();
+    commit_all(&repo);
+
+    let overlay = fixture.source.join("apps/git");
+    fs::write(
+        overlay.join("over.yaml"),
+        format!(
+            "git:\n  project:\n    url: {}\n    worktree: {worktree}\n",
+            upstream.display()
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(overlay.join("project/.config")).unwrap();
+    fs::write(overlay.join("project/.config/tool.toml"), "owned").unwrap();
+    commit_all(&fixture.repo());
+
+    fixture
+        .command("apply")
+        .args(["apps/git", "--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("project/.config/tool.toml")).unwrap(),
+        "owned"
+    );
+}
+
 #[rstest::rstest]
 fn virtual_checkout_composes_with_a_declared_root_repository(
     #[values(false, true)] worktree: bool,
