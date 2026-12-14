@@ -70,19 +70,23 @@ pub(crate) fn prompt_conflict_policy(
     target: &Path,
     source_read_only: bool,
 ) -> Result<ConflictChoice> {
-    let prompts = Prompts::default();
-    conflict_menu(&prompts, source, target, source_read_only)
+    let prompts = conflict_prompts(source, target);
+    conflict_menu(&prompts, source_read_only)
         .interact()
         .map_err(|e| anyhow::anyhow!("prompt failed: {}", e))
 }
 
-fn conflict_menu<'a>(
-    prompts: &'a Prompts,
-    source: &Path,
-    target: &Path,
-    source_read_only: bool,
-) -> Select<'a, ConflictChoice> {
-    let prompt = if let Ok(link) = fs::read_link(target) {
+/// Build the prompts for a conflict. The message goes through the themed
+/// heading, which keeps the path colors; passing it to `with_prompt` would
+/// render the paths uncolored.
+fn conflict_prompts(source: &Path, target: &Path) -> Prompts {
+    Prompts::for_question(&conflict_message(source, target))
+}
+
+fn conflict_message(source: &Path, target: &Path) -> String {
+    // The prompt is drawn on stderr, so colors must follow stderr's capability
+    // rather than stdout's (a piped stdout would otherwise drop them).
+    if let Ok(link) = fs::read_link(target) {
         format!(
             "Destination symlink {} exists (link to {})",
             style::path(short_path(&target.to_string_lossy())).for_stderr(),
@@ -91,13 +95,15 @@ fn conflict_menu<'a>(
     } else {
         format!(
             "Conflict: {} already exists (overlay source: {})",
-            style::path(short_path(&target.to_string_lossy())),
-            style::path(short_path(&source.to_string_lossy())),
+            style::path(short_path(&target.to_string_lossy())).for_stderr(),
+            style::path(short_path(&source.to_string_lossy())).for_stderr(),
         )
-    };
+    }
+}
+
+fn conflict_menu<'a>(prompts: &'a Prompts, source_read_only: bool) -> Select<'a, ConflictChoice> {
     prompts
         .select()
-        .with_prompt(prompt)
         .layout(PromptLayout {
             keybindings_position: ContextPosition::Hidden,
             ..Default::default()
@@ -2151,21 +2157,16 @@ mod tests {
     ) {
         use choisir::testing::{Key, ScriptSession};
 
-        let prompts = Prompts::default();
+        let prompts = conflict_prompts(Path::new("source"), Path::new("target"));
         // A must be ignored when Absorb is unavailable; D must still select Diff without Enter.
         let keys = read_only
             .then_some(Key::Char('a'))
             .into_iter()
             .chain([Key::Char(key)]);
         let mut session = ScriptSession::new(keys);
-        let choice = conflict_menu(
-            &prompts,
-            Path::new("source"),
-            Path::new("target"),
-            read_only,
-        )
-        .interact_with_session(&mut session)
-        .unwrap();
+        let choice = conflict_menu(&prompts, read_only)
+            .interact_with_session(&mut session)
+            .unwrap();
         assert_eq!(choice, ConflictChoice::Diff);
         session.assert_finished().unwrap();
         if read_only {
@@ -2184,31 +2185,56 @@ mod tests {
     ) {
         use choisir::testing::{Key, ScriptSession};
 
-        let prompts = Prompts::default();
+        let prompts = conflict_prompts(Path::new("source"), Path::new("target"));
         let mut session = ScriptSession::new([Key::Enter, Key::Escape]);
         assert_eq!(
-            conflict_menu(
-                &prompts,
-                Path::new("source"),
-                Path::new("target"),
-                read_only
-            )
-            .interact_with_session(&mut session)
-            .unwrap(),
+            conflict_menu(&prompts, read_only)
+                .interact_with_session(&mut session)
+                .unwrap(),
             ConflictChoice::Skip
         );
         assert!(
-            conflict_menu(
-                &prompts,
-                Path::new("source"),
-                Path::new("target"),
-                read_only
-            )
-            .interact_with_session_opt(&mut session)
-            .unwrap()
-            .is_none()
+            conflict_menu(&prompts, read_only)
+                .interact_with_session_opt(&mut session)
+                .unwrap()
+                .is_none()
         );
         session.assert_finished().unwrap();
+    }
+
+    #[test]
+    fn conflict_prompts_color_both_paths_like_other_paths() {
+        use choisir::testing::{Key, ScriptSession};
+
+        let td = TempDir::new().unwrap();
+        let existing = td.path().join("existing");
+        fs::write(&existing, "x").unwrap();
+        let link = td.path().join("link");
+        symlink_file(&existing, &link).unwrap();
+
+        // Forcing styling keeps the escape codes the terminal would receive,
+        // whatever the test runner's own stderr is.
+        console::set_colors_enabled_stderr(true);
+        let cases = [
+            // Plain conflict: target and overlay source.
+            (existing.clone(), td.path().join("source")),
+            // Symlink destination: target and link destination.
+            (link, existing),
+        ];
+        for (target, source) in cases {
+            let prompts = conflict_prompts(&source, &target);
+            let mut session = ScriptSession::new([Key::Enter]);
+            conflict_menu(&prompts, false)
+                .interact_with_session(&mut session)
+                .unwrap();
+            let rows = session.transcript()[0].frames()[0].rows().join("\n");
+            // The frame is cut to the terminal width, which can leave an empty
+            // trailing colored span, so check for at least one per path.
+            assert!(
+                rows.matches("\x1b[34m").count() >= 2,
+                "both paths must use the path color: {rows:?}"
+            );
+        }
     }
 
     #[test]
