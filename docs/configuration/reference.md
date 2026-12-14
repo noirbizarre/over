@@ -349,7 +349,9 @@ git:
 
 ### Remotes
 
-Each repository's `remotes` maps a remote name to an object:
+Each repository's `remotes` maps a remote name to an object, or to a URL string
+when the URL is the only setting. `other: git@github.com:other/repo.git` is
+equivalent to `other: {url: git@github.com:other/repo.git}`.
 
 | Attribute | Scope | Type | Default / requirement | Purpose |
 | --- | --- | --- | --- | --- |
