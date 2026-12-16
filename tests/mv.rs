@@ -263,6 +263,130 @@ fn a_failure_to_update_the_source_index_moves_the_files_back() {
 }
 
 #[test]
+fn the_index_matches_the_one_git_mv_produces() {
+    let fixture = Fixture::new();
+    let clone = fixture.temp.path().join("git-mv");
+    fixture.git(&["clone", "-q", ".", clone.to_str().unwrap()]);
+    let git_in_clone = |args: &[&str]| {
+        let mut command = Command::new("git");
+        fixture.environment(&mut command);
+        let output = checked(command.current_dir(&clone).args(args).output().unwrap());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git_in_clone(&["mv", "ov/dir", "ov/moved"]);
+    let expected = git_in_clone(&["ls-files", "--stage"]);
+
+    checked(fixture.mv(&[], &["dir", "moved"]));
+    // Mode, blob and path of every entry, exactly as `git mv` records them.
+    assert_eq!(fixture.git(&["ls-files", "--stage"]), expected);
+}
+
+/// A second machine: its own clone of the source, applied to its own target.
+struct Peer {
+    home: PathBuf,
+    target: PathBuf,
+}
+
+impl Peer {
+    fn new(fixture: &Fixture) -> Self {
+        let home = fixture.temp.path().join("peer-source");
+        let target = fixture.temp.path().join("peer-target");
+        fixture.git(&["clone", "-q", ".", home.to_str().unwrap()]);
+        let peer = Self { home, target };
+        checked(
+            peer.command(fixture, &["apply", "ov", "--no-prompt"])
+                .output()
+                .unwrap(),
+        );
+        peer
+    }
+
+    fn command(&self, fixture: &Fixture, args: &[&str]) -> Command {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        fixture.environment(&mut command);
+        // A separate state directory: the peer's checkouts are not the fixture's.
+        command
+            .env("XDG_STATE_HOME", fixture.temp.path().join("peer-state"))
+            .arg("--home")
+            .arg(&self.home)
+            .args(args)
+            .arg("--target")
+            .arg(&self.target);
+        command
+    }
+}
+
+#[test]
+fn a_committed_move_reaches_another_checkout_as_a_move_when_it_syncs() {
+    let fixture = Fixture::new();
+    let peer = Peer::new(&fixture);
+    assert!(peer.target.join("dir/one").is_file());
+
+    checked(fixture.mv(&[], &["dir", "moved"]));
+    checked(
+        fixture
+            .command("commit")
+            .args(["--overlay", "ov", "--message", "rename"])
+            .output()
+            .unwrap(),
+    );
+
+    // The peer receives the commit the way a user would, then syncs.
+    let mut pull = Command::new("git");
+    fixture.environment(&mut pull);
+    checked(
+        pull.current_dir(&peer.home)
+            .args(["pull", "-q", fixture.source.to_str().unwrap(), "HEAD"])
+            .output()
+            .unwrap(),
+    );
+    checked(
+        peer.command(&fixture, &["sync", "ov", "--no-prompt"])
+            .output()
+            .unwrap(),
+    );
+
+    assert!(!peer.target.join("dir/one").exists());
+    assert!(!peer.target.join("dir/nested/two").exists());
+    // `over sync` leaves the emptied directories behind for any source rename, including one
+    // made with a plain `git mv`, so they are deliberately not asserted here.
+    assert_eq!(
+        fs::read_to_string(peer.target.join("moved/nested/two")).unwrap(),
+        "dir/nested/two\n"
+    );
+    assert_eq!(
+        fs::read_to_string(peer.target.join("moved/one")).unwrap(),
+        "dir/one\n"
+    );
+}
+
+#[test]
+fn syncing_the_checkout_that_made_the_move_keeps_the_file_at_its_new_path() {
+    let fixture = Fixture::new();
+    checked(fixture.mv(&[], &["file", "renamed"]));
+    // `over sync` refuses to run over staged changes, so the rename is committed first.
+    checked(
+        fixture
+            .command("commit")
+            .args(["--overlay", "ov", "--message", "rename"])
+            .output()
+            .unwrap(),
+    );
+    checked(
+        fixture
+            .command("sync")
+            .args(["ov", "--no-prompt"])
+            .output()
+            .unwrap(),
+    );
+    assert!(!fixture.target.join("file").exists());
+    assert_eq!(
+        fs::read_to_string(fixture.target.join("renamed")).unwrap(),
+        "file\n"
+    );
+}
+
+#[test]
 fn a_move_can_be_committed() {
     let fixture = Fixture::new();
     checked(fixture.mv(&[], &["file", "renamed"]));
