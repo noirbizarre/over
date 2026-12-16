@@ -21,6 +21,7 @@ mod init;
 mod lint;
 mod list;
 mod log;
+mod mv;
 mod new;
 mod restore;
 mod secret;
@@ -135,6 +136,11 @@ pub enum Commands {
         about = "Show the git history behind a checkout-materialized overlay"
     )]
     Log(log::Params),
+    #[command(
+        name = "mv",
+        about = "Move checkout files and stage the rename, like `git mv`"
+    )]
+    Mv(mv::Params),
     #[command(name = "new", about = "Create a new overlay")]
     New(new::Params),
     #[command(
@@ -268,6 +274,7 @@ pub async fn main() -> Result<()> {
         Some(Commands::Commit(_)) => Some("Recording overlay changes"),
         Some(Commands::Init(_)) => Some("Initializing repository"),
         Some(Commands::Add(_)) => Some("Adding overlay files"),
+        Some(Commands::Mv(_)) => Some("Moving overlay files"),
         Some(Commands::New(_)) => Some("Creating overlay"),
         Some(Commands::Diff(_)) => Some("Comparing overlay files"),
         Some(Commands::Log(_)) => Some("Reading overlay history"),
@@ -331,6 +338,9 @@ pub async fn main() -> Result<()> {
             }
             Some(Commands::Restore(ref opt)) => {
                 restore::execute(&args, opt).await?;
+            }
+            Some(Commands::Mv(ref opt)) => {
+                mv::execute(&args, opt).await?;
             }
             Some(Commands::Sync(ref opt)) => {
                 sync::execute(&args, opt).await?;
@@ -462,6 +472,7 @@ mod tests {
     #[case("doctor")]
     #[case("lint")]
     #[case("log")]
+    #[case("mv")]
     #[case("restore")]
     #[case("status")]
     #[case("show")]
@@ -510,6 +521,10 @@ mod tests {
         // Doctor always checks everything, so it accepts no overlay or path operand.
         if command != "doctor" {
             args.push("file".into());
+        }
+        // A move names a destination after its source.
+        if command == "mv" {
+            args.push("renamed".into());
         }
         let expected = match selection.as_str() {
             "flag" | "short_flag" => {

@@ -885,6 +885,31 @@ impl TargetFs {
         })
     }
 
+    /// Move a file or link, replacing an existing file at `to`.
+    ///
+    /// The privileged helper has no rename request, so a privileged move links the new name
+    /// and then removes the old one. That cannot move a directory, and callers move
+    /// directories file by file.
+    pub fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        anyhow::ensure!(!self.read_only, "read-only target access cannot move files");
+        if !self.sudo {
+            return Ok(fs::rename(from, to)?);
+        }
+        anyhow::ensure!(
+            !self.metadata(from, false)?.is_dir(),
+            "privileged access cannot move directory '{}'",
+            from.display()
+        );
+        // A hard link never replaces its destination, unlike a rename.
+        match self.metadata(to, false) {
+            Ok(_) => self.remove_file(to)?,
+            Err(error) if is_not_found(&error) => {}
+            Err(error) => return Err(error),
+        }
+        self.hard_link(from, to)?;
+        self.remove_file(from)
+    }
+
     pub fn remove_file(&self, path: &Path) -> Result<()> {
         anyhow::ensure!(
             !self.read_only,
