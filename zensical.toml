@@ -62,6 +62,7 @@ nav = [
     ] },
     { "Checkout changes" = [
       { "over add" = "commands/add.md" },
+      { "over mv" = "commands/mv.md" },
       { "over commit" = "commands/commit.md" },
       { "over sync" = "commands/sync.md" },
       { "over restore" = "commands/restore.md" },

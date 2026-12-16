@@ -35,6 +35,7 @@ workflows.
 | --- | --- |
 | [`over sync`](sync.md) | Reconcile virtual checkouts locally, optionally pulling/pushing the Over source repository |
 | [`over commit`](commit.md) | Record selected current contents or staged checkout changes in the source repository |
+| [`over mv`](mv.md) | Move tracked checkout files and stage the rename, like `git mv` |
 | [`over restore`](restore.md) | Discard selected changes, unstage files, or recover historical content |
 | [`over log`](log.md) | Show the git history behind a checkout-materialized overlay |
 

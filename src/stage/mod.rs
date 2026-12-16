@@ -1,5 +1,6 @@
 //! Stage virtual-checkout content in the source index without moving targets.
 
+pub(crate) mod moves;
 pub(crate) mod nested;
 pub(crate) mod patch;
 
@@ -683,27 +684,41 @@ fn stage_entries_with(
     if !dry_run {
         let mut prepared = Vec::new();
         for (key, (repo, index)) in &repositories {
-            let path = repo.path().join("index");
-            let lock = crate::actions::git::index::IndexLock::acquire(&path)?;
-            ensure!(
-                crate::actions::git::index::read_index(&path)? == originals[key],
-                "source index changed during staging; retry"
-            );
-            // Serialize privately while every source index remains locked.
-            let temporary = tempfile::tempdir_in(repo.path())?;
-            let temporary_path = temporary.path().join("index");
-            let mut output = git2::Index::open(&temporary_path)?;
-            for entry in index.iter() {
-                output.add(&entry)?;
-            }
-            output.write()?;
-            prepared.push((path, lock, fs::read(temporary_path)?));
+            prepared.push(prepare_index(repo, index, &originals[key])?);
         }
         for (path, mut lock, bytes) in prepared {
             lock.publish(&path, &bytes)?;
         }
     }
     Ok(nested_repositories)
+}
+
+/// An index serialized while its lock is held, ready to be published.
+pub(crate) type PreparedIndex = (PathBuf, crate::actions::git::index::IndexLock, Vec<u8>);
+
+/// Lock a source index and serialize `index` for publication, after checking that no other
+/// process changed it since `original` was read. Locking every index before publishing any
+/// keeps a multi-repository staging from half-applying when one of them changed.
+pub(crate) fn prepare_index(
+    repo: &git2::Repository,
+    index: &git2::Index,
+    original: &Option<Vec<u8>>,
+) -> Result<PreparedIndex> {
+    let path = repo.path().join("index");
+    let lock = crate::actions::git::index::IndexLock::acquire(&path)?;
+    ensure!(
+        &crate::actions::git::index::read_index(&path)? == original,
+        "source index changed during staging; retry"
+    );
+    // Serialize privately while every source index remains locked.
+    let temporary = tempfile::tempdir_in(repo.path())?;
+    let temporary_path = temporary.path().join("index");
+    let mut output = git2::Index::open(&temporary_path)?;
+    for entry in index.iter() {
+        output.add(&entry)?;
+    }
+    output.write()?;
+    Ok((path, lock, fs::read(temporary_path)?))
 }
 
 fn checkout_entries(

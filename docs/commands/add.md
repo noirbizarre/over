@@ -136,7 +136,8 @@ behind its source before staging, and resolve conflicting source edits
 first. `--dry-run` leaves both the index and target files unchanged.
 
 Use [`over restore --staged PATH`](restore.md) to unstage a file while preserving
-target edits, or `over restore PATH` to discard its unstaged target changes.
+target edits, or `over restore PATH` to discard its unstaged target changes. Use
+[`over mv`](mv.md) to rename a tracked file and stage the rename in one step.
 
 ### Interactive partial staging
 
