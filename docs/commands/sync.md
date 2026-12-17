@@ -153,6 +153,31 @@ Reconciliation outcomes:
 - Different changes to the same file → report conflict without auto-resolution;
   edit target/source as needed, then rerun.
 
+### A renamed overlay
+
+If you rename an overlay's directory in the source repository (for example
+`overlay-x` to `overlay-y`) and commit the rename, the next `sync` makes the
+existing checkout follow the new name. It prints one line:
+
+```text
+✔ overlay overlay-x was renamed to overlay-y; the checkout at ~ now follows it
+```
+
+The checkout's files, local edits and staged changes are not touched. Source
+changes committed together with the rename reach the target in the same run.
+
+`sync` treats a directory as the renamed overlay when it is in the same source
+repository and holds at least half of the old overlay's files at the same relative
+paths. If several directories qualify, `sync` stops and lists them. If none
+qualify, the checkout is reported as before. A rename that is not committed yet is
+not followed.
+
+`--dry-run` prints the line with "would follow" and changes nothing. The
+[`apply` command](apply.md#a-renamed-overlay) does the same. Checkouts of generated
+files (templates that rename their output) and records from older versions that do
+not store their source repository are not followed; unapply and apply them again.
+See [ADR-036](../adr/036-a-checkout-follows-an-overlay-renamed-in-its-source-repository.md).
+
 ### Reading the output
 
 Each selected overlay prints a summary line, then the checkouts that need

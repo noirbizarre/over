@@ -26,6 +26,7 @@ pub(crate) mod initial;
 pub(crate) mod legacy;
 pub(crate) mod metadata;
 pub(crate) mod rebase;
+pub(crate) mod renamed;
 pub(crate) mod safety;
 pub(crate) mod snapshot;
 pub(crate) mod state;
