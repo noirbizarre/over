@@ -189,6 +189,22 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ui::info("No overlays found.");
     }
 
+    // A renamed overlay is followed before its tree is built: building reads the
+    // checkout records, which still name the old overlay until they are rewritten.
+    let followed = {
+        let (repo, dry_run) = (repo.clone(), args.dry_run);
+        tokio::task::spawn_blocking(move || {
+            crate::materialize::virtual_checkout::renamed::follow_renames(&repo, dry_run)
+        })
+        .await??
+    };
+    for item in &followed {
+        ui::info(format!(
+            "{} {}",
+            emojis::checkmark(),
+            crate::materialize::virtual_checkout::renamed::describe(item, args.dry_run)
+        ));
+    }
     let mut targets = Vec::new();
     let mut desired = Vec::new();
     for overlay in &overlays {

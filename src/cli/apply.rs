@@ -73,6 +73,31 @@ pub struct Params {
     rebase_base: Option<String>,
 }
 
+/// Make virtual checkouts of an overlay that was renamed in its source repository
+/// follow the new name, before planning would reject them.
+///
+/// Read-only runs promise not to write Over state or the source repository, so
+/// they leave the records as they are.
+async fn follow_renamed_overlays(args: &Params, repository: Repository) -> Result<()> {
+    use crate::materialize::virtual_checkout::renamed;
+
+    if args.read_only {
+        return Ok(());
+    }
+    let dry_run = args.dry_run;
+    let followed =
+        tokio::task::spawn_blocking(move || renamed::follow_renames(&repository, dry_run))
+            .await??;
+    for item in &followed {
+        ui::info(format!(
+            "{} {}",
+            emojis::checkmark(),
+            renamed::describe(item, dry_run)
+        ));
+    }
+    Ok(())
+}
+
 /// Give virtual checkouts whose recorded base commit was removed from the source
 /// repository a new base, before planning fails on them.
 ///
@@ -239,6 +264,7 @@ pub async fn execute(
             if let Some(log) = diagnostic {
                 log.event(&format!("apply execution overlays={}", overlays.len()))?;
             }
+            follow_renamed_overlays(args, ctx.repository.clone()).await?;
             recover_missing_bases(args, ctx.repository.clone(), &overlays).await?;
             return Overlay::apply_many(&overlays, &ctx).await;
         }
@@ -280,6 +306,7 @@ pub async fn execute(
         log.event(&format!("apply execution overlays={}", overlays.len()))?;
     }
 
+    follow_renamed_overlays(args, ctx.repository.clone()).await?;
     recover_missing_bases(args, ctx.repository.clone(), &overlays).await?;
 
     // The final error display prints the whole chain, so the failure is added as context

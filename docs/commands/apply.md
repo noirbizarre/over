@@ -108,6 +108,14 @@ Options:
   overlay blocks are retained when migrating because their worktree ownership
   cannot be determined; remove obsolete patterns from those blocks manually.
 
+## A renamed overlay {#a-renamed-overlay}
+
+If an overlay was renamed in its source repository and the rename is committed,
+`apply` makes the overlay's existing virtual checkouts follow the new name before
+planning, and prints one line for each. It never asks a question. See
+[`over sync`](sync.md#a-renamed-overlay) for how a rename is recognized and what is
+not followed. `--dry-run` reports what would change; `--read-only` skips the step.
+
 ## A virtual checkout whose base commit was removed
 
 A virtual checkout records the commit of its source repository that its files were
