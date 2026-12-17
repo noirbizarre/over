@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0](https://github.com/noirbizarre/over/compare/0.15.6..0.16.0) - 2026-12-17
+
+### 💫 Features
+
+- **mv** Move checkout files and stage the rename ([#502](https://github.com/noirbizarre/over/issues/502)) - ([149ffa4](https://github.com/noirbizarre/over/commit/149ffa4a467685daf3eb5a779e475355b1a76785))
+- **sync** Follow an overlay renamed in its source repository ([#504](https://github.com/noirbizarre/over/issues/504)) - ([633c6e2](https://github.com/noirbizarre/over/commit/633c6e280b34b0933987f20c5338a554ad9c353e))
+
 ## [0.15.6](https://github.com/noirbizarre/over/compare/0.15.5..0.15.6) - 2026-12-14
 
 ### 🐛 Bug Fixes
