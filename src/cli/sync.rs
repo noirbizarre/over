@@ -275,12 +275,9 @@ async fn sync_selection(
                 .build();
             tokio::task::spawn_blocking(move || {
                 let result = (|| {
-                    if let Some(overlay) = crate::selection::infer(&ctx, &[])? {
-                        return Ok(overlay);
-                    }
                     // Sync has its own opt-in; enabling bare apply must not authorize sync.
-                    if ctx.repository.sync_config()?.default_to_host
-                        && let Some(overlay) = ctx.repository.host_overlay(&ctx)? {
+                    let host = ctx.repository.sync_config()?.default_to_host;
+                    if let Some(overlay) = crate::selection::infer_with_host(&ctx, host)? {
                         return Ok(overlay);
                     }
                     Err(crate::selection::missing("cannot infer an overlay; use `over sync NAME`, `over sync --all`, or configure host_overlay and sync.default_to_host = true"))

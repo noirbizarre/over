@@ -53,6 +53,13 @@ pub(crate) struct SelectionRequired {
     pub candidates: Vec<String>,
     /// Recorded target operands must retain their namespace after an interactive choice.
     pub absolute_paths: bool,
+    /// The ambiguity comes from the invocation directory rather than from operands, so the
+    /// candidates are a guess about the user's intent; narrowing a picker to them would hide
+    /// overlays the user may legitimately want (for example from the repository root).
+    pub from_context: bool,
+    /// Overlays that could not be resolved and were therefore left out of `candidates`; without
+    /// this, a broken overlay silently vanishes from every choice offered to the user.
+    pub skipped: Vec<String>,
     message: String,
 }
 
@@ -68,15 +75,25 @@ pub(crate) fn missing(message: impl Into<String>) -> anyhow::Error {
     SelectionRequired {
         candidates: Vec::new(),
         absolute_paths: false,
+        from_context: false,
+        skipped: Vec::new(),
         message: message.into(),
     }
     .into()
 }
 
-fn ambiguous(message: String, candidates: BTreeSet<String>, absolute_paths: bool) -> anyhow::Error {
+fn ambiguous(
+    message: String,
+    candidates: BTreeSet<String>,
+    absolute_paths: bool,
+    from_context: bool,
+    skipped: Vec<String>,
+) -> anyhow::Error {
     anyhow::Error::new(SelectionRequired {
         candidates: candidates.into_iter().collect(),
         absolute_paths,
+        from_context,
+        skipped,
         message: message.clone(),
     })
     .context(AmbiguousSelection(message))
@@ -128,6 +145,7 @@ fn infer_selection_with_exclusions(
     history: bool,
     association: bool,
 ) -> Result<Option<InferredOverlay>> {
+    let from_context = paths.is_empty();
     let paths = if paths.is_empty() {
         vec![ctx.absolute_path(Path::new("."))?]
     } else {
@@ -136,6 +154,7 @@ fn infer_selection_with_exclusions(
             .map(|path| ctx.absolute_path(path))
             .collect::<Result<_>>()?
     };
+    let mut skipped = Vec::new();
     let mut candidates = None;
     let mut locations = None;
     let mut selected = BTreeMap::new();
@@ -304,6 +323,8 @@ fn infer_selection_with_exclusions(
                             }
                         }
                         tracing::debug!(overlay = %directory.display(), %error, "skipping unresolved selection candidate");
+                        // Remembered so the picker can say what it is not offering.
+                        skipped.push(name.clone());
                     }
                 }
             }
@@ -415,7 +436,7 @@ fn infer_selection_with_exclusions(
                     .into()
             )
         );
-        return Err(ambiguous(message, candidates, false));
+        return Err(ambiguous(message, candidates, false, from_context, skipped));
     }
     Ok(selected
         .into_values()
@@ -582,6 +603,8 @@ pub(crate) fn select_commit(
             "ambiguous overlay for selected paths; specify --overlay NAME explicitly".into(),
             candidates,
             true,
+            false,
+            Vec::new(),
         ));
     }
     if let Some(name) = operand_owners.into_iter().next() {
@@ -633,6 +656,8 @@ pub(crate) fn select_commit(
             "ambiguous overlay; specify --overlay NAME explicitly".into(),
             names,
             false,
+            false,
+            Vec::new(),
         ));
     }
     if let Some(name) = names.into_iter().next() {
@@ -687,18 +712,31 @@ pub fn select(
 
 /// Prefer a unique reporting context, using the host for absent or ambiguous overlay identity.
 pub fn infer_or_host(ctx: &Context) -> Result<Option<Overlay>> {
+    infer_with_host(ctx, true)
+}
+
+/// An ambiguity the host can settle: it can choose an overlay identity, but cannot repair
+/// ambiguous source mappings.
+pub(crate) fn host_can_settle(error: &anyhow::Error) -> bool {
+    error.is::<AmbiguousSelection>()
+        && error
+            .downcast_ref::<SelectionRequired>()
+            .is_some_and(|selection| !selection.candidates.is_empty())
+}
+
+/// The one rule for "no overlay named": infer from the invocation directory and, when the
+/// command allows it, let the configured host overlay settle an absent or ambiguous result.
+/// Callers differ only in `allow_host` (each command has its own opt-in), so that the rule
+/// cannot drift between commands, as it did when each wrote its own copy.
+pub(crate) fn infer_with_host(ctx: &Context, allow_host: bool) -> Result<Option<Overlay>> {
     match infer(ctx, &[]) {
         Ok(Some(overlay)) => Ok(Some(overlay)),
-        Ok(None) => ctx.repository.host_overlay(ctx),
-        Err(error)
-            if error.is::<AmbiguousSelection>()
-                && error
-                    .downcast_ref::<SelectionRequired>()
-                    .is_some_and(|selection| !selection.candidates.is_empty()) =>
-        {
-            // A host can choose an overlay identity, but cannot repair ambiguous source mappings.
+        Ok(None) if allow_host => ctx.repository.host_overlay(ctx),
+        Ok(None) => Ok(None),
+        Err(error) if allow_host && host_can_settle(&error) => {
             match ctx.repository.host_overlay(ctx)? {
                 Some(overlay) => Ok(Some(overlay)),
+                // Without a host the ambiguity stands, so the picker can still ask.
                 None => Err(error),
             }
         }
@@ -716,12 +754,7 @@ pub fn select_apply(ctx: &Context, name: Option<&str>) -> Result<Overlay> {
     if let Some(name) = name {
         return ctx.repository.get(name);
     }
-    if let Some(overlay) = infer(ctx, &[])? {
-        return Ok(overlay);
-    }
-    if ctx.repository.apply_config()?.default_to_host
-        && let Some(overlay) = ctx.repository.host_overlay(ctx)?
-    {
+    if let Some(overlay) = infer_with_host(ctx, ctx.repository.apply_config()?.default_to_host)? {
         return Ok(overlay);
     }
     Err(missing(
@@ -735,15 +768,25 @@ pub(crate) fn select_apply_with_exclusions(
     exclusions: &mut Exclusions,
 ) -> Result<Option<Overlay>> {
     let mut excluded_context = false;
-    if let Some(selection) = infer_selection_with_exclusions(
+    let default_to_host = ctx.repository.apply_config()?.default_to_host;
+    match infer_selection_with_exclusions(
         ctx,
         &[],
         Some(exclusions),
         &mut excluded_context,
         false,
         true,
-    )? {
-        return Ok(Some(selection.overlay));
+    ) {
+        Ok(Some(selection)) => return Ok(Some(selection.overlay)),
+        Ok(None) => {}
+        // The same host fallback as `infer_with_host`, kept here because exclusions
+        // must be applied to the host as well.
+        Err(error) if default_to_host && host_can_settle(&error) => {
+            if ctx.repository.host_overlay(ctx)?.is_none() {
+                return Err(error);
+            }
+        }
+        Err(error) => return Err(error),
     }
     if excluded_context {
         return Ok(None);
@@ -789,6 +832,109 @@ mod tests {
             ["one", "two"]
         );
         assert!(error.is::<AmbiguousSelection>());
+    }
+
+    /// Two overlays deploy into the same home, so inferring from the home directory is ambiguous.
+    fn ambiguous_home(host_config: &str) -> (assert_fs::TempDir, std::sync::Arc<Context>) {
+        let temp = assert_fs::TempDir::new().unwrap();
+        temp.child("repo/over.toml").write_str(host_config).unwrap();
+        for name in ["one", "two"] {
+            temp.child(format!("repo/{name}/over.toml"))
+                .write_str("target = '~'")
+                .unwrap();
+            temp.child(format!("repo/{name}/file"))
+                .write_str(name)
+                .unwrap();
+        }
+        temp.child("home").create_dir_all().unwrap();
+        // Inference from `.` reads the process directory, so it must be the home directory;
+        // callers run in an isolated process so that no other test sees the change.
+        std::env::set_current_dir(temp.path().join("home")).unwrap();
+        let ctx = Context::builder()
+            .repository(crate::overlays::Repository::new(temp.path().join("repo")))
+            .root(temp.path().join("home"))
+            .build();
+        (temp, ctx)
+    }
+
+    #[test]
+    fn an_ambiguous_working_directory_is_settled_by_the_host_when_allowed() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let (_temp, ctx) = ambiguous_home("host_overlay = 'two'");
+        let overlay = infer_with_host(&ctx, true).unwrap().unwrap();
+        assert_eq!(overlay.name, "two");
+    }
+
+    #[test]
+    fn an_ambiguous_working_directory_still_asks_when_the_host_is_not_allowed() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let (_temp, ctx) = ambiguous_home("host_overlay = 'two'");
+        let error = infer_with_host(&ctx, false).unwrap_err();
+        let required = error.downcast_ref::<SelectionRequired>().unwrap();
+        assert!(required.from_context);
+        assert_eq!(required.candidates, ["one", "two"]);
+    }
+
+    #[test]
+    fn apply_from_an_ambiguous_working_directory_uses_the_host_when_default_to_host_is_set() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let (_temp, ctx) = ambiguous_home("host_overlay = 'two'\napply.default_to_host = true");
+        assert_eq!(select_apply(&ctx, None).unwrap().name, "two");
+    }
+
+    #[test]
+    fn apply_from_an_ambiguous_working_directory_still_asks_when_default_to_host_is_unset() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let (_temp, ctx) = ambiguous_home("host_overlay = 'two'");
+        let error = select_apply(&ctx, None).unwrap_err();
+        assert!(error.is::<AmbiguousSelection>());
+    }
+
+    #[test]
+    fn an_ambiguous_working_directory_without_a_host_keeps_its_ambiguity() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let (_temp, ctx) = ambiguous_home("");
+        let error = infer_with_host(&ctx, true).unwrap_err();
+        assert!(error.is::<AmbiguousSelection>());
+    }
+
+    #[test]
+    fn an_ambiguity_between_path_operands_is_not_marked_as_from_the_context() {
+        let (temp, ctx) = ambiguous_home("");
+        let error = infer(&ctx, &[temp.path().join("home/file")]).unwrap_err();
+        assert!(
+            !error
+                .downcast_ref::<SelectionRequired>()
+                .unwrap()
+                .from_context
+        );
+    }
+
+    #[test]
+    fn an_overlay_that_cannot_be_resolved_is_reported_as_skipped() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let (temp, ctx) = ambiguous_home("");
+        // A data dependency on an overlay that does not exist makes resolution fail.
+        temp.child("repo/broken/over.toml")
+            .write_str("target = '~'\nuses = ['missing']")
+            .unwrap();
+        temp.child("repo/broken/file").write_str("broken").unwrap();
+        let error = infer_with_host(&ctx, false).unwrap_err();
+        let required = error.downcast_ref::<SelectionRequired>().unwrap();
+        assert_eq!(required.skipped, ["broken"]);
+        assert_eq!(required.candidates, ["one", "two"]);
     }
 
     #[test]
