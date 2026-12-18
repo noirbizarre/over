@@ -27,7 +27,20 @@ pub(super) fn resolve<T>(
     if ctx.no_prompt || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return Err(error);
     }
-    let mut names = required.candidates.clone();
+    if !required.skipped.is_empty() {
+        // Without this the picker looks complete while a broken overlay (often the host's) is absent.
+        crate::ui::warn(format!(
+            "{} overlay(s) failed to resolve and were left out of the automatic match: {} (run `over doctor`)",
+            required.skipped.len(),
+            required.skipped.join(", ")
+        ));
+    }
+    let mut names = if required.from_context {
+        // The directory only suggests candidates; the user must be able to pick any overlay.
+        Vec::new()
+    } else {
+        required.candidates.clone()
+    };
     if names.is_empty() {
         names = ctx
             .repository
