@@ -712,28 +712,37 @@ pub fn select(
 
 /// Prefer a unique reporting context, using the host for absent or ambiguous overlay identity.
 pub fn infer_or_host(ctx: &Context) -> Result<Option<Overlay>> {
-    infer_with_host(ctx, true)
+    infer_with_host(ctx, HostFallback::WhenAbsentOrAmbiguous)
 }
 
-/// An ambiguity the host can settle: it can choose an overlay identity, but cannot repair
-/// ambiguous source mappings.
-pub(crate) fn host_can_settle(error: &anyhow::Error) -> bool {
-    error.is::<AmbiguousSelection>()
-        && error
-            .downcast_ref::<SelectionRequired>()
-            .is_some_and(|selection| !selection.candidates.is_empty())
+/// When the configured host overlay may stand in for an overlay that inference did not settle.
+#[derive(Clone, Copy)]
+pub(crate) enum HostFallback {
+    Never,
+    /// Commands that change files may only use the host when nothing matched: a guess between
+    /// several matching overlays could apply or synchronize the wrong one.
+    WhenAbsent,
+    /// Reporting commands may also let the host choose between matching overlays.
+    WhenAbsentOrAmbiguous,
 }
 
-/// The one rule for "no overlay named": infer from the invocation directory and, when the
-/// command allows it, let the configured host overlay settle an absent or ambiguous result.
-/// Callers differ only in `allow_host` (each command has its own opt-in), so that the rule
-/// cannot drift between commands, as it did when each wrote its own copy.
-pub(crate) fn infer_with_host(ctx: &Context, allow_host: bool) -> Result<Option<Overlay>> {
+/// The one rule for "no overlay named": infer from the invocation directory and let the
+/// configured host overlay settle what inference did not, as far as `host` allows. Callers
+/// differ only in that policy (and in their own opt-in), so the rule cannot drift between
+/// commands, as it did when each wrote its own copy.
+pub(crate) fn infer_with_host(ctx: &Context, host: HostFallback) -> Result<Option<Overlay>> {
     match infer(ctx, &[]) {
         Ok(Some(overlay)) => Ok(Some(overlay)),
-        Ok(None) if allow_host => ctx.repository.host_overlay(ctx),
+        Ok(None) if !matches!(host, HostFallback::Never) => ctx.repository.host_overlay(ctx),
         Ok(None) => Ok(None),
-        Err(error) if allow_host && host_can_settle(&error) => {
+        Err(error)
+            if matches!(host, HostFallback::WhenAbsentOrAmbiguous)
+                && error.is::<AmbiguousSelection>()
+                && error
+                    .downcast_ref::<SelectionRequired>()
+                    .is_some_and(|selection| !selection.candidates.is_empty()) =>
+        {
+            // A host can choose an overlay identity, but cannot repair ambiguous source mappings.
             match ctx.repository.host_overlay(ctx)? {
                 Some(overlay) => Ok(Some(overlay)),
                 // Without a host the ambiguity stands, so the picker can still ask.
@@ -749,12 +758,20 @@ pub fn select_context(ctx: &Context, name: Option<&str>, paths: &[PathBuf]) -> R
     select(ctx, name, paths, false)
 }
 
+fn apply_host_policy(ctx: &Context) -> Result<HostFallback> {
+    Ok(if ctx.repository.apply_config()?.default_to_host {
+        HostFallback::WhenAbsent
+    } else {
+        HostFallback::Never
+    })
+}
+
 /// Apply has its own opt-in for using the host without explicit or active selection.
 pub fn select_apply(ctx: &Context, name: Option<&str>) -> Result<Overlay> {
     if let Some(name) = name {
         return ctx.repository.get(name);
     }
-    if let Some(overlay) = infer_with_host(ctx, ctx.repository.apply_config()?.default_to_host)? {
+    if let Some(overlay) = infer_with_host(ctx, apply_host_policy(ctx)?)? {
         return Ok(overlay);
     }
     Err(missing(
@@ -768,25 +785,15 @@ pub(crate) fn select_apply_with_exclusions(
     exclusions: &mut Exclusions,
 ) -> Result<Option<Overlay>> {
     let mut excluded_context = false;
-    let default_to_host = ctx.repository.apply_config()?.default_to_host;
-    match infer_selection_with_exclusions(
+    if let Some(selection) = infer_selection_with_exclusions(
         ctx,
         &[],
         Some(exclusions),
         &mut excluded_context,
         false,
         true,
-    ) {
-        Ok(Some(selection)) => return Ok(Some(selection.overlay)),
-        Ok(None) => {}
-        // The same host fallback as `infer_with_host`, kept here because exclusions
-        // must be applied to the host as well.
-        Err(error) if default_to_host && host_can_settle(&error) => {
-            if ctx.repository.host_overlay(ctx)?.is_none() {
-                return Err(error);
-            }
-        }
-        Err(error) => return Err(error),
+    )? {
+        return Ok(Some(selection.overlay));
     }
     if excluded_context {
         return Ok(None);
@@ -863,29 +870,35 @@ mod tests {
             return;
         }
         let (_temp, ctx) = ambiguous_home("host_overlay = 'two'");
-        let overlay = infer_with_host(&ctx, true).unwrap().unwrap();
+        let overlay = infer_with_host(&ctx, HostFallback::WhenAbsentOrAmbiguous)
+            .unwrap()
+            .unwrap();
         assert_eq!(overlay.name, "two");
     }
 
     #[test]
-    fn an_ambiguous_working_directory_still_asks_when_the_host_is_not_allowed() {
+    fn an_ambiguous_working_directory_still_asks_when_the_host_may_only_fill_in_absence() {
         if crate::cli::common::run_in_isolated_process() {
             return;
         }
         let (_temp, ctx) = ambiguous_home("host_overlay = 'two'");
-        let error = infer_with_host(&ctx, false).unwrap_err();
+        let error = infer_with_host(&ctx, HostFallback::WhenAbsent).unwrap_err();
         let required = error.downcast_ref::<SelectionRequired>().unwrap();
         assert!(required.from_context);
         assert_eq!(required.candidates, ["one", "two"]);
     }
 
     #[test]
-    fn apply_from_an_ambiguous_working_directory_uses_the_host_when_default_to_host_is_set() {
+    fn apply_from_an_ambiguous_working_directory_ignores_the_host_even_with_default_to_host() {
         if crate::cli::common::run_in_isolated_process() {
             return;
         }
         let (_temp, ctx) = ambiguous_home("host_overlay = 'two'\napply.default_to_host = true");
-        assert_eq!(select_apply(&ctx, None).unwrap().name, "two");
+        assert!(
+            select_apply(&ctx, None)
+                .unwrap_err()
+                .is::<AmbiguousSelection>()
+        );
     }
 
     #[test]
@@ -904,7 +917,7 @@ mod tests {
             return;
         }
         let (_temp, ctx) = ambiguous_home("");
-        let error = infer_with_host(&ctx, true).unwrap_err();
+        let error = infer_with_host(&ctx, HostFallback::WhenAbsentOrAmbiguous).unwrap_err();
         assert!(error.is::<AmbiguousSelection>());
     }
 
@@ -931,7 +944,7 @@ mod tests {
             .write_str("target = '~'\nuses = ['missing']")
             .unwrap();
         temp.child("repo/broken/file").write_str("broken").unwrap();
-        let error = infer_with_host(&ctx, false).unwrap_err();
+        let error = infer_with_host(&ctx, HostFallback::WhenAbsent).unwrap_err();
         let required = error.downcast_ref::<SelectionRequired>().unwrap();
         assert_eq!(required.skipped, ["broken"]);
         assert_eq!(required.candidates, ["one", "two"]);

@@ -276,7 +276,11 @@ async fn sync_selection(
             tokio::task::spawn_blocking(move || {
                 let result = (|| {
                     // Sync has its own opt-in; enabling bare apply must not authorize sync.
-                    let host = ctx.repository.sync_config()?.default_to_host;
+                    let host = if ctx.repository.sync_config()?.default_to_host {
+                        crate::selection::HostFallback::WhenAbsent
+                    } else {
+                        crate::selection::HostFallback::Never
+                    };
                     if let Some(overlay) = crate::selection::infer_with_host(&ctx, host)? {
                         return Ok(overlay);
                     }
