@@ -1,6 +1,8 @@
 //! CLI contracts for independently versioned access methods and native secrets.
 #![allow(deprecated)] // Exercise compatibility with existing X25519 identities.
 
+mod common;
+
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -272,6 +274,7 @@ impl Fixture {
 
     fn command(&self, program: &Path) -> Command {
         let mut command = Command::new(program);
+        command.env("PATH", common::path_with_over());
         command
             .current_dir(&self.root)
             .env_remove("OVER_HOME")

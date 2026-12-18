@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -643,7 +645,7 @@ fn checkout_sync_preserves_native_metadata_without_editing_other_hard_links(
 
 impl Fixture {
     fn git(&self, arguments: &[&str]) -> std::process::Output {
-        let output = std::process::Command::new("git")
+        let output = common::git_command()
             .current_dir(&self.source)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.temp.path().join("gitconfig"))
@@ -751,6 +753,7 @@ impl Fixture {
 
     fn command_at(&self, source: &Path, verb: &str) -> Command {
         let mut command = Command::cargo_bin("over").unwrap();
+        command.env("PATH", common::path_with_over());
         command
             .env("XDG_STATE_HOME", self.temp.path().join("state"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -1523,7 +1526,7 @@ fn legacy_snapshot_migration_uses_each_linked_worktrees_own_source_root() {
             .replace("hostname: first", "hostname: linked"),
     )
     .unwrap();
-    let output = std::process::Command::new("git")
+    let output = common::git_command()
         .current_dir(&linked)
         .args(["commit", "-qam", "linked rendering context"])
         .output()

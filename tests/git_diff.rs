@@ -1,5 +1,7 @@
 //! Compare Over's views with Git rather than duplicating its patch renderer.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -71,7 +73,7 @@ fn multiple_overlays_in_one_repository_produce_one_combined_diff() {
     fixture.commit();
     fs::write(fixture.source.join("ov/file"), "first after\n").unwrap();
     fs::write(fixture.source.join("second/file"), "second after\n").unwrap();
-    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut command = common::over_command();
     fixture.environment(&mut command);
     let output = checked(
         command
@@ -106,7 +108,7 @@ fn reporting_accepts_paths_through_a_directory_alias(#[case] checkout: bool) {
     let alias = fixture.temp.path().join("alias");
     std::os::unix::fs::symlink(&fixture.target, &alias).unwrap();
     for subcommand in ["status", "diff"] {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        let mut command = common::over_command();
         fixture.environment(&mut command);
         let output = checked(
             command
@@ -138,7 +140,7 @@ fn a_checkout_file_selection_ignores_an_unrelated_unsafe_sibling(#[case] command
         fixture.target.join("deleted"),
     )
     .unwrap();
-    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut process = common::over_command();
     fixture.environment(&mut process);
     let output = checked(
         process
@@ -159,7 +161,7 @@ fn a_checkout_file_selection_ignores_an_unrelated_unsafe_sibling(#[case] command
     );
     assert!(text.contains("file"), "{text}");
     assert!(!text.contains("deleted"), "{text}");
-    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut process = common::over_command();
     fixture.environment(&mut process);
     let output = process
         .current_dir(fixture.temp.path())
@@ -196,7 +198,7 @@ fn a_generated_checkout_selection_ignores_an_unrelated_unsafe_sibling(#[case] co
         fixture.target.join("deleted"),
     )
     .unwrap();
-    let mut process = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut process = common::over_command();
     fixture.environment(&mut process);
     let output = checked(
         process
@@ -238,7 +240,7 @@ fn file_operands_scope_status_and_diff_for_links_and_checkouts(#[case] checkout:
     fs::remove_file(deleted).unwrap();
     for subcommand in ["status", "diff"] {
         for selected in [fixture.target.join("file"), fixture.source.join("ov/file")] {
-            let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+            let mut command = common::over_command();
             fixture.environment(&mut command);
             let output = checked(
                 command
@@ -276,7 +278,7 @@ fn clean_and_deleted_checkout_paths_remain_selectable(#[case] checkout: bool) {
     fs::remove_file(deleted).unwrap();
     for subcommand in ["status", "diff"] {
         for path in [fixture.target.join("file"), fixture.target.join("deleted")] {
-            let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+            let mut command = common::over_command();
             fixture.environment(&mut command);
             checked(
                 command
@@ -291,7 +293,7 @@ fn clean_and_deleted_checkout_paths_remain_selectable(#[case] checkout: bool) {
                     .unwrap(),
             );
         }
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        let mut command = common::over_command();
         fixture.environment(&mut command);
         let output = command
             .current_dir(fixture.temp.path())
@@ -316,7 +318,7 @@ fn staged_diff_paths_do_not_include_other_staged_files(#[case] checkout: bool) {
     fs::write(fixture.source.join("ov/file"), "selected staged\n").unwrap();
     fs::write(fixture.source.join("ov/deleted"), "other staged\n").unwrap();
     fixture.git(&["add", "ov/file", "ov/deleted"]);
-    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut command = common::over_command();
     fixture.environment(&mut command);
     let output = checked(
         command
@@ -346,7 +348,7 @@ fn diff_rejects_incomplete_discovery_instead_of_reporting_success(
     }
     fs::create_dir_all(fixture.source.join("broken")).unwrap();
     fs::write(fixture.source.join("broken/over.toml"), "target = [").unwrap();
-    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut command = common::over_command();
     fixture.environment(&mut command);
     command
         .current_dir(fixture.temp.path())
@@ -382,7 +384,7 @@ fn a_broken_overlay_does_not_hide_another_overlays_diff(#[values(false, true)] a
     )
     .unwrap();
     fs::write(fixture.source.join("ov/file"), "changed\n").unwrap();
-    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut command = common::over_command();
     fixture.environment(&mut command);
     command
         .current_dir(fixture.temp.path())
@@ -457,7 +459,7 @@ impl Fixture {
     }
 
     fn git(&self, args: &[&str]) -> Output {
-        let mut command = Command::new("git");
+        let mut command = common::git_command();
         command.current_dir(&self.source).args(args);
         self.environment(&mut command);
         checked(command.output().unwrap())
@@ -469,7 +471,7 @@ impl Fixture {
     }
 
     fn command(&self, subcommand: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        let mut command = common::over_command();
         self.environment(&mut command);
         command
             .arg("--home")
@@ -490,7 +492,7 @@ impl Fixture {
     }
 
     fn add_target(&self, name: &str) {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        let mut command = common::over_command();
         self.environment(&mut command);
         checked(
             command
@@ -591,7 +593,7 @@ fn encrypted_views_use_the_installed_driver_without_mutating_comparison_inputs(
     #[case] checkout: bool,
 ) {
     let fixture = Fixture::new(checkout);
-    let mut enroll = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut enroll = common::over_command();
     enroll.current_dir(&fixture.source);
     fixture.environment(&mut enroll);
     checked(
@@ -603,7 +605,7 @@ fn encrypted_views_use_the_installed_driver_without_mutating_comparison_inputs(
             .output()
             .unwrap(),
     );
-    let mut protect = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut protect = common::over_command();
     protect.current_dir(&fixture.source);
     fixture.environment(&mut protect);
     checked(
@@ -725,7 +727,7 @@ fn staged_and_unstaged_views_match_git_and_leave_all_inputs_unchanged(#[case] ch
         }
         fs::write(oracle.join("ov/file"), "unstaged\n").unwrap();
         fs::remove_file(oracle.join("ov/deleted")).unwrap();
-        let mut command = Command::new("git");
+        let mut command = common::git_command();
         fixture.environment(&mut command);
         let expected = checked(
             command
@@ -1254,7 +1256,7 @@ fn selecting_all_overlays_diffs_shared_symlink_dependencies_once() {
     .unwrap();
     let mut command = fixture.command("diff", &[]);
     // `--all` conflicts with an explicit overlay name, so construct that selector.
-    let mut all = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut all = common::over_command();
     fixture.environment(&mut all);
     let output = checked(
         all.arg("--home")
@@ -1322,7 +1324,7 @@ fn adding_a_checkout_directory_stages_untracked_files_but_not_nested_repositorie
     .unwrap();
     fs::write(fixture.target.join("clone/inner"), "inner\n").unwrap();
 
-    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+    let mut command = common::over_command();
     fixture.environment(&mut command);
     let output = checked(
         command

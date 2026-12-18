@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -13,6 +15,7 @@ struct Fixture {
 impl Fixture {
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut command = Command::new(program);
+        command.env("PATH", common::path_with_over());
         command.current_dir(self.root.path());
         for name in [
             "OVER_HOME",

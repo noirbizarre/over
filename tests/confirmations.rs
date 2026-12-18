@@ -1,6 +1,8 @@
 //! Removal consent must precede every mutation, including implicit commits.
 #![allow(deprecated)] // Fixtures use existing X25519 recipient formats.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -53,7 +55,7 @@ impl Fixture {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        let mut command = common::over_command();
         self.environment(&mut command);
         command
             .arg("--home")
@@ -68,7 +70,7 @@ impl Fixture {
     }
 
     fn git(&self, args: &[&str]) {
-        let mut command = Command::new("git");
+        let mut command = common::git_command();
         self.environment(&mut command);
         success(command.args(args).output().unwrap());
     }
