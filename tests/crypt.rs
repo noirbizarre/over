@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -7,6 +9,7 @@ use assert_cmd::cargo::cargo_bin;
 fn run(root: &Path, program: &Path, args: &[&str]) -> Output {
     let output = Command::new(program)
         .current_dir(root)
+        .env("PATH", common::path_with_over())
         .env_remove("OVER_HOME")
         .env("XDG_STATE_HOME", root.join(".git/test-state"))
         .env("XDG_CACHE_HOME", root.join(".git/test-cache"))
@@ -23,7 +26,7 @@ fn run(root: &Path, program: &Path, args: &[&str]) -> Output {
 
 fn add_secret(root: &Path, name: &str, value: &[u8]) {
     use std::io::Write;
-    let mut child = Command::new(cargo_bin("over"))
+    let mut child = common::over_command()
         .current_dir(root)
         .env_remove("OVER_HOME")
         .args(["--home", root.to_str().unwrap(), "secret", "add", name])
@@ -36,7 +39,7 @@ fn add_secret(root: &Path, name: &str, value: &[u8]) {
 
 fn replace_secret(root: &Path, value: &[u8]) -> Output {
     use std::io::Write;
-    let mut child = Command::new(cargo_bin("over"))
+    let mut child = common::over_command()
         .current_dir(root)
         .env_remove("OVER_HOME")
         .args([
@@ -178,7 +181,7 @@ fn revocation_rotates_current_files_and_secrets_for_remaining_users_only() {
     assert_ne!(old, new);
     over::crypt::format::inspect(&new).unwrap();
     over(root.path(), &["lock"]);
-    let rejected = Command::new(cargo_bin("over"))
+    let rejected = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args([
@@ -221,7 +224,7 @@ fn revocation_rotates_current_files_and_secrets_for_remaining_users_only() {
 fn native_secret_reads_preserve_ciphertext_without_persisting_a_one_shot_unlock() {
     use std::io::Write;
     let (root, identities) = repository();
-    let mut child = Command::new(cargo_bin("over"))
+    let mut child = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args([
@@ -254,7 +257,7 @@ fn native_secret_reads_preserve_ciphertext_without_persisting_a_one_shot_unlock(
     over::crypt::format::inspect(&git(root.path(), &["show", "HEAD:.over/secrets/TOKEN"]).stdout)
         .unwrap();
     over(root.path(), &["lock"]);
-    let one_shot = Command::new(cargo_bin("over"))
+    let one_shot = common::over_command()
         .env_remove("OVER_HOME")
         .args(args)
         .output()
@@ -309,7 +312,7 @@ fn a_virtual_crypt_commit_includes_canonical_policy_and_ciphertext(
     )
     .unwrap();
     if direct_policy {
-        let result = Command::new(cargo_bin("over"))
+        let result = common::over_command()
             .current_dir(deployed.path().join("checkout"))
             .env_remove("OVER_HOME")
             .env("XDG_STATE_HOME", root.path().join(".git/test-state"))
@@ -461,7 +464,7 @@ fn composed_checkouts_keep_ciphertext_in_git_and_isolate_plaintext_destinations_
     let fresh = deployed.path().join(".env.d/fresh");
     fs::write(&fresh, b"composed acquired protected sentinel").unwrap();
     // Policy routing must not infer acquisition from another application's neighboring files.
-    let unowned = Command::new(cargo_bin("over"))
+    let unowned = common::over_command()
         .current_dir(deployed.path())
         .env_remove("OVER_HOME")
         .env("XDG_STATE_HOME", root.path().join(".git/test-state"))
@@ -589,7 +592,7 @@ fn legacy_migration_preserves_age_backups_and_native_binary_values() {
     .unwrap();
     git(root.path(), &["add", "."]);
     git(root.path(), &["commit", "-qm", "legacy"]);
-    let migrated = Command::new(cargo_bin("over"))
+    let migrated = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .env("OVER_SECRET", "migration credential")
@@ -725,7 +728,7 @@ fn unsafe_bootstrap_policy_fails_before_policy_index_or_plaintext_publication(
     let plaintext = b"bootstrap rejection sentinel never stored";
     fs::write(root.path().join("token"), plaintext).unwrap();
     let before = fs::read(root.path().join(".git/index")).unwrap();
-    let rejected = Command::new(cargo_bin("over"))
+    let rejected = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args(["crypt", "add", "token"])
@@ -766,7 +769,7 @@ fn indexed_bootstrap_policy_is_checked_when_its_working_file_is_missing() {
     fs::write(root.path().join(".gitattributes"), policy).unwrap();
     fs::write(root.path().join("token"), "secret").unwrap();
     let before = fs::read(root.path().join(".git/index")).unwrap();
-    let rejected = Command::new(cargo_bin("over"))
+    let rejected = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args(["crypt", "add", "token"])
@@ -800,7 +803,7 @@ fn unstaged_bootstrap_exemptions_cannot_conceal_unsafe_indexed_policy(#[case] tr
     let plaintext = b"unstaged exemption sentinel never stored";
     fs::write(root.path().join("nested/token"), plaintext).unwrap();
     let before = fs::read(root.path().join(".git/index")).unwrap();
-    let rejected = Command::new(cargo_bin("over"))
+    let rejected = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args(["crypt", "add", "nested/token"])
@@ -842,7 +845,7 @@ fn broad_selections_cannot_encrypt_bootstrap_files(#[case] selection: &str) {
     fs::create_dir(root.path().join("nested")).unwrap();
     fs::write(root.path().join("nested/.gitattributes"), "# policy\n").unwrap();
     fs::write(root.path().join("nested/token"), "secret").unwrap();
-    let rejected = Command::new(cargo_bin("over"))
+    let rejected = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args(["crypt", "add", selection])
@@ -973,7 +976,7 @@ fn legacy_secret_repository() -> (tempfile::TempDir, tempfile::TempDir) {
 fn renaming_a_legacy_age_entry_preserves_its_value_and_migrates_in_one_commit() {
     let (root, _) = legacy_secret_repository();
     let head = git(root.path(), &["rev-parse", "HEAD"]).stdout;
-    let output = Command::new(cargo_bin("over"))
+    let output = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .env("OVER_SECRET", "migration credential")
@@ -1012,7 +1015,7 @@ fn renaming_a_legacy_age_entry_preserves_its_value_and_migrates_in_one_commit() 
 
 fn mutate_legacy_secret(root: &Path) -> Output {
     use std::io::Write;
-    let mut child = Command::new(cargo_bin("over"))
+    let mut child = common::over_command()
         .current_dir(root)
         .env_remove("OVER_HOME")
         .env("OVER_SECRET", "migration credential")
@@ -1163,7 +1166,7 @@ fn nested_attribute_overrides_fail_before_plaintext_objects_are_published() {
     let plaintext = b"override sentinel never stored";
     fs::write(root.path().join("nested/token"), plaintext).unwrap();
     let oid = git2::Oid::hash_object(git2::ObjectType::Blob, plaintext).unwrap();
-    let rejected = Command::new(cargo_bin("over"))
+    let rejected = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args(["crypt", "add", "nested/token"])
@@ -1194,7 +1197,7 @@ fn persistent_unlock_is_shared_by_linked_worktrees_and_dirty_lock_refuses() {
     );
     assert_eq!(fs::read(linked.join("token")).unwrap(), b"linked sentinel");
     fs::write(linked.join("token"), b"dirty sentinel").unwrap();
-    let refused = Command::new(cargo_bin("over"))
+    let refused = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .arg("lock")
@@ -1268,7 +1271,7 @@ fn concurrent_native_updates_preserve_every_secret() {
     let (root, _) = repository();
     let mut children = Vec::new();
     for name in ["ONE", "TWO", "THREE", "FOUR"] {
-        let mut child = Command::new(cargo_bin("over"))
+        let mut child = common::over_command()
             .env_remove("OVER_HOME")
             .args([
                 "--home",
@@ -1330,7 +1333,7 @@ fn a_long_lived_filter_does_not_retain_key_access_after_explicit_lock(#[case] tr
         .unwrap()
         .encrypt(b"process sentinel", 0)
         .unwrap();
-    let mut child = Command::new(cargo_bin("over"))
+    let mut child = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args(["crypt", "filter-process"])
@@ -1519,7 +1522,7 @@ fn detaching_one_key_keeps_the_other_independently_usable_without_rotation() {
         fs::read(root.path().join("token")).unwrap(),
         b"detached sentinel"
     );
-    let rejected = Command::new(cargo_bin("over"))
+    let rejected = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args(["user", "key", "detach", "alice", "backup", "--yes"])
@@ -1533,7 +1536,7 @@ fn generating_a_private_identity_cannot_publish_it_inside_a_working_tree() {
     let (root, _) = repository();
     let before = fs::read(root.path().join(".over/users/alice/default")).unwrap();
     let output = root.path().join(".over/private.age");
-    let rejected = Command::new(cargo_bin("over"))
+    let rejected = common::over_command()
         .current_dir(root.path())
         .env_remove("OVER_HOME")
         .args([
@@ -1637,7 +1640,7 @@ fn git_filters_are_stable_and_lock_never_allows_plaintext_staging() {
     over(root.path(), &["lock"]);
     assert_eq!(fs::read(root.path().join(".env")).unwrap(), first);
     fs::write(root.path().join(".env"), b"new plaintext sentinel").unwrap();
-    let rejected = Command::new("git")
+    let rejected = common::git_command()
         .current_dir(root.path())
         .args(["add", ".env"])
         .output()

@@ -1,5 +1,7 @@
 //! Bootstrap encryption through real CLI processes, including Linux terminal input.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -168,6 +170,7 @@ impl Fixture {
             }
         }
         command
+            .env("PATH", common::path_with_over())
             .env("HOME", self.directory.path())
             .env("USERPROFILE", self.directory.path())
             .env("XDG_CONFIG_HOME", self.directory.path().join("config"))
@@ -186,7 +189,7 @@ impl Fixture {
     }
 
     fn over(&self, home: &Path) -> Command {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        let mut command = common::over_command();
         self.environment(&mut command);
         // A stable existing cwd also covers init before the destination exists.
         command.current_dir(&self.source).arg("--home").arg(home);
@@ -194,7 +197,7 @@ impl Fixture {
     }
 
     fn git(&self, root: &Path, args: &[&str]) -> Output {
-        let mut command = Command::new("git");
+        let mut command = common::git_command();
         self.environment(&mut command);
         checked(run(command.current_dir(root).args(args)))
     }

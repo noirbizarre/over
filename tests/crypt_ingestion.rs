@@ -1,11 +1,11 @@
+mod common;
+
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
-
-use assert_cmd::cargo::cargo_bin;
+use std::process::Output;
 
 fn git(root: &Path, args: &[&str]) -> Output {
-    let output = Command::new("git")
+    let output = common::git_command()
         .current_dir(root)
         .args(args)
         .output()
@@ -19,7 +19,7 @@ fn git(root: &Path, args: &[&str]) -> Output {
 }
 
 fn over(root: &Path, args: &[&str]) -> Output {
-    Command::new(cargo_bin("over"))
+    common::over_command()
         .current_dir(root)
         .env_remove("OVER_HOME")
         .env("XDG_STATE_HOME", root.join(".git/test-state"))

@@ -2,6 +2,8 @@
 #![cfg(unix)]
 #![allow(deprecated)] // Exercise compatibility with existing X25519 identities.
 
+mod common;
+
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -70,9 +72,8 @@ impl Fixture {
 
     fn environment(&self, command: &mut Command) {
         let mut paths = vec![self.bin.clone()];
-        paths.extend(std::env::split_paths(
-            &std::env::var_os("PATH").unwrap_or_default(),
-        ));
+        // The filters run `over` through PATH, so the binary under test must be on it too.
+        paths.extend(std::env::split_paths(&common::path_with_over()));
         command
             .env_remove("OVER_HOME")
             .env("XDG_STATE_HOME", self.directory.path().join("state"))
@@ -85,7 +86,7 @@ impl Fixture {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
+        let mut command = common::over_command();
         command
             .current_dir(&self.repo)
             .args(args)
@@ -457,7 +458,7 @@ fn plugin_envelopes_unlock_once_and_filters_do_not_invoke_the_plugin() {
     fs::write(fixture.repo.join("protected"), b"filtered content").unwrap();
     fixture.run(&["crypt", "add", "protected"]);
     for _ in 0..3 {
-        let mut git = Command::new("git");
+        let mut git = common::git_command();
         fixture.environment(&mut git);
         success(
             git.current_dir(&fixture.repo)

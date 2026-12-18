@@ -1,5 +1,7 @@
 //! Read-only consumption must work on writable sources too: permissions must not hide writes.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,6 +54,7 @@ impl Fixture {
 
     fn command(&self) -> Command {
         let mut command = Command::cargo_bin("over").unwrap();
+        command.env("PATH", common::path_with_over());
         command
             .current_dir(&self.source)
             .env_remove("OVER_HOME")
@@ -75,7 +78,7 @@ impl Fixture {
     }
 
     fn git(&self, args: &[&str]) {
-        let output = std::process::Command::new("git")
+        let output = common::git_command()
             .current_dir(&self.source)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.temp.path().join("gitconfig"))
