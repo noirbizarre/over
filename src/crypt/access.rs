@@ -1197,25 +1197,21 @@ pub fn configure_filters(repo: &git2::Repository) -> Result<()> {
     Ok(())
 }
 
-fn quoted_executable() -> Result<String> {
-    // Git evaluates filter commands through a shell, including executable paths.
-    let executable = std::env::current_exe()?;
-    let executable = executable
-        .to_str()
-        .context("Over executable path is not UTF-8")?;
-    Ok(format!("'{}'", executable.replace('\'', "'\\''")))
-}
+// Git resolves this through its own `PATH`. An absolute path would go stale when the
+// binary is removed or reinstalled elsewhere, and every Git operation on a
+// `filter=over` file would then fail (#505).
+const EXECUTABLE: &str = "over";
 
 pub fn textconv_command() -> Result<String> {
-    Ok(format!("{} crypt textconv --", quoted_executable()?))
+    Ok(format!("{EXECUTABLE} crypt textconv --"))
 }
 
 pub(crate) fn secret_diff_command() -> Result<String> {
-    Ok(format!("{} crypt diff --", quoted_executable()?))
+    Ok(format!("{EXECUTABLE} crypt diff --"))
 }
 
 pub fn filter_commands() -> Result<[(&'static str, String); 3]> {
-    let executable = quoted_executable()?;
+    let executable = EXECUTABLE;
     Ok([
         (
             "filter.over.clean",
@@ -1641,6 +1637,22 @@ mod tests {
             assert!(install(&repo, &RepositoryKey::generate().unwrap()).is_err());
         } else {
             assert!(guard(&repo, true).is_err());
+        }
+    }
+
+    #[test]
+    fn git_commands_name_over_without_an_absolute_path() {
+        let mut commands: Vec<String> = filter_commands()
+            .unwrap()
+            .into_iter()
+            .map(|(_, command)| command)
+            .collect();
+        commands.push(textconv_command().unwrap());
+        commands.push(secret_diff_command().unwrap());
+        for command in commands {
+            // An absolute path goes stale when the binary moves and breaks every Git operation.
+            assert!(command.starts_with("over crypt "), "{command}");
+            assert!(!command.contains('/'), "{command}");
         }
     }
 

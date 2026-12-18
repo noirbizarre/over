@@ -179,23 +179,24 @@ without changing `.gitattributes`.
 
 For direct Git configuration, the ordinary protected-file driver settings are below.
 Use `over unlock` for complete setup, including the native-secret diff driver.
-Replace `/home/alice/.cargo/bin/over` with your installed executable's absolute path,
-retaining the inner shell quotes (escape any apostrophes in the path):
 
 ```sh
-git config --local filter.over.clean "'/home/alice/.cargo/bin/over' crypt filter clean -- %f"
-git config --local filter.over.smudge "'/home/alice/.cargo/bin/over' crypt filter smudge -- %f"
-git config --local filter.over.process "'/home/alice/.cargo/bin/over' crypt filter-process"
+git config --local filter.over.clean "over crypt filter clean -- %f"
+git config --local filter.over.smudge "over crypt filter smudge -- %f"
+git config --local filter.over.process "over crypt filter-process"
 git config --local filter.over.required true
-git config --local diff.over.textconv "'/home/alice/.cargo/bin/over' crypt textconv --"
+git config --local diff.over.textconv "over crypt textconv --"
 git config --local diff.over.cachetextconv false
 ```
 
-Git evaluates these command strings through a shell. Over's setup records its
-own absolute executable path with shell quoting. Using just `over` instead
-requires it on every Git client's `PATH`, including editors and services;
-storage diagnostics expect the settings installed by `over unlock`. These Git
-settings alone neither create user/access metadata nor acquire a repository key.
+Git evaluates these command strings through a shell. Over's setup records the
+command `over`, so `over` must be on the `PATH` of every Git client, including
+editors and services. When it is not, Git operations on protected files fail
+with `over: command not found`; add the directory that contains `over` to that
+`PATH`. A checkout configured by an earlier version holds an absolute path:
+run `over unlock` to replace it. Storage diagnostics expect the settings
+installed by `over unlock`. These Git settings alone neither create user/access
+metadata nor acquire a repository key.
 
 Keep `required=true`: a failed required filter must stop the Git operation rather
 than silently stage plaintext. Never disable or bypass filters to work around an
