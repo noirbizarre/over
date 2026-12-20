@@ -477,7 +477,15 @@ impl Fixture {
         if !checkout {
             return patch.to_vec();
         }
-        let target = self.target.display().to_string();
+        // Git prints forward slashes; a Windows drive follows the `a/` prefix.
+        let target = format!(
+            "/{}",
+            self.target
+                .display()
+                .to_string()
+                .replace('\\', "/")
+                .trim_start_matches('/')
+        );
         String::from_utf8_lossy(patch)
             .replace("a/ov/", &format!("a{target}/"))
             .replace("b/ov/", &format!("b{target}/"))
@@ -1270,7 +1278,15 @@ fn mixed_materializations_use_target_content_only_for_the_checkout_units() {
     assert_eq!(
         text.matches(&format!(
             "diff --git a{0}/copied/file b{0}/copied/file",
-            fixture.target.display()
+            format!(
+                "/{}",
+                fixture
+                    .target
+                    .display()
+                    .to_string()
+                    .replace('\\', "/")
+                    .trim_start_matches('/')
+            )
         ))
         .count(),
         1

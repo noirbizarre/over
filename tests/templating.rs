@@ -836,7 +836,15 @@ impl Fixture {
             .stdout
             .clone();
         // The patch comes from the source repository; `over diff` names the file where it is edited.
-        let shown_target = self.target.display();
+        // Git prints forward slashes; a Windows drive follows the `a/` prefix.
+        let shown_target = format!(
+            "/{}",
+            self.target
+                .display()
+                .to_string()
+                .replace('\\', "/")
+                .trim_start_matches('/')
+        );
         let expected = String::from_utf8_lossy(expected_diff)
             .replace("a/app/", &format!("a{shown_target}/"))
             .replace("b/app/", &format!("b{shown_target}/"));

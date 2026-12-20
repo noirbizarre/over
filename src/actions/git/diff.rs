@@ -36,39 +36,50 @@ pub(crate) struct Retarget {
 }
 
 impl Retarget {
+    /// `strip` as Git's `--relative` expects it, whatever the platform separator.
+    fn relative(&self) -> String {
+        slashed(&self.strip)
+    }
+
     /// Prefixes making Git print `target` paths: `~/…` under the home
     /// directory, otherwise the absolute path behind Git's `a/` and `b/`.
     /// A prefix starting with `/` is not an option, because Git then reports
     /// a mode-only change as a new file.
     fn prefixes(&self) -> (String, String) {
-        let below_home = dirs::home_dir()
-            .and_then(|home| self.target.strip_prefix(home).ok().map(Path::to_path_buf));
+        let below_home = dirs::home_dir().and_then(|home| self.target.strip_prefix(home).ok());
         match below_home {
             Some(relative) => {
-                let prefix = format!("~/{}", directory(&relative));
+                let prefix = format!("~/{}", directory(relative));
                 (prefix.clone(), prefix)
             }
             None => {
                 let absolute = directory(&self.target);
-                (format!("a{absolute}"), format!("b{absolute}"))
+                (format!("a/{absolute}"), format!("b/{absolute}"))
             }
         }
     }
 }
 
-/// `path` as a prefix: `/` kept between components, closed by a `/` unless empty.
+/// Components joined by `/`, as Git prints paths on every platform. A Windows
+/// drive (`C:`) stays as the first component; roots and `.`/`..` are dropped.
+fn slashed(path: &Path) -> String {
+    path.components()
+        .filter_map(|part| match part {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            std::path::Component::Prefix(prefix) => {
+                Some(prefix.as_os_str().to_string_lossy().into_owned())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// `path` as a prefix: closed by a `/` unless it is empty.
 fn directory(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let text = text.trim_matches('/');
+    let text = slashed(path);
     if text.is_empty() {
-        // The filesystem root is the only absolute path left empty here.
-        if path.is_absolute() {
-            "/".into()
-        } else {
-            String::new()
-        }
-    } else if path.is_absolute() {
-        format!("/{text}/")
+        text
     } else {
         format!("{text}/")
     }
@@ -260,7 +271,7 @@ impl Comparison {
             // Pathspecs and attribute lookups keep the source paths, so drivers
             // and filters still apply; only the printed names change.
             if !retarget.strip.as_os_str().is_empty() {
-                command.arg(format!("--relative={}", retarget.strip.display()));
+                command.arg(format!("--relative={}", retarget.relative()));
             }
             let (source, destination) = retarget.prefixes();
             command.arg(format!("--src-prefix={source}"));

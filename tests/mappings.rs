@@ -606,7 +606,14 @@ fn mapped_diff_projects_each_target_back_to_its_owned_source_namespace(#[case] c
         let header = if checkout {
             let file = target.join("file");
             // Outside the home directory Git keeps its `a/` and `b/` prefixes.
-            format!("diff --git a{0} b{0}", file.display())
+            let file = format!(
+                "/{}",
+                file.display()
+                    .to_string()
+                    .replace('\\', "/")
+                    .trim_start_matches('/')
+            );
+            format!("diff --git a{file} b{file}")
         } else {
             format!(
                 "diff --git a/workspace/client/{directory}/file b/workspace/client/{directory}/file"
