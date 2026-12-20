@@ -516,20 +516,28 @@ fn git_association(path: &Path) -> Result<Option<String>> {
 }
 
 /// Keep operand interpretation paired with the evidence that selected the overlay.
+#[derive(Clone)]
 pub(crate) struct CommitSelection {
     pub overlay: Overlay,
     pub paths: Vec<PathBuf>,
 }
 
 /// Commit already-associated checkouts without discovering every overlay's contents.
+///
+/// Operands owned by different overlays yield one selection per overlay, so a single
+/// invocation can record changes in several source repositories. `chosen` is the overlay a
+/// user picked to settle operands that several overlays could own.
 pub(crate) fn select_commit(
     ctx: &Context,
     name: Option<&str>,
     paths: &[PathBuf],
-) -> Result<CommitSelection> {
-    let contextual = |overlay| CommitSelection {
-        overlay,
-        paths: paths.to_vec(),
+    chosen: Option<&str>,
+) -> Result<Vec<CommitSelection>> {
+    let contextual = |overlay| {
+        vec![CommitSelection {
+            overlay,
+            paths: paths.to_vec(),
+        }]
     };
     if let Some(name) = name {
         return ctx.repository.get(name).map(contextual);
@@ -544,11 +552,15 @@ pub(crate) fn select_commit(
         return ctx.repository.get(&name).map(contextual);
     }
     let state = crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?;
-    let mut operand_owners = std::collections::BTreeSet::new();
-    let mut operand_constraints = Vec::new();
-    let mut ambiguous_operand = false;
-    for path in paths {
-        let path = mapping::location(&ctx.absolute_path(path)?)?;
+    // Operands grouped by their single owner, in overlay-name order so output is stable.
+    let mut groups: std::collections::BTreeMap<String, Vec<PathBuf>> =
+        std::collections::BTreeMap::new();
+    // Operands several overlays could own; they wait until the unambiguous ones are known.
+    let mut ambiguous_operands: Vec<(PathBuf, BTreeSet<String>)> = Vec::new();
+    // Operands no overlay records; they can only follow a lone selected overlay.
+    let mut unowned_operands = Vec::new();
+    for operand in paths {
+        let path = mapping::location(&ctx.absolute_path(operand)?)?;
         let mut sources = std::collections::BTreeSet::new();
         let mut targets = std::collections::BTreeSet::new();
         for (key, record) in &state.checkouts {
@@ -581,41 +593,66 @@ pub(crate) fn select_commit(
             }
         }
         let owners = if sources.is_empty() { targets } else { sources };
-        if !owners.is_empty() {
-            ambiguous_operand |= owners.len() > 1;
-            operand_constraints.push(owners.clone());
-            if owners.len() == 1 {
-                operand_owners.extend(owners);
+        // Re-anchoring after inference could silently commit a colliding source-relative file.
+        let absolute = ctx.absolute_path(operand)?;
+        match owners.len() {
+            0 => unowned_operands.push(absolute),
+            1 => {
+                let owner = owners.into_iter().next().unwrap_or_default();
+                groups.entry(owner).or_default().push(absolute);
             }
+            _ => ambiguous_operands.push((absolute, owners)),
         }
     }
-    ensure!(
-        operand_owners.len() <= 1,
-        "paths belong to different overlays; specify --overlay NAME explicitly"
-    );
-    if ambiguous_operand {
-        let candidates = compatible_candidates(&operand_constraints);
+    // A shared operand (for example a directory several overlays populate) is never assigned
+    // to an overlay selected by other operands: that could leave another owner's files out.
+    let pending = ambiguous_operands;
+    if !pending.is_empty() {
+        let constraints: Vec<_> = pending.iter().map(|(_, owners)| owners.clone()).collect();
+        let candidates = compatible_candidates(&constraints);
         ensure!(
             !candidates.is_empty(),
-            "paths belong to different overlays; specify --overlay NAME explicitly"
+            "paths cannot be assigned to overlays automatically; specify --overlay NAME explicitly"
         );
-        return Err(ambiguous(
-            "ambiguous overlay for selected paths; specify --overlay NAME explicitly".into(),
-            candidates,
-            true,
-            false,
-            Vec::new(),
-        ));
+        let Some(name) = chosen.filter(|name| candidates.contains(*name)) else {
+            return Err(ambiguous(
+                "ambiguous overlay for selected paths; specify --overlay NAME explicitly".into(),
+                candidates,
+                true,
+                false,
+                Vec::new(),
+            ));
+        };
+        groups
+            .entry(name.to_owned())
+            .or_default()
+            .extend(pending.into_iter().map(|(operand, _)| operand));
     }
-    if let Some(name) = operand_owners.into_iter().next() {
-        // Re-anchoring after inference could silently commit a colliding source-relative file.
-        return Ok(CommitSelection {
-            overlay: ctx.repository.get(&name)?,
-            paths: paths
-                .iter()
-                .map(|path| ctx.absolute_path(path))
-                .collect::<Result<_>>()?,
-        });
+    if !groups.is_empty() {
+        if groups.len() > 1
+            && let Some(path) = unowned_operands.first()
+        {
+            // Guessing an overlay for it could commit the file into the wrong repository.
+            return Err(anyhow!(
+                "{} is not owned by any of the selected overlays ({}); specify --overlay NAME explicitly",
+                crate::ui::style::path(path.display()).for_stderr(),
+                groups.keys().cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        let lone = groups.len() == 1;
+        let mut selections = Vec::with_capacity(groups.len());
+        for (name, mut owned) in groups {
+            if lone {
+                // With one overlay, unowned operands keep their old meaning: new files or paths
+                // for that overlay's own validation to accept or reject.
+                owned.append(&mut unowned_operands);
+            }
+            selections.push(CommitSelection {
+                overlay: ctx.repository.get(&name)?,
+                paths: owned,
+            });
+        }
+        return Ok(selections);
     }
     if let Some(name) = git_association(&cwd)? {
         return ctx.repository.get(&name).map(contextual);

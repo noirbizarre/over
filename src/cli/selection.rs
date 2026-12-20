@@ -166,22 +166,18 @@ pub(super) fn commit(
     ctx: &Context,
     name: Option<&str>,
     paths: &[PathBuf],
-) -> Result<crate::selection::CommitSelection> {
+) -> Result<Vec<crate::selection::CommitSelection>> {
     resolve(
         ctx,
-        crate::selection::select_commit(ctx, name, paths),
+        crate::selection::select_commit(ctx, name, paths, None),
         |_| true,
         |name, absolute| {
-            // Recorded target ownership must not be re-anchored onto a source-relative collision.
-            let paths = if absolute {
-                paths
-                    .iter()
-                    .map(|path| ctx.absolute_path(path))
-                    .collect::<Result<Vec<_>>>()?
-            } else {
-                paths.to_vec()
-            };
-            crate::selection::select_commit(ctx, Some(name), &paths)
+            if absolute {
+                // The choice settles only the operands several overlays could own; the others
+                // keep the overlays that record them.
+                return crate::selection::select_commit(ctx, None, paths, Some(name));
+            }
+            crate::selection::select_commit(ctx, Some(name), paths, None)
         },
     )
 }

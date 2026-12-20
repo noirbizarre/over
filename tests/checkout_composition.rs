@@ -1172,10 +1172,40 @@ fn a_named_file_selects_its_owner_inside_a_shared_home(#[case] nested: bool) {
         .success();
 }
 
-#[rstest::rstest]
-#[case(true)]
-#[case(false)]
-fn ambiguous_or_disagreeing_commit_operands_preserve_all_changes(#[case] directory: bool) {
+#[test]
+fn files_owned_by_different_overlays_are_committed_together() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    fs::write(fixture.home.join(".env.d/git"), "current git").unwrap();
+    fs::write(fixture.home.join(".env.d/ssh"), "current ssh").unwrap();
+    let repo = fixture.repo();
+    let head = repo.head().unwrap().peel_to_commit().unwrap().id();
+    fixture
+        .command("commit")
+        .current_dir(&fixture.home)
+        .args(["--no-prompt", "--target"])
+        .arg(&fixture.home)
+        .args([".env.d/git", ".env.d/ssh"])
+        .assert()
+        .success();
+    // One commit carries both overlays' files.
+    let tip = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(tip.parent_id(0).unwrap(), head);
+    let tree = tip.tree().unwrap();
+    for (path, content) in [
+        ("apps/git/.env.d/git", "current git"),
+        ("apps/ssh/.env.d/ssh", "current ssh"),
+    ] {
+        let entry = tree.get_path(Path::new(path)).unwrap();
+        assert_eq!(
+            repo.find_blob(entry.id()).unwrap().content(),
+            content.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_shared_directory_operand_still_requires_choosing_an_overlay_and_preserves_all_changes() {
     let fixture = Fixture::new();
     fixture.apply();
     fs::write(fixture.home.join(".env.d/git"), "current git").unwrap();
@@ -1188,11 +1218,7 @@ fn ambiguous_or_disagreeing_commit_operands_preserve_all_changes(#[case] directo
         .current_dir(&fixture.home)
         .args(["--no-prompt", "--target"])
         .arg(&fixture.home);
-    if directory {
-        command.args([".env.d", ".env.d/git"]);
-    } else {
-        command.args([".env.d/git", ".env.d/ssh"]);
-    }
+    command.args([".env.d", ".env.d/git"]);
     command
         .assert()
         .failure()

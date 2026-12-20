@@ -259,13 +259,32 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    /// Combine the reverse patches of several overlays that are committed together.
+    ///
+    /// Ordinary operands are not merged: they are captured once over every overlay's entries.
+    pub fn merge(&mut self, other: Prepared) {
+        self.files.extend(other.files);
+        self.conflicts.extend(other.conflicts);
+        self.selected_sources.extend(other.selected_sources);
+        self.checks.extend(other.checks);
+        self.records.extend(other.records);
+        self.manifests.extend(other.manifests);
+    }
+
     pub fn journal(&self, repo: &git2::Repository, source_commit: git2::Oid) -> Result<()> {
         use crate::materialize::virtual_checkout::generated::{self, ReversePublication};
         for (entry, original) in &self.records {
             let files: Vec<_> = self
                 .files
                 .iter()
-                .filter(|file| file.target == entry.target)
+                // Overlays can share a target, so the template's own overlay must match as well.
+                .filter(|file| {
+                    file.target == entry.target
+                        && matches!(
+                            &entry.provenance,
+                            Provenance::Overlay { source, .. } if file.source.starts_with(source)
+                        )
+                })
                 .collect();
             if files.is_empty() {
                 continue;
@@ -566,9 +585,9 @@ pub(crate) fn prepare(
         );
         for (destination, template_source) in &generated.sources {
             let target = entry.target.join(destination);
-            if !opts.paths.is_empty()
-                && !opts
-                    .paths
+            let selected = opts.paths_for(entry);
+            if !selected.is_empty()
+                && !selected
                     .iter()
                     .any(|prefix| target.starts_with(prefix) || template_source.starts_with(prefix))
             {

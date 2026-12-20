@@ -45,6 +45,25 @@ pub struct CommitOptions {
     /// Commit every modified or deleted tracked file, like `git commit -a`. A file that
     /// was added with `over add` but never committed is left for staging.
     pub all: bool,
+    /// Operands per overlay root, when one commit spans several overlays. Overlays commonly
+    /// target the same directory, so one overlay's operand must not select another overlay's
+    /// entries: its named file would look like a missing tracked file there.
+    pub scoped: Vec<(PathBuf, Vec<PathBuf>)>,
+}
+
+impl CommitOptions {
+    /// The operands that select within this entry's overlay.
+    pub(crate) fn paths_for(&self, entry: &DesiredEntry) -> &[PathBuf] {
+        let Provenance::Overlay { source, .. } = &entry.provenance else {
+            return &self.paths;
+        };
+        self.scoped
+            .iter()
+            .filter(|(root, _)| source.starts_with(root))
+            // Overlays can nest; the innermost root is the one that owns the entry.
+            .max_by_key(|(root, _)| root.components().count())
+            .map_or(&self.paths, |(_, paths)| paths)
+    }
 }
 
 pub(crate) fn selects(entry: &DesiredEntry, path: &std::path::Path, paths: &[PathBuf]) -> bool {
@@ -99,7 +118,7 @@ pub(crate) fn pending_changes(
         };
         let (repo, managed) = git::discover_source(source)?;
         let scope = entry.intent.checkout_scope();
-        let selected = |path: &std::path::Path| selects(entry, path, &opts.paths);
+        let selected = |path: &std::path::Path| selects(entry, path, opts.paths_for(entry));
         git::ensure_supported_staged_selected(&repo, &managed, &scope, &selected)?;
         for change in git::staged_changes_selected(&repo, &managed, &scope, &selected)?
             .into_iter()
@@ -314,13 +333,13 @@ fn commit_blocking(
     let mut changes = Vec::new();
     let mut records = Vec::new();
     for entry in entries {
-        if reverse.is_none() && !opts.paths.is_empty() {
-            crate::desired::content::validate_selection(entry, &opts.paths)?;
+        if reverse.is_none() && !opts.paths_for(entry).is_empty() {
+            crate::desired::content::validate_selection(entry, opts.paths_for(entry))?;
         }
         let conflicting_files = if reverse.is_some() {
-            reverse_patch::ordinary_conflicts(entry, &opts.paths)?
+            reverse_patch::ordinary_conflicts(entry, opts.paths_for(entry))?
         } else {
-            status::virtual_checkout::commit_conflicts(entry, &opts.paths)?
+            status::virtual_checkout::commit_conflicts(entry, opts.paths_for(entry))?
         };
         if !conflicting_files.is_empty() {
             return Ok((CommitOutcome::Blocked { conflicting_files }, Vec::new()));
@@ -335,7 +354,7 @@ fn commit_blocking(
 
         let (repo, managed_path) = git::discover_source(source)?;
         let scope = entry.intent.checkout_scope();
-        let selected = |path: &std::path::Path| selects(entry, path, &opts.paths);
+        let selected = |path: &std::path::Path| selects(entry, path, opts.paths_for(entry));
         git::ensure_supported_staged_selected(&repo, &managed_path, &scope, &selected)?;
         let mut file_changes =
             git::staged_changes_selected(&repo, &managed_path, &scope, &selected)?;
@@ -374,7 +393,9 @@ fn commit_blocking(
                 .ordinary
                 .files
                 .iter()
-                .filter(|file| file.target == entry.target)
+                // Overlays often share one target directory, so the target alone would hand this
+                // entry another overlay's file; the repository path tells them apart.
+                .filter(|file| file.target == entry.target && file.path.starts_with(&managed_path))
             {
                 file_changes.push(git::FileChange {
                     path: file.relative.clone(),
@@ -386,7 +407,7 @@ fn commit_blocking(
             for file in reverse
                 .files
                 .iter()
-                .filter(|file| file.target == entry.target)
+                .filter(|file| file.target == entry.target && file.source.starts_with(source))
             {
                 file_changes.push(git::FileChange {
                     path: file.source.strip_prefix(source)?.to_path_buf(),

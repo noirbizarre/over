@@ -1794,3 +1794,176 @@ fn committing_a_deployment_without_a_projection_never_reads_a_nested_repository(
     assert_eq!(committed(&repo, "ov/file").unwrap(), b"edited");
     assert!(committed(&repo, "ov/clone/.venv/bin/activate.bat").is_none());
 }
+
+/// Two checkout overlays of one source repository, applied into one home.
+struct TwoOverlays {
+    temp: TempDir,
+    collection: PathBuf,
+    home: PathBuf,
+}
+
+impl TwoOverlays {
+    fn new() -> Self {
+        let temp = TempDir::new().unwrap();
+        let collection = temp.path().join("collection");
+        let home = temp.path().join("home");
+        for name in ["alpha", "beta"] {
+            let source = collection.join(name);
+            fs::create_dir_all(&source).unwrap();
+            fs::write(source.join("file"), "original").unwrap();
+            fs::write(source.join("other"), "original").unwrap();
+            fs::write(
+                source.join("over.yaml"),
+                format!("target: ~/{name}\nmode: checkout\n"),
+            )
+            .unwrap();
+        }
+        let repo = git2::Repository::init(&collection).unwrap();
+        repo.config().unwrap().set_str("user.name", "Test").unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("user.email", "test@example.com")
+            .unwrap();
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        commit_index(&repo);
+        let fixture = Self {
+            temp,
+            collection,
+            home,
+        };
+        for name in ["alpha", "beta"] {
+            fixture
+                .command("apply")
+                .args([name, "--no-prompt", "--target"])
+                .arg(&fixture.home)
+                .assert()
+                .success();
+        }
+        fixture
+    }
+
+    fn command(&self, command: &str) -> Command {
+        let mut cmd = Command::cargo_bin("over").unwrap();
+        cmd.env("XDG_STATE_HOME", self.temp.path().join("state"))
+            .env("GIT_CONFIG_GLOBAL", self.temp.path().join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .arg("--home")
+            .arg(&self.collection)
+            .arg(command);
+        cmd
+    }
+
+    fn commit(&self) -> Command {
+        let mut cmd = self.command("commit");
+        cmd.current_dir(self.temp.path())
+            .args(["--no-prompt", "--message", "multi", "--target"])
+            .arg(&self.home);
+        cmd
+    }
+
+    fn repo(&self) -> git2::Repository {
+        git2::Repository::open(&self.collection).unwrap()
+    }
+
+    fn committed(&self, path: &str) -> Vec<u8> {
+        let repo = self.repo();
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        let entry = tree.get_path(Path::new(path)).unwrap();
+        repo.find_blob(entry.id()).unwrap().content().to_vec()
+    }
+}
+
+#[test]
+fn operands_from_different_overlays_are_recorded_in_one_commit() {
+    let fixture = TwoOverlays::new();
+    fs::write(fixture.home.join("alpha/file"), "alpha edit").unwrap();
+    fs::write(fixture.home.join("alpha/other"), "alpha other edit").unwrap();
+    fs::write(fixture.home.join("beta/file"), "beta edit").unwrap();
+    let before = fixture.repo().head().unwrap().target().unwrap();
+    fixture
+        .commit()
+        .arg(fixture.home.join("alpha/file"))
+        .arg(fixture.home.join("beta/file"))
+        .assert()
+        .success();
+    let repo = fixture.repo();
+    let tip = repo.head().unwrap().peel_to_commit().unwrap();
+    // A single commit on top of the fixture commit carries both overlays' changes.
+    assert_eq!(tip.parent_count(), 1);
+    assert_eq!(tip.parent_id(0).unwrap(), before);
+    assert_eq!(tip.message(), Ok("multi\n"));
+    assert_eq!(fixture.committed("alpha/file"), b"alpha edit");
+    assert_eq!(fixture.committed("beta/file"), b"beta edit");
+    // Only the named files are recorded; the other edit stays in the checkout, uncommitted.
+    assert_eq!(fixture.committed("alpha/other"), b"original");
+    assert_eq!(
+        fs::read(fixture.home.join("alpha/other")).unwrap(),
+        b"alpha other edit"
+    );
+}
+
+#[test]
+fn several_files_of_one_overlay_and_a_file_of_another_make_one_commit() {
+    let fixture = TwoOverlays::new();
+    for path in ["alpha/file", "alpha/other", "beta/file"] {
+        fs::write(fixture.home.join(path), "edited").unwrap();
+    }
+    let before = fixture.repo().head().unwrap().target().unwrap();
+    fixture
+        .commit()
+        .arg(fixture.home.join("alpha/file"))
+        .arg(fixture.home.join("beta/file"))
+        .arg(fixture.home.join("alpha/other"))
+        .assert()
+        .success();
+    let repo = fixture.repo();
+    let tip = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(tip.parent_id(0).unwrap(), before);
+    for path in ["alpha/file", "alpha/other", "beta/file"] {
+        assert_eq!(fixture.committed(path), b"edited", "{path}");
+    }
+}
+
+#[test]
+fn a_committed_selection_leaves_the_checkouts_in_sync_for_a_later_commit() {
+    let fixture = TwoOverlays::new();
+    fs::write(fixture.home.join("alpha/file"), "first").unwrap();
+    fs::write(fixture.home.join("beta/file"), "first").unwrap();
+    fixture
+        .commit()
+        .arg(fixture.home.join("alpha/file"))
+        .arg(fixture.home.join("beta/file"))
+        .assert()
+        .success();
+    // Both checkouts advanced to the new commit, so a follow-up commit is not "behind its source".
+    fs::write(fixture.home.join("beta/file"), "second").unwrap();
+    fixture
+        .commit()
+        .arg(fixture.home.join("beta/file"))
+        .assert()
+        .success();
+    assert_eq!(fixture.committed("beta/file"), b"second");
+    assert_eq!(fixture.committed("alpha/file"), b"first");
+}
+
+#[test]
+fn an_operand_no_selected_overlay_owns_is_refused_before_anything_is_committed() {
+    let fixture = TwoOverlays::new();
+    fs::write(fixture.home.join("alpha/file"), "alpha edit").unwrap();
+    fs::write(fixture.home.join("beta/file"), "beta edit").unwrap();
+    fs::write(fixture.home.join("stray"), "stray").unwrap();
+    let before = fixture.repo().head().unwrap().target();
+    fixture
+        .commit()
+        .arg(fixture.home.join("alpha/file"))
+        .arg(fixture.home.join("beta/file"))
+        .arg(fixture.home.join("stray"))
+        .assert()
+        .failure()
+        .stderr(contains("not owned by any of the selected overlays"));
+    assert_eq!(fixture.repo().head().unwrap().target(), before);
+}
