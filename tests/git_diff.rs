@@ -465,6 +465,25 @@ impl Fixture {
         checked(command.output().unwrap())
     }
 
+    /// A source-repository patch as `over diff` prints it for a checkout: the
+    /// header names the file where the user edits it, not its place in the source.
+    fn at_target(&self, patch: &[u8]) -> Vec<u8> {
+        self.shown(true, patch)
+    }
+
+    /// Like [`Self::at_target`], for fixtures that also cover symlinked files,
+    /// whose patches keep the source paths.
+    fn shown(&self, checkout: bool, patch: &[u8]) -> Vec<u8> {
+        if !checkout {
+            return patch.to_vec();
+        }
+        let target = self.target.display().to_string();
+        String::from_utf8_lossy(patch)
+            .replace("a/ov/", &format!("a{target}/"))
+            .replace("b/ov/", &format!("b{target}/"))
+            .into_bytes()
+    }
+
     fn commit(&self) {
         self.git(&["add", "."]);
         self.git(&["commit", "-qm", "snapshot"]);
@@ -701,7 +720,10 @@ fn staged_and_unstaged_views_match_git_and_leave_all_inputs_unchanged(#[case] ch
     let staged = fixture.over("diff", &["--staged"]);
     let unstaged = fixture.over("diff", &[]);
     let expected_staged = fixture.git(&["diff", "--cached", "--", "ov/file", "ov/deleted"]);
-    assert_eq!(staged.stdout, expected_staged.stdout);
+    assert_eq!(
+        staged.stdout,
+        fixture.shown(checkout, &expected_staged.stdout)
+    );
     if checkout {
         // Project the independent target into a disposable real Git worktree
         // solely as a reference oracle; never change the fixture under test.
@@ -736,7 +758,7 @@ fn staged_and_unstaged_views_match_git_and_leave_all_inputs_unchanged(#[case] ch
                 .output()
                 .unwrap(),
         );
-        assert_eq!(unstaged.stdout, expected.stdout);
+        assert_eq!(unstaged.stdout, fixture.at_target(&expected.stdout));
     } else {
         assert_eq!(
             unstaged.stdout,
@@ -758,9 +780,11 @@ fn virtual_staged_changes_use_the_recorded_base_after_source_head_advances() {
     let staged = fixture.over("diff", &["--cached"]);
     assert_eq!(
         staged.stdout,
-        fixture
-            .git(&["diff", "HEAD~1", "HEAD", "--", "ov/file"])
-            .stdout
+        fixture.at_target(
+            &fixture
+                .git(&["diff", "HEAD~1", "HEAD", "--", "ov/file"])
+                .stdout
+        )
     );
     // The target still holds the recorded base. The newer source commit is not a
     // local edit, so it must not appear as an unstaged change.
@@ -800,7 +824,12 @@ fn executable_changes_survive_both_views(#[case] checkout: bool) {
     };
     fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
     let output = fixture.over("diff", &[]);
-    assert!(String::from_utf8_lossy(&output.stdout).contains("new mode 100755"));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("new mode 100755"),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     if checkout {
         fixture.add_target("file");
     } else {
@@ -946,10 +975,13 @@ fn known_canonical_targets_are_not_cleaned_again_when_the_index_is_independently
         "{status:?}"
     );
     let unstaged = fixture.over("diff", &[]);
-    assert_eq!(unstaged.stdout, expected_unstaged.stdout);
+    assert_eq!(
+        unstaged.stdout,
+        fixture.at_target(&expected_unstaged.stdout)
+    );
     assert_eq!(
         fixture.over("diff", &["--staged"]).stdout,
-        expected_staged.stdout
+        fixture.at_target(&expected_staged.stdout)
     );
     assert_eq!(inventory(&fixture.source), before_source);
     assert_eq!(inventory(&fixture.target), before_target);
@@ -1108,9 +1140,12 @@ fn staged_additions_and_deletions_remain_distinct_from_later_target_edits(#[case
     let staged = fixture.over("diff", &["--staged"]);
     assert_eq!(
         staged.stdout,
-        fixture
-            .git(&["diff", "--cached", "--", "ov/new", "ov/deleted"])
-            .stdout
+        fixture.shown(
+            checkout,
+            &fixture
+                .git(&["diff", "--cached", "--", "ov/new", "ov/deleted"])
+                .stdout
+        )
     );
     let output = fixture.over("diff", &[]);
     let text = String::from_utf8(output.stdout).unwrap();
@@ -1233,8 +1268,11 @@ fn mixed_materializations_use_target_content_only_for_the_checkout_units() {
     assert!(text.contains("+linked edit"));
     assert!(!text.contains("source edit must not appear"));
     assert_eq!(
-        text.matches("diff --git a/ov/copied/file b/ov/copied/file")
-            .count(),
+        text.matches(&format!(
+            "diff --git a{0}/copied/file b{0}/copied/file",
+            fixture.target.display()
+        ))
+        .count(),
         1
     );
 }
@@ -1361,11 +1399,11 @@ fn intent_to_add_stays_unstaged_in_virtual_checkout_views() {
     let before = inventory(&fixture.source);
     assert_eq!(
         fixture.over("diff", &["--staged"]).stdout,
-        fixture.git(&["diff", "--cached", "--", "ov/new"]).stdout
+        fixture.at_target(&fixture.git(&["diff", "--cached", "--", "ov/new"]).stdout)
     );
     assert_eq!(
         fixture.over("diff", &[]).stdout,
-        fixture.git(&["diff", "--", "ov/new"]).stdout
+        fixture.at_target(&fixture.git(&["diff", "--", "ov/new"]).stdout)
     );
     assert_eq!(before, inventory(&fixture.source));
 }
