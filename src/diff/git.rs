@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 use git2::{IndexEntryExtendedFlag, Oid, Repository};
 
-use crate::actions::git::diff::{Comparison, Scratch, View};
+use crate::actions::git::diff::{Comparison, Retarget, Scratch, View};
 use crate::actions::symlink::LinkType;
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
 use crate::materialize::virtual_checkout::snapshot::{canonical_entry, target_content};
@@ -218,6 +218,15 @@ impl Report {
                                 file.source.display()
                             )),
                             scratch,
+                            // The tree holds only the file name; the header must show where the file lives.
+                            retarget: Some(Retarget {
+                                strip: PathBuf::new(),
+                                target: entry
+                                    .target
+                                    .parent()
+                                    .context("rendered target has no parent")?
+                                    .to_path_buf(),
+                            }),
                         });
                     }
                 }
@@ -358,6 +367,8 @@ impl Report {
                     trees: None,
                     baseline: None,
                     scratch: Scratch::new(&repo)?,
+                    // Index and worktree views diff the source repository itself.
+                    retarget: None,
                 });
             }
         }
@@ -668,6 +679,11 @@ fn source_virtual_comparisons(
             trees: Some((left, right)),
             baseline: Some(format!("recorded base {}", record.base_oid)),
             scratch,
+            // Tree paths include the overlay's directory in the source repository.
+            retarget: Some(Retarget {
+                strip: managed.clone(),
+                target: entry.target.clone(),
+            }),
         });
     }
     Ok(comparisons)
@@ -741,6 +757,11 @@ fn generated_comparisons(
                     .unwrap_or(&record.base_oid)
             )),
             scratch,
+            // Generated paths are already relative to the checkout target.
+            retarget: Some(Retarget {
+                strip: PathBuf::new(),
+                target: entry.target.clone(),
+            }),
         });
     }
     Ok(comparisons)

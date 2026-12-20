@@ -835,10 +835,20 @@ impl Fixture {
             .get_output()
             .stdout
             .clone();
-        assert_eq!(
-            String::from_utf8_lossy(&diff),
-            String::from_utf8_lossy(expected_diff)
+        // The patch comes from the source repository; `over diff` names the file where it is edited.
+        // Git prints forward slashes; a Windows drive follows the `a/` prefix.
+        let shown_target = format!(
+            "/{}",
+            self.target
+                .display()
+                .to_string()
+                .replace('\\', "/")
+                .trim_start_matches('/')
         );
+        let expected = String::from_utf8_lossy(expected_diff)
+            .replace("a/app/", &format!("a{shown_target}/"))
+            .replace("b/app/", &format!("b{shown_target}/"));
+        assert_eq!(String::from_utf8_lossy(&diff), expected);
         assert_eq!(fs::read(self.repo().path().join("index")).unwrap(), index);
         assert_eq!(fs::read(state_path).unwrap(), state);
         assert_eq!(fs::read(self.target.join("plain")).unwrap(), target);

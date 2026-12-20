@@ -25,6 +25,64 @@ pub(crate) struct Comparison {
     /// Complete baseline/direction label: rendered corrections have no recorded checkout base.
     pub baseline: Option<String>,
     pub scratch: Scratch,
+    /// Where the compared files live on disk, for the diff headers.
+    pub retarget: Option<Retarget>,
+}
+
+/// Files below `strip` in the source repository live below `target` on disk.
+pub(crate) struct Retarget {
+    pub strip: PathBuf,
+    pub target: PathBuf,
+}
+
+impl Retarget {
+    /// `strip` as Git's `--relative` expects it, whatever the platform separator.
+    fn relative(&self) -> String {
+        slashed(&self.strip)
+    }
+
+    /// Prefixes making Git print `target` paths: `~/…` under the home
+    /// directory, otherwise the absolute path behind Git's `a/` and `b/`.
+    /// A prefix starting with `/` is not an option, because Git then reports
+    /// a mode-only change as a new file.
+    fn prefixes(&self) -> (String, String) {
+        let below_home = dirs::home_dir().and_then(|home| self.target.strip_prefix(home).ok());
+        match below_home {
+            Some(relative) => {
+                let prefix = format!("~/{}", directory(relative));
+                (prefix.clone(), prefix)
+            }
+            None => {
+                let absolute = directory(&self.target);
+                (format!("a/{absolute}"), format!("b/{absolute}"))
+            }
+        }
+    }
+}
+
+/// Components joined by `/`, as Git prints paths on every platform. A Windows
+/// drive (`C:`) stays as the first component; roots and `.`/`..` are dropped.
+fn slashed(path: &Path) -> String {
+    path.components()
+        .filter_map(|part| match part {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            std::path::Component::Prefix(prefix) => {
+                Some(prefix.as_os_str().to_string_lossy().into_owned())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// `path` as a prefix: closed by a `/` unless it is empty.
+fn directory(path: &Path) -> String {
+    let text = slashed(path);
+    if text.is_empty() {
+        text
+    } else {
+        format!("{text}/")
+    }
 }
 
 /// Owning this value keeps object inputs alive for external and GUI tools.
@@ -208,6 +266,16 @@ impl Comparison {
         if quiet {
             // Exit status alone answers "is there a diff"; no output is wanted.
             command.arg("--quiet");
+        }
+        if let Some(retarget) = &self.retarget {
+            // Pathspecs and attribute lookups keep the source paths, so drivers
+            // and filters still apply; only the printed names change.
+            if !retarget.strip.as_os_str().is_empty() {
+                command.arg(format!("--relative={}", retarget.relative()));
+            }
+            let (source, destination) = retarget.prefixes();
+            command.arg(format!("--src-prefix={source}"));
+            command.arg(format!("--dst-prefix={destination}"));
         }
         if let Some((left, right)) = self.trees {
             command.arg(left.to_string()).arg(right.to_string());
