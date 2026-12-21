@@ -662,6 +662,91 @@ impl Overlay {
         Ok(())
     }
 
+    /// Run one sync lifecycle event: root hooks once, then each participant dependency-first.
+    ///
+    /// Mirrors the post-apply dispatch so a hook sees the same context in both commands.
+    pub async fn run_sync_hooks(
+        overlays: &[Self],
+        ctx: &Ctx,
+        event: crate::hooks::Event,
+    ) -> Result<()> {
+        // A preview must never execute commands, and a nested sync would recurse.
+        if ctx.dry_run || overlays.is_empty() || crate::hooks::nested() {
+            return Ok(());
+        }
+        let root_hooks = ctx.repository.hooks()?;
+        // Fail on an unreadable descriptor even when only overlays declare hooks.
+        let prepared = ctx.prepare_rendering_many(overlays)?;
+        let mut visited = HashSet::new();
+        let mut stack = Vec::new();
+        let mut participants = Vec::new();
+        for overlay in overlays {
+            overlay.collect_participants(&prepared, &mut visited, &mut stack, &mut participants)?;
+        }
+        if root_hooks.is_empty() && participants.iter().all(|overlay| overlay.hooks.is_empty()) {
+            return Ok(());
+        }
+        // Executable configuration requires an explicitly validated repository.
+        prepared.repository.validate_initialization()?;
+        // Several distinct roots have no single selected identity, as in apply.
+        let selected = overlays
+            .first()
+            .filter(|first| overlays.iter().all(|overlay| overlay.name == first.name));
+        let selected_target = selected
+            .map(|overlay| overlay.resolve_target(&prepared))
+            .transpose()?;
+        let selected_ctx = match (selected, &selected_target) {
+            (Some(overlay), Some(target)) => prepared
+                .with_overlay(overlay.clone())
+                .with_target(target.clone()),
+            _ => std::sync::Arc::new(crate::exec::Context {
+                overlay: None,
+                current_target: None,
+                ..prepared.as_ref().clone()
+            }),
+        };
+        crate::hooks::run(
+            &root_hooks,
+            event,
+            crate::hooks::HookContext {
+                templates: selected_ctx,
+                repository: &prepared.repository.root,
+                cwd: &prepared.repository.root,
+                scope: "repository root",
+                overlay: selected
+                    .zip(selected_target.as_ref())
+                    .map(|(overlay, target)| {
+                        (
+                            overlay.name.as_str(),
+                            overlay.root.as_path(),
+                            target.as_path(),
+                        )
+                    }),
+                target_root: Some(&prepared.root),
+            },
+        )
+        .await?;
+        for overlay in &participants {
+            let overlay_ctx = prepared.with_overlay(overlay.clone());
+            let target = overlay.resolve_target(&overlay_ctx)?;
+            let overlay_ctx = overlay_ctx.with_target(target.clone());
+            crate::hooks::run(
+                &overlay.hooks,
+                event,
+                crate::hooks::HookContext {
+                    templates: overlay_ctx,
+                    repository: &prepared.repository.root,
+                    cwd: &overlay.root,
+                    scope: &format!("overlay '{}'", overlay.name),
+                    overlay: Some((&overlay.name, &overlay.root, &target)),
+                    target_root: Some(&prepared.root),
+                },
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     fn collect_participants(
         &self,
         ctx: &Ctx,

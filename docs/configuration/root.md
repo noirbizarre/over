@@ -412,6 +412,11 @@ or cwd, resolve execution-only secrets, or spawn a process.
    complete, root once then overlays dependency-first.
 6. **`post-install`**: root only, once with `--install`, after all overlays and
    post-apply hooks succeed.
+7. **`pre-sync`**: only in `over sync`, after overlay selection and before any
+   source pull, root once then participating overlays dependency-first.
+8. **`post-sync`**: only in `over sync`, after local reconciliation succeeds and
+   before any source push, in the same order. It does not run when an overlay
+   needs attention. See [sync hooks](../commands/sync.md#hooks).
 
 Ordinary apply skips both root install phases and overlay install hooks entirely.
 A successful no-change apply still executes applicable hooks; repeated install

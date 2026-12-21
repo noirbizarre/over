@@ -106,6 +106,30 @@ not roll back local success; resolve non-fast-forward rejections with Git.
 Dry-run never fetches, rebases, pushes, writes Git objects/refs, or contacts remotes.
 It reports configured operations; remote state may have changed since the last fetch.
 
+## Hooks
+
+`over sync` runs two [lifecycle hooks](../configuration/root.md#lifecycle-hooks),
+declared in the root descriptor and in overlay descriptors:
+
+| Event | Runs | A failure |
+| --- | --- | --- |
+| `pre-sync` | After overlay selection, before the source pull. | Stops sync before the source repository changes. |
+| `post-sync` | After local reconciliation succeeds, before the source push. | Stops sync before the push; local reconciliation stays done. |
+
+For each event, root hooks run once, then the hooks of every selected overlay and
+of the overlays it `uses`, dependency-first, as in `over apply`. `--no-uses` skips
+dependency hooks. Hook entries, `when`, `env`, `cwd`, `sudo` and builtins work as in
+`post-apply`. Hooks receive the existing lifecycle variables, with `OVER_HOOK_EVENT`
+set to the event name; sync adds no variables about its results.
+
+- `post-sync` does not run when an overlay needs attention, because sync then ends
+  with an error before the push.
+- `--dry-run` runs no hooks, and a sync started from inside a hook runs none.
+- `--pull-only` and `--push-only` do not change hook dispatch. Hooks run whether or not
+  a pull or push is enabled.
+- `pre-sync` hooks come from the descriptors as they were before the pull. A pull
+  can change descriptors, and `post-sync` hooks come from the updated ones.
+
 ## Declared Git repositories
 
 All repositories declared by an overlay's `git` map, including root entries and

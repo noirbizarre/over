@@ -143,6 +143,17 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     } else {
         None
     };
+    // Before the pull, so a failing hook stops the command while the source is untouched.
+    // These hooks come from the descriptors as they are now; a pull may change them.
+    run_sync_hooks(
+        &repo,
+        &root,
+        &selection,
+        args,
+        &opts,
+        crate::hooks::Event::PreSync,
+    )
+    .await?;
     if remote.pull {
         let _progress = ui::progress::current().phase("Pulling source repository");
         let source = source
@@ -234,6 +245,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         // The report above already says what needs attention; repeating it as an error would duplicate it.
         return Err(super::StatusReportDisplayed.into());
     }
+    // After reconciliation and before the push, so a failing hook keeps the source unpublished.
+    run_sync_hooks(
+        &repo,
+        &root,
+        &overlays,
+        args,
+        &opts,
+        crate::hooks::Event::PostSync,
+    )
+    .await?;
     if remote.push {
         let _progress = ui::progress::current().phase("Pushing source repository");
         if args.dry_run {
@@ -249,6 +270,25 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Dispatch one sync lifecycle event for the selected overlays.
+async fn run_sync_hooks(
+    repo: &Repository,
+    root: &Path,
+    overlays: &[Overlay],
+    args: &Params,
+    opts: &SyncOptions,
+    event: crate::hooks::Event,
+) -> Result<()> {
+    let ctx = Context::builder()
+        .dry_run(opts.dry_run)
+        .no_prompt(opts.no_prompt)
+        .no_uses(args.no_uses)
+        .root(root.to_path_buf())
+        .repository(repo.clone())
+        .build();
+    Overlay::run_sync_hooks(overlays, &ctx, event).await
 }
 
 async fn sync_selection(

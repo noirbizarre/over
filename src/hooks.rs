@@ -173,6 +173,8 @@ pub struct Hooks {
     pub post_clone: Vec<Hook>,
     pub post_init: Vec<Hook>,
     pub post_apply: Vec<Hook>,
+    pub pre_sync: Vec<Hook>,
+    pub post_sync: Vec<Hook>,
 }
 
 impl fmt::Debug for Hooks {
@@ -183,6 +185,8 @@ impl fmt::Debug for Hooks {
             .field("post_clone", &self.post_clone.len())
             .field("post_init", &self.post_init.len())
             .field("post_apply", &self.post_apply.len())
+            .field("pre_sync", &self.pre_sync.len())
+            .field("post_sync", &self.post_sync.len())
             .finish()
     }
 }
@@ -208,6 +212,8 @@ impl Hooks {
                 "post-clone" => &mut hooks.post_clone,
                 "post-init" => &mut hooks.post_init,
                 "post-apply" => &mut hooks.post_apply,
+                "pre-sync" => &mut hooks.pre_sync,
+                "post-sync" => &mut hooks.post_sync,
                 // Unknown events are ignored wholesale, including unrecognized payload shapes.
                 _ => continue,
             };
@@ -230,6 +236,8 @@ impl Hooks {
             && self.post_clone.is_empty()
             && self.post_init.is_empty()
             && self.post_apply.is_empty()
+            && self.pre_sync.is_empty()
+            && self.post_sync.is_empty()
     }
 
     fn commands(&self, event: Event) -> &[Hook] {
@@ -239,6 +247,8 @@ impl Hooks {
             Event::PostClone => &self.post_clone,
             Event::PostInit => &self.post_init,
             Event::PostApply => &self.post_apply,
+            Event::PreSync => &self.pre_sync,
+            Event::PostSync => &self.post_sync,
         }
     }
 }
@@ -250,6 +260,8 @@ pub enum Event {
     PostClone,
     PostInit,
     PostApply,
+    PreSync,
+    PostSync,
 }
 
 impl fmt::Display for Event {
@@ -260,6 +272,8 @@ impl fmt::Display for Event {
             Self::PostClone => "post-clone",
             Self::PostInit => "post-init",
             Self::PostApply => "post-apply",
+            Self::PreSync => "pre-sync",
+            Self::PostSync => "post-sync",
         })
     }
 }
@@ -289,17 +303,26 @@ impl fmt::Display for HookFailure {
             "{} hook #{} in {} failed ({}); completed filesystem changes are preserved; ",
             self.event, self.index, self.scope, self.status
         )?;
-        match self.event {
-            // A retry sees an existing checkout and cannot dispatch post-clone again.
-            Event::PostClone => f.write_str(
-                "recover this hook manually in the preserved repository, then rerun init (post-init only)",
-            ),
-            _ => f.write_str("fix the hook and retry the operation"),
-        }
+        f.write_str(recovery(self.event))
     }
 }
 
 impl std::error::Error for HookFailure {}
+
+/// One recovery text per event, so a hook failure and a hook preparation failure never disagree.
+fn recovery(event: Event) -> &'static str {
+    match event {
+        // A retry sees an existing checkout and cannot dispatch post-clone again.
+        Event::PostClone => {
+            "recover this hook manually in the preserved repository, then rerun init (post-init only)"
+        }
+        // Sync stops at the failure, so a user must know the remote steps did not happen.
+        Event::PreSync | Event::PostSync => {
+            "fix the hook and rerun sync; the source pull and push steps after this hook were skipped"
+        }
+        _ => "fix the hook and retry the operation",
+    }
+}
 
 pub fn nested() -> bool {
     std::env::var_os("OVER_HOOK_ACTIVE").is_some()
@@ -340,12 +363,7 @@ fn hook_failure(
     field: &str,
     reason: &str,
 ) -> anyhow::Error {
-    let recovery = match event {
-        Event::PostClone => {
-            "recover this hook manually in the preserved repository, then rerun init (post-init only)"
-        }
-        _ => "fix the hook and retry the operation",
-    };
+    let recovery = recovery(event);
     anyhow::anyhow!(
         "{event} hook #{} in {scope}: {field}: {reason}; completed filesystem changes are preserved; {recovery}",
         index + 1
@@ -805,6 +823,8 @@ mod tests {
             "post-clone",
             "post-init",
             "post-apply",
+            "pre-sync",
+            "post-sync",
         ] {
             let hooks = Hooks::from_value(json!({event:[{"builtin":"paru","packages":"{{ data.packages }}","sudo":false,"env":{"TOKEN":"private-sentinel"}}]})).unwrap();
             let value = serde_json::to_value(&hooks).unwrap();
