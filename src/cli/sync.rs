@@ -9,7 +9,7 @@ use crate::cli::CLI;
 use crate::desired::DesiredTree;
 use crate::exec::Context;
 use crate::overlays::{Overlay, Repository, SyncConfig};
-use crate::sync::{self, OverlayOutcome, SyncOptions, SyncOutcome};
+use crate::sync::{self, MergeMode, OverlayOutcome, SyncOptions, SyncOutcome};
 use crate::ui;
 use crate::ui::{emojis, style};
 
@@ -83,6 +83,22 @@ pub struct Params {
     )]
     push_only: bool,
 
+    #[arg(
+        long,
+        conflicts_with_all = ["mergetool", "push_only"],
+        help = "Merge files edited in the target and in the source, writing conflict markers where both sides differ"
+    )]
+    merge: bool,
+
+    #[arg(
+        long,
+        value_name = "TOOL",
+        num_args = 0..=1,
+        conflicts_with_all = ["merge", "push_only", "no_prompt"],
+        help = "Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)"
+    )]
+    mergetool: Option<Option<String>>,
+
     #[arg(long, short = 'n', help = "Report what would happen without syncing")]
     dry_run: bool,
 
@@ -108,6 +124,11 @@ impl Params {
             push: !self.pull_only,
             dry_run: self.dry_run,
             no_prompt: self.no_prompt,
+            merge: match &self.mergetool {
+                Some(tool) => MergeMode::Tool(tool.clone()),
+                None if self.merge => MergeMode::Markers,
+                None => MergeMode::Off,
+            },
         }
     }
 }
@@ -173,7 +194,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         };
         let refresh_opts = SyncOptions {
             no_prompt: true,
-            ..opts
+            ..opts.clone()
         };
         let (refreshed, _) = sync_selection(&repo, &root, &names, args.all, &refresh_opts).await?;
         if args.names.is_empty() && !args.all {
@@ -404,9 +425,12 @@ fn report_sync_overlay(
 /// colors follow `over doctor`'s closing line: green for success, red for what
 /// makes the command fail.
 fn summarize(outcomes: &[OverlayOutcome]) -> String {
-    let mut counts = [0usize; 8];
+    let mut counts = [0usize; 9];
     for item in outcomes {
         let idx = match item.outcome {
+            // Files still to settle fail the command, like any other conflict.
+            SyncOutcome::Merged { ref unresolved, .. } if !unresolved.is_empty() => 3,
+            SyncOutcome::Merged { .. } => 8,
             SyncOutcome::UpToDate { .. } => 0,
             SyncOutcome::FastForwarded { .. } => 1,
             SyncOutcome::Committed { .. } => 2,
@@ -433,6 +457,7 @@ fn summarize(outcomes: &[OverlayOutcome]) -> String {
             "remote URL(s) recorded in the overlay",
             style::Severity::Success,
         ),
+        ("merged", style::Severity::Success),
     ];
     counts
         .into_iter()
@@ -476,6 +501,8 @@ mod tests {
             no_push: false,
             pull_only: false,
             push_only: false,
+            merge: false,
+            mergetool: None,
             dry_run: false,
             no_prompt: false,
         }

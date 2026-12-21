@@ -24,6 +24,9 @@ Options:
       --no-push          Disable source-repository push for this invocation
       --pull-only        Only refresh virtual checkouts from the local source
       --push-only        Only record virtual-checkout changes in the local source
+      --merge            Merge files edited in the target and in the source, writing conflict markers where both sides differ
+      --mergetool [<TOOL>]
+                         Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)
   -n, --dry-run          Report what would happen without syncing
       --no-prompt        Never prompt for overlay selection or to commit local changes; report local changes as blocked instead
   -h, --help             Print help
@@ -154,8 +157,50 @@ Reconciliation outcomes:
   then handle remaining local changes in the same invocation: offer to commit
   staged-only changes, or report blocked for unstaged edits, `--no-prompt`, or
   `--pull-only`. A completed refresh does not make pending local changes successful.
-- Different changes to the same file → report conflict without auto-resolution;
-  edit target/source as needed, then rerun.
+- Different changes to the same file → report a conflict, naming each file,
+  without changing anything. Merge it with `--merge` or `--mergetool`, or choose
+  a side, as described in [Resolving conflicts](#resolving-conflicts).
+
+### Resolving conflicts
+
+A file is in conflict when it was edited in the target and, to different content,
+in the source repository since the last sync. The conflict line lists each file
+with its source path:
+
+```text
+✘ conflict: apps/mise: 1 file edited in the target and in the source since the last sync
+      ~/.config/mise/conf.d/worktrees.toml (source: ~/.dotfiles/apps/mise/.config/mise/conf.d/worktrees.toml)
+    merge with over sync --mergetool or over sync --merge (conflict markers); over diff shows both sides; over restore FILE takes the source version
+```
+
+[`over status`](status.md) lists the same files under the conflict, and marks them
+`UU` in its changes. Three ways to resolve a file:
+
+- **`over sync --merge`** merges the base, the target and the source version of
+  each file the way `git merge` does. Edits that do not overlap combine. Where both
+  sides changed the same lines, the target file receives Git conflict markers
+  labelled `target` and `source`. Edit the file, then run `over add FILE` to mark
+  it resolved, and `over commit` to record it in the source repository.
+- **`over sync --mergetool[=TOOL]`** opens Git's merge tool on each conflicting
+  file, with the target as `LOCAL` and the source as `REMOTE`. It uses
+  `merge.tool` and the `mergetool.*` settings from your Git configuration, or the
+  tool named on the command line. A file the tool settles is written to the target
+  without markers. The command needs a terminal, so it is refused with
+  `--no-prompt`. Over runs the tool through `git mergetool` in a scratch
+  repository, so `git` must be installed.
+- **`over restore FILE`** discards the target's edit and takes the source version.
+
+After a merge, the checkout moves to the source revision. Your merged file shows as
+an ordinary local edit; files still holding overlapping edits stay listed as
+conflicts in `over status` and `over sync`, and `over commit` refuses them, until
+you run `over add FILE` or `over restore FILE`. A file that cannot be merged as
+text (binary files, a file deleted on one side and edited on the other, a symbolic
+link, or an executable bit changed differently on both sides) keeps the target's
+version and is listed the same way.
+
+Merging is part of the pull direction, so `--merge` and `--mergetool` cannot be
+combined with `--push-only`. With `--dry-run`, sync reports how many files it
+would merge and changes nothing.
 
 ### A renamed overlay
 

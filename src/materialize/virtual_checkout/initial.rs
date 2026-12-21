@@ -844,6 +844,7 @@ fn initialize_with_finalize(
         last_commit_at: None,
         scope: scope.clone(),
         source_repository: initial.repo.workdir().map(Path::to_path_buf),
+        unresolved: Default::default(),
     };
     let mut reserved = false;
     let migrating = scope

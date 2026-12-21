@@ -63,6 +63,42 @@ pub struct VirtualCheckoutRecord {
     pub scope: crate::desired::CheckoutScope,
     #[serde(default)]
     pub source_repository: Option<PathBuf>,
+    /// Files that `over sync --merge` or `--mergetool` left with unresolved edits from both
+    /// sides. The checkpoint has already moved to the source revision, so only this
+    /// record keeps them reported (and out of commits) until the user stages or restores
+    /// them, as Git does with unmerged paths. Relative to the checkout.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unresolved: std::collections::BTreeSet<PathBuf>,
+}
+
+/// Forget that `paths` (absolute target files, or directories containing them) were
+/// unresolved: the user staged or restored them. Does nothing for a checkout without a record.
+pub(crate) fn clear_unresolved(
+    entry: &crate::desired::DesiredEntry,
+    selections: &[PathBuf],
+) -> Result<()> {
+    let Some(record) = record_for_entry(entry)? else {
+        return Ok(());
+    };
+    let cleared: Vec<_> = record
+        .unresolved
+        .iter()
+        .filter(|relative| {
+            let file = entry.target.join(relative);
+            selections
+                .iter()
+                .any(|selection| file.starts_with(selection))
+        })
+        .cloned()
+        .collect();
+    if cleared.is_empty() {
+        return Ok(());
+    }
+    let mut record = record;
+    for relative in &cleared {
+        record.unresolved.remove(relative);
+    }
+    super::generated::persist(entry, &record)
 }
 
 /// A changed configuration cannot silently reinterpret a deployed checkout.
