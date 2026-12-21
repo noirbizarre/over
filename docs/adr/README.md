@@ -67,3 +67,4 @@ semantics, use the [configuration reference](../configuration.md) and
 | [035](035-checkout-commands-read-tracked-paths-and-only-add-lists-new-files.md) | Checkout commands read tracked paths, and only `over add` lists new files |
 | [036](036-a-checkout-follows-an-overlay-renamed-in-its-source-repository.md) | A checkout follows an overlay renamed in its source repository |
 | [037](037-a-merge-records-the-files-the-user-still-has-to-settle.md) | A merge records the files the user still has to settle |
+| [038](038-sync-runs-pre-sync-and-post-sync-hooks-around-the-source-remote-steps.md) | Sync runs pre-sync and post-sync hooks around the source remote steps |

@@ -38,6 +38,8 @@ pub(super) const EVENTS: &[&str] = &[
     "post-clone",
     "post-init",
     "post-apply",
+    "pre-sync",
+    "post-sync",
 ];
 pub(super) const HOOK_FIELDS: &[&str] = &["command", "env", "cwd", "when", "sudo"];
 pub(super) const BUILTIN_HOOK_FIELDS: &[&str] = &[

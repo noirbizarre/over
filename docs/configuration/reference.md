@@ -409,6 +409,8 @@ child `post-clone`, `post-init`, and `post-install` declarations are accepted bu
 | `hooks.install` | Both | List of hooks | `[]` | Root: once before deployment. Overlay: after all overlays reconcile, including Git provisioning and Git-exclude reconciliation. Only with `over apply --install` or `-i`. |
 | `hooks.post-apply` | Both | List of hooks | `[]` | After successful reconciliation and any overlay install hooks; root first, then overlays dependency-first. |
 | `hooks.post-install` | Root | List of hooks | `[]` | Once after all overlays and post-apply hooks succeed, only with `--install` or `-i`. |
+| `hooks.pre-sync` | Both | List of hooks | `[]` | In `over sync`, after overlay selection and before any source pull; root first, then overlays dependency-first. |
+| `hooks.post-sync` | Both | List of hooks | `[]` | In `over sync`, after local reconciliation succeeds and before any source push; root first, then overlays dependency-first. |
 
 During apply, `allowOverlays` exposes the deduplicated operational overlay objects
 and their local `data` in dependency-first application order, including transitive
@@ -515,7 +517,9 @@ none, or an empty string skips it. The string `"false"` runs it. Numbers,
 collections, undefined results, and expression errors fail. Skipped hooks do
 not render execution fields.
 
-Hooks never inherit. During apply, root install hooks precede deployment; overlay
+Hooks never inherit. During sync, `pre-sync` hooks run after selection and before the
+source pull, and `post-sync` hooks run after local reconciliation and before the push;
+see [`over sync`](../commands/sync.md#hooks). During apply, root install hooks precede deployment; overlay
 install hooks follow reconciliation. Root post-apply hooks then run before overlay
 post-apply hooks, and root post-install hooks run last. Participating overlays run
 dependency-first in `uses` order; shared dependencies run once. Metadata-only

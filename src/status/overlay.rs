@@ -431,6 +431,8 @@ fn hook_summary(hooks: &Hooks) -> Option<Field> {
         ("post-clone", hooks.post_clone.len()),
         ("post-init", hooks.post_init.len()),
         ("post-apply", hooks.post_apply.len()),
+        ("pre-sync", hooks.pre_sync.len()),
+        ("post-sync", hooks.post_sync.len()),
         ("post-install", hooks.post_install.len()),
         ("install", hooks.install.len()),
     ]

@@ -2247,3 +2247,160 @@ fn init_rejects_unguarded_target_access_without_running_the_hook() {
         .stderr(contains("command:"));
     assert!(!fixture.trace.exists());
 }
+
+impl Fixture {
+    fn sync(&self, overlay: &str) -> Command {
+        let mut command = self.command();
+        command
+            .arg("sync")
+            .arg(overlay)
+            .arg("--target")
+            .arg(&self.target)
+            .arg("--no-prompt");
+        command
+    }
+
+    /// Declare one overlay and a root, each recording the event it ran for.
+    fn sync_tracing_fixture() -> Self {
+        let fixture = Self::new();
+        let record = |name: &str| format!("echo \"{name}:$OVER_HOOK_EVENT\" >> \"$HOOK_TRACE\"");
+        fixture.config(
+            "over.yaml",
+            json!({"hooks": {"pre-sync": [record("root")], "post-sync": [record("root")]}}),
+        );
+        fixture.config(
+            "base/over.yaml",
+            json!({"hooks": {"pre-sync": [record("base")], "post-sync": [record("base")]}}),
+        );
+        fixture.config(
+            "selected/over.yaml",
+            json!({"uses": ["base"], "hooks": {"pre-sync": [record("selected")], "post-sync": [record("selected")]}}),
+        );
+        fixture
+    }
+}
+
+#[test]
+fn sync_runs_root_then_overlay_hooks_around_reconciliation_with_their_event_names() {
+    let fixture = Fixture::sync_tracing_fixture();
+    fixture.sync("selected").assert().success();
+    assert_eq!(
+        fixture.trace(),
+        "root:pre-sync\nbase:pre-sync\nselected:pre-sync\n\
+         root:post-sync\nbase:post-sync\nselected:post-sync\n"
+    );
+}
+
+#[test]
+fn a_sync_preview_runs_no_hooks() {
+    let fixture = Fixture::sync_tracing_fixture();
+    fixture.sync("selected").arg("--dry-run").assert().success();
+    assert!(!fixture.trace.exists());
+}
+
+#[test]
+fn a_sync_started_by_a_hook_runs_no_hooks() {
+    let fixture = Fixture::sync_tracing_fixture();
+    fixture
+        .sync("selected")
+        .env("OVER_HOOK_ACTIVE", "1")
+        .assert()
+        .success();
+    assert!(!fixture.trace.exists());
+}
+
+#[test]
+fn a_failing_pre_sync_hook_stops_sync_before_post_sync_and_says_what_was_skipped() {
+    let fixture = Fixture::sync_tracing_fixture();
+    fixture.config(
+        "over.yaml",
+        json!({"hooks": {"pre-sync": ["exit 7"], "post-sync": ["echo post >> \"$HOOK_TRACE\""]}}),
+    );
+    fixture
+        .sync("selected")
+        .assert()
+        .failure()
+        .stderr(contains("pre-sync hook #1 in repository root failed").and(contains("skipped")));
+    assert!(!fixture.trace.exists());
+}
+
+/// The source repository: one pushed commit, a bare upstream, and one local commit left to push.
+fn source_with_an_unpushed_commit(fixture: &Fixture, post_sync: &str) -> (PathBuf, String) {
+    let git = |directory: &Path, args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(directory)
+            .args([
+                "-c",
+                "user.name=Hook tests",
+                "-c",
+                "user.email=hooks@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let remote = fixture._temp.path().join("remote.git");
+    git(
+        fixture._temp.path(),
+        &["init", "--bare", "-b", "main", remote.to_str().unwrap()],
+    );
+    fixture.config("plain/over.yaml", json!({"target": "~"}));
+    fixture.config(
+        "over.yaml",
+        json!({"sync": {"push": true}, "hooks": {"post-sync": [post_sync]}}),
+    );
+    git(&fixture.source, &["init", "-b", "main"]);
+    git(&fixture.source, &["add", "."]);
+    git(&fixture.source, &["commit", "-m", "first"]);
+    git(
+        &fixture.source,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(&fixture.source, &["push", "-u", "origin", "main"]);
+    let published = git(&remote, &["rev-parse", "main"]);
+    fixture.write("plain/note", "local\n");
+    git(&fixture.source, &["add", "."]);
+    git(&fixture.source, &["commit", "-m", "second"]);
+    (remote, published)
+}
+
+#[test]
+fn a_failing_post_sync_hook_keeps_the_local_commits_unpushed() {
+    let fixture = Fixture::new();
+    let (remote, published) = source_with_an_unpushed_commit(&fixture, "exit 9");
+    fixture
+        .sync("plain")
+        .assert()
+        .failure()
+        .stderr(contains("post-sync hook #1 in repository root failed"));
+    let head = std::process::Command::new("git")
+        .current_dir(&remote)
+        .args(["rev-parse", "main"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(head.stdout).unwrap().trim(), published);
+}
+
+#[test]
+fn a_passing_post_sync_hook_runs_before_the_push_publishes_local_commits() {
+    let fixture = Fixture::new();
+    // The hook reads the upstream, so it proves the push had not happened yet.
+    let (remote, published) = source_with_an_unpushed_commit(
+        &fixture,
+        "git --git-dir \"$REMOTE\" rev-parse main >> \"$HOOK_TRACE\"",
+    );
+    fixture
+        .sync("plain")
+        .env("REMOTE", &remote)
+        .assert()
+        .success();
+    assert_eq!(fixture.trace().trim(), published);
+    let head = std::process::Command::new("git")
+        .current_dir(&remote)
+        .args(["rev-parse", "main"])
+        .output()
+        .unwrap();
+    assert_ne!(String::from_utf8(head.stdout).unwrap().trim(), published);
+}
