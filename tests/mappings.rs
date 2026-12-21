@@ -38,20 +38,13 @@ fn commit_path_prefixes_respect_mapped_source_and_target_namespaces(
     }
     fixture.add(&[&fixture.base, &fixture.etc], false);
     let mut command = fixture.command("commit");
-    command
-        .args(["--target"])
-        .arg(&fixture.home)
-        .args(["-m", "focused"]);
+    command.args(["-m", "focused"]);
     match selection {
         "source_directory" => {
-            command
-                .args(["--overlay", "workspace/client"])
-                .arg(fixture.source.join("workspace/client"));
+            command.arg(fixture.source.join("workspace/client"));
         }
         "target_directory" => {
-            command
-                .args(["--overlay", "workspace/client"])
-                .arg(&fixture.base);
+            command.arg(&fixture.base);
         }
         "mapped_context" => {
             command.current_dir(&fixture.etc).arg("file");
@@ -59,9 +52,7 @@ fn commit_path_prefixes_respect_mapped_source_and_target_namespaces(
         _ => {
             let alias = fixture.temp.path().join("alias");
             std::os::unix::fs::symlink(fixture.etc.parent().unwrap(), &alias).unwrap();
-            command
-                .args(["--overlay", "workspace/client"])
-                .arg(alias.join("client/file"));
+            command.arg(alias.join("client/file"));
         }
     }
     command.assert().success();
@@ -274,15 +265,7 @@ impl Fixture {
 
     fn commit(&self) {
         self.command("commit")
-            .args([
-                "--overlay",
-                "workspace/client",
-                "--no-prompt",
-                "--message",
-                "selected",
-                "--target",
-            ])
-            .arg(&self.home)
+            .args(["workspace/client", "--no-prompt", "--message", "selected"])
             .assert()
             .success();
     }

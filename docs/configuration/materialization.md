@@ -158,7 +158,7 @@ the source and target are separate snapshots:
    commit. Run it in a context that identifies the overlay, or select it in the picker.
    It may also include [compatible rendered edits](../commands/commit.md#rendered-file-edits).
    To commit current ordinary target contents directly, use `over commit PATH...` or
-   select all current owned changes with `over commit --overlay NAME`.
+   select all current owned changes with `over commit NAME`.
 4. [`over sync NAME`](../commands/sync.md#virtual-checkouts-mode-checkout)
    reconciles source advancement and target changes locally. Applying an existing
    checkout does not replace this workflow.

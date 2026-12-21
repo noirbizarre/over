@@ -16,25 +16,10 @@ use crate::ui::{emojis, style};
 #[derive(Args, Debug)]
 pub struct Params {
     #[arg(
-        long = "overlay",
-        help = "Select the overlay (otherwise infer from paths or active context, then choose interactively)"
-    )]
-    name: Option<String>,
-
-    #[arg(
         value_name = "PATH",
-        help = "Select an overlay name or paths to commit"
+        help = "Overlay names (commit all their changes) or checked-out files to commit"
     )]
     paths: Vec<PathBuf>,
-
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
 
     #[arg(short, long, help = "Commit message")]
     message: Option<String>,
@@ -60,11 +45,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home).collecting_warnings().scoped_loading();
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
 
     let ctx = Context::builder()
         .debug(cli.debug)
@@ -75,21 +56,19 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
 
     let selection_ctx = ctx.clone();
-    let (name, selection_paths) =
-        super::common::split_overlay_operand(&ctx, args.name.clone(), args.paths.clone());
-    // Naming an overlay captures every current owned change; `--all` does the same for tracked
-    // files, with the overlay inferred as usual.
-    let named_overlay = name.is_some() && selection_paths.is_empty();
-    let whole_overlay = named_overlay || args.all;
-    // Operands owned by different overlays select each of them; all share one commit.
+    // Each operand is an overlay name or a path; overlays and the owners of paths all share one commit.
+    let (names, selection_paths) = super::common::split_overlay_operands(&ctx, args.paths.clone());
     let selections = tokio::task::spawn_blocking(move || {
-        super::selection::commit(&selection_ctx, name.as_deref(), &selection_paths)
+        super::selection::commit(&selection_ctx, &names, &selection_paths)
     })
     .await??;
+    // Naming an overlay captures every current owned change; `--all` does the same for tracked
+    // files, with the overlay inferred as usual.
+    let whole_overlay = args.all || selections.iter().any(|selection| selection.whole);
 
     let mut units = Vec::with_capacity(selections.len());
     for selection in selections {
-        units.push(unit(cli, args, &ctx, selection, named_overlay).await?);
+        units.push(unit(cli, args, &ctx, selection).await?);
     }
     let prepared = prepare(args, units, whole_overlay).await?;
     // Committing replaces these source edits, so nothing is written before the user agrees.
@@ -128,18 +107,20 @@ struct Prepared {
 }
 
 /// Resolve one overlay's checkout entries and operand paths.
-async fn unit(
-    cli: &CLI,
-    args: &Params,
-    ctx: &Context,
-    selection: CommitSelection,
-    named_overlay: bool,
-) -> Result<Unit> {
+async fn unit(cli: &CLI, args: &Params, ctx: &Context, selection: CommitSelection) -> Result<Unit> {
     let overlay = selection.overlay;
     if cli.debug {
         tracing::debug!(?overlay, "resolved overlay");
     }
 
+    // The overlay's entries are rebuilt under the root it was applied with, not the caller's.
+    let mut ctx = ctx.clone();
+    if let Some(root) = crate::materialize::virtual_checkout::state::recorded_root(
+        &crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?,
+        &overlay.name,
+    )? {
+        ctx.root = root;
+    }
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let target = overlay.resolve_target(&ctx)?;
     let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
@@ -222,7 +203,7 @@ async fn unit(
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    if named_overlay || (args.all && paths.is_empty()) {
+    if selection.whole || (args.all && paths.is_empty()) {
         // A named overlay (or `--all`) captures current contents rather than only staged snapshots.
         // `--all` with explicit paths stays within them.
         paths.push(overlay.root.clone());
@@ -477,28 +458,19 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn commit_parser_preserves_paths_after_an_explicit_overlay() {
+    fn commit_parser_keeps_overlay_names_and_paths_as_operands() {
         let cli = CLI::try_parse_from([
-            "over",
-            "commit",
-            "--overlay",
-            "work",
-            "-m",
-            "message",
-            "one",
-            "two",
-            "--",
-            "-three",
+            "over", "commit", "work", "-m", "message", "one", "two", "--", "-three",
         ])
         .unwrap();
         let Some(crate::cli::Commands::Commit(args)) = cli.cmd else {
             panic!("expected commit");
         };
-        assert_eq!(args.name.as_deref(), Some("work"));
         assert_eq!(args.message.as_deref(), Some("message"));
         assert_eq!(
             args.paths,
             [
+                PathBuf::from("work"),
                 PathBuf::from("one"),
                 PathBuf::from("two"),
                 PathBuf::from("-three")
@@ -650,10 +622,13 @@ mod tests {
     }
 
     fn params(name: Option<&str>, root: PathBuf, message: Option<&str>) -> Params {
+        // The command takes its target root from the home directory, so the test home is the root.
+        // Safety: nextest runs each test in its own process, as `isolate_xdg_state` relies on.
+        unsafe {
+            std::env::set_var("HOME", &root);
+        }
         Params {
-            name: name.map(String::from),
-            paths: Vec::new(),
-            root: Some(root),
+            paths: name.map(PathBuf::from).into_iter().collect(),
             message: message.map(String::from),
             no_prompt: message.is_none(),
             all: false,

@@ -72,12 +72,11 @@ impl Fixture {
     fn command(&self, name: &str) -> Command {
         let mut command = Command::new(assert_cmd::cargo::cargo_bin!("over"));
         self.environment(&mut command);
-        command
-            .arg("--home")
-            .arg(&self.source)
-            .arg(name)
-            .arg("--target")
-            .arg(&self.target);
+        command.arg("--home").arg(&self.source).arg(name);
+        // `commit` reads the target root from the recorded checkout and accepts no flag for it.
+        if name != "commit" {
+            command.arg("--target").arg(&self.target);
+        }
         command
     }
 
@@ -326,7 +325,7 @@ fn a_committed_move_reaches_another_checkout_as_a_move_when_it_syncs() {
     checked(
         fixture
             .command("commit")
-            .args(["--overlay", "ov", "--message", "rename"])
+            .args(["ov", "--message", "rename"])
             .output()
             .unwrap(),
     );
@@ -368,7 +367,7 @@ fn syncing_the_checkout_that_made_the_move_keeps_the_file_at_its_new_path() {
     checked(
         fixture
             .command("commit")
-            .args(["--overlay", "ov", "--message", "rename"])
+            .args(["ov", "--message", "rename"])
             .output()
             .unwrap(),
     );
@@ -393,7 +392,7 @@ fn a_move_can_be_committed() {
     checked(
         fixture
             .command("commit")
-            .args(["--overlay", "ov", "--message", "rename"])
+            .args(["ov", "--message", "rename"])
             .output()
             .unwrap(),
     );

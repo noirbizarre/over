@@ -245,14 +245,14 @@ fn broken_host_configuration_fails_data_resolution_with_explicit_targets(
     descriptor(repo.path(), "selected", "data: {}")?;
     let mut command = Command::cargo_bin("over")?;
     command.arg("--home").arg(repo.path()).arg(verb);
-    if verb == "commit" {
-        command.arg("--overlay");
+    // `commit` consults the recorded checkout state, so keep it away from any shared state.
+    let state = TempDir::new()?;
+    command.env("XDG_STATE_HOME", state.path());
+    command.arg(selection);
+    // `commit` reads the target root from the recorded checkout and accepts no flag for it.
+    if verb != "commit" {
+        command.arg("--target").arg(target.path());
     }
-    command
-        .args([selection, "--target"])
-        .arg(target.path())
-        .assert()
-        .failure()
-        .stderr(contains("host_overlay"));
+    command.assert().failure().stderr(contains("host_overlay"));
     Ok(())
 }

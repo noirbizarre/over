@@ -43,11 +43,10 @@ an ambiguous operand is not resolved by another operand. Selection does not
 bypass the operation's path, materialization, or ownership validation. Commands
 without file operands use the invocation directory.
 
-[`commit`](../commands/commit.md) selects from `--overlay` or a leading overlay
-name, then named paths'
-recorded checkout ownership, then current-directory context. Named paths must
-identify one overlay; different owners remain an error, while compatible ambiguous
-operands can offer an interactive choice. Its bounded current-directory inference
+[`commit`](../commands/commit.md) takes overlay names and checked-out files as
+operands. A name selects its overlay, and a path selects the overlay that recorded its
+checkout; different owners are all selected, and a path owned by several overlays is an
+error. Without operands, current-directory context selects the overlay. Its bounded current-directory inference
 checks the containing Git repository's association first,
 then recorded checkout ownership (source context takes precedence over target
 context), then ancestor source descriptors within the configured Over home.

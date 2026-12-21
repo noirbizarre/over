@@ -372,15 +372,7 @@ fn checkout_workflows_preserve_newly_ignored_files_and_staged_changes(
     fixture.add(&fixture.home.join("target")).assert().success();
     fixture
         .command("commit")
-        .args([
-            "--overlay",
-            "ov",
-            "--no-prompt",
-            "--message",
-            "selected",
-            "--target",
-        ])
-        .arg(&fixture.home)
+        .args(["ov", "--no-prompt", "--message", "selected"])
         .assert()
         .success();
     let head = repo.head().unwrap().peel_to_tree().unwrap();
