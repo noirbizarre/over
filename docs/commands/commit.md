@@ -35,9 +35,24 @@ the path instead. Further operands restrict the commit to those paths.
 
 When no overlay is named, infer the overlay from the named paths' recorded
 checkout ownership, or from the current source descriptor, Git association, or
-recorded checkout context. Named paths must identify a single overlay; compatible
-ambiguous operands can offer an interactive choice, while paths belonging to
-different overlays remain an error.
+recorded checkout context.
+
+Operands can belong to different overlays, as in
+`over commit ~/.gitconfig ~/.config/mise/conf.d/worktrees.toml`. All selected
+overlays must share one source repository, and their files are recorded together in
+a single commit, so a change that spans overlays stays one change. Each overlay
+contributes only the files its own operands name, even when overlays deploy into the
+same directory. `--message` is the message of that commit. Without it, one prompt
+asks for it, and the auto-generated message counts the files of every overlay.
+Over checks every overlay before committing, so a conflict, an unstaged source edit
+or a path outside the overlay stops the command with nothing committed. Overlays in
+different source repositories cannot be committed together and are refused.
+
+An operand that several overlays own, such as a directory they all populate, is
+not assigned to an overlay chosen by other operands. Choose its overlay
+interactively, or use `--overlay NAME`. When other operands belong to several
+overlays, a path that no overlay records is an error; with only one overlay, such
+a path is checked against that overlay as before.
 The configured `host_overlay` is not a
 fallback, even with `apply.default_to_host` enabled. Missing or ambiguous
 selection offers a picker with terminal stdin and stderr, unless `--no-prompt`
@@ -47,7 +62,8 @@ Commit does not discover every overlay to infer ownership.
 
 An explicit `--overlay NAME` retains the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data) for path rendering.
-Only the selected overlay's own checkout entries are committed.
+Only the selected overlay's own checkout entries are committed. `--overlay NAME` selects
+one overlay for every operand.
 This also applies when multiple applications project files into the same home:
 their source snapshots and checkout checkpoints remain independent. A uniquely
 owned file operand selects its overlay even from a shared destination directory.
