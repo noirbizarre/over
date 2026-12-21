@@ -5,10 +5,10 @@ pull that source repository before reconciliation and push its commits afterward
 By default, sync is entirely local and contacts no remote.
 
 ```text
-Usage: over sync [OPTIONS] [NAME]
+Usage: over sync [OPTIONS] [NAME]...
 
 Arguments:
-  [NAME]  Name of the overlay to sync (infer active context; host_overlay requires sync.default_to_host)
+  [NAME]...  Names of the overlays to sync (infer active context; host_overlay requires sync.default_to_host)
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
@@ -38,7 +38,10 @@ The chooser requires terminal stdin and stderr and is disabled by `--no-prompt`;
 otherwise supply an explicit name or `--all`. Conflicting ownership and ambiguous
 mappings within one overlay remain errors. Ambiguity never selects the host
 automatically. Explicit names always win, and `--all` explicitly syncs every
-overlay regardless of context.
+overlay regardless of context. Several names sync each listed overlay in one run,
+reported in the order given, with one source pull and one push for the whole run.
+A repeated name is synced once, an unknown name fails the command before any
+pull or change, and names cannot be combined with `--all`.
 Explicit `NAME` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data).
 `--no-uses` skips dependency operations, not their data.
@@ -60,6 +63,7 @@ Enable operations per invocation or through root [`sync` settings](../configurat
 over sync workspace/client --dry-run
 over sync workspace/client --pull --push
 over sync workspace/client --no-pull --no-push
+over sync workspace/client apps/kitty
 ```
 
 `--pull` / `--no-pull` override only configured pull; `--push` / `--no-push`
