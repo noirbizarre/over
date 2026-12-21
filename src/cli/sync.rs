@@ -94,6 +94,8 @@ pub struct Params {
         long,
         value_name = "TOOL",
         num_args = 0..=1,
+        // Without this, `--mergetool apps/mise` reads the overlay name as the tool name.
+        require_equals = true,
         conflicts_with_all = ["merge", "push_only", "no_prompt"],
         help = "Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)"
     )]
@@ -680,6 +682,28 @@ mod tests {
         args.names = vec!["a".into(), "does-not-exist".into()];
 
         assert!(execute(&cli, &args).await.is_err());
+    }
+
+    #[derive(clap::Parser)]
+    struct SyncArgs {
+        #[command(flatten)]
+        params: Params,
+    }
+
+    #[test]
+    fn a_merge_tool_is_named_only_with_an_equals_sign() {
+        // The overlay names after a bare `--mergetool` must stay overlay names.
+        let bare = SyncArgs::try_parse_from(["sync", "--mergetool", "apps/mise", "apps/git"])
+            .unwrap()
+            .params;
+        assert_eq!(bare.names, ["apps/mise", "apps/git"]);
+        assert_eq!(bare.options().merge, MergeMode::Tool(None));
+
+        let named = SyncArgs::try_parse_from(["sync", "--mergetool=meld", "apps/mise"])
+            .unwrap()
+            .params;
+        assert_eq!(named.names, ["apps/mise"]);
+        assert_eq!(named.options().merge, MergeMode::Tool(Some("meld".into())));
     }
 
     #[test]

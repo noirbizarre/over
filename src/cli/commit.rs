@@ -98,8 +98,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     if outcome.needs_attention() {
         bail!(
-            "one or more virtual checkouts have conflicting files — resolve them manually, \
-             then re-run `over commit`"
+            "one or more virtual checkouts have conflicting files — merge them with \
+             `over sync --mergetool` or `over sync --merge` (or take the source version with \
+             `over restore FILE`), mark merged files resolved with `over add FILE`, then re-run \
+             `over commit`"
         );
     }
 

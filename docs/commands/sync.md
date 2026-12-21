@@ -25,7 +25,7 @@ Options:
       --pull-only        Only refresh virtual checkouts from the local source
       --push-only        Only record virtual-checkout changes in the local source
       --merge            Merge files edited in the target and in the source, writing conflict markers where both sides differ
-      --mergetool [<TOOL>]
+      --mergetool[=<TOOL>]
                          Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)
   -n, --dry-run          Report what would happen without syncing
       --no-prompt        Never prompt for overlay selection or to commit local changes; report local changes as blocked instead
