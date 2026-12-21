@@ -296,9 +296,9 @@ fn execute_blocking(
     }
     if !args.short {
         if snapshots.len() == 1 && errors.is_empty() {
-            write_output(&render_overlay(&snapshots[0], verbose))?;
+            write_output(&render_overlay(&snapshots[0], &changes, verbose))?;
         } else if !snapshots.is_empty() || !errors.is_empty() {
-            write_output(&render_consolidated(&snapshots, &errors, verbose))?;
+            write_output(&render_consolidated(&snapshots, &errors, &changes, verbose))?;
         }
     }
     if args.short {
@@ -720,7 +720,11 @@ fn render_field(field: &Field, indent: usize, lines: &mut Vec<String>) {
     }
 }
 
-fn render_overlay(snapshot: &OverlayReport, verbose: bool) -> String {
+fn render_overlay(
+    snapshot: &OverlayReport,
+    changes: &BTreeSet<AttributedChange>,
+    verbose: bool,
+) -> String {
     let mut lines = vec![
         format!(
             "{} {} {}",
@@ -741,12 +745,17 @@ fn render_overlay(snapshot: &OverlayReport, verbose: bool) -> String {
             render_configuration(dependency, true, &mut lines);
         }
     }
-    render_health(&snapshot.health, verbose, &mut lines);
+    render_health(&snapshot.health, changes, verbose, &mut lines);
     lines.push(String::new());
     lines.join("\n")
 }
 
-fn render_consolidated(snapshots: &[OverlayReport], errors: &[String], verbose: bool) -> String {
+fn render_consolidated(
+    snapshots: &[OverlayReport],
+    errors: &[String],
+    changes: &BTreeSet<AttributedChange>,
+    verbose: bool,
+) -> String {
     let mut lines = vec![
         format!("{} {}", emojis::PACKAGE, style::heading("Overlays:")),
         format!("{} {}", emojis::TOOLS, style::heading("Configuration:")),
@@ -788,12 +797,45 @@ fn render_consolidated(snapshots: &[OverlayReport], errors: &[String], verbose: 
     for error in errors {
         combined.fail(None, error.clone());
     }
-    render_health(&Ok(combined), verbose, &mut lines);
+    render_health(&Ok(combined), changes, verbose, &mut lines);
     lines.push(String::new());
     lines.join("\n")
 }
 
-fn render_health(health: &Result<Report>, verbose: bool, lines: &mut Vec<String>) {
+/// The files of a checkout that were edited in the target and in the source, one
+/// line each. Without them the user learns that a conflict exists but not where.
+fn conflict_lines(entry: &DesiredEntry, changes: &BTreeSet<AttributedChange>) -> Vec<String> {
+    use crate::status::changes::FileState;
+    let owner = claim_owner(entry);
+    let mut lines = Vec::new();
+    for row in changes {
+        let Some(destination) = &row.destination else {
+            continue;
+        };
+        if row.owner != owner
+            || row.git.staged != Some(FileState::Unmerged)
+            || !destination.starts_with(&entry.target)
+        {
+            continue;
+        }
+        lines.push(format!(
+            "{} {}",
+            change_path(destination),
+            style::annotation(format!(
+                "(source: {})",
+                change_path(&row.git.worktree.join(&row.git.path))
+            ))
+        ));
+    }
+    lines
+}
+
+fn render_health(
+    health: &Result<Report>,
+    changes: &BTreeSet<AttributedChange>,
+    verbose: bool,
+    lines: &mut Vec<String>,
+) {
     let reconciliation = format!(
         "{} {}",
         emojis::TRAFFIC_LIGHT,
@@ -847,6 +889,24 @@ fn render_health(health: &Result<Report>, verbose: bool, lines: &mut Vec<String>
                     };
                     if let Some(detail) = detail {
                         lines.push(format!("      {detail}"));
+                    }
+                    if entry.status == Status::Conflict {
+                        let files = conflict_lines(&entry.entry, changes);
+                        if !files.is_empty() {
+                            lines.push(
+                                "      Edited in the target and in the source since the last sync:"
+                                    .to_string(),
+                            );
+                            lines.extend(files.into_iter().map(|file| format!("        {file}")));
+                            lines.push(format!(
+                                "      Merge with {} or {} (conflict markers), then stage the file with {}. {} shows both sides; {} takes the source version.",
+                                style::command("over sync --mergetool"),
+                                style::command("over sync --merge"),
+                                style::command("over add FILE"),
+                                style::command("over diff"),
+                                style::command("over restore FILE"),
+                            ));
+                        }
                     }
                 }
             }
@@ -943,14 +1003,14 @@ mod tests {
         let repo = Repository::new(tmp.path().to_owned());
         let overlay = repo.get("ov").unwrap();
         let snapshot = inspect_overlay(&repo, &tmp.path().join("home"), &overlay, false).unwrap();
-        let before = render_overlay(&snapshot, true);
+        let before = render_overlay(&snapshot, &BTreeSet::new(), true);
         let plain = console::strip_ansi_codes(&before);
         assert!(plain.starts_with(&format!("{} Overlay ov\n", emojis::PACKAGE)));
         assert!(plain.contains(&format!("{} Configuration:", emojis::TOOLS)));
         assert!(plain.contains(&format!("{} Reconciliation:", emojis::TRAFFIC_LIGHT)));
         assert!(plain.contains("composition:\n    └─→ ov\n        └─→ base\n"));
         tmp.close().unwrap();
-        assert_eq!(render_overlay(&snapshot, true), before);
+        assert_eq!(render_overlay(&snapshot, &BTreeSet::new(), true), before);
     }
 
     #[test]

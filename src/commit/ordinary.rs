@@ -108,7 +108,7 @@ pub(crate) fn prepare(
                 candidates.extend(projection.iter().cloned());
             }
             // A file named explicitly is committed even if it is not tracked yet.
-            for prefix in &opts.paths {
+            for prefix in opts.paths_for(entry) {
                 let target = prefix
                     .strip_prefix(source)
                     .map_or_else(|_| prefix.clone(), |relative| entry.target.join(relative));
@@ -122,7 +122,7 @@ pub(crate) fn prepare(
         }
         let scratch = Scratch::new(&repo)?;
         for relative in candidates {
-            if !super::selects(entry, &relative, &opts.paths)
+            if !super::selects(entry, &relative, opts.paths_for(entry))
                 || !scope.owns_source(&relative)
                 || !scope.owns_target(&relative)
                 || git::is_overlay_metadata(&relative)

@@ -783,11 +783,18 @@ impl Fixture {
         command
     }
 
+    // The target root is read from the recorded checkout, so no `--target` is needed.
+    // Operands are chosen by each test: a path commits only that file.
     fn commit(&self) -> Command {
         let mut command = self.command("commit");
+        command.arg("--no-prompt");
         command
-            .args(["--overlay", "app", "--no-prompt", "--target"])
-            .arg(&self.target);
+    }
+
+    // Naming the overlay commits every change it owns.
+    fn commit_overlay(&self) -> Command {
+        let mut command = self.commit();
+        command.arg("app");
         command
     }
 
@@ -835,10 +842,20 @@ impl Fixture {
             .get_output()
             .stdout
             .clone();
-        assert_eq!(
-            String::from_utf8_lossy(&diff),
-            String::from_utf8_lossy(expected_diff)
+        // The patch comes from the source repository; `over diff` names the file where it is edited.
+        // Git prints forward slashes; a Windows drive follows the `a/` prefix.
+        let shown_target = format!(
+            "/{}",
+            self.target
+                .display()
+                .to_string()
+                .replace('\\', "/")
+                .trim_start_matches('/')
         );
+        let expected = String::from_utf8_lossy(expected_diff)
+            .replace("a/app/", &format!("a{shown_target}/"))
+            .replace("b/app/", &format!("b{shown_target}/"));
+        assert_eq!(String::from_utf8_lossy(&diff), expected);
         assert_eq!(fs::read(self.repo().path().join("index")).unwrap(), index);
         assert_eq!(fs::read(state_path).unwrap(), state);
         assert_eq!(fs::read(self.target.join("plain")).unwrap(), target);
@@ -954,7 +971,7 @@ fn reverse_patches_keep_protected_sources_and_both_generated_journal_trees_encry
     )
     .unwrap();
     fixture
-        .commit()
+        .commit_overlay()
         .args(["-m", "reverse protected edit"])
         .assert()
         .success();
@@ -977,7 +994,7 @@ fn reverse_patches_keep_protected_sources_and_both_generated_journal_trees_encry
     fixture.assert_no_protected_plaintext();
     let head = repo.head().unwrap().target().unwrap();
     fixture
-        .commit()
+        .commit_overlay()
         .args(["-m", "do not replay"])
         .assert()
         .success();
@@ -1208,7 +1225,7 @@ fn protected_reverse_patches_preserve_independent_unstaged_source_edits() {
     )
     .unwrap();
     fixture
-        .commit()
+        .commit_overlay()
         .args(["-m", "preserve unstaged source edits"])
         .assert()
         .success();
@@ -1259,7 +1276,7 @@ fn failed_protected_reverse_patches_do_not_publish_plaintext_or_overwrite_source
     };
     fs::write(&target, &edited).unwrap();
     fixture
-        .commit()
+        .commit_overlay()
         .args(["-m", "rejected protected edit"])
         .assert()
         .failure();
@@ -1366,7 +1383,7 @@ fn interrupted_snapshot_migration_recovers_both_ref_and_state_publication(
     for verb in ["sync", "commit", "unapply"] {
         let mut command = match verb {
             "sync" => fixture.sync(),
-            "commit" => fixture.commit(),
+            "commit" => fixture.commit_overlay(),
             _ => {
                 let mut command = fixture.command(verb);
                 command.args(["app", "--target"]).arg(&fixture.target);
@@ -1605,7 +1622,7 @@ fn unencrypted_legacy_snapshots_support_no_op_ordinary_and_reverse_commits_witho
     fixture.apply();
     legacy_snapshot(&fixture);
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .success()
         .stdout(contains("nothing to commit"));
@@ -1745,7 +1762,7 @@ fn legacy_migration_preserves_reverse_snapshot_parentage_and_source_history() {
             .replace("last=base", "last=protected-reverse-sentinel"),
     )
     .unwrap();
-    fixture.commit().assert().success();
+    fixture.commit_overlay().assert().success();
     let head = fixture.repo().head().unwrap().target();
     let legacy = legacy_snapshot(&fixture);
     assert_eq!(
@@ -1943,7 +1960,7 @@ fn committing_a_rendered_literal_updates_only_the_template_and_is_not_replayed()
     let edited = "host=first\nfirst=edited\nmiddle=stable\nlast=base";
     fs::write(fixture.target.join("config"), edited).unwrap();
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .success()
         .stdout(contains("committed"));
@@ -1962,7 +1979,7 @@ fn committing_a_rendered_literal_updates_only_the_template_and_is_not_replayed()
         edited
     );
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .success()
         .stdout(contains("nothing to commit"));
@@ -1984,7 +2001,7 @@ fn incompatible_rendered_edits_preserve_both_files(#[case] _reason: &str, #[case
     let head = fixture.repo().head().unwrap().target();
     fs::write(fixture.target.join("config"), edited).unwrap();
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .failure()
         .stdout(contains("source template").and(contains("config.jinja")));
@@ -2026,7 +2043,7 @@ fn disjoint_source_worktree_edits_remain_unstaged_after_a_reverse_commit(#[case]
         "host=first\nfirst=edited\nmiddle=stable\nlast=base",
     )
     .unwrap();
-    fixture.commit().assert().success();
+    fixture.commit_overlay().assert().success();
     let committed = repo
         .find_blob(
             fixture
@@ -2060,7 +2077,7 @@ fn disjoint_source_worktree_edits_remain_unstaged_after_a_reverse_commit(#[case]
     assert_eq!(indexed.content(), committed.as_bytes());
     let head = fixture.repo().head().unwrap().target();
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .success()
         .stdout(contains("nothing to commit"));
@@ -2090,7 +2107,7 @@ fn committed_disjoint_source_changes_are_preserved_by_reverse_patches() {
         "host=first\nfirst=edited\nmiddle=stable\nlast=base",
     )
     .unwrap();
-    fixture.commit().assert().success();
+    fixture.commit_overlay().assert().success();
     let source = fs::read_to_string(source).unwrap();
     assert!(source.contains("first=edited") && source.contains("last=upstream"));
 }
@@ -2126,7 +2143,7 @@ fn overlapping_source_changes_are_never_overwritten(#[case] layer: &str) {
     let edited = "host=first\nfirst=target\nmiddle=stable\nlast=base";
     fs::write(fixture.target.join("config"), edited).unwrap();
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .failure()
         .stdout(contains("overlap"));
@@ -2158,7 +2175,7 @@ fn successful_and_conflicting_templates_are_reported_independently() {
     fs::write(fixture.target.join("plain"), "ordinary staged change\n").unwrap();
     fixture.stage("plain");
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .failure()
         .stdout(contains("committed 3").and(contains("other.jinja")));
@@ -2176,7 +2193,7 @@ fn successful_and_conflicting_templates_are_reported_independently() {
         "name={{ data.hostname }}\nvalue=old\n"
     );
     let head = fixture.repo().head().unwrap().target();
-    fixture.commit().assert().failure();
+    fixture.commit_overlay().assert().failure();
     assert_eq!(fixture.repo().head().unwrap().target(), head);
     assert_eq!(
         fs::read_to_string(fixture.target.join("config")).unwrap(),
@@ -2345,7 +2362,7 @@ fn ambiguous_or_structurally_transformed_output_requires_manual_source_edits(
     fixture.apply();
     fs::write(fixture.target.join("config"), edited).unwrap();
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .failure()
         .stdout(contains(reason).and(contains("hunk")));
@@ -2371,7 +2388,7 @@ fn extension_stripping_without_rendering_propagates_literal_jinja_bytes_as_text(
     fixture.apply();
     let edited = "host={{ another.expression }}\nfirst=edited\n";
     fs::write(fixture.target.join("config"), edited).unwrap();
-    fixture.commit().assert().success();
+    fixture.commit_overlay().assert().success();
     assert_eq!(
         fs::read_to_string(fixture.source.join("app/config.jinja")).unwrap(),
         edited
@@ -2393,7 +2410,7 @@ fn a_changed_rendering_context_does_not_copy_expression_values_into_source_or_di
     let edited = "host=PRIVATE_LOCAL_SENTINEL\nfirst=edited\nmiddle=stable\nlast=base";
     fs::write(fixture.target.join("config"), edited).unwrap();
     let assertion = fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .failure()
         .stdout(contains("context or rules"));
@@ -2428,7 +2445,7 @@ fn a_published_reverse_commit_recovers_its_checkpoint_without_replaying_the_edit
     let mut before: toml::Value = toml::from_str(&fs::read_to_string(&state).unwrap()).unwrap();
     let edited = "host=first\nfirst=edited\nmiddle=stable\nlast=base";
     fs::write(fixture.target.join("config"), edited).unwrap();
-    fixture.commit().assert().success();
+    fixture.commit_overlay().assert().success();
     let committed = fixture.repo().head().unwrap().target().unwrap();
     let new_snapshot = fixture.snapshot();
     let generated = before["state"]["checkouts"]
@@ -2471,7 +2488,7 @@ fn a_published_reverse_commit_recovers_its_checkpoint_without_replaying_the_edit
             .unwrap();
     }
     fixture
-        .commit()
+        .commit_overlay()
         .assert()
         .success()
         .stdout(contains("nothing to commit"));
@@ -2503,7 +2520,7 @@ fn a_failed_reverse_commit_restores_source_and_index_before_retrying() {
     fs::write(&lock, b"").unwrap();
     let edited = "host=first\nfirst=edited\nmiddle=stable\nlast=base";
     fs::write(fixture.target.join("config"), edited).unwrap();
-    fixture.commit().assert().failure();
+    fixture.commit_overlay().assert().failure();
     assert_eq!(fs::read(&source).unwrap(), original);
     assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
     assert_eq!(fixture.repo().head().unwrap().target(), head);
@@ -2513,7 +2530,7 @@ fn a_failed_reverse_commit_restores_source_and_index_before_retrying() {
         edited
     );
     fs::remove_file(lock).unwrap();
-    fixture.commit().assert().success();
+    fixture.commit_overlay().assert().success();
     assert!(fs::read_to_string(source).unwrap().contains("first=edited"));
 }
 
@@ -2940,8 +2957,6 @@ fn ordinary_siblings_keep_their_staging_workflow_and_generated_selections_fail_b
         .success();
     fixture
         .command("commit")
-        .args(["--overlay", "app", "--target"])
-        .arg(&fixture.target)
         .args(["-m", "ordinary edit"])
         .arg(fixture.target.join("plain"))
         .assert()
@@ -3666,8 +3681,6 @@ fn disabling_rendering_restores_ordinary_source_ingestion_after_safe_resolution(
     fixture.stage("config");
     fixture
         .command("commit")
-        .args(["--overlay", "app", "--target"])
-        .arg(&fixture.target)
         .args(["-m", "record ordinary conversion"])
         .arg(fixture.target.join("config"))
         .assert()

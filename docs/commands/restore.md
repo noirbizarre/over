@@ -120,6 +120,10 @@ outside the managed scope are rejected. Symlinks, gitlinks, directories, special
 files, and conflicted index entries are not supported restore targets. Resolve
 selected conflicts or intent-to-add entries before restoring them.
 
+Restoring a file to the worktree also settles a file that
+[`over sync --merge`](sync.md#resolving-conflicts) left unresolved: the restored
+content is the version you chose, so `over status` stops listing it as a conflict.
+
 ## Deletions and untracked files
 
 Restore recreates deleted tracked files when the chosen source contains them.

@@ -361,7 +361,6 @@ fn repository_summaries_shorten_paths_while_history_keeps_commit_subjects() -> T
 #[rstest]
 #[case("add")]
 #[case("apply")]
-#[case("commit")]
 #[case("diff")]
 #[case("doctor")]
 #[case("lint")]
@@ -392,6 +391,32 @@ fn destination_options_advertise_target_and_reject_the_removed_root_flag(
         .assert()
         .code(2)
         .stderr(contains("unexpected argument '--root'"));
+    Ok(())
+}
+
+#[rstest]
+#[case("--target", "destination")]
+#[case("--root", "destination")]
+#[case("--overlay", "name")]
+fn commit_reads_the_target_root_from_the_checkout_and_rejects_destination_and_overlay_flags(
+    #[case] flag: &str,
+    #[case] value: &str,
+) -> TestResult {
+    // The help must not advertise a way to choose the target root or an overlay by flag.
+    Command::cargo_bin("over")?
+        .args(["commit", "--help"])
+        .env_remove("OVER_TARGET")
+        .assert()
+        .success()
+        .stdout(contains("--target").not())
+        .stdout(contains("--overlay").not())
+        .stdout(contains("--root").not());
+    Command::cargo_bin("over")?
+        .args(["commit", "file", flag, value])
+        .env_remove("OVER_TARGET")
+        .assert()
+        .code(2)
+        .stderr(contains(format!("unexpected argument '{flag}'")));
     Ok(())
 }
 
@@ -3949,14 +3974,11 @@ fn virtual_checkout_commit_records_a_commit_in_the_source_repository() -> TestRe
         .arg(&canonical_tmp)
         .args([
             "commit",
-            "--overlay",
             "dotfiles",
             "--no-prompt",
             "--message",
             "edit file.txt",
-            "--target",
         ])
-        .arg(root.path())
         .env("XDG_STATE_HOME", xdg_state_home.path())
         .assert()
         .success()

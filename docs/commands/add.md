@@ -135,6 +135,12 @@ content. Unrelated index entries are preserved. Sync a checkout that is
 behind its source before staging, and resolve conflicting source edits
 first. `--dry-run` leaves both the index and target files unchanged.
 
+Staging a whole file also marks it resolved when
+[`over sync --merge`](sync.md#resolving-conflicts) or `--mergetool` left it
+unresolved, as `git add` does for an unmerged path. Edit out the conflict markers
+first: Over does not check for them. Partial staging with `--patch` does not mark
+a file resolved.
+
 Use [`over restore --staged PATH`](restore.md) to unstage a file while preserving
 target edits, or `over restore PATH` to discard its unstaged target changes. Use
 [`over mv`](mv.md) to rename a tracked file and stage the rename in one step.

@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.1](https://github.com/noirbizarre/over/compare/0.16.0..0.16.1) - 2026-12-19
+
+### 🐛 Bug Fixes
+
+- **crypt** Resolve Git filter commands through PATH ([#507](https://github.com/noirbizarre/over/issues/507)) - ([13ff010](https://github.com/noirbizarre/over/commit/13ff01004ab4444a60261b5cabd9180bef140136))
+- **sync** Use the host overlay when the working directory matches several overlays ([#506](https://github.com/noirbizarre/over/issues/506)) - ([85fd29e](https://github.com/noirbizarre/over/commit/85fd29e43c521c2bbef8e1aa3e8158238c6cae23))
+
 ## [0.16.0](https://github.com/noirbizarre/over/compare/0.15.6..0.16.0) - 2026-12-17
 
 ### 💫 Features

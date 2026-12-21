@@ -1450,12 +1450,15 @@ fn mutating_commands_require_context_regardless_of_apply_opt_in(
             "host_overlay = 'host'\napply.default_to_host = {enabled}"
         ))
         .unwrap();
-    fixture
-        .command(command, &fixture.path("outside"))
+    let mut invocation = fixture.command(command, &fixture.path("outside"));
+    invocation
         .args(args)
-        .arg("--target")
-        .arg(&fixture.ctx.root)
-        .env("XDG_STATE_HOME", fixture.path("state"))
+        .env("XDG_STATE_HOME", fixture.path("state"));
+    // `commit` reads the target root from the recorded checkout and accepts no flag for it.
+    if command != "commit" {
+        invocation.arg("--target").arg(&fixture.ctx.root);
+    }
+    invocation
         .assert()
         .failure()
         .stderr(contains("cannot infer an overlay"));

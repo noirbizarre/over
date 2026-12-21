@@ -30,6 +30,12 @@ pub(crate) fn inspect(entry: &DesiredEntry) -> Result<Status> {
     Ok(inspect_with_details(entry, false, &mut Snapshots::default(), None)?.status)
 }
 
+/// Like [`inspect`], but keeps the files behind the status, so that sync can name
+/// the ones in conflict instead of reporting only that one exists.
+pub(crate) fn inspect_details(entry: &DesiredEntry) -> Result<Inspection> {
+    inspect_with_details(entry, false, &mut Snapshots::default(), None)
+}
+
 #[derive(Clone)]
 pub(crate) struct Inspection {
     pub status: Status,
@@ -244,13 +250,26 @@ fn inspect_with_details(
     } else {
         git::staged_changes(&repo, &managed_path, &scope)?
     };
-    let status = if tracked_only && !unmerged.is_empty() {
+    // Computed once: both the status below and the reported file list need it. A
+    // source that has not moved, or one the target already matches, cannot conflict.
+    let divergent = if source_drifted && !converged {
+        conflicting_paths(&base_entries, &head_entries, &local_changes)
+    } else {
+        Vec::new()
+    };
+    // Files a merge left for the user: the checkpoint moved past them, so they no
+    // longer differ from the source in a way the comparison above could detect.
+    let pending: Vec<PathBuf> = record
+        .unresolved
+        .iter()
+        .filter(|path| scope.owns_source(path) && scope.owns_target(path) && selected(path))
+        .cloned()
+        .collect();
+    let status = if !pending.is_empty() || (tracked_only && !unmerged.is_empty()) {
         Status::Conflict
     } else if tracked_only && (!source_drifted || converged) {
         Status::Applied
-    } else if tracked_only
-        && conflicting_paths(&base_entries, &head_entries, &local_changes).is_empty()
-    {
+    } else if tracked_only && divergent.is_empty() {
         let base_commit = repo.find_commit(Oid::from_str(&record.base_oid)?)?;
         let head_commit = repo.head()?.peel_to_commit()?;
         Status::Behind(git::commits_between(
@@ -278,7 +297,7 @@ fn inspect_with_details(
                 )?)
             }
             (false, true) => {
-                if conflicting_paths(&base_entries, &head_entries, &local_changes).is_empty() {
+                if divergent.is_empty() {
                     let base_commit = repo.find_commit(Oid::from_str(&record.base_oid)?)?;
                     let head_commit = repo.head()?.peel_to_commit()?;
                     Status::Diverged {
@@ -291,6 +310,10 @@ fn inspect_with_details(
             }
         }
     };
+    // Files edited on both sides are reported as unmerged, as Git reports them, so
+    // that the user can see which files to resolve and not only that one exists.
+    unmerged.extend(divergent);
+    unmerged.extend(pending);
     Ok(Inspection {
         reason: None,
         status,
@@ -359,9 +382,17 @@ pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Resul
     let mut head_entries = git::scoped_entries(&repo, &head, &managed, &scope)?;
     base_entries.retain(|path, _| crate::commit::selects(entry, path, paths));
     head_entries.retain(|path, _| crate::commit::selects(entry, path, paths));
+    // A merge that left markers moved the checkpoint, so only the record still knows
+    // these files were never resolved; committing them would record the markers.
+    let mut conflicts: Vec<PathBuf> = record
+        .unresolved
+        .iter()
+        .filter(|path| crate::commit::selects(entry, path, paths))
+        .cloned()
+        .collect();
     // When source has not moved, no target file can be a three-way conflict.
     if base_entries == head_entries {
-        return Ok(Vec::new());
+        return Ok(conflicts);
     }
     state::verify(entry, &record)?;
     let target = git::tracked_target_entries(
@@ -372,11 +403,14 @@ pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Resul
         None,
         &entry.access,
     )?;
-    Ok(conflicting_paths(
+    conflicts.extend(conflicting_paths(
         &base_entries,
         &head_entries,
         &git::entry_changes(&base_entries, &target),
-    ))
+    ));
+    conflicts.sort();
+    conflicts.dedup();
+    Ok(conflicts)
 }
 
 /// Per-file changes between a virtual checkout's `base_oid` and the
@@ -732,6 +766,31 @@ mod tests {
 
         let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
         assert_eq!(inspect(&e).unwrap(), Status::Conflict);
+    }
+
+    #[tokio::test]
+    async fn a_conflict_names_only_the_files_edited_on_both_sides() {
+        let _xdg = isolate_xdg_state();
+        let td = TempDir::new().unwrap();
+        td.child("a.txt").write_str("a").unwrap();
+        td.child("b.txt").write_str("b").unwrap();
+        let repo = init_committed_repo(td.path());
+        let target = TempDir::new().unwrap();
+        materialize_and_record(td.path(), target.path()).await;
+
+        fs::write(target.path().join("a.txt"), "local-change").unwrap();
+        fs::write(target.path().join("b.txt"), "only local").unwrap();
+        fs::write(td.path().join("a.txt"), "source-change").unwrap();
+        commit_all(&repo, "advance a differently");
+
+        let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
+        // Both inspections must agree, as `over status` and `over sync` use different ones.
+        let tracked = inspect_tracked_cached(&e, &mut Snapshots::default()).unwrap();
+        assert_eq!(tracked.status, Status::Conflict);
+        assert_eq!(tracked.unmerged, vec![PathBuf::from("a.txt")]);
+        let full = inspect_details(&e).unwrap();
+        assert_eq!(full.status, Status::Conflict);
+        assert_eq!(full.unmerged, vec![PathBuf::from("a.txt")]);
     }
 
     #[tokio::test]

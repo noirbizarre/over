@@ -9,16 +9,17 @@ use crate::cli::CLI;
 use crate::desired::DesiredTree;
 use crate::exec::Context;
 use crate::overlays::{Overlay, Repository, SyncConfig};
-use crate::sync::{self, OverlayOutcome, SyncOptions, SyncOutcome};
+use crate::sync::{self, MergeMode, OverlayOutcome, SyncOptions, SyncOutcome};
 use crate::ui;
 use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
     #[arg(
-        help = "Name of the overlay to sync (infer active context; host_overlay requires sync.default_to_host)"
+        value_name = "NAME",
+        help = "Names of the overlays to sync (infer active context; host_overlay requires sync.default_to_host)"
     )]
-    name: Option<String>,
+    names: Vec<String>,
 
     #[arg(
         short = 'r',
@@ -35,7 +36,7 @@ pub struct Params {
     #[arg(
         long,
         short,
-        conflicts_with = "name",
+        conflicts_with = "names",
         help = "Sync every overlay, retaining configured host_overlay data"
     )]
     all: bool,
@@ -82,6 +83,24 @@ pub struct Params {
     )]
     push_only: bool,
 
+    #[arg(
+        long,
+        conflicts_with_all = ["mergetool", "push_only"],
+        help = "Merge files edited in the target and in the source, writing conflict markers where both sides differ"
+    )]
+    merge: bool,
+
+    #[arg(
+        long,
+        value_name = "TOOL",
+        num_args = 0..=1,
+        // Without this, `--mergetool apps/mise` reads the overlay name as the tool name.
+        require_equals = true,
+        conflicts_with_all = ["merge", "push_only", "no_prompt"],
+        help = "Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)"
+    )]
+    mergetool: Option<Option<String>>,
+
     #[arg(long, short = 'n', help = "Report what would happen without syncing")]
     dry_run: bool,
 
@@ -107,6 +126,11 @@ impl Params {
             push: !self.pull_only,
             dry_run: self.dry_run,
             no_prompt: self.no_prompt,
+            merge: match &self.mergetool {
+                Some(tool) => MergeMode::Tool(tool.clone()),
+                None if self.merge => MergeMode::Markers,
+                None => MergeMode::Off,
+            },
         }
     }
 }
@@ -128,8 +152,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .ok_or_else(|| anyhow!("could not determine home directory"))?;
     // Reject absent/ambiguous intent before an optional pull mutates the source repository.
     let opts = args.options();
-    let (selection, picked) =
-        sync_selection(&repo, &root, args.name.as_deref(), args.all, &opts).await?;
+    let (selection, picked) = sync_selection(&repo, &root, &args.names, args.all, &opts).await?;
     let upstream = if remote.pull || remote.push {
         Some(
             source
@@ -174,17 +197,20 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let overlays = if remote.pull && !args.dry_run {
         // A pull can change descriptors; never execute the preflight snapshot afterward.
         // A deliberate picker choice survives reload; inferred intent must still be checked for changes.
-        let name = if picked {
-            selection.first().map(|overlay| overlay.name.as_str())
+        let names: Vec<String> = if picked {
+            selection
+                .iter()
+                .map(|overlay| overlay.name.clone())
+                .collect()
         } else {
-            args.name.as_deref()
+            args.names.clone()
         };
         let refresh_opts = SyncOptions {
             no_prompt: true,
-            ..opts
+            ..opts.clone()
         };
-        let (refreshed, _) = sync_selection(&repo, &root, name, args.all, &refresh_opts).await?;
-        if args.name.is_none() && !args.all {
+        let (refreshed, _) = sync_selection(&repo, &root, &names, args.all, &refresh_opts).await?;
+        if args.names.is_empty() && !args.all {
             anyhow::ensure!(
                 selection.first().map(|overlay| &overlay.name)
                     == refreshed.first().map(|overlay| &overlay.name),
@@ -294,19 +320,28 @@ async fn run_sync_hooks(
 async fn sync_selection(
     repo: &Repository,
     root: &Path,
-    name: Option<&str>,
+    names: &[String],
     all: bool,
     opts: &SyncOptions,
 ) -> Result<(Vec<Overlay>, bool)> {
-    match (name, all) {
-        (Some(name), _) => Ok((vec![repo.get(name)?], false)),
-        (None, true) => Ok((
+    match (names.is_empty(), all) {
+        (false, _) => {
+            // A repeated name would reconcile (and report) the same overlay twice.
+            let mut seen = std::collections::BTreeSet::new();
+            let overlays = names
+                .iter()
+                .filter(|name| seen.insert(name.as_str()))
+                .map(|name| repo.get(name))
+                .collect::<Result<_>>()?;
+            Ok((overlays, false))
+        }
+        (true, true) => Ok((
             repo.inspect_overlays()?
                 .into_iter()
                 .collect::<Result<_>>()?,
             false,
         )),
-        (None, false) => {
+        (true, false) => {
             let ctx = Context::builder()
                 .dry_run(opts.dry_run)
                 .no_prompt(opts.no_prompt)
@@ -324,7 +359,7 @@ async fn sync_selection(
                     if let Some(overlay) = crate::selection::infer_with_host(&ctx, host)? {
                         return Ok(overlay);
                     }
-                    Err(crate::selection::missing("cannot infer an overlay; use `over sync NAME`, `over sync --all`, or configure host_overlay and sync.default_to_host = true"))
+                    Err(crate::selection::missing("cannot infer an overlay; use `over sync NAME...`, `over sync --all`, or configure host_overlay and sync.default_to_host = true"))
                 })();
                 let mut picked = false;
                 let overlay = super::selection::resolve(&ctx, result, |_| true, |name, _| {
@@ -432,9 +467,12 @@ fn report_sync_overlay(
 /// colors follow `over doctor`'s closing line: green for success, red for what
 /// makes the command fail.
 fn summarize(outcomes: &[OverlayOutcome]) -> String {
-    let mut counts = [0usize; 8];
+    let mut counts = [0usize; 9];
     for item in outcomes {
         let idx = match item.outcome {
+            // Files still to settle fail the command, like any other conflict.
+            SyncOutcome::Merged { ref unresolved, .. } if !unresolved.is_empty() => 3,
+            SyncOutcome::Merged { .. } => 8,
             SyncOutcome::UpToDate { .. } => 0,
             SyncOutcome::FastForwarded { .. } => 1,
             SyncOutcome::Committed { .. } => 2,
@@ -461,6 +499,7 @@ fn summarize(outcomes: &[OverlayOutcome]) -> String {
             "remote URL(s) recorded in the overlay",
             style::Severity::Success,
         ),
+        ("merged", style::Severity::Success),
     ];
     counts
         .into_iter()
@@ -494,7 +533,7 @@ mod tests {
 
     fn params(name: Option<&str>, root: PathBuf) -> Params {
         Params {
-            name: name.map(String::from),
+            names: name.map(String::from).into_iter().collect(),
             root: Some(root),
             no_uses: false,
             all: false,
@@ -504,6 +543,8 @@ mod tests {
             no_push: false,
             pull_only: false,
             push_only: false,
+            merge: false,
+            mergetool: None,
             dry_run: false,
             no_prompt: false,
         }
@@ -608,6 +649,107 @@ mod tests {
         )
         .await;
         assert!(result.is_err());
+    }
+
+    fn plain_overlays(tmp: &TempDir, names: &[&str]) {
+        for name in names {
+            let ov = tmp.path().join(name);
+            fs::create_dir_all(&ov).unwrap();
+            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn several_explicit_overlays_are_each_selected_in_the_order_given() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let tmp = TempDir::new().unwrap();
+        plain_overlays(&tmp, &["a", "b", "c"]);
+        let repo = Repository::new(tmp.path().to_path_buf());
+        let names = ["c".to_string(), "a".to_string()];
+
+        let (overlays, picked) = sync_selection(
+            &repo,
+            tmp.path(),
+            &names,
+            false,
+            &params(None, tmp.path().to_path_buf()).options(),
+        )
+        .await
+        .unwrap();
+
+        let selected: Vec<_> = overlays.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(selected, ["c", "a"]);
+        assert!(!picked);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_overlay_name_is_selected_once() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let tmp = TempDir::new().unwrap();
+        plain_overlays(&tmp, &["a", "b"]);
+        let repo = Repository::new(tmp.path().to_path_buf());
+        let names = ["a".to_string(), "b".to_string(), "a".to_string()];
+
+        let (overlays, _) = sync_selection(
+            &repo,
+            tmp.path(),
+            &names,
+            false,
+            &params(None, tmp.path().to_path_buf()).options(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(overlays.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_name_among_several_fails_the_whole_command() {
+        if crate::cli::common::run_in_isolated_process() {
+            return;
+        }
+        let tmp = TempDir::new().unwrap();
+        plain_overlays(&tmp, &["a"]);
+        let root = tmp.child("root");
+        root.create_dir_all().unwrap();
+
+        let cli = make_cli(tmp.path().to_path_buf());
+        let mut args = params(None, root.path().to_path_buf());
+        args.names = vec!["a".into(), "does-not-exist".into()];
+
+        assert!(execute(&cli, &args).await.is_err());
+    }
+
+    #[derive(clap::Parser)]
+    struct SyncArgs {
+        #[command(flatten)]
+        params: Params,
+    }
+
+    #[test]
+    fn a_merge_tool_is_named_only_with_an_equals_sign() {
+        // The overlay names after a bare `--mergetool` must stay overlay names.
+        let bare = SyncArgs::try_parse_from(["sync", "--mergetool", "apps/mise", "apps/git"])
+            .unwrap()
+            .params;
+        assert_eq!(bare.names, ["apps/mise", "apps/git"]);
+        assert_eq!(bare.options().merge, MergeMode::Tool(None));
+
+        let named = SyncArgs::try_parse_from(["sync", "--mergetool=meld", "apps/mise"])
+            .unwrap()
+            .params;
+        assert_eq!(named.names, ["apps/mise"]);
+        assert_eq!(named.options().merge, MergeMode::Tool(Some("meld".into())));
+    }
+
+    #[test]
+    fn names_cannot_be_combined_with_all() {
+        assert!(CLI::try_parse_from(["over", "sync", "a", "b", "--all"]).is_err());
+        assert!(CLI::try_parse_from(["over", "sync", "a", "b"]).is_ok());
     }
 
     /// Machine context is not authorization to synchronize the host.

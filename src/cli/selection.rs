@@ -164,24 +164,14 @@ pub(super) fn apply_with_exclusions(
 
 pub(super) fn commit(
     ctx: &Context,
-    name: Option<&str>,
+    names: &[String],
     paths: &[PathBuf],
-) -> Result<crate::selection::CommitSelection> {
+) -> Result<Vec<crate::selection::CommitSelection>> {
     resolve(
         ctx,
-        crate::selection::select_commit(ctx, name, paths),
+        crate::selection::select_commit(ctx, names, paths),
         |_| true,
-        |name, absolute| {
-            // Recorded target ownership must not be re-anchored onto a source-relative collision.
-            let paths = if absolute {
-                paths
-                    .iter()
-                    .map(|path| ctx.absolute_path(path))
-                    .collect::<Result<Vec<_>>>()?
-            } else {
-                paths.to_vec()
-            };
-            crate::selection::select_commit(ctx, Some(name), &paths)
-        },
+        // Only an unresolved working directory reaches the picker, so the choice stands alone.
+        |name, _| crate::selection::select_commit(ctx, &[name.to_owned()], &[]),
     )
 }

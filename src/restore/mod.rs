@@ -226,6 +226,13 @@ fn restore_blocking(
     for (entry, paths) in collected.generated.values() {
         crate::materialize::virtual_checkout::generated::restore(entry, paths, ctx.dry_run)?;
     }
+    if !ctx.dry_run && options.writes_worktree() {
+        // A restored file holds the version the user chose, so its merge is settled.
+        let restored = collected.files();
+        for (entry, _) in &collected.associations {
+            state::clear_unresolved(entry, &restored)?;
+        }
+    }
     Ok(())
 }
 

@@ -357,17 +357,16 @@ fn a_virtual_crypt_commit_includes_canonical_policy_and_ciphertext(
         "--home",
         root.path().to_str().unwrap(),
         "commit",
-        "--overlay",
-        "ov",
         "--no-prompt",
         "--message",
         "crypt transition",
-        "--target",
-        deployed.path().to_str().unwrap(),
     ];
-    if direct_contents {
-        args.push(token.to_str().unwrap());
-    }
+    // A path commits only that file; naming the overlay commits all of its changes.
+    args.push(if direct_contents {
+        token.to_str().unwrap()
+    } else {
+        "ov"
+    });
     over(root.path(), &args);
     over::crypt::format::inspect(&git(root.path(), &["show", "HEAD:ov/token"]).stdout).unwrap();
     assert!(
@@ -452,13 +451,10 @@ fn composed_checkouts_keep_ciphertext_in_git_and_isolate_plaintext_destinations_
             "--home",
             home,
             "commit",
-            "--overlay",
             "apps/git",
             "--no-prompt",
             "-m",
             "git target",
-            "--target",
-            target,
         ],
     );
     let fresh = deployed.path().join(".env.d/fresh");
@@ -493,13 +489,10 @@ fn composed_checkouts_keep_ciphertext_in_git_and_isolate_plaintext_destinations_
             "--home",
             home,
             "commit",
-            "--overlay",
             "apps/git",
             "--no-prompt",
             "-m",
             "acquired target",
-            "--target",
-            target,
         ],
     );
     for path in [

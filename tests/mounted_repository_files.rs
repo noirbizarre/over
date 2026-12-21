@@ -84,9 +84,11 @@ impl Fixture {
             .env("XDG_STATE_HOME", self.temp.path().join("state"))
             .arg("--home")
             .arg(&self.source)
-            .arg(verb)
-            .arg("--target")
-            .arg(&self.root);
+            .arg(verb);
+        // `commit` reads the target root from the recorded checkout and accepts no flag for it.
+        if verb != "commit" {
+            command.arg("--target").arg(&self.root);
+        }
         command
     }
 
@@ -133,7 +135,7 @@ fn a_file_inside_a_mounted_repository_can_be_added_committed_and_synchronized(
     let before = fixture.commit_head();
     fixture
         .command("commit")
-        .args(["--overlay", "ws", "--no-prompt", "--message", "add mise"])
+        .args(["ws", "--no-prompt", "--message", "add mise"])
         .assert()
         .success();
     assert_ne!(fixture.commit_head(), before);
@@ -176,7 +178,7 @@ fn a_file_inside_a_mounted_repository_can_be_added_committed_and_synchronized(
         .success();
     fixture
         .command("commit")
-        .args(["--overlay", "ws", "--no-prompt", "--message", "update mise"])
+        .args(["ws", "--no-prompt", "--message", "update mise"])
         .assert()
         .success();
     fixture

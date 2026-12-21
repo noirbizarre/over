@@ -1,4 +1,4 @@
-# ADR-037: Sync runs pre-sync and post-sync hooks around the source remote steps
+# ADR-038: Sync runs pre-sync and post-sync hooks around the source remote steps
 
 ## Status
 

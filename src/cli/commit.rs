@@ -6,34 +6,20 @@ use dirs::home_dir;
 
 use crate::cli::CLI;
 use crate::commit::{self, CommitOptions, CommitOutcome};
-use crate::desired::DesiredTree;
+use crate::desired::{DesiredEntry, DesiredTree};
 use crate::exec::Context;
-use crate::overlays::Repository;
+use crate::overlays::{Overlay, Repository};
+use crate::selection::CommitSelection;
 use crate::ui;
 use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
     #[arg(
-        long = "overlay",
-        help = "Select the overlay (otherwise infer from paths or active context, then choose interactively)"
-    )]
-    name: Option<String>,
-
-    #[arg(
         value_name = "PATH",
-        help = "Select an overlay name or paths to commit"
+        help = "Overlay names (commit all their changes) or checked-out files to commit"
     )]
     paths: Vec<PathBuf>,
-
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
 
     #[arg(short, long, help = "Commit message")]
     message: Option<String>,
@@ -59,11 +45,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home).collecting_warnings().scoped_loading();
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
 
     let ctx = Context::builder()
         .debug(cli.debug)
@@ -74,21 +56,71 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
 
     let selection_ctx = ctx.clone();
-    let (name, selection_paths) =
-        super::common::split_overlay_operand(&ctx, args.name.clone(), args.paths.clone());
-    // Naming an overlay captures every current owned change; `--all` does the same for tracked
-    // files, with the overlay inferred as usual.
-    let named_overlay = name.is_some() && selection_paths.is_empty();
-    let whole_overlay = named_overlay || args.all;
-    let selection = tokio::task::spawn_blocking(move || {
-        super::selection::commit(&selection_ctx, name.as_deref(), &selection_paths)
+    // Each operand is an overlay name or a path; overlays and the owners of paths all share one commit.
+    let (names, selection_paths) = super::common::split_overlay_operands(&ctx, args.paths.clone());
+    let selections = tokio::task::spawn_blocking(move || {
+        super::selection::commit(&selection_ctx, &names, &selection_paths)
     })
     .await??;
+    // Naming an overlay captures every current owned change; `--all` does the same for tracked
+    // files, with the overlay inferred as usual.
+    let whole_overlay = args.all || selections.iter().any(|selection| selection.whole);
+
+    let mut units = Vec::with_capacity(selections.len());
+    for selection in selections {
+        units.push(unit(cli, args, &ctx, selection).await?);
+    }
+    let prepared = prepare(args, units, whole_overlay).await?;
+    // Committing replaces these source edits, so nothing is written before the user agrees.
+    confirm_source_edits(&prepared.reverse.ordinary.source_edits, !args.no_prompt)?;
+    let outcome = finish(args, prepared).await?;
+
+    if outcome.needs_attention() {
+        bail!(
+            "one or more virtual checkouts have conflicting files — merge them with \
+             `over sync --mergetool` or `over sync --merge` (or take the source version with \
+             `over restore FILE`), mark merged files resolved with `over add FILE`, then re-run \
+             `over commit`"
+        );
+    }
+
+    Ok(())
+}
+
+/// One selected overlay with the paths it owns, resolved and validated.
+struct Unit {
+    overlay: Overlay,
+    ctx: std::sync::Arc<Context>,
+    target: PathBuf,
+    entries: Vec<DesiredEntry>,
+    paths: Vec<PathBuf>,
+}
+
+/// Everything the single commit needs, gathered before anything is written.
+struct Prepared {
+    units: Vec<Unit>,
+    options: CommitOptions,
+    pending_paths: Vec<commit::PendingChange>,
+    conflicting_files: Vec<PathBuf>,
+    snapshot: commit::Snapshot,
+    reverse: commit::reverse_patch::Prepared,
+}
+
+/// Resolve one overlay's checkout entries and operand paths.
+async fn unit(cli: &CLI, args: &Params, ctx: &Context, selection: CommitSelection) -> Result<Unit> {
     let overlay = selection.overlay;
     if cli.debug {
         tracing::debug!(?overlay, "resolved overlay");
     }
 
+    // The overlay's entries are rebuilt under the root it was applied with, not the caller's.
+    let mut ctx = ctx.clone();
+    if let Some(root) = crate::materialize::virtual_checkout::state::recorded_root(
+        &crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?,
+        &overlay.name,
+    )? {
+        ctx.root = root;
+    }
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let target = overlay.resolve_target(&ctx)?;
     let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
@@ -136,8 +168,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         );
     }
 
-    let mut needs_attention = false;
-    let owned_entries: Vec<_> = checkout_entries.into_iter().cloned().collect();
+    let entries: Vec<_> = checkout_entries.into_iter().cloned().collect();
     let cwd = ctx.absolute_path(std::path::Path::new("."))?;
     let physical_source = crate::overlays::mapping::physical(&overlay.root)?;
     let routing = overlay.resolve_mappings(&ctx)?;
@@ -172,14 +203,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    if named_overlay || (args.all && paths.is_empty()) {
+    if selection.whole || (args.all && paths.is_empty()) {
         // A named overlay (or `--all`) captures current contents rather than only staged snapshots.
         // `--all` with explicit paths stays within them.
         paths.push(overlay.root.clone());
     }
     for path in &paths {
         if !path.starts_with(&overlay.root)
-            && !owned_entries.iter().any(|entry| {
+            && !entries.iter().any(|entry| {
                 entry.target.starts_with(path)
                     || path.strip_prefix(&entry.target).is_ok_and(|relative| {
                         entry
@@ -196,76 +227,132 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             );
         }
     }
-    let mut options = CommitOptions {
+    Ok(Unit {
+        overlay,
+        ctx,
+        target,
+        entries,
         paths,
+    })
+}
+
+/// Check what the selected overlays would commit together, without writing anything.
+async fn prepare(args: &Params, units: Vec<Unit>, whole_overlay: bool) -> Result<Prepared> {
+    // Each unit's paths only match its own entries, so the union selects every overlay's operands
+    // without letting one overlay's operand pull in another overlay's files.
+    let options = CommitOptions {
+        paths: units
+            .iter()
+            .flat_map(|unit| unit.paths.iter().cloned())
+            .collect(),
         all: args.all,
+        scoped: units
+            .iter()
+            .map(|unit| (unit.overlay.root.clone(), unit.paths.clone()))
+            .collect(),
         ..Default::default()
     };
     // Only bother asking for a message once we know there's actually
     // something to commit — never prompt for a no-op.
-    let preflight_entries = owned_entries.clone();
     let preflight_options = options.clone();
-    let preflight_ctx = ctx.clone();
-    let preflight_overlay = overlay.clone();
-    let (pending_paths, conflicting_files, snapshot, reverse) =
+    let (units, pending_paths, conflicting_files, snapshot, reverse) =
         tokio::task::spawn_blocking(move || -> Result<_> {
             let _ownership = crate::materialize::virtual_checkout::state::mutation_guard()?;
-            commit::reverse_patch::recover(&preflight_entries)?;
-            let snapshot = commit::snapshot(&preflight_entries)?;
-            let has_generated = preflight_entries
+            let entries: Vec<DesiredEntry> = units
                 .iter()
-                .map(crate::materialize::virtual_checkout::state::record_for_entry)
-                .collect::<Result<Vec<_>>>()?
-                .iter()
-                .flatten()
-                .any(|record| record.generated.is_some());
-            let rendering = if has_generated {
-                preflight_ctx.prepare_rendering(&preflight_overlay)?
-            } else {
-                preflight_ctx
-            };
-            let mut reverse = commit::reverse_patch::prepare(
-                &preflight_entries,
-                &preflight_options,
-                &rendering,
-                &preflight_overlay,
-            )?;
+                .flat_map(|unit| unit.entries.iter().cloned())
+                .collect();
+            commit::reverse_patch::recover(&entries)?;
+            let snapshot = commit::snapshot(&entries)?;
+            let mut reverse = commit::reverse_patch::Prepared::default();
+            for unit in &units {
+                let has_generated = unit
+                    .entries
+                    .iter()
+                    .map(crate::materialize::virtual_checkout::state::record_for_entry)
+                    .collect::<Result<Vec<_>>>()?
+                    .iter()
+                    .flatten()
+                    .any(|record| record.generated.is_some());
+                let rendering = if has_generated {
+                    unit.ctx.prepare_rendering(&unit.overlay)?
+                } else {
+                    unit.ctx.clone()
+                };
+                reverse.merge(commit::reverse_patch::prepare(
+                    &unit.entries,
+                    &preflight_options,
+                    &rendering,
+                    &unit.overlay,
+                )?);
+            }
             reverse.ordinary =
-                commit::ordinary::prepare(&preflight_entries, &preflight_options, whole_overlay)?;
-            let pending_paths =
-                commit::pending_changes(&preflight_entries, &preflight_options, &reverse)?;
-            let conflicts = preflight_entries
+                commit::ordinary::prepare(&entries, &preflight_options, whole_overlay)?;
+            let pending_paths = commit::pending_changes(&entries, &preflight_options, &reverse)?;
+            let conflicts = entries
                 .iter()
                 .map(|entry| {
-                    commit::reverse_patch::ordinary_conflicts(entry, &preflight_options.paths)
+                    commit::reverse_patch::ordinary_conflicts(
+                        entry,
+                        preflight_options.paths_for(entry),
+                    )
                 })
                 .collect::<Result<Vec<_>>>()?
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>();
             anyhow::ensure!(
-                commit::snapshot(&preflight_entries)? == snapshot,
+                commit::snapshot(&entries)? == snapshot,
                 "source HEAD or index changed while preparing the commit; retry the command"
             );
-            Ok((pending_paths, conflicts, snapshot, reverse))
+            Ok((units, pending_paths, conflicts, snapshot, reverse))
         })
         .await??;
-    // Committing replaces these source edits, so nothing is written before the user agrees.
-    confirm_source_edits(&reverse.ordinary.source_edits, !args.no_prompt)?;
+    Ok(Prepared {
+        units,
+        options,
+        pending_paths,
+        conflicting_files,
+        snapshot,
+        reverse,
+    })
+}
+
+/// Ask for a message when needed and record the one commit for every selected overlay.
+async fn finish(args: &Params, prepared: Prepared) -> Result<CommitOutcome> {
+    let Prepared {
+        units,
+        mut options,
+        pending_paths,
+        conflicting_files,
+        snapshot,
+        reverse,
+    } = prepared;
+    let names = units
+        .iter()
+        .map(|unit| unit.overlay.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     if args.message.is_some()
         || args.no_prompt
         || pending_paths.is_empty()
         || !conflicting_files.is_empty()
     {
-        ui::info(format!(
-            "{} {} {} {} {}",
-            emojis::PACKAGE,
-            style::heading("Overlay"),
-            style::overlay(&overlay.name),
-            style::white_b("->"),
-            style::path(target.display()),
-        ));
+        for unit in &units {
+            ui::info(format!(
+                "{} {} {} {} {}",
+                emojis::PACKAGE,
+                style::heading("Overlay"),
+                style::overlay(&unit.overlay.name),
+                style::white_b("->"),
+                style::path(unit.target.display()),
+            ));
+        }
     }
+    let entries: Vec<DesiredEntry> = units
+        .iter()
+        .flat_map(|unit| unit.entries.iter().cloned())
+        .collect();
     let outcome = if !conflicting_files.is_empty() {
         CommitOutcome::Blocked { conflicting_files }
     } else if pending_paths.is_empty() {
@@ -279,22 +366,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             }
         }
     } else {
-        let message = resolve_message(args, &overlay.name, &pending_paths)?;
-        options.message = message;
-        commit::commit_entries_prepared(&owned_entries, &options, Some(snapshot), Some(reverse))
-            .await?
+        options.message = resolve_message(args, &names, &pending_paths)?;
+        commit::commit_entries_prepared(&entries, &options, Some(snapshot), Some(reverse)).await?
     };
-    ui::info(format!("  {} {}", style::path(target.display()), outcome));
-    needs_attention |= outcome.needs_attention();
-
-    if needs_attention {
-        bail!(
-            "one or more virtual checkouts have conflicting files — resolve them manually, \
-             then re-run `over commit`"
-        );
-    }
-
-    Ok(())
+    // One target keeps the familiar line; several overlays are named instead.
+    let label = match units.as_slice() {
+        [unit] => style::path(unit.target.display()).to_string(),
+        _ => names,
+    };
+    ui::info(format!("  {label} {outcome}"));
+    Ok(outcome)
 }
 
 /// `--all` commits checkout content over unstaged edits made in the source repository.
@@ -377,28 +458,19 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn commit_parser_preserves_paths_after_an_explicit_overlay() {
+    fn commit_parser_keeps_overlay_names_and_paths_as_operands() {
         let cli = CLI::try_parse_from([
-            "over",
-            "commit",
-            "--overlay",
-            "work",
-            "-m",
-            "message",
-            "one",
-            "two",
-            "--",
-            "-three",
+            "over", "commit", "work", "-m", "message", "one", "two", "--", "-three",
         ])
         .unwrap();
         let Some(crate::cli::Commands::Commit(args)) = cli.cmd else {
             panic!("expected commit");
         };
-        assert_eq!(args.name.as_deref(), Some("work"));
         assert_eq!(args.message.as_deref(), Some("message"));
         assert_eq!(
             args.paths,
             [
+                PathBuf::from("work"),
                 PathBuf::from("one"),
                 PathBuf::from("two"),
                 PathBuf::from("-three")
@@ -550,10 +622,13 @@ mod tests {
     }
 
     fn params(name: Option<&str>, root: PathBuf, message: Option<&str>) -> Params {
+        // The command takes its target root from the home directory, so the test home is the root.
+        // Safety: nextest runs each test in its own process, as `isolate_xdg_state` relies on.
+        unsafe {
+            std::env::set_var("HOME", &root);
+        }
         Params {
-            name: name.map(String::from),
-            paths: Vec::new(),
-            root: Some(root),
+            paths: name.map(PathBuf::from).into_iter().collect(),
             message: message.map(String::from),
             no_prompt: message.is_none(),
             all: false,

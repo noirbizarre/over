@@ -2,7 +2,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
-#[cfg(unix)]
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use tempfile::TempDir;
@@ -1113,15 +1112,7 @@ fn reverse_add_and_commit_isolate_siblings_sharing_a_target(#[case] nested: bool
     fs::write(fixture.home.join(".env.d/git"), "later git").unwrap();
     fixture
         .command("commit")
-        .args([
-            "--overlay",
-            "apps/git",
-            "--no-prompt",
-            "-m",
-            "git only",
-            "--target",
-        ])
-        .arg(&fixture.home)
+        .args(["apps/git", "--no-prompt", "-m", "git only"])
         .assert()
         .success();
     let head = repo.head().unwrap().peel_to_tree().unwrap();
@@ -1147,8 +1138,7 @@ fn a_named_file_selects_its_owner_inside_a_shared_home(#[case] nested: bool) {
     fixture
         .command("commit")
         .current_dir(&fixture.home)
-        .args(["--no-prompt", "--target"])
-        .arg(&fixture.home)
+        .args(["--no-prompt"])
         .arg(".env.d/git")
         .assert()
         .success();
@@ -1172,10 +1162,39 @@ fn a_named_file_selects_its_owner_inside_a_shared_home(#[case] nested: bool) {
         .success();
 }
 
-#[rstest::rstest]
-#[case(true)]
-#[case(false)]
-fn ambiguous_or_disagreeing_commit_operands_preserve_all_changes(#[case] directory: bool) {
+#[test]
+fn files_owned_by_different_overlays_are_committed_together() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    fs::write(fixture.home.join(".env.d/git"), "current git").unwrap();
+    fs::write(fixture.home.join(".env.d/ssh"), "current ssh").unwrap();
+    let repo = fixture.repo();
+    let head = repo.head().unwrap().peel_to_commit().unwrap().id();
+    fixture
+        .command("commit")
+        .current_dir(&fixture.home)
+        .args(["--no-prompt"])
+        .args([".env.d/git", ".env.d/ssh"])
+        .assert()
+        .success();
+    // One commit carries both overlays' files.
+    let tip = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(tip.parent_id(0).unwrap(), head);
+    let tree = tip.tree().unwrap();
+    for (path, content) in [
+        ("apps/git/.env.d/git", "current git"),
+        ("apps/ssh/.env.d/ssh", "current ssh"),
+    ] {
+        let entry = tree.get_path(Path::new(path)).unwrap();
+        assert_eq!(
+            repo.find_blob(entry.id()).unwrap().content(),
+            content.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_shared_directory_operand_requires_naming_an_owner_and_preserves_all_changes() {
     let fixture = Fixture::new();
     fixture.apply();
     fs::write(fixture.home.join(".env.d/git"), "current git").unwrap();
@@ -1186,17 +1205,15 @@ fn ambiguous_or_disagreeing_commit_operands_preserve_all_changes(#[case] directo
     let mut command = fixture.command("commit");
     command
         .current_dir(&fixture.home)
-        .args(["--no-prompt", "--target"])
-        .arg(&fixture.home);
-    if directory {
-        command.args([".env.d", ".env.d/git"]);
-    } else {
-        command.args([".env.d/git", ".env.d/ssh"]);
-    }
-    command
-        .assert()
-        .failure()
-        .stderr(contains("--overlay NAME"));
+        .args(["--no-prompt"])
+        .args([".env.d", ".env.d/git"]);
+    // The refusal lists both owners so the user knows which overlay names are valid.
+    command.assert().failure().stderr(
+        contains("is owned by several overlays")
+            .and(contains("apps/git"))
+            .and(contains("apps/ssh"))
+            .and(contains("name the overlay")),
+    );
     assert_eq!(repo.head().unwrap().target(), head);
     assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
     assert_eq!(
@@ -1210,22 +1227,54 @@ fn ambiguous_or_disagreeing_commit_operands_preserve_all_changes(#[case] directo
 }
 
 #[test]
-fn an_explicit_overlay_cannot_commit_a_siblings_file() {
+fn naming_one_owner_covers_a_shared_directory_operand() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    fs::write(fixture.home.join(".env.d/git"), "current git").unwrap();
+    fs::write(fixture.home.join(".env.d/ssh"), "current ssh").unwrap();
+    let repo = fixture.repo();
+    fixture
+        .command("commit")
+        .current_dir(&fixture.home)
+        .args(["apps/git", "--no-prompt", "--message", "git only"])
+        .arg(".env.d")
+        .assert()
+        .success();
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    let blob = |path: &str| {
+        repo.find_blob(tree.get_path(Path::new(path)).unwrap().id())
+            .unwrap()
+            .content()
+            .to_vec()
+    };
+    // The named overlay records its own file below the shared directory...
+    assert_eq!(blob("apps/git/.env.d/git"), b"current git");
+    // ...and the sibling's edit is left uncommitted in the checkout.
+    assert_eq!(blob("apps/ssh/.env.d/ssh"), b"ssh\n");
+    assert_eq!(
+        fs::read(fixture.home.join(".env.d/ssh")).unwrap(),
+        b"current ssh"
+    );
+}
+
+#[test]
+fn a_sibling_overlays_file_is_not_committed_by_naming_another_overlay_alone() {
     let fixture = Fixture::new();
     fixture.apply();
     fs::write(fixture.home.join(".env.d/ssh"), "current ssh").unwrap();
     let repo = fixture.repo();
     let head = repo.head().unwrap().target();
-    let index = fs::read(repo.path().join("index")).unwrap();
+    // Naming only apps/git commits apps/git's changes; apps/ssh's edit is not among them.
     fixture
         .command("commit")
-        .args(["--overlay", "apps/git", "--no-prompt", "--target"])
-        .arg(&fixture.home)
-        .arg(fixture.home.join(".env.d/ssh"))
+        .args(["apps/git", "--no-prompt", "--message", "nothing of git"])
         .assert()
-        .failure();
+        .success();
     assert_eq!(repo.head().unwrap().target(), head);
-    assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
+    assert_eq!(
+        fs::read(fixture.home.join(".env.d/ssh")).unwrap(),
+        b"current ssh"
+    );
 }
 
 #[test]

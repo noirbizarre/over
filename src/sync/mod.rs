@@ -4,7 +4,10 @@
 //! (#231). Provisioning remains in [`crate::materialize::CheckoutMaterializer`];
 //! source-repository remote synchronization is orchestrated separately by the CLI.
 
+mod merge;
 pub(crate) mod remotes;
+
+pub use merge::MergeMode;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -23,7 +26,7 @@ use crate::ui::{emojis, style};
 use crate::utils::short_path;
 
 /// Local reconciliation directions and options for checkout synchronization.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct SyncOptions {
     /// Refresh targets from their local source repository.
     pub pull: bool,
@@ -35,6 +38,9 @@ pub struct SyncOptions {
     /// changes is reported as `Blocked` instead of asking whether to
     /// commit them.
     pub no_prompt: bool,
+    /// What to do with a file edited in the target and in the source: report it, or
+    /// merge it (a pull-direction operation, so it needs `pull`).
+    pub merge: MergeMode,
 }
 
 impl Default for SyncOptions {
@@ -44,6 +50,7 @@ impl Default for SyncOptions {
             push: true,
             dry_run: false,
             no_prompt: false,
+            merge: MergeMode::Off,
         }
     }
 }
@@ -68,7 +75,20 @@ pub enum SyncOutcome {
     /// chose to backport it.
     RemoteBackported { path: PathBuf, remote: String },
     /// Source and target contain incompatible changes requiring manual resolution.
-    Conflict { path: PathBuf },
+    /// `files` names each file edited on both sides; it is empty only when the
+    /// conflict is not tied to particular files.
+    Conflict {
+        path: PathBuf,
+        files: Vec<ConflictedFile>,
+    },
+    /// Files edited on both sides were merged into the target. `merged` files combined
+    /// cleanly; `unresolved` still hold overlapping edits (conflict markers, or the
+    /// target's own version) for the user to settle.
+    Merged {
+        path: PathBuf,
+        merged: usize,
+        unresolved: Vec<ConflictedFile>,
+    },
     /// Refused to act — local changes need consent, or the association needs repair.
     /// `issue` states what prevents the sync; `hint` says what to do about it.
     Blocked {
@@ -76,6 +96,30 @@ pub enum SyncOutcome {
         issue: String,
         hint: Option<Rich>,
     },
+}
+
+/// A file edited in the target and in its source since the last sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictedFile {
+    /// Where the user's edit is.
+    pub target: PathBuf,
+    /// The overlay file the same path comes from.
+    pub source: PathBuf,
+}
+
+/// Pair each conflicting path, relative to the checkout, with its target and source files.
+fn conflicted_files(entry: &DesiredEntry, relatives: &[PathBuf]) -> Vec<ConflictedFile> {
+    let Provenance::Overlay { source, .. } = &entry.provenance else {
+        // Only overlay-owned checkouts can conflict file by file.
+        return Vec::new();
+    };
+    relatives
+        .iter()
+        .map(|relative| ConflictedFile {
+            target: entry.target.join(relative),
+            source: source.join(relative),
+        })
+        .collect()
 }
 
 /// A blocked outcome; `hint` is kept apart from `issue` so that each is styled by its role.
@@ -107,10 +151,13 @@ impl SyncOutcome {
     /// to decide the process exit code, mirroring
     /// `status::Status::needs_attention`.
     pub fn needs_attention(&self) -> bool {
-        matches!(
-            self,
-            SyncOutcome::Conflict { .. } | SyncOutcome::Blocked { .. }
-        )
+        match self {
+            SyncOutcome::Merged { unresolved, .. } => !unresolved.is_empty(),
+            _ => matches!(
+                self,
+                SyncOutcome::Conflict { .. } | SyncOutcome::Blocked { .. }
+            ),
+        }
     }
 
     fn path(&self) -> &Path {
@@ -120,7 +167,8 @@ impl SyncOutcome {
             | SyncOutcome::Committed { path, .. }
             | SyncOutcome::RemoteOverwritten { path, .. }
             | SyncOutcome::RemoteBackported { path, .. }
-            | SyncOutcome::Conflict { path }
+            | SyncOutcome::Conflict { path, .. }
+            | SyncOutcome::Merged { path, .. }
             | SyncOutcome::Blocked { path, .. } => path,
             SyncOutcome::Preview { path, .. } => path,
         }
@@ -196,7 +244,7 @@ impl SyncOutcome {
                 )),
             ),
             // Both stop the sync with a failing exit status, hence the red cross.
-            SyncOutcome::Conflict { .. } => write!(
+            SyncOutcome::Conflict { files, .. } if files.is_empty() => write!(
                 f,
                 "{} {} {}{}",
                 emojis::crossmark(),
@@ -206,6 +254,91 @@ impl SyncOutcome {
                     "resolve the conflicting files manually, then rerun synchronization"
                 ]),
             ),
+            SyncOutcome::Conflict { files, .. } => {
+                write!(
+                    f,
+                    "{} {} {}: {} edited in the target and in the source since the last sync",
+                    emojis::crossmark(),
+                    style::red("conflict:"),
+                    target,
+                    if files.len() == 1 {
+                        "1 file".to_string()
+                    } else {
+                        format!("{} files", files.len())
+                    },
+                )?;
+                for file in files {
+                    write!(
+                        f,
+                        "\n      {} {}",
+                        style::path(short_path(&file.target.to_string_lossy())),
+                        style::annotation(format!(
+                            "(source: {})",
+                            short_path(&file.source.to_string_lossy())
+                        )),
+                    )?;
+                }
+                write!(
+                    f,
+                    "\n    {}",
+                    rich![
+                        "merge with ",
+                        command("over sync --mergetool"),
+                        " or ",
+                        command("over sync --merge"),
+                        " (conflict markers); ",
+                        command("over diff"),
+                        " shows both sides; ",
+                        command("over restore FILE"),
+                        " takes the source version"
+                    ]
+                )
+            }
+            SyncOutcome::Merged {
+                merged, unresolved, ..
+            } if unresolved.is_empty() => write!(
+                f,
+                "{} {} {} {}",
+                emojis::checkmark(),
+                style::white("merged:"),
+                target,
+                style::annotation(format!(
+                    "({merged} file{} edited in the target and in the source)",
+                    if *merged == 1 { "" } else { "s" }
+                )),
+            ),
+            SyncOutcome::Merged { unresolved, .. } => {
+                write!(
+                    f,
+                    "{} {} {}: {} still to settle",
+                    emojis::crossmark(),
+                    style::red("conflict:"),
+                    target,
+                    if unresolved.len() == 1 {
+                        "1 file".to_string()
+                    } else {
+                        format!("{} files", unresolved.len())
+                    },
+                )?;
+                for file in unresolved {
+                    write!(
+                        f,
+                        "\n      {}",
+                        style::path(short_path(&file.target.to_string_lossy())),
+                    )?;
+                }
+                write!(
+                    f,
+                    "\n    {}",
+                    rich![
+                        "edit each file, then run ",
+                        command("over add FILE"),
+                        " to mark it resolved; ",
+                        command("over restore FILE"),
+                        " takes the source version instead"
+                    ]
+                )
+            }
             SyncOutcome::Blocked {
                 issue,
                 hint: advice,
@@ -382,9 +515,9 @@ async fn sync_virtual_checkout_deferred(
     if crate::materialize::virtual_checkout::generated::active(entry)? {
         return sync_generated_virtual_checkout(entry, opts, metadata).await;
     }
-    let vc_status = status::virtual_checkout::inspect(entry)?;
+    let inspection = status::virtual_checkout::inspect_details(entry)?;
 
-    match vc_status {
+    match inspection.status {
         Status::Locked => anyhow::bail!("encrypted virtual checkouts are unsupported"),
         Status::Applied => {
             finish_virtual_checkout_sync(entry, opts, SyncOutcome::UpToDate { path }).await
@@ -435,7 +568,14 @@ async fn sync_virtual_checkout_deferred(
             }
             commit_virtual_checkout_interactively(entry, opts).await
         }
-        Status::Conflict => Ok(SyncOutcome::Conflict { path }),
+        Status::Conflict => {
+            let files = conflicted_files(entry, &inspection.unmerged);
+            // Merging rewrites target files from the source, so it is a pull-direction act.
+            if opts.merge == MergeMode::Off || !opts.pull {
+                return Ok(SyncOutcome::Conflict { files, path });
+            }
+            merge_conflicts(entry, opts, metadata, files).await
+        }
         Status::Missing => Ok(blocked(
             path,
             "not materialized yet",
@@ -451,6 +591,74 @@ async fn sync_virtual_checkout_deferred(
              (there's no notion of the target being ahead of the source)"
         ),
     }
+}
+
+/// Merge the files edited on both sides (`--merge`, `--mergetool`), refresh the rest
+/// as an ordinary pull does, and move the checkpoint to the source revision.
+async fn merge_conflicts(
+    entry: &DesiredEntry,
+    opts: &SyncOptions,
+    metadata: &mut DirectoryMetadata,
+    conflicting: Vec<ConflictedFile>,
+) -> Result<SyncOutcome> {
+    let path = entry.target.clone();
+    let tool = matches!(opts.merge, MergeMode::Tool(_));
+    if opts.dry_run {
+        return Ok(SyncOutcome::Preview {
+            path,
+            action: if tool {
+                format!(
+                    "open the merge tool on {} conflicting file(s)",
+                    conflicting.len()
+                )
+            } else {
+                format!(
+                    "merge {} conflicting file(s) with conflict markers",
+                    conflicting.len()
+                )
+            },
+        });
+    }
+    if tool {
+        let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin())
+            && std::io::IsTerminal::is_terminal(&std::io::stderr());
+        if opts.no_prompt || !interactive {
+            return Ok(blocked(
+                path,
+                "the merge tool needs a terminal",
+                Some(rich![
+                    "use ",
+                    command("--merge"),
+                    " to write conflict markers instead"
+                ]),
+            ));
+        }
+    }
+    metadata.capture_checkout(entry)?;
+    // A merge tool takes over the terminal; progress output would draw over it.
+    let _pause = crate::ui::progress::pause()?;
+    let result = reconcile_virtual_checkout_with(entry, false, &opts.merge).await;
+    let merged = capture_published_directories(metadata, entry, result)?;
+    let unresolved = vc_state::record_for_entry(entry)?
+        .map(|record| record.unresolved.into_iter().collect::<Vec<_>>())
+        .unwrap_or_default();
+    if merged == 0 && unresolved.is_empty() {
+        // Nothing was edited on both sides: the conflict came from somewhere merging cannot reach.
+        return Ok(SyncOutcome::Conflict {
+            path,
+            files: conflicting,
+        });
+    }
+    let outcome = SyncOutcome::Merged {
+        path,
+        merged,
+        unresolved: conflicted_files(entry, &unresolved),
+    };
+    if outcome.needs_attention() {
+        // Pending local changes would include the unresolved files; commit only after they are settled.
+        return Ok(outcome);
+    }
+    finish_virtual_checkout_sync(entry, opts, outcome).await
 }
 
 /// Source-only target differences disappear after a previewed pull; do not call them local edits.
@@ -699,10 +907,10 @@ async fn commit_virtual_checkout_with_prompt(
         // `inspect` above and now — report accurately rather than
         // pretending the earlier snapshot still holds.
         CommitOutcome::NothingToCommit => Ok(SyncOutcome::UpToDate { path }),
-        CommitOutcome::Blocked { conflicting_files } => {
-            let _ = conflicting_files;
-            Ok(SyncOutcome::Conflict { path })
-        }
+        CommitOutcome::Blocked { conflicting_files } => Ok(SyncOutcome::Conflict {
+            files: conflicted_files(entry, &conflicting_files),
+            path,
+        }),
         CommitOutcome::ReversePatch { .. } => unreachable!("sync does not select rendered edits"),
         CommitOutcome::NotVirtualCheckout => unreachable!(
             "sync_virtual_checkout only ever calls commit::commit for a VirtualCheckout entry"
@@ -759,6 +967,19 @@ fn prompt_virtual_checkout_commit(
 /// of source updates. Explicit blob writes also avoid libgit2 checkout's unreliable
 /// existing-file comparison when redirected to a different target directory.
 async fn reconcile_virtual_checkout(entry: &DesiredEntry, dry_run: bool) -> Result<()> {
+    reconcile_virtual_checkout_with(entry, dry_run, &MergeMode::Off)
+        .await
+        .map(drop)
+}
+
+/// [`reconcile_virtual_checkout`], merging files edited on both sides according to `merge`
+/// instead of refusing them. Returns how many files merged without overlapping edits.
+/// Files that still need the user are recorded as unresolved in the checkout's association.
+async fn reconcile_virtual_checkout_with(
+    entry: &DesiredEntry,
+    dry_run: bool,
+    merge: &MergeMode,
+) -> Result<usize> {
     let _ownership = if dry_run {
         None
     } else {
@@ -788,7 +1009,8 @@ async fn reconcile_virtual_checkout(entry: &DesiredEntry, dry_run: bool) -> Resu
     let inspect_entry = entry.clone();
     let scope = entry.intent.checkout_scope();
     let verification_record = record.clone();
-    let new_base_oid = tokio::task::spawn_blocking(move || {
+    let merge = merge.clone();
+    let (new_base_oid, merged, unresolved) = tokio::task::spawn_blocking(move || {
         vc_state::verify(&inspect_entry, &verification_record)?;
         let (repo, managed_path) = vc_git::discover_source(&source)?;
         let from_tree = vc_git::base_tree(&repo, Some(&base_oid))?;
@@ -808,6 +1030,8 @@ async fn reconcile_virtual_checkout(entry: &DesiredEntry, dry_run: bool) -> Resu
             base_entries.keys().chain(head_entries.keys()).collect();
         let mut updates_from = std::collections::BTreeMap::new();
         let mut updates_to = std::collections::BTreeMap::new();
+        // Files edited on both sides, merged only once everything else has been applied.
+        let mut both_edited = Vec::new();
         for relative in paths {
             let base = base_entries.get(relative).copied();
             let head = head_entries.get(relative).copied();
@@ -825,8 +1049,9 @@ async fn reconcile_virtual_checkout(entry: &DesiredEntry, dry_run: bool) -> Resu
             let indexed = index
                 .get_path(&managed_path.join(relative), 0)
                 .map(|entry| (entry.id, entry.mode as i32));
+            let both = vc_git::entries_conflict(base, head, local);
             anyhow::ensure!(
-                !vc_git::entries_conflict(base, head, local),
+                !both || merge != MergeMode::Off,
                 "target '{}' changed incompatibly with its source",
                 target.join(relative).display()
             );
@@ -835,6 +1060,11 @@ async fn reconcile_virtual_checkout(entry: &DesiredEntry, dry_run: bool) -> Resu
                 "staged path '{}' changed incompatibly with its source",
                 relative.display()
             );
+            if both {
+                // The user's version stays in place until the merge below decides what replaces it.
+                both_edited.push((relative.clone(), base, head));
+                continue;
+            }
             // Do not rewrite converged files: they may have private permissions
             // or be read-only. Unchanged local/index paths remain untouched too.
             if !vc_git::entries_match(local, head) {
@@ -868,20 +1098,57 @@ async fn reconcile_virtual_checkout(entry: &DesiredEntry, dry_run: bool) -> Resu
             &updates_to,
             &scope.access,
         )?;
+        let mut merged = 0;
+        let mut unresolved = Vec::new();
         if !dry_run {
             changes.apply(&target)?;
             crate::materialize::virtual_checkout::metadata::apply(&inspect_entry)?;
+            // Every outcome below ends at the new checkpoint, so each file must be
+            // decided (merged, or marked unresolved) before it moves; a file left out
+            // would then look like a plain local edit and lose its conflict.
+            for (relative, base, head) in both_edited {
+                let logical = managed_path.join(&relative);
+                let blob = |entry: Option<(git2::Oid, i32)>| -> Result<merge::Side> {
+                    entry
+                        .map(|(oid, mode)| {
+                            Ok((
+                                crate::crypt::policy::materialized_blob(&repo, &logical, oid)?
+                                    .to_vec(),
+                                mode,
+                            ))
+                        })
+                        .transpose()
+                };
+                let local = crate::materialize::virtual_checkout::snapshot::target_content(
+                    &target,
+                    &relative,
+                    &scope.access,
+                )?
+                .map(|(bytes, mode)| (bytes.to_vec(), mode));
+                match merge::merge(&relative, &blob(base)?, &local, &blob(head)?, &merge)? {
+                    merge::Merged::Clean { content, mode } => {
+                        merge::write_merged(&target, &relative, &scope.access, &content, mode)?;
+                        merged += 1;
+                    }
+                    merge::Merged::Conflicted { content, mode } => {
+                        merge::write_merged(&target, &relative, &scope.access, &content, mode)?;
+                        unresolved.push(relative);
+                    }
+                    merge::Merged::Kept => unresolved.push(relative),
+                }
+            }
         }
-        anyhow::Ok(source_commit.id().to_string())
+        anyhow::Ok((source_commit.id().to_string(), merged, unresolved))
     })
     .await??;
 
     if !dry_run {
         record.base_oid = new_base_oid;
         record.scope = entry.intent.checkout_scope();
+        record.unresolved.extend(unresolved);
         vc_state::persist(&entry.target, record).await?;
     }
-    Ok(())
+    Ok(merged)
 }
 
 #[cfg(test)]
@@ -1419,6 +1686,235 @@ mod tests {
         }
     }
 
+    /// A checkout whose `a.txt` was edited in the target and, differently, committed in
+    /// the source. The returned directories and state keep the fixture alive.
+    struct Diverged {
+        _xdg: TempDir,
+        source: TempDir,
+        target: TempDir,
+        entry: DesiredEntry,
+    }
+
+    async fn diverged_checkout(base: &[u8], local: &[u8], source_text: &[u8]) -> Diverged {
+        let xdg = isolate_xdg_state();
+        let source = TempDir::new().unwrap();
+        fs::write(source.path().join("a.txt"), base).unwrap();
+        fs::write(source.path().join("b.txt"), "untouched").unwrap();
+        let repo = init_committed_repo_ret(source.path());
+        let target = TempDir::new().unwrap();
+        materialize_virtual_checkout(source.path(), target.path()).await;
+        fs::write(target.path().join("a.txt"), local).unwrap();
+        fs::write(source.path().join("a.txt"), source_text).unwrap();
+        commit_all(&repo, "source edit");
+        let entry = virtual_checkout_entry(target.path().into(), source.path().into());
+        Diverged {
+            _xdg: xdg,
+            source,
+            target,
+            entry,
+        }
+    }
+
+    fn merging(merge: MergeMode) -> SyncOptions {
+        SyncOptions {
+            no_prompt: true,
+            merge,
+            ..Default::default()
+        }
+    }
+
+    async fn sync_one(fixture: &Diverged, opts: &SyncOptions) -> SyncOutcome {
+        sync_local(
+            &DesiredTree::from_entries(vec![fixture.entry.clone()]),
+            opts,
+        )
+        .await
+        .unwrap()
+        .remove(0)
+    }
+
+    #[tokio::test]
+    async fn a_conflict_names_the_files_edited_in_the_target_and_in_the_source() {
+        let fixture = diverged_checkout(b"one\n", b"target\n", b"source\n").await;
+        let outcome = sync_one(&fixture, &merging(MergeMode::Off)).await;
+        assert_eq!(
+            outcome,
+            SyncOutcome::Conflict {
+                path: fixture.target.path().to_path_buf(),
+                files: vec![ConflictedFile {
+                    target: fixture.target.path().join("a.txt"),
+                    source: fixture.source.path().join("a.txt"),
+                }],
+            }
+        );
+        // Naming the files must not touch them.
+        fixture.target.child("a.txt").assert("target\n");
+    }
+
+    #[tokio::test]
+    async fn a_conflict_message_lists_each_file_and_the_ways_to_resolve_it() {
+        let fixture = diverged_checkout(b"one\n", b"target\n", b"source\n").await;
+        let outcome = sync_one(&fixture, &merging(MergeMode::Off)).await;
+        let text = console::strip_ansi_codes(&outcome.to_string()).to_string();
+        assert!(
+            text.contains("1 file edited in the target and in the source"),
+            "{text}"
+        );
+        assert!(text.contains("a.txt"), "{text}");
+        assert!(text.contains("over sync --mergetool"), "{text}");
+        assert!(text.contains("over sync --merge"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn merging_with_markers_writes_both_sides_into_the_target() {
+        let fixture = diverged_checkout(b"one\n", b"target\n", b"source\n").await;
+        let outcome = sync_one(&fixture, &merging(MergeMode::Markers)).await;
+        assert!(
+            matches!(&outcome, SyncOutcome::Merged { merged: 0, unresolved, .. } if unresolved.len() == 1),
+            "{outcome:?}"
+        );
+        assert!(outcome.needs_attention());
+        let text = fs::read_to_string(fixture.target.path().join("a.txt")).unwrap();
+        assert!(
+            text.contains("<<<<<<< target") && text.contains(">>>>>>> source"),
+            "{text}"
+        );
+        // The source repository is never written by a merge.
+        let source = fs::read_to_string(fixture.source.path().join("a.txt")).unwrap();
+        assert_eq!(source, "source\n");
+    }
+
+    #[tokio::test]
+    async fn a_file_merged_with_markers_stays_a_conflict_until_it_is_settled() {
+        let fixture = diverged_checkout(b"one\n", b"target\n", b"source\n").await;
+        sync_one(&fixture, &merging(MergeMode::Markers)).await;
+        // The checkpoint already moved to the source revision, so only the record remembers.
+        let again = sync_one(&fixture, &merging(MergeMode::Off)).await;
+        assert!(
+            matches!(&again, SyncOutcome::Conflict { files, .. } if files.len() == 1),
+            "{again:?}"
+        );
+        assert_eq!(
+            status::virtual_checkout::inspect(&fixture.entry).unwrap(),
+            Status::Conflict
+        );
+        assert_eq!(
+            status::virtual_checkout::commit_conflicts(&fixture.entry, &[]).unwrap(),
+            vec![PathBuf::from("a.txt")]
+        );
+        // The unresolved file keeps its markers however often sync runs.
+        let text = fs::read_to_string(fixture.target.path().join("a.txt")).unwrap();
+        assert_eq!(text.matches("<<<<<<<").count(), 1, "{text}");
+    }
+
+    #[tokio::test]
+    async fn settling_a_merged_file_clears_its_conflict() {
+        let fixture = diverged_checkout(b"one\n", b"target\n", b"source\n").await;
+        sync_one(&fixture, &merging(MergeMode::Markers)).await;
+        vc_state::clear_unresolved(&fixture.entry, &[fixture.target.path().join("a.txt")]).unwrap();
+        assert!(
+            status::virtual_checkout::commit_conflicts(&fixture.entry, &[])
+                .unwrap()
+                .is_empty()
+        );
+        assert_ne!(
+            status::virtual_checkout::inspect(&fixture.entry).unwrap(),
+            Status::Conflict
+        );
+    }
+
+    #[tokio::test]
+    async fn edits_to_different_lines_merge_into_the_target_without_markers() {
+        let fixture = diverged_checkout(
+            b"one\ntwo\nthree\n",
+            b"ONE\ntwo\nthree\n",
+            b"one\ntwo\nTHREE\n",
+        )
+        .await;
+        let outcome = sync_one(&fixture, &merging(MergeMode::Markers)).await;
+        // Merging succeeded; what remains is the merged edit, awaiting the user's commit.
+        assert!(
+            matches!(&outcome, SyncOutcome::Blocked { issue, .. } if issue.starts_with("uncommitted changes")),
+            "{outcome:?}"
+        );
+        fixture.target.child("a.txt").assert("ONE\ntwo\nTHREE\n");
+        assert!(
+            vc_state::record_for_entry(&fixture.entry)
+                .unwrap()
+                .unwrap()
+                .unresolved
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_binary_file_edited_on_both_sides_keeps_the_targets_version() {
+        let fixture = diverged_checkout(&[0, 1], &[0, 2], &[0, 3]).await;
+        let outcome = sync_one(&fixture, &merging(MergeMode::Markers)).await;
+        assert!(
+            matches!(&outcome, SyncOutcome::Merged { unresolved, .. } if unresolved.len() == 1),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            fs::read(fixture.target.path().join("a.txt")).unwrap(),
+            [0, 2]
+        );
+    }
+
+    #[tokio::test]
+    async fn previewing_a_merge_changes_nothing() {
+        let fixture = diverged_checkout(b"one\n", b"target\n", b"source\n").await;
+        let outcome = sync_one(
+            &fixture,
+            &SyncOptions {
+                dry_run: true,
+                ..merging(MergeMode::Markers)
+            },
+        )
+        .await;
+        assert!(
+            matches!(outcome, SyncOutcome::Preview { .. }),
+            "{outcome:?}"
+        );
+        fixture.target.child("a.txt").assert("target\n");
+        assert!(
+            vc_state::record_for_entry(&fixture.entry)
+                .unwrap()
+                .unwrap()
+                .unresolved
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn merging_is_refused_when_sync_only_pushes() {
+        let fixture = diverged_checkout(b"one\n", b"target\n", b"source\n").await;
+        let outcome = sync_one(
+            &fixture,
+            &SyncOptions {
+                pull: false,
+                ..merging(MergeMode::Markers)
+            },
+        )
+        .await;
+        assert!(
+            matches!(outcome, SyncOutcome::Conflict { .. }),
+            "{outcome:?}"
+        );
+        fixture.target.child("a.txt").assert("target\n");
+    }
+
+    #[tokio::test]
+    async fn the_merge_tool_is_blocked_without_a_terminal() {
+        let fixture = diverged_checkout(b"one\n", b"target\n", b"source\n").await;
+        let outcome = sync_one(&fixture, &merging(MergeMode::Tool(None))).await;
+        assert!(
+            matches!(&outcome, SyncOutcome::Blocked { issue, .. } if issue.contains("terminal")),
+            "{outcome:?}"
+        );
+        fixture.target.child("a.txt").assert("target\n");
+    }
+
     #[tokio::test]
     async fn virtual_checkout_behind_fast_forwards_without_prompting() {
         let _xdg = isolate_xdg_state();
@@ -1788,6 +2284,7 @@ mod tests {
                 pull: direction != "push",
                 push: direction != "pull",
                 dry_run: direction == "preview",
+                merge: MergeMode::Off,
             },
         )
         .await

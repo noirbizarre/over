@@ -952,3 +952,40 @@ fn pulled_metadata_rebuilds_context_before_resolving_the_target() {
         "original"
     );
 }
+
+#[test]
+fn naming_several_overlays_refreshes_each_checkout_in_one_run() {
+    let f = Fixture::new();
+    // A second overlay with its own checkout target, in the same source repository.
+    fs::create_dir_all(f.source.join("ov2")).unwrap();
+    fs::write(
+        f.source.join("ov2/over.toml"),
+        "target = '~/checkout2'\nmode = 'checkout'\n",
+    )
+    .unwrap();
+    fs::write(f.source.join("ov2/file"), "original two").unwrap();
+    commit(&f.source);
+    f.command("apply")
+        .args(["ov", "ov2", "--no-prompt"])
+        .assert()
+        .success();
+
+    // Source-only edits to both overlays: each checkout must follow its own overlay.
+    fs::write(f.source.join("ov/file"), "updated one").unwrap();
+    fs::write(f.source.join("ov2/file"), "updated two").unwrap();
+    commit(&f.source);
+
+    f.command("sync")
+        .args(["ov", "ov2", "--no-prompt"])
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read_to_string(f.home.join("checkout/file")).unwrap(),
+        "updated one"
+    );
+    assert_eq!(
+        fs::read_to_string(f.home.join("checkout2/file")).unwrap(),
+        "updated two"
+    );
+}

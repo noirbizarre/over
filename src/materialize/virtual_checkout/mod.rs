@@ -191,6 +191,7 @@ impl Materializer for VirtualCheckoutMaterializer {
                     .await??
                     .ensure_clean()?;
                 metadata::apply(&step.entry)?;
+                state::stamp_root(&step.entry, &ctx.root)?;
             }
             return Ok(());
         }

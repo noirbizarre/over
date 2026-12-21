@@ -63,6 +63,87 @@ pub struct VirtualCheckoutRecord {
     pub scope: crate::desired::CheckoutScope,
     #[serde(default)]
     pub source_repository: Option<PathBuf>,
+    /// Target root (`~` or `--target`) the checkout was applied under. Later commands rebuild the
+    /// overlay's entries from it, so a checkout applied elsewhere than `~` needs no repeated flag.
+    /// Absent in records written before it was kept; those fall back to the home directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<PathBuf>,
+    /// Files that `over sync --merge` or `--mergetool` left with unresolved edits from both
+    /// sides. The checkpoint has already moved to the source revision, so only this
+    /// record keeps them reported (and out of commits) until the user stages or restores
+    /// them, as Git does with unmerged paths. Relative to the checkout.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unresolved: std::collections::BTreeSet<PathBuf>,
+}
+
+/// Forget that `paths` (absolute target files, or directories containing them) were
+/// unresolved: the user staged or restored them. Does nothing for a checkout without a record.
+pub(crate) fn clear_unresolved(
+    entry: &crate::desired::DesiredEntry,
+    selections: &[PathBuf],
+) -> Result<()> {
+    let Some(record) = record_for_entry(entry)? else {
+        return Ok(());
+    };
+    let cleared: Vec<_> = record
+        .unresolved
+        .iter()
+        .filter(|relative| {
+            let file = entry.target.join(relative);
+            selections
+                .iter()
+                .any(|selection| file.starts_with(selection))
+        })
+        .cloned()
+        .collect();
+    if cleared.is_empty() {
+        return Ok(());
+    }
+    let mut record = record;
+    for relative in &cleared {
+        record.unresolved.remove(relative);
+    }
+    super::generated::persist(entry, &record)
+}
+
+/// Remember the target root a checkout was applied under, once its record exists.
+pub(crate) fn stamp_root(entry: &crate::desired::DesiredEntry, root: &Path) -> Result<()> {
+    let Some(mut record) = record_for_entry(entry)? else {
+        return Ok(());
+    };
+    if record.root.as_deref() == Some(root) {
+        return Ok(());
+    }
+    record.root = Some(root.to_path_buf());
+    super::generated::persist(entry, &record)
+}
+
+/// The target root an overlay's checkouts were applied under, if they agree on one.
+pub(crate) fn recorded_root(
+    state: &VirtualCheckoutState,
+    overlay: &str,
+) -> Result<Option<PathBuf>> {
+    let mut roots: Vec<&PathBuf> = state
+        .checkouts
+        .values()
+        .filter(|record| record.overlay == overlay)
+        .filter_map(|record| record.root.as_ref())
+        .collect();
+    roots.sort();
+    roots.dedup();
+    match roots.as_slice() {
+        [] => Ok(None),
+        [root] => Ok(Some((*root).clone())),
+        // Guessing would commit against entries from the wrong target.
+        _ => anyhow::bail!(
+            "overlay {overlay} is applied under several target roots ({}); unapply the ones you no longer use",
+            roots
+                .iter()
+                .map(|root| root.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }
 
 /// A changed configuration cannot silently reinterpret a deployed checkout.

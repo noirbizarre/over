@@ -38,20 +38,13 @@ fn commit_path_prefixes_respect_mapped_source_and_target_namespaces(
     }
     fixture.add(&[&fixture.base, &fixture.etc], false);
     let mut command = fixture.command("commit");
-    command
-        .args(["--target"])
-        .arg(&fixture.home)
-        .args(["-m", "focused"]);
+    command.args(["-m", "focused"]);
     match selection {
         "source_directory" => {
-            command
-                .args(["--overlay", "workspace/client"])
-                .arg(fixture.source.join("workspace/client"));
+            command.arg(fixture.source.join("workspace/client"));
         }
         "target_directory" => {
-            command
-                .args(["--overlay", "workspace/client"])
-                .arg(&fixture.base);
+            command.arg(&fixture.base);
         }
         "mapped_context" => {
             command.current_dir(&fixture.etc).arg("file");
@@ -59,9 +52,7 @@ fn commit_path_prefixes_respect_mapped_source_and_target_namespaces(
         _ => {
             let alias = fixture.temp.path().join("alias");
             std::os::unix::fs::symlink(fixture.etc.parent().unwrap(), &alias).unwrap();
-            command
-                .args(["--overlay", "workspace/client"])
-                .arg(alias.join("client/file"));
+            command.arg(alias.join("client/file"));
         }
     }
     command.assert().success();
@@ -274,15 +265,7 @@ impl Fixture {
 
     fn commit(&self) {
         self.command("commit")
-            .args([
-                "--overlay",
-                "workspace/client",
-                "--no-prompt",
-                "--message",
-                "selected",
-                "--target",
-            ])
-            .arg(&self.home)
+            .args(["workspace/client", "--no-prompt", "--message", "selected"])
             .assert()
             .success();
     }
@@ -596,18 +579,60 @@ fn mapped_diff_projects_each_target_back_to_its_owned_source_namespace(#[case] c
         .stdout
         .clone();
     let text = String::from_utf8(output).unwrap();
-    for directory in ["main", "etc", "config"] {
-        assert_eq!(
-            text.matches(&format!(
+    for (directory, target) in [
+        ("main", fixture.base.join("main")),
+        ("etc", fixture.etc.clone()),
+        ("config", fixture.config.clone()),
+    ] {
+        // A checkout is compared where the user edits it; a symlinked file is
+        // compared inside the source repository.
+        let header = if checkout {
+            let file = target.join("file");
+            // Outside the home directory Git keeps its `a/` and `b/` prefixes.
+            let file = format!(
+                "/{}",
+                file.display()
+                    .to_string()
+                    .replace('\\', "/")
+                    .trim_start_matches('/')
+            );
+            format!("diff --git a{file} b{file}")
+        } else {
+            format!(
                 "diff --git a/workspace/client/{directory}/file b/workspace/client/{directory}/file"
-            ))
-            .count(),
-            1
-        );
+            )
+        };
+        assert_eq!(text.matches(&header).count(), 1, "{header} in {text}");
     }
     assert!(!text.contains("unrelated"));
-    assert!(!text.contains(".config/client"));
+    // Symlinked files are compared in the source repository, so only a checkout names target paths.
+    assert_eq!(text.contains(".config/client"), checkout);
     assert_eq!(before, fs::read(fixture.source.join(".git/index")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_diff_header_names_the_target_path_not_the_source_path() {
+    let fixture = Fixture::new(true);
+    fixture.apply();
+    fs::write(fixture.base.join("main/file"), "main edit\n").unwrap();
+    let output = fixture
+        .command("diff")
+        .args(["workspace/client", "--target"])
+        .arg(&fixture.home)
+        // The home directory is what lets a target under it be written as `~/…`.
+        .env("HOME", &fixture.home)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(output).unwrap();
+    assert!(
+        text.contains("diff --git ~/Workspace/Client/main/file ~/Workspace/Client/main/file"),
+        "{text}"
+    );
+    assert!(!text.contains("workspace/client/main"), "{text}");
 }
 
 #[test]
