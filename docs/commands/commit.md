@@ -122,8 +122,10 @@ dependency's — that content belongs to a different overlay):
    repositories nested in it are not read. Otherwise, selects files staged with
    [`over add`](add.md) in the source repository's Git index.
 2. If a selected file changed both locally and in the source repository, to
-   different content, refuses to commit at all — resolve the conflicting
-   files manually first (`over status` lists file changes in its final Changes section).
+   different content, refuses to commit at all. It does the same for a file that
+   `over sync --merge` or `--mergetool` left unresolved, until `over add` or
+   `over restore` settles it. Resolve the conflicting files first (`over status`
+   names them; see [resolving conflicts](sync.md#resolving-conflicts)).
 3. Otherwise, with something to commit, asks for a commit message
    (`--message` skips the prompt; `--no-prompt` with no `--message` falls
    back to an auto-generated one).

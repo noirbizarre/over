@@ -314,6 +314,10 @@ fn add_blocking_with(
             overlay,
             preserve_staged,
         )?);
+        // Staging a file is how the user says its merge is done, as `git add` does.
+        for entry in &entries {
+            state::clear_unresolved(entry, &selections)?;
+        }
     }
     let (copied, linked) = remaining
         .into_iter()
