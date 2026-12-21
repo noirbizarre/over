@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0](https://github.com/noirbizarre/over/compare/0.16.1..0.17.0) - 2026-12-21
+
+### 💫 Features
+
+- **commit**  🚨 **breaking** Accept overlay names and files as operands, drop --overlay and --target ([#516](https://github.com/noirbizarre/over/issues/516)) - ([000f1f8](https://github.com/noirbizarre/over/commit/000f1f812df15ca6c01d78bf07fa1c7e9607e0a2))
+- **sync** Add pre-sync and post-sync hooks ([#517](https://github.com/noirbizarre/over/issues/517)) - ([72ac782](https://github.com/noirbizarre/over/commit/72ac782d6d54b0a7ab9d4fda041be541c46f4a57))
+
+### 🐛 Bug Fixes
+
+- **commit** Record operands from several overlays in one commit ([#513](https://github.com/noirbizarre/over/issues/513)) - ([2c32929](https://github.com/noirbizarre/over/commit/2c32929d615c2e2983c3544bdec0d1c5d56c47ae))
+- **diff** Name checkout files by their target path in diff headers ([#512](https://github.com/noirbizarre/over/issues/512)) - ([06521bf](https://github.com/noirbizarre/over/commit/06521bf889cf2c21c300897b4402817d96fc7840))
+- **sync** Name conflicting checkout files and merge them with --merge and --mergetool ([#515](https://github.com/noirbizarre/over/issues/515)) - ([35dcf64](https://github.com/noirbizarre/over/commit/35dcf64709e65539b550bc82210d62a921db8da6))
+- **sync** Sync several overlays in one run ([#514](https://github.com/noirbizarre/over/issues/514)) - ([bbdc7e8](https://github.com/noirbizarre/over/commit/bbdc7e81d4f69582f6e3929f0859b031c0a7bb7a))
+
+### 🏗️ Build
+
+- **deps** Bump the rust-dependencies group with 6 updates ([#509](https://github.com/noirbizarre/over/issues/509)) - ([b9a84a0](https://github.com/noirbizarre/over/commit/b9a84a075db7ce5da3320744d53694e67999ab7e))
+- **deps** Bump jsonschema from 0.65.0 to 0.66.1 ([#510](https://github.com/noirbizarre/over/issues/510)) - ([8844d9b](https://github.com/noirbizarre/over/commit/8844d9b8fa29a78e40b466addb4363dc256829f6))
+
 ## [0.16.1](https://github.com/noirbizarre/over/compare/0.16.0..0.16.1) - 2026-12-19
 
 ### 🐛 Bug Fixes
