@@ -37,7 +37,7 @@ edits through Over before recording them:
 over diff hosts/laptop
 over add --overlay hosts/laptop ~/.config/example/config
 over diff hosts/laptop --staged
-over commit --overlay hosts/laptop -m 'Update configuration'
+over commit hosts/laptop -m 'Update configuration'
 over sync hosts/laptop
 ```
 

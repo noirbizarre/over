@@ -520,27 +520,37 @@ fn git_association(path: &Path) -> Result<Option<String>> {
 pub(crate) struct CommitSelection {
     pub overlay: Overlay,
     pub paths: Vec<PathBuf>,
+    /// The overlay was named, so every owned change is recorded rather than only `paths`.
+    pub whole: bool,
 }
 
 /// Commit already-associated checkouts without discovering every overlay's contents.
 ///
-/// Operands owned by different overlays yield one selection per overlay, so a single
-/// invocation can record changes in several source repositories. `chosen` is the overlay a
-/// user picked to settle operands that several overlays could own.
+/// Each name selects its overlay as a whole; each path selects the overlay that records it.
+/// One selection comes back per overlay, so a single invocation can record changes in several
+/// overlays.
 pub(crate) fn select_commit(
     ctx: &Context,
-    name: Option<&str>,
+    names: &[String],
     paths: &[PathBuf],
-    chosen: Option<&str>,
 ) -> Result<Vec<CommitSelection>> {
     let contextual = |overlay| {
         vec![CommitSelection {
             overlay,
-            paths: paths.to_vec(),
+            paths: Vec::new(),
+            whole: false,
         }]
     };
-    if let Some(name) = name {
-        return ctx.repository.get(name).map(contextual);
+    // Overlays in name order, so output is stable.
+    let mut groups: std::collections::BTreeMap<String, (bool, Vec<PathBuf>)> =
+        std::collections::BTreeMap::new();
+    for name in names {
+        // Resolving the name now rejects an overlay that does not exist before anything else runs.
+        let overlay = ctx.repository.get(name)?;
+        groups.entry(overlay.name).or_default().0 = true;
+    }
+    if paths.is_empty() && !groups.is_empty() {
+        return finish_commit_groups(ctx, groups);
     }
     // macOS /var aliases and symlinked collections must share cwd's physical namespace.
     let cwd = mapping::physical(&ctx.absolute_path(Path::new("."))?)?;
@@ -551,112 +561,77 @@ pub(crate) fn select_commit(
     {
         return ctx.repository.get(&name).map(contextual);
     }
+    if !paths.is_empty() {
+        let state =
+            crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?;
+        for operand in paths {
+            let path = mapping::location(&ctx.absolute_path(operand)?)?;
+            let mut sources = std::collections::BTreeSet::new();
+            let mut targets = std::collections::BTreeSet::new();
+            for (key, record) in &state.checkouts {
+                let source = record
+                    .source_repository
+                    .as_ref()
+                    .map(|root| mapping::physical(&root.join(&record.managed_path)))
+                    .transpose()?;
+                if source
+                    .as_ref()
+                    .is_some_and(|source| !source.starts_with(&collection))
+                {
+                    continue;
+                }
+                if source.as_ref().is_some_and(|source| {
+                    path.strip_prefix(source)
+                        .is_ok_and(|relative| record.scope.owns_source_kind(relative, true))
+                }) {
+                    sources.insert(record.overlay.clone());
+                }
+                let target = mapping::location(
+                    &crate::materialize::virtual_checkout::state::target_for_key(key)?,
+                )?;
+                // Prefix ownership also handles directories removed since application.
+                if path
+                    .strip_prefix(&target)
+                    .is_ok_and(|relative| record.scope.owns_target_kind(relative, true))
+                {
+                    targets.insert(record.overlay.clone());
+                }
+            }
+            let owners = if sources.is_empty() { targets } else { sources };
+            // Re-anchoring after inference could silently commit a colliding source-relative file.
+            let absolute = ctx.absolute_path(operand)?;
+            match owners.len() {
+                0 => {
+                    return Err(anyhow!(
+                        "{} is not owned by any overlay's virtual checkout; acquire it with \
+                         `over add` first",
+                        crate::ui::style::path(absolute.display()).for_stderr()
+                    ));
+                }
+                1 => {
+                    let owner = owners.into_iter().next().unwrap_or_default();
+                    groups.entry(owner).or_default().1.push(absolute);
+                }
+                _ => {
+                    // A named owner already records every change below this path.
+                    if owners
+                        .iter()
+                        .any(|owner| groups.get(owner).is_some_and(|g| g.0))
+                    {
+                        continue;
+                    }
+                    // Picking one owner could leave another owner's files out of the commit.
+                    return Err(anyhow!(
+                        "{} is owned by several overlays ({}); name the overlay to commit",
+                        crate::ui::style::path(absolute.display()).for_stderr(),
+                        owners.into_iter().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+            }
+        }
+        return finish_commit_groups(ctx, groups);
+    }
     let state = crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?;
-    // Operands grouped by their single owner, in overlay-name order so output is stable.
-    let mut groups: std::collections::BTreeMap<String, Vec<PathBuf>> =
-        std::collections::BTreeMap::new();
-    // Operands several overlays could own; they wait until the unambiguous ones are known.
-    let mut ambiguous_operands: Vec<(PathBuf, BTreeSet<String>)> = Vec::new();
-    // Operands no overlay records; they can only follow a lone selected overlay.
-    let mut unowned_operands = Vec::new();
-    for operand in paths {
-        let path = mapping::location(&ctx.absolute_path(operand)?)?;
-        let mut sources = std::collections::BTreeSet::new();
-        let mut targets = std::collections::BTreeSet::new();
-        for (key, record) in &state.checkouts {
-            let source = record
-                .source_repository
-                .as_ref()
-                .map(|root| mapping::physical(&root.join(&record.managed_path)))
-                .transpose()?;
-            if source
-                .as_ref()
-                .is_some_and(|source| !source.starts_with(&collection))
-            {
-                continue;
-            }
-            if source.as_ref().is_some_and(|source| {
-                path.strip_prefix(source)
-                    .is_ok_and(|relative| record.scope.owns_source_kind(relative, true))
-            }) {
-                sources.insert(record.overlay.clone());
-            }
-            let target = mapping::location(
-                &crate::materialize::virtual_checkout::state::target_for_key(key)?,
-            )?;
-            // Prefix ownership also handles directories removed since application.
-            if path
-                .strip_prefix(&target)
-                .is_ok_and(|relative| record.scope.owns_target_kind(relative, true))
-            {
-                targets.insert(record.overlay.clone());
-            }
-        }
-        let owners = if sources.is_empty() { targets } else { sources };
-        // Re-anchoring after inference could silently commit a colliding source-relative file.
-        let absolute = ctx.absolute_path(operand)?;
-        match owners.len() {
-            0 => unowned_operands.push(absolute),
-            1 => {
-                let owner = owners.into_iter().next().unwrap_or_default();
-                groups.entry(owner).or_default().push(absolute);
-            }
-            _ => ambiguous_operands.push((absolute, owners)),
-        }
-    }
-    // A shared operand (for example a directory several overlays populate) is never assigned
-    // to an overlay selected by other operands: that could leave another owner's files out.
-    let pending = ambiguous_operands;
-    if !pending.is_empty() {
-        let constraints: Vec<_> = pending.iter().map(|(_, owners)| owners.clone()).collect();
-        let candidates = compatible_candidates(&constraints);
-        ensure!(
-            !candidates.is_empty(),
-            "paths cannot be assigned to overlays automatically; specify --overlay NAME explicitly"
-        );
-        let Some(name) = chosen.filter(|name| candidates.contains(*name)) else {
-            return Err(ambiguous(
-                "ambiguous overlay for selected paths; specify --overlay NAME explicitly".into(),
-                candidates,
-                true,
-                false,
-                Vec::new(),
-            ));
-        };
-        groups
-            .entry(name.to_owned())
-            .or_default()
-            .extend(pending.into_iter().map(|(operand, _)| operand));
-    }
-    if !groups.is_empty() {
-        if groups.len() > 1
-            && let Some(path) = unowned_operands.first()
-        {
-            // Guessing an overlay for it could commit the file into the wrong repository.
-            return Err(anyhow!(
-                "{} is not owned by any of the selected overlays ({}); specify --overlay NAME explicitly",
-                crate::ui::style::path(path.display()).for_stderr(),
-                groups.keys().cloned().collect::<Vec<_>>().join(", ")
-            ));
-        }
-        let lone = groups.len() == 1;
-        let mut selections = Vec::with_capacity(groups.len());
-        for (name, mut owned) in groups {
-            if lone {
-                // With one overlay, unowned operands keep their old meaning: new files or paths
-                // for that overlay's own validation to accept or reject.
-                owned.append(&mut unowned_operands);
-            }
-            selections.push(CommitSelection {
-                overlay: ctx.repository.get(&name)?,
-                paths: owned,
-            });
-        }
-        return Ok(selections);
-    }
-    if let Some(name) = git_association(&cwd)? {
-        return ctx.repository.get(&name).map(contextual);
-    }
     let mut sources = std::collections::BTreeSet::new();
     let mut targets = std::collections::BTreeSet::new();
     for (target, record) in &state.checkouts {
@@ -690,7 +665,7 @@ pub(crate) fn select_commit(
     let names = if sources.is_empty() { targets } else { sources };
     if names.len() > 1 {
         return Err(ambiguous(
-            "ambiguous overlay; specify --overlay NAME explicitly".into(),
+            "ambiguous overlay; name the overlay to commit".into(),
             names,
             false,
             false,
@@ -717,8 +692,25 @@ pub(crate) fn select_commit(
         }
     }
     Err(missing(
-        "cannot infer an overlay; specify --overlay NAME or run from an active overlay context",
+        "cannot infer an overlay; name the overlay or run from an active overlay context",
     ))
+}
+
+/// Turn the grouped operands into one selection per overlay.
+fn finish_commit_groups(
+    ctx: &Context,
+    groups: std::collections::BTreeMap<String, (bool, Vec<PathBuf>)>,
+) -> Result<Vec<CommitSelection>> {
+    groups
+        .into_iter()
+        .map(|(name, (whole, paths))| {
+            Ok(CommitSelection {
+                overlay: ctx.repository.get(&name)?,
+                paths,
+                whole,
+            })
+        })
+        .collect()
 }
 
 /// Select explicitly, then contextually, then optionally by host context.

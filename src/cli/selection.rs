@@ -164,20 +164,14 @@ pub(super) fn apply_with_exclusions(
 
 pub(super) fn commit(
     ctx: &Context,
-    name: Option<&str>,
+    names: &[String],
     paths: &[PathBuf],
 ) -> Result<Vec<crate::selection::CommitSelection>> {
     resolve(
         ctx,
-        crate::selection::select_commit(ctx, name, paths, None),
+        crate::selection::select_commit(ctx, names, paths),
         |_| true,
-        |name, absolute| {
-            if absolute {
-                // The choice settles only the operands several overlays could own; the others
-                // keep the overlays that record them.
-                return crate::selection::select_commit(ctx, None, paths, Some(name));
-            }
-            crate::selection::select_commit(ctx, Some(name), paths, None)
-        },
+        // Only an unresolved working directory reaches the picker, so the choice stands alone.
+        |name, _| crate::selection::select_commit(ctx, &[name.to_owned()], &[]),
     )
 }

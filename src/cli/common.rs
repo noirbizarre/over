@@ -1,6 +1,6 @@
 use std::env::current_dir;
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use dirs::home_dir;
@@ -128,31 +128,54 @@ pub(super) fn split_overlay_operand(
     if name.is_some() {
         return (name, paths);
     }
-    let Some(path) = paths.first() else {
+    let Some(candidate) = paths.first().and_then(|path| overlay_operand(ctx, path)) else {
         return (None, paths);
     };
-    let Some(candidate) = path.to_str() else {
-        return (None, paths);
-    };
+    paths.remove(0);
+    (Some(candidate), paths)
+}
+
+/// Let every operand that names an overlay select it, as `over commit` does.
+///
+/// Each operand is judged on its own, so overlay names and paths can be mixed freely. An
+/// overlay wins over a path of the same name; `./name` or an absolute path forces the path
+/// reading. Repeated names select their overlay once.
+pub(super) fn split_overlay_operands(
+    ctx: &exec::Context,
+    paths: Vec<PathBuf>,
+) -> (Vec<String>, Vec<PathBuf>) {
+    let mut names: Vec<String> = Vec::new();
+    let mut remaining = Vec::new();
+    for path in paths {
+        match overlay_operand(ctx, &path) {
+            Some(name) => {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            None => remaining.push(path),
+        }
+    }
+    (names, remaining)
+}
+
+/// The overlay an operand names, if any. Only the name is probed, so path inference stays bounded.
+fn overlay_operand(ctx: &exec::Context, path: &Path) -> Option<String> {
+    let candidate = path.to_str()?;
     // Only bare relative names can be overlays; anything else is spelled as a path.
     if candidate.starts_with("./")
         || !path
             .components()
             .all(|part| matches!(part, std::path::Component::Normal(_)))
     {
-        return (None, paths);
+        return None;
     }
     let directory = ctx.repository.root.join(path);
-    if crate::overlays::EXTENSIONS
+    (crate::overlays::EXTENSIONS
         .iter()
         .any(|ext| directory.join(format!("over.{ext}")).is_file())
-        || ctx.repository.declared_overlay_dirs().contains(&directory)
-    {
-        let candidate = candidate.to_owned();
-        paths.remove(0);
-        return (Some(candidate), paths);
-    }
-    (None, paths)
+        || ctx.repository.declared_overlay_dirs().contains(&directory))
+    .then(|| candidate.to_owned())
 }
 
 /// Resolve single-overlay commands, asking for deliberate selection when necessary.

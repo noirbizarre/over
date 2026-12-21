@@ -467,7 +467,6 @@ mod tests {
     #[rstest]
     #[case("add")]
     #[case("apply")]
-    #[case("commit")]
     #[case("diff")]
     #[case("doctor")]
     #[case("lint")]
