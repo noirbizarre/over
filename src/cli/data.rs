@@ -32,7 +32,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let explicit = args.name.clone();
     let selection_ctx = ctx.clone();
     let selected = tokio::task::spawn_blocking(move || {
-        crate::selection::select(&selection_ctx, explicit.as_deref(), &[], true)
+        crate::selection::select(
+            &selection_ctx,
+            explicit.as_deref(),
+            &[],
+            crate::selection::HostFallback::WhenAbsent,
+        )
     })
     .await??;
     let data = ctx.prepare_rendering(&selected)?.data_context()?;

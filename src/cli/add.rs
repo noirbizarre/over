@@ -23,7 +23,10 @@ pub struct Params {
         help = "Declare crypt policy and stage encrypted content"
     )]
     crypt: bool,
-    #[arg(required = true, help = "Files, directories, or glob patterns to add")]
+    #[arg(
+        required_unless_present = "patch",
+        help = "Files, directories, or glob patterns to add (optional with --patch)"
+    )]
     files: Vec<String>,
 
     #[arg(
@@ -96,7 +99,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         tracing::debug!(?overlay, chosen, "resolved overlay");
     }
     let mut ctx = ctx;
-    // Naming or picking an overlay authorizes it to acquire paths in a shared checkout.
+    // Naming or picking an overlay also lets added directories acquire their unowned files.
     std::sync::Arc::make_mut(&mut ctx).acquire_checkout_paths = chosen;
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let routing = overlay.resolve_mappings(&ctx)?;

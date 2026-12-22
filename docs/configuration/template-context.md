@@ -243,7 +243,7 @@ invocation state, rather than descriptor metadata.
 | `no_uses` | Boolean | `false` | Skip operational dependency application |
 | `install` | Boolean | `true` | Enable root install phases |
 | `root` | Path string | `"/home/alice"` | Execution target root, not necessarily detected user home |
-| `acquire_checkout_paths` | Boolean | `false` | Explicit selection permits acquiring unowned shared-checkout paths |
+| `acquire_checkout_paths` | Boolean | `false` | A named or picked overlay permits added directories to acquire unowned shared-checkout files |
 
 ## Over filters
 

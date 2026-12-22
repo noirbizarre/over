@@ -413,3 +413,50 @@ fn terminal_whole_file_choices_stage_binary_changes_and_deletions(#[case] binary
     }
     assert_eq!(fs::read(fixture.source.join("ov/file")).unwrap(), original);
 }
+
+#[test]
+fn patch_mode_without_files_offers_every_tracked_change_and_no_untracked_file() {
+    let fixture = Fixture::with_paths(false, &["nested/other", "removed", "untouched"]);
+    fixture.changed();
+    fs::write(fixture.target.join("nested/other"), "nested change\n").unwrap();
+    fs::remove_file(fixture.target.join("removed")).unwrap();
+    fs::write(fixture.target.join("untracked"), "never offered\n").unwrap();
+    // Run from a subdirectory: the whole overlay is offered, not only what lies below it.
+    let output = checked(
+        fixture
+            .command()
+            .current_dir(fixture.target.join("nested"))
+            .args(["add", "-p", "--dry-run", "--target"])
+            .arg(&fixture.target)
+            .output()
+            .unwrap(),
+    );
+    let text = String::from_utf8_lossy(&output.stderr);
+    for offered in ["+accepted", "+nested change", "removed"] {
+        assert!(text.contains(offered), "missing {offered}: {text}");
+    }
+    assert!(!text.contains("never offered"), "{text}");
+    assert!(!text.contains("untouched"), "{text}");
+}
+
+#[test]
+fn patch_mode_without_files_says_when_nothing_changed() {
+    let fixture = Fixture::new();
+    let output = checked(
+        fixture
+            .command()
+            .args(["add", "-p", "--overlay", "ov", "--target"])
+            .arg(&fixture.target)
+            .output()
+            .unwrap(),
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("No changes to stage"));
+}
+
+#[test]
+fn add_without_files_and_without_patch_is_still_a_usage_error() {
+    let fixture = Fixture::new();
+    let output = fixture.command().arg("add").output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("<FILES>"));
+    assert!(!output.status.success());
+}

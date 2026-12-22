@@ -88,7 +88,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     // Build execution context with the overlay's target as root
     let ctx = Context::builder()
-        // Naming or picking an overlay authorizes it to acquire paths in a shared checkout.
+        // Naming or picking an overlay also lets added directories acquire their unowned files.
         .acquire_checkout_paths(chosen)
         .dry_run(args.dry_run)
         .debug(cli.debug)

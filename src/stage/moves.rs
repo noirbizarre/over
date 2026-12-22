@@ -202,8 +202,7 @@ pub(crate) fn run_blocking(
         );
     }
 
-    // A destination that is not owned yet is acquired, which `over add` only allows when the
-    // overlay was named or picked.
+    // A destination that is not owned yet is acquired, as `over add` does for a named file.
     let destinations: Vec<_> = renames.iter().map(|rename| rename.to.clone()).collect();
     acquire_paths(
         ctx,

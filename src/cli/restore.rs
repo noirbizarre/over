@@ -174,7 +174,7 @@ fn resolved(ctx: &Ctx, overlay: &Overlay) -> Result<Ctx> {
 }
 
 fn select(ctx: Ctx, name: Option<&str>, paths: &[PathBuf]) -> Result<(Ctx, Overlay)> {
-    let overlay = super::selection::select(&ctx, name, paths, false)?;
+    let overlay = super::selection::select(&ctx, name, paths)?;
     Ok((resolved(&ctx, &overlay)?, overlay))
 }
 

@@ -3,10 +3,10 @@
 Add files or directories to an overlay.
 
 ```text
-Usage: over add [OPTIONS] <FILES>...
+Usage: over add [OPTIONS] [FILES]...
 
 Arguments:
-  <FILES>...  Files, directories, or glob patterns to add
+  [FILES]...  Files, directories, or glob patterns to add (optional with --patch)
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
@@ -22,8 +22,9 @@ Options:
   -h, --help               Print help
 ```
 
-Without `--overlay`, [infer from the input paths](../usage/selection.md). Managed siblings
-can identify an overlay for a new symlink-managed file. Missing context or equally
+Without `--overlay`, [infer from the input paths](../usage/selection.md), then from the
+current directory when the paths leave a tie. Managed siblings
+can identify an overlay for a new file. Missing context or equally
 strong overlay candidates can offer interactive selection with terminal stdin and
 stderr; otherwise select an overlay explicitly. Conflicting operand ownership and
 ambiguous mappings within an overlay remain errors. `host_overlay` does not select
@@ -69,9 +70,9 @@ files. A directory selection includes tracked deletions beneath it; a
 missing literal path can select a deleted tracked file.
 
 Fresh virtual checkouts share directories and own individual projected files.
-Acquiring a new destination file requires `--overlay NAME`, even when neighboring
-files identify an application. Recursive selections stage known owned files and,
-with an explicit overlay, acquire eligible unowned files. They skip files owned by
+Naming a new destination file acquires it for the selected overlay, whether that
+overlay was inferred, named, or picked. Recursive selections stage known owned files
+and, only with a named or picked overlay, acquire eligible unowned files. They skip files owned by
 other overlays; directly naming another owner's file fails. New files remain ordinary
 files and are staged at their canonical source paths, including with `--crypt`.
 Unstaging or resetting an acquired file does not release its ownership. Unapply
@@ -152,7 +153,13 @@ Use `--patch` (`-p`) to stage selected changes instead of entire files:
 ```sh
 over add -p --overlay workspace/client /etc/client/config.toml
 over add --patch --overlay workspace/client /etc/client/
+over add -p
 ```
+
+Without files, patch mode offers every modified or deleted tracked file of the
+overlay, wherever you are in it. The overlay is inferred from the current
+directory, or chosen interactively. As with `git add -p`, new files are not
+offered: name them to stage them.
 
 Each text hunk includes surrounding context. Choose **Accept** to stage it
 or **Skip** to leave it unstaged. **Finish** applies the accepted choices and
@@ -181,7 +188,7 @@ not supported in patch mode.
 
 Patch mode only stages virtual-checkout paths owned by the selected overlay.
 Directory selections skip other materializations; explicitly selecting an
-unmanaged file requires explicit overlay selection to acquire it. No files are moved
+unmanaged file acquires it. No files are moved
 or replaced with symlinks. Explicit acquisition reserves ownership even if a later
 patch session is cancelled; cancelling changes no staged snapshots.
 `--force` does not accept choices automatically. Interactive selection needs

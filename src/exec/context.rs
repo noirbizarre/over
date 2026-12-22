@@ -161,7 +161,8 @@ pub struct Context {
 
     pub overlay: Option<Overlay>,
 
-    /// Only explicit selection may acquire unowned files in a shared checkout target.
+    /// Whether adding a directory may acquire unowned files in a shared checkout target: only
+    /// a named or picked overlay may. A file named on the command line is always acquirable.
     pub acquire_checkout_paths: bool,
 
     /// Facts about the current machine, available to all templates.

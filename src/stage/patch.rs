@@ -42,6 +42,8 @@ struct Prepared {
 }
 
 /// The injected selector keeps tests and future restore callers independent of a TTY.
+///
+/// Without `selections`, every modified or deleted tracked file of the overlay is offered.
 pub(crate) fn run(
     ctx: &Ctx,
     overlay: &Overlay,
@@ -136,9 +138,10 @@ fn run_with(
     let mut repositories: BTreeMap<PathBuf, Prepared> = BTreeMap::new();
     let mut checked = BTreeSet::new();
     for entry in &entries {
-        if !selections
-            .iter()
-            .any(|path| super::owns(entry, path) || entry.target.starts_with(path))
+        if !selections.is_empty()
+            && !selections
+                .iter()
+                .any(|path| super::owns(entry, path) || entry.target.starts_with(path))
         {
             continue;
         }
@@ -186,6 +189,20 @@ fn run_with(
             &prepared.before,
             &prepared.after,
         )?);
+    }
+    if selections.is_empty()
+        && repositories.values().all(|prepared| {
+            prepared
+                .session
+                .as_ref()
+                .is_none_or(|session| session.units.is_empty())
+        })
+    {
+        // Silence after a bare `add -p` would not say whether anything was looked at.
+        crate::ui::info(format!(
+            "No changes to stage in overlay {}",
+            crate::ui::style::overlay(&overlay.name)
+        ));
     }
     let mut finished = false;
     for prepared in repositories.values_mut() {
@@ -357,7 +374,10 @@ fn prepare_entry(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    if entry.target.exists() {
+    // Without operands only tracked files matter, so the target (often the whole home
+    // directory) is never walked.
+    let all = selections.is_empty();
+    if !all && entry.target.exists() {
         for item in walkdir::WalkDir::new(&entry.target)
             .min_depth(1)
             .into_iter()
@@ -402,12 +422,15 @@ fn prepare_entry(
             || protected
                 .iter()
                 .any(|boundary| target.starts_with(boundary))
-            || !selections.iter().any(|path| target.starts_with(path))
+            || (!all && !selections.iter().any(|path| target.starts_with(path)))
         {
             continue;
         }
         let path = managed.join(&relative);
-        checked.insert(target.clone());
+        // As with `git add -p`, a file Git does not track is only offered when named.
+        if all && index.get_path(&path, 0).is_none() {
+            continue;
+        }
         git::ensure_supported_path(&head, index, &path)?;
         // Structural replacements cannot be chosen independently without risking
         // removal of descendants; leave those to ordinary full-file staging.
@@ -425,10 +448,24 @@ fn prepare_entry(
         if let Some(old) = old {
             prepared.before.insert(path.clone(), old);
         }
-        if let Some((content, mode)) = target_content(&entry.target, &relative, &entry.access)? {
-            let canonical =
-                canonical_entry(repo, &prepared.scratch, &path, &content, mode, &[old])?;
-            prepared.after.insert(path, canonical);
+        let new = match target_content(&entry.target, &relative, &entry.access)? {
+            Some((content, mode)) => Some(canonical_entry(
+                repo,
+                &prepared.scratch,
+                &path,
+                &content,
+                mode,
+                &[old],
+            )?),
+            None => None,
+        };
+        // Staging preflight covers only what could be staged: an unrelated source edit to
+        // an unchanged file must not block a run that names nothing.
+        if !all || old != new {
+            checked.insert(target);
+        }
+        if let Some(new) = new {
+            prepared.after.insert(path, new);
         }
     }
     Ok(())

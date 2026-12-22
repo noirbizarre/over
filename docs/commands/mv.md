@@ -77,7 +77,8 @@ staged diff.
 - More than one file would be moved to the same destination.
 
 As with `over add`, a destination that the overlay does not own yet, in a directory
-shared with other overlays, is acquired by the move. This requires `--overlay NAME`.
+shared with other overlays, is acquired by the move. Moving onto a directory only
+acquires unowned files with `--overlay NAME` or a picked overlay.
 The old path keeps its ownership until the rename is committed. See
 [Virtual checkout staging](add.md#virtual-checkout-staging).
 

@@ -71,6 +71,35 @@ impl std::fmt::Display for SelectionRequired {
 
 impl std::error::Error for SelectionRequired {}
 
+impl SelectionRequired {
+    /// The form of a tie that no caller settled: the picker recognizes the candidates and
+    /// `log` recognizes the ambiguity.
+    fn into_error(self) -> anyhow::Error {
+        let message = self.message.clone();
+        anyhow::Error::new(self).context(AmbiguousSelection(message))
+    }
+}
+
+/// What the evidence says about which overlay is meant. Finding it is shared by every
+/// command; what to do without an obvious one is each command's own decision.
+pub(crate) enum Found {
+    Obvious(Box<InferredOverlay>),
+    /// Equally strong candidates, which the user or the host overlay may choose between.
+    Tie(SelectionRequired),
+    Nothing,
+}
+
+impl Found {
+    /// For callers with no way of their own to settle a tie.
+    fn settled(self) -> Result<Option<InferredOverlay>> {
+        match self {
+            Self::Obvious(found) => Ok(Some(*found)),
+            Self::Tie(tie) => Err(tie.into_error()),
+            Self::Nothing => Ok(None),
+        }
+    }
+}
+
 pub(crate) fn missing(message: impl Into<String>) -> anyhow::Error {
     SelectionRequired {
         candidates: Vec::new(),
@@ -80,23 +109,6 @@ pub(crate) fn missing(message: impl Into<String>) -> anyhow::Error {
         message: message.into(),
     }
     .into()
-}
-
-fn ambiguous(
-    message: String,
-    candidates: BTreeSet<String>,
-    absolute_paths: bool,
-    from_context: bool,
-    skipped: Vec<String>,
-) -> anyhow::Error {
-    anyhow::Error::new(SelectionRequired {
-        candidates: candidates.into_iter().collect(),
-        absolute_paths,
-        from_context,
-        skipped,
-        message: message.clone(),
-    })
-    .context(AmbiguousSelection(message))
 }
 
 fn compatible_candidates(constraints: &[BTreeSet<String>]) -> BTreeSet<String> {
@@ -113,38 +125,83 @@ fn compatible_candidates(constraints: &[BTreeSet<String>]) -> BTreeSet<String> {
 
 /// Infer from paths (or captured cwd when empty). Ambiguity is never absence.
 pub fn infer_selection(ctx: &Context, paths: &[PathBuf]) -> Result<Option<InferredOverlay>> {
-    infer_selection_with_exclusions(ctx, paths, None, &mut false, false, true)
+    find_overlay(ctx, paths, None, &mut false, false, true)?.settled()
 }
 
 pub(crate) fn infer_reporting_path(ctx: &Context, path: &Path) -> Result<Option<Overlay>> {
     Ok(
-        infer_selection_with_exclusions(
-            ctx,
-            &[path.to_path_buf()],
-            None,
-            &mut false,
-            false,
-            false,
-        )?
-        .map(|selection| selection.overlay),
-    )
-}
-
-pub(crate) fn infer_history(ctx: &Context) -> Result<Option<Overlay>> {
-    Ok(
-        infer_selection_with_exclusions(ctx, &[], None, &mut false, true, true)?
+        find_overlay(ctx, &[path.to_path_buf()], None, &mut false, false, false)?
+            .settled()?
             .map(|selection| selection.overlay),
     )
 }
 
-fn infer_selection_with_exclusions(
+pub(crate) fn infer_history(ctx: &Context) -> Result<Option<Overlay>> {
+    Ok(find_overlay(ctx, &[], None, &mut false, true, true)?
+        .settled()?
+        .map(|selection| selection.overlay))
+}
+
+/// The one way to find the obvious overlay: what the named paths say and, when they end in a
+/// tie, what the working directory says about the tied candidates.
+fn find_overlay(
+    ctx: &Context,
+    paths: &[PathBuf],
+    exclusions: Option<&mut Exclusions>,
+    excluded_context: &mut bool,
+    history: bool,
+    association: bool,
+) -> Result<Found> {
+    let found = search_evidence(
+        ctx,
+        paths,
+        exclusions,
+        excluded_context,
+        history,
+        association,
+    )?;
+    let tie = match found {
+        Found::Tie(tie) if !paths.is_empty() => tie,
+        other => return Ok(other),
+    };
+    let current = match search_evidence(ctx, &[], None, &mut false, history, association) {
+        Ok(Found::Obvious(current)) if tie.candidates.contains(&current.overlay.name) => current,
+        Ok(_) => return Ok(Found::Tie(tie)),
+        Err(error) => {
+            // Only a tie-breaker: an unusable working directory must not replace the choice.
+            tracing::debug!(%error, "working directory cannot break the overlay tie");
+            return Ok(Found::Tie(tie));
+        }
+    };
+    let overlay = current.overlay;
+    let own_ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
+    let routing = overlay.resolve_mappings(&own_ctx)?;
+    let mut resolved = Vec::new();
+    for path in paths {
+        let path = ctx.absolute_path(path)?;
+        match routing.reverse(&path)? {
+            ReverseResolution::Unique(found) => resolved.push((path, found)),
+            // Choosing an identity cannot disambiguate two source paths within it.
+            ReverseResolution::Ambiguous(_) => {
+                routing.logical_path_for(&path)?;
+            }
+            ReverseResolution::Absent => {}
+        }
+    }
+    Ok(Found::Obvious(Box::new(InferredOverlay {
+        overlay,
+        paths: resolved,
+    })))
+}
+
+fn search_evidence(
     ctx: &Context,
     paths: &[PathBuf],
     mut exclusions: Option<&mut Exclusions>,
     excluded_context: &mut bool,
     history: bool,
     association: bool,
-) -> Result<Option<InferredOverlay>> {
+) -> Result<Found> {
     let from_context = paths.is_empty();
     let paths = if paths.is_empty() {
         vec![ctx.absolute_path(Path::new("."))?]
@@ -167,7 +224,7 @@ fn infer_selection_with_exclusions(
                 && policy.excludes(&ctx.repository.canonical_name(&name)?)
             {
                 *excluded_context = true;
-                return Ok(None);
+                return Ok(Found::Nothing);
             }
             let overlay = ctx.repository.get(&name).with_context(|| {
                 format!("over.overlay references unavailable overlay {}; specify an overlay explicitly or fix the repository config", crate::ui::style::overlay(&name).for_stderr())
@@ -215,7 +272,7 @@ fn infer_selection_with_exclusions(
             {
                 // Authoritative excluded context must never activate host fallback.
                 *excluded_context = true;
-                return Ok(None);
+                return Ok(Found::Nothing);
             }
             let overlay = (|| -> Result<_> {
                 let overlay = ctx.repository.get(&name)?;
@@ -436,15 +493,21 @@ fn infer_selection_with_exclusions(
                     .into()
             )
         );
-        return Err(ambiguous(message, candidates, false, from_context, skipped));
+        return Ok(Found::Tie(SelectionRequired {
+            candidates: candidates.into_iter().collect(),
+            absolute_paths: false,
+            from_context,
+            skipped,
+            message,
+        }));
     }
-    Ok(selected
-        .into_values()
-        .next()
-        .map(|overlay| InferredOverlay {
+    Ok(match selected.into_values().next() {
+        Some(overlay) => Found::Obvious(Box::new(InferredOverlay {
             overlay,
             paths: resolved_paths,
-        }))
+        })),
+        None => Found::Nothing,
+    })
 }
 
 pub fn infer(ctx: &Context, paths: &[PathBuf]) -> Result<Option<Overlay>> {
@@ -467,6 +530,10 @@ fn is_sibling(entry: &DesiredEntry, path: &Path) -> Result<bool> {
     } else {
         path.parent().unwrap_or(path)
     };
+    // A shared checkout is one entry for many files, so its neighbors are its projected files.
+    if has_projected_neighbor(entry, path, directory)? {
+        return Ok(true);
+    }
     // Check the deployment namespace before resolving possibly-broken directory links.
     Ok(
         (entry.target.parent() == Some(directory) && entry.target != path)
@@ -474,6 +541,33 @@ fn is_sibling(entry: &DesiredEntry, path: &Path) -> Result<bool> {
                 == Some(mapping::physical(directory)?.as_path())
                 && mapping::location(&entry.target)? != mapping::location(path)?),
     )
+}
+
+fn has_projected_neighbor(entry: &DesiredEntry, path: &Path, directory: &Path) -> Result<bool> {
+    let MaterializationIntent::ScopedVirtualCheckout(scope) = &entry.intent else {
+        return Ok(false);
+    };
+    // Without a projection the checkout owns every file, which ownership already covers.
+    let Some(projection) = &scope.projection else {
+        return Ok(false);
+    };
+    let relative = match directory.strip_prefix(&entry.target) {
+        Ok(relative) => relative.to_path_buf(),
+        Err(_) => {
+            match mapping::physical(directory)?.strip_prefix(mapping::physical(&entry.target)?) {
+                Ok(relative) => relative.to_path_buf(),
+                Err(_) => return Ok(false),
+            }
+        }
+    };
+    Ok(projection
+        .range(relative.clone()..)
+        .take_while(|leaf| leaf.starts_with(&relative))
+        .any(|leaf| {
+            leaf.parent() == Some(relative.as_path())
+                && entry.target.join(leaf) != path
+                && scope.owns_target(leaf)
+        }))
 }
 
 fn owns_path(entry: &DesiredEntry, path: &Path) -> Result<bool> {
@@ -664,13 +758,14 @@ pub(crate) fn select_commit(
     // Source context remains authoritative even when another overlay targets that directory.
     let names = if sources.is_empty() { targets } else { sources };
     if names.len() > 1 {
-        return Err(ambiguous(
-            "ambiguous overlay; name the overlay to commit".into(),
-            names,
-            false,
-            false,
-            Vec::new(),
-        ));
+        return Err(SelectionRequired {
+            candidates: names.into_iter().collect(),
+            absolute_paths: false,
+            from_context: false,
+            skipped: Vec::new(),
+            message: "ambiguous overlay; name the overlay to commit".into(),
+        }
+        .into_error());
     }
     if let Some(name) = names.into_iter().next() {
         return ctx.repository.get(&name).map(contextual);
@@ -713,28 +808,25 @@ fn finish_commit_groups(
         .collect()
 }
 
-/// Select explicitly, then contextually, then optionally by host context.
+/// Select explicitly, then by the obvious overlay, then as far as `host` allows.
 pub fn select(
     ctx: &Context,
     name: Option<&str>,
     paths: &[PathBuf],
-    use_host: bool,
+    host: HostFallback,
 ) -> Result<Overlay> {
     if let Some(name) = name {
         return ctx.repository.get(name);
     }
-    if let Some(overlay) = infer(ctx, paths)? {
-        return Ok(overlay);
-    }
-    if use_host && let Some(overlay) = ctx.repository.host_overlay(ctx)? {
+    if let Some(overlay) = infer_with_host_for(ctx, paths, host)? {
         return Ok(overlay);
     }
     Err(missing(format!(
         "cannot infer an overlay; provide NAME or --overlay NAME explicitly{}",
-        if use_host {
-            " or configure host_overlay"
-        } else {
+        if matches!(host, HostFallback::Never) {
             ""
+        } else {
+            " or configure host_overlay"
         }
     )))
 }
@@ -746,7 +838,7 @@ pub fn infer_or_host(ctx: &Context) -> Result<Option<Overlay>> {
 
 /// When the configured host overlay may stand in for an overlay that inference did not settle.
 #[derive(Clone, Copy)]
-pub(crate) enum HostFallback {
+pub enum HostFallback {
     Never,
     /// Commands that change files may only use the host when nothing matched: a guess between
     /// several matching overlays could apply or synchronize the wrong one.
@@ -760,31 +852,34 @@ pub(crate) enum HostFallback {
 /// differ only in that policy (and in their own opt-in), so the rule cannot drift between
 /// commands, as it did when each wrote its own copy.
 pub(crate) fn infer_with_host(ctx: &Context, host: HostFallback) -> Result<Option<Overlay>> {
-    match infer(ctx, &[]) {
-        Ok(Some(overlay)) => Ok(Some(overlay)),
-        Ok(None) if !matches!(host, HostFallback::Never) => ctx.repository.host_overlay(ctx),
-        Ok(None) => Ok(None),
-        Err(error)
-            if matches!(host, HostFallback::WhenAbsentOrAmbiguous)
-                && error.is::<AmbiguousSelection>()
-                && error
-                    .downcast_ref::<SelectionRequired>()
-                    .is_some_and(|selection| !selection.candidates.is_empty()) =>
-        {
+    infer_with_host_for(ctx, &[], host)
+}
+
+fn infer_with_host_for(
+    ctx: &Context,
+    paths: &[PathBuf],
+    host: HostFallback,
+) -> Result<Option<Overlay>> {
+    match find_overlay(ctx, paths, None, &mut false, false, true)? {
+        Found::Obvious(found) => Ok(Some(found.overlay)),
+        Found::Nothing if !matches!(host, HostFallback::Never) => ctx.repository.host_overlay(ctx),
+        Found::Nothing => Ok(None),
+        Found::Tie(tie) => {
             // A host can choose an overlay identity, but cannot repair ambiguous source mappings.
-            match ctx.repository.host_overlay(ctx)? {
-                Some(overlay) => Ok(Some(overlay)),
-                // Without a host the ambiguity stands, so the picker can still ask.
-                None => Err(error),
+            if matches!(host, HostFallback::WhenAbsentOrAmbiguous)
+                && let Some(overlay) = ctx.repository.host_overlay(ctx)?
+            {
+                return Ok(Some(overlay));
             }
+            // Without a host the ambiguity stands, so the picker can still ask.
+            Err(tie.into_error())
         }
-        Err(error) => Err(error),
     }
 }
 
 /// Select a mutation target without turning machine identity into deployment intent.
 pub fn select_context(ctx: &Context, name: Option<&str>, paths: &[PathBuf]) -> Result<Overlay> {
-    select(ctx, name, paths, false)
+    select(ctx, name, paths, HostFallback::Never)
 }
 
 fn apply_host_policy(ctx: &Context) -> Result<HostFallback> {
@@ -814,14 +909,16 @@ pub(crate) fn select_apply_with_exclusions(
     exclusions: &mut Exclusions,
 ) -> Result<Option<Overlay>> {
     let mut excluded_context = false;
-    if let Some(selection) = infer_selection_with_exclusions(
+    if let Some(selection) = find_overlay(
         ctx,
         &[],
         Some(exclusions),
         &mut excluded_context,
         false,
         true,
-    )? {
+    )?
+    .settled()?
+    {
         return Ok(Some(selection.overlay));
     }
     if excluded_context {

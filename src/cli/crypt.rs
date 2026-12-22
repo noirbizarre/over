@@ -270,7 +270,7 @@ pub fn policy_inputs(
         .repository(crate::overlays::Repository::new(home.to_path_buf()))
         .root(dirs::home_dir().ok_or_else(|| anyhow::anyhow!("home directory unavailable"))?)
         .build();
-    let overlay = super::selection::select(&ctx, None, &paths, false)?;
+    let overlay = super::selection::select(&ctx, None, &paths)?;
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let routing = overlay.resolve_mappings(&ctx)?;
     let mut inputs = std::collections::BTreeMap::new();
