@@ -184,7 +184,7 @@ impl Scratch {
     }
 }
 
-const ROUTING_VARIABLES: [&str; 7] = [
+pub(super) const ROUTING_VARIABLES: [&str; 7] = [
     "GIT_DIR",
     "GIT_COMMON_DIR",
     "GIT_WORK_TREE",

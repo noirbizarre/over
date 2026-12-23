@@ -185,7 +185,8 @@ fn run_with(
             "source index changed while preparing; rerun over add --patch"
         );
         prepared.session = Some(Session::prepare(
-            &prepared.scratch.repo,
+            &prepared.scratch,
+            prepared.repo.workdir().context("source has no worktree")?,
             &prepared.before,
             &prepared.after,
         )?);
@@ -474,6 +475,7 @@ fn prepare_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions::git::patch::Kind;
     use crate::exec::Context;
     use crate::overlays::Repository as Overlays;
 
@@ -916,7 +918,7 @@ mod tests {
         fs::write(fixture.target.join("new"), "new content\n").unwrap();
         fixture
             .run(|unit, _| {
-                assert!(unit.description.contains("Add file"));
+                assert_eq!(unit.kind, Kind::Addition);
                 Ok(Decision::Accept)
             })
             .unwrap();
@@ -934,7 +936,7 @@ mod tests {
         fs::write(fixture.target.join("file"), "owned\n").unwrap();
         fixture
             .run(|unit, _| {
-                assert_eq!(unit.path, Path::new("ov/file"));
+                assert!(String::from_utf8_lossy(&unit.header).contains("b/ov/file"));
                 Ok(Decision::Accept)
             })
             .unwrap();
@@ -995,7 +997,7 @@ mod tests {
         fs::write(fixture.target.join("file"), "changed\n").unwrap();
         fixture
             .run(|unit, _| {
-                assert!(!unit.description.contains("Mode"));
+                assert_ne!(unit.kind, Kind::Mode);
                 Ok(Decision::Accept)
             })
             .unwrap();
