@@ -7,6 +7,7 @@ use crate::actions::partial::discover_partials_selected;
 use crate::actions::symlink::{LinkType, discover_symlinks_selected};
 use crate::overlays::Overlay;
 use crate::ui::rich::{Rich, Span, config_key, rich};
+use crate::ui::style;
 
 use super::Diagnostic;
 
@@ -45,6 +46,20 @@ pub fn check_overlay_selected(
 }
 
 // ── uses checks ──────────────────────────────────────────────────────────
+
+/// Selection ignores such a target from the source repository, so it needs reporting.
+pub(super) fn target_in_source_repository(overlay: &str, target: &std::path::Path) -> Diagnostic {
+    let path = target.display();
+    Diagnostic::warning(
+        overlay,
+        format!("target \"{path}\" is inside the source repository"),
+    )
+    .with_hint("move the target outside the source repository")
+    .with_human_message(format!(
+        "target {} is inside the source repository",
+        style::path(target.display())
+    ))
+}
 
 fn check_uses(overlay: &Overlay) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();

@@ -26,6 +26,13 @@ Most commands check evidence in this order, stopping at the first matching tier
    by rules are excluded. A unique match preserves the target rule and source
    directory correspondence, including the remaining relative suffix.
 
+Targets never match inside the source repository (the configured Over home), so
+tiers 3 to 5 are skipped there. Only Git association and source context select an
+overlay; anywhere else in the source repository counts as no matching context. An
+overlay whose target or rule target is inside the source repository is ignored
+there with a warning, and [`lint`](../commands/lint.md) and
+[`doctor`](../commands/doctor.md) report it too.
+
 The first matching tier must identify one overlay. Single-overlay commands can
 ask you to choose among equally strong candidates in an interactive terminal;
 a deeper target never breaks a tie automatically. When the paths you named end in
