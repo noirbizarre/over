@@ -90,7 +90,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     })
     .await??;
     let mut ctx = ctx;
-    // Naming or picking an overlay authorizes it to acquire the destination in a shared checkout.
+    // Naming or picking an overlay also lets a directory destination acquire unowned files.
     std::sync::Arc::make_mut(&mut ctx).acquire_checkout_paths = chosen;
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
 

@@ -17,8 +17,8 @@ Most commands check evidence in this order, stopping at the first matching tier
 3. **Destination ownership:** the path belongs to one of its managed destinations.
    Checkout ownership respects exclusions;
    directory scaffolding and dependency consumers are not additional owners.
-4. **Immediate siblings:** a file's parent contains managed entries from an
-   overlay. For a directory or the current working directory, Over examines
+4. **Immediate siblings:** a file's parent contains managed entries or
+   checked-out files from an overlay. For a directory or the current working directory, Over examines
    immediate managed children. Configured entries count even before application
    or after deletion. Over does not search recursively or climb parent directories.
 5. **Target containment:** the path lies inside an overlay's resolved target or
@@ -28,7 +28,9 @@ Most commands check evidence in this order, stopping at the first matching tier
 
 The first matching tier must identify one overlay. Single-overlay commands can
 ask you to choose among equally strong candidates in an interactive terminal;
-a deeper target never breaks a tie automatically. `status` / `show` and `diff`
+a deeper target never breaks a tie automatically. When the paths you named end in
+a tie, the current directory breaks it, only in favor of one of the tied
+candidates. `status` / `show` and `diff`
 use the configured host on an overlay-identity tie, as described below. Otherwise,
 without prompting, the error lists the candidates and asks for an explicit overlay.
 Conflicting Git association values and stale associations require correction

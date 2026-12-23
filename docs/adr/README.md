@@ -68,3 +68,4 @@ semantics, use the [configuration reference](../configuration.md) and
 | [036](036-a-checkout-follows-an-overlay-renamed-in-its-source-repository.md) | A checkout follows an overlay renamed in its source repository |
 | [037](037-a-merge-records-the-files-the-user-still-has-to-settle.md) | A merge records the files the user still has to settle |
 | [038](038-sync-runs-pre-sync-and-post-sync-hooks-around-the-source-remote-steps.md) | Sync runs pre-sync and post-sync hooks around the source remote steps |
+| [039](039-one-overlay-inference-and-a-named-file-can-be-acquired.md) | One overlay inference for every command, and a named file can be acquired |

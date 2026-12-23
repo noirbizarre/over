@@ -180,7 +180,7 @@ fn overlay_operand(ctx: &exec::Context, path: &Path) -> Option<String> {
 
 /// Resolve single-overlay commands, asking for deliberate selection when necessary.
 pub fn select_overlay(ctx: &exec::Context, name: Option<&str>) -> Result<Overlay> {
-    super::selection::select(ctx, name, &[], false)
+    super::selection::select(ctx, name, &[])
 }
 
 /// Re-run a cwd-sensitive test alone, including when libtest runs tests in parallel.

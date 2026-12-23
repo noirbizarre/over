@@ -342,9 +342,14 @@ fn same_tier_candidates_are_ambiguous_even_with_a_configured_default(
         .child("repo/over.toml")
         .write_str("host_overlay = 'one'")
         .unwrap();
-    let error = selection::select(&fixture.ctx, None, &[fixture.path(path)], true)
-        .unwrap_err()
-        .to_string();
+    let error = selection::select(
+        &fixture.ctx,
+        None,
+        &[fixture.path(path)],
+        selection::HostFallback::WhenAbsent,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("ambiguous overlay"), "{error}");
     assert!(error.contains("one, two"), "{error}");
 }
@@ -354,9 +359,14 @@ fn an_unrelated_single_overlay_is_not_an_implicit_default() {
     let fixture = Fixture::new();
     fixture.overlay("one", "target = '~'");
     assert_eq!(fixture.infer(&["outside"]).unwrap(), None);
-    let error = selection::select(&fixture.ctx, None, &[fixture.path("outside")], false)
-        .unwrap_err()
-        .to_string();
+    let error = selection::select(
+        &fixture.ctx,
+        None,
+        &[fixture.path("outside")],
+        selection::HostFallback::Never,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("cannot infer an overlay"));
     assert!(error.contains("--overlay NAME"));
 }
@@ -374,7 +384,13 @@ fn contextual_selection_precedes_default_without_importing_the_defaults_local_da
         .child("repo/over.toml")
         .write_str("host_overlay = 'two'")
         .unwrap();
-    let overlay = selection::select(&fixture.ctx, None, &[fixture.path("home/one")], true).unwrap();
+    let overlay = selection::select(
+        &fixture.ctx,
+        None,
+        &[fixture.path("home/one")],
+        selection::HostFallback::WhenAbsent,
+    )
+    .unwrap();
     assert_eq!(overlay.name, "one");
     let ctx = fixture.ctx.with_overlay(overlay).resolve_data().unwrap();
     let data = serde_json::to_value(&ctx.data).unwrap();
@@ -385,9 +401,14 @@ fn contextual_selection_precedes_default_without_importing_the_defaults_local_da
         serde_json::json!(true)
     );
     assert_eq!(
-        selection::select(&fixture.ctx, None, &[fixture.path("outside")], true)
-            .unwrap()
-            .name,
+        selection::select(
+            &fixture.ctx,
+            None,
+            &[fixture.path("outside")],
+            selection::HostFallback::WhenAbsent
+        )
+        .unwrap()
+        .name,
         "two"
     );
 }
@@ -487,7 +508,7 @@ fn overlapping_target_rules_in_one_overlay_do_not_guess_a_source() {
         &fixture.ctx,
         None,
         &[fixture.path("repo/mapped/nested/new")],
-        true,
+        selection::HostFallback::WhenAbsent,
     )
     .unwrap_err();
     assert!(
@@ -594,7 +615,7 @@ fn stale_git_associations_fail_but_explicit_arguments_bypass_them() {
             &fixture.ctx,
             Some("one"),
             &[fixture.path("outside/project")],
-            false
+            selection::HostFallback::Never
         )
         .unwrap()
         .name,
@@ -672,9 +693,14 @@ fn broken_source_context_reports_its_configuration_instead_of_falling_back() {
         .child("repo/over.toml")
         .write_str("host_overlay = 'one'")
         .unwrap();
-    let error = selection::select(&fixture.ctx, None, &[fixture.path("repo/broken")], true)
-        .unwrap_err()
-        .to_string();
+    let error = selection::select(
+        &fixture.ctx,
+        None,
+        &[fixture.path("repo/broken")],
+        selection::HostFallback::WhenAbsent,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("cannot resolve overlay broken"), "{error}");
 }
 
@@ -701,9 +727,14 @@ fn broken_contextual_configuration_never_activates_an_unrelated_default(#[case] 
             .unwrap();
     }
     let path = if source { "repo/one" } else { "home/one" };
-    let error = selection::select(&fixture.ctx, None, &[fixture.path(path)], true)
-        .unwrap_err()
-        .to_string();
+    let error = selection::select(
+        &fixture.ctx,
+        None,
+        &[fixture.path(path)],
+        selection::HostFallback::WhenAbsent,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("cannot resolve overlay one"), "{error}");
     fixture
         .command("apply", &fixture.path(path))
@@ -1656,5 +1687,95 @@ fn directory_aliases_and_directory_links_keep_deployment_ownership() {
     assert_eq!(
         fixture.infer(&["alias/directory/file"]).unwrap().as_deref(),
         Some("one")
+    );
+}
+
+/// Two checkouts share the home directory, so only the files around a new one can tell them
+/// apart. `one` is applied, as a user's overlay would be.
+fn applied_checkout_beside_another_overlay() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.overlay("one", "target = '~'\nmode = 'checkout'");
+    fixture.overlay("two", "target = '~'\nmode = 'checkout'");
+    for file in [
+        "one/.config/hypr/hyprland.lua",
+        "one/.config/hypr/apps/existing.lua",
+        "two/.zshrc",
+    ] {
+        fixture
+            .temp
+            .child(format!("repo/{file}"))
+            .write_str("managed")
+            .unwrap();
+    }
+    let repo = git2::Repository::init(fixture.path("repo")).unwrap();
+    let mut index = repo.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .unwrap();
+    fixture
+        .command("apply", &fixture.path("outside"))
+        .env("XDG_STATE_HOME", fixture.path("state"))
+        .args(["one", "--no-prompt", "--target"])
+        .arg(&fixture.ctx.root)
+        .assert()
+        .success();
+    fixture
+}
+
+#[rstest]
+#[case::beside_managed_files("apps/new.lua")]
+#[case::in_a_new_directory_settled_by_the_working_directory("themes/new.lua")]
+fn add_takes_a_new_checkout_file_into_the_overlay_that_status_would_report(#[case] file: &str) {
+    let fixture = applied_checkout_beside_another_overlay();
+    let cwd = fixture.path("home/.config/hypr");
+    fixture
+        .temp
+        .child(format!("home/.config/hypr/{file}"))
+        .write_str("new")
+        .unwrap();
+    fixture
+        .command("add", &cwd)
+        .env("XDG_STATE_HOME", fixture.path("state"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg(file)
+        .assert()
+        .success();
+    let repo = git2::Repository::open(fixture.path("repo")).unwrap();
+    assert!(
+        repo.index()
+            .unwrap()
+            .get_path(Path::new(&format!("one/.config/hypr/{file}")), 0)
+            .is_some()
+    );
+}
+
+#[test]
+fn adding_a_directory_to_an_inferred_overlay_does_not_sweep_up_unowned_files() {
+    let fixture = applied_checkout_beside_another_overlay();
+    fixture
+        .temp
+        .child("home/.config/hypr/apps/new.lua")
+        .write_str("new")
+        .unwrap();
+    fixture
+        .command("add", &fixture.path("home/.config/hypr"))
+        .env("XDG_STATE_HOME", fixture.path("state"))
+        .arg("--target")
+        .arg(&fixture.ctx.root)
+        .arg("apps")
+        .assert()
+        .success();
+    let repo = git2::Repository::open(fixture.path("repo")).unwrap();
+    assert!(
+        repo.index()
+            .unwrap()
+            .get_path(Path::new("one/.config/hypr/apps/new.lua"), 0)
+            .is_none()
     );
 }

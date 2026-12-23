@@ -9,7 +9,7 @@ use choisir::SearchMode;
 use crate::exec::Context;
 use crate::overlays::Overlay;
 use crate::overlays::exclusions::Exclusions;
-use crate::selection::SelectionRequired;
+use crate::selection::{HostFallback, SelectionRequired};
 
 pub(super) fn resolve<T>(
     ctx: &Context,
@@ -79,15 +79,10 @@ pub(super) fn resolve<T>(
     selected(&name, required.absolute_paths)
 }
 
-pub(super) fn select(
-    ctx: &Context,
-    name: Option<&str>,
-    paths: &[PathBuf],
-    use_host: bool,
-) -> Result<Overlay> {
+pub(super) fn select(ctx: &Context, name: Option<&str>, paths: &[PathBuf]) -> Result<Overlay> {
     resolve(
         ctx,
-        crate::selection::select(ctx, name, paths, use_host),
+        crate::selection::select(ctx, name, paths, HostFallback::Never),
         |_| true,
         |name, _| chosen(ctx, name, paths),
     )
@@ -104,7 +99,7 @@ pub(super) fn select_with_choice(
     let picked = std::cell::Cell::new(name.is_some());
     let overlay = resolve(
         ctx,
-        crate::selection::select(ctx, name, paths, false),
+        crate::selection::select(ctx, name, paths, HostFallback::Never),
         |_| true,
         |name, _| {
             picked.set(true);

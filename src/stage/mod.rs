@@ -421,12 +421,9 @@ pub(crate) fn acquire_paths(
                 }
                 return Err(error);
             }
-            if !ctx.acquire_checkout_paths {
-                ensure!(
-                    recursive,
-                    "'{}' has no checkout owner; specify --overlay NAME to acquire it",
-                    path.display()
-                );
+            // Naming a file shows the intent to add it, however the overlay was found. A
+            // directory sweeps up whatever lies below it, so that needs a named or picked one.
+            if recursive && !ctx.acquire_checkout_paths {
                 continue;
             }
             let mut inside_repository = false;
