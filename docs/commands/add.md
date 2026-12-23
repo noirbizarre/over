@@ -161,19 +161,28 @@ overlay, wherever you are in it. The overlay is inferred from the current
 directory, or chosen interactively. As with `git add -p`, new files are not
 offered: name them to stage them.
 
-Each text hunk includes surrounding context. Choose **Accept** to stage it
-or **Skip** to leave it unstaged. **Finish** applies the accepted choices and
-skips all remaining changes. **Cancel** (including Escape) discards every
-choice in the session. Finishing the last choice applies accepted changes.
-An interrupted or failed prompt does not stage any choices.
+Changes are shown as `git add -p` shows them, on standard output and without a
+pager. Over applies these Git settings:
+
+- `color.diff` and `color.ui`, including the `color.diff.*` colors
+- `interactive.diffFilter`, such as `delta --color-only`, when colors are on
+- `diff.context`, `diff.interHunkContext` and `diff.algorithm`
+
+As with `git add -p`, pagers, external diff drivers and text conversion tools are
+not used. A filter must print one line for each line it reads.
+
+Choose **Accept** to stage a change or **Skip** to leave it unstaged. **Finish**
+applies the accepted choices and skips all remaining changes. **Cancel**
+(including Escape) discards every choice in the session. Finishing the last
+choice applies accepted changes. An interrupted or failed prompt does not stage
+any choices.
 
 Press **A**, **S**, **F**, or **C** to accept, skip, finish, or cancel immediately;
 these shortcuts do not need Enter. You can also navigate with arrow keys or
-lowercase **j/k** and confirm with Enter; the default is **Skip**. Choices appear
-inline when they fit the terminal, with explanatory help separate from the question.
+lowercase **j/k** and confirm with Enter; the default is **Skip**. Each choice is
+on its own line, and the position of the change in its file precedes the question.
 
-Hunks show canonical Git content after clean filters. External diff drivers
-and text conversion tools are not used to generate applicable patches.
+Hunks show canonical Git content after clean filters.
 
 Already-staged changes and unrelated index entries are preserved. All target
 and source working-tree files remain unchanged. If another process changes

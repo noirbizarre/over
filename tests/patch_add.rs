@@ -27,7 +27,8 @@ fn patch_previews_preserve_literal_home_paths_in_changed_content() {
             .output()
             .unwrap(),
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains(&content));
+    // Git prefixes added lines, so compare the line itself.
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("+{content}")));
 }
 
 impl Fixture {
@@ -163,7 +164,7 @@ while time.monotonic() < deadline:
         if not block:
             break
         output += block
-        if not sent and b'Stage this change?' in output and b'Cancel' in output:
+        if not sent and b'Stage ' in output and b'Cancel' in output:
             os.write(fd, sys.argv[1].encode())
             sent = True
 else:
@@ -261,8 +262,7 @@ fn dry_run_displays_hunks_without_a_terminal_or_index_writes() {
             .output()
             .unwrap(),
     );
-    let text = String::from_utf8_lossy(&output.stderr);
-    assert!(text.contains("candidate"));
+    let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("+accepted"));
     assert!(text.contains("+skipped"));
     assert_eq!(
@@ -273,6 +273,47 @@ fn dry_run_displays_hunks_without_a_terminal_or_index_writes() {
         fs::read_to_string(fixture.target.join("file")).unwrap(),
         changed
     );
+}
+
+#[test]
+fn previews_follow_the_git_settings_of_git_add_patch() {
+    let fixture = Fixture::new();
+    fixture.changed();
+    fixture.git(&["config", "color.diff", "always"]);
+    fixture.git(&["config", "diff.context", "1"]);
+    fixture.git(&["config", "interactive.diffFilter", "sed 's/^/filtered:/'"]);
+    // Neither belongs to `git add -p`: using them would show something else.
+    fixture.git(&["config", "diff.external", "false"]);
+    fixture.git(&["config", "core.pager", "false"]);
+    let output = checked(
+        fixture
+            .command()
+            .args(["add", "-p", "--dry-run", "--overlay", "ov", "--target"])
+            .arg(&fixture.target)
+            .output()
+            .unwrap(),
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("filtered:"), "{text}");
+    assert!(text.contains('\u{1b}'), "{text}");
+    assert!(text.contains("line 1"), "{text}");
+    assert!(!text.contains("line 2\u{1b}"), "{text}");
+}
+
+#[test]
+fn a_filter_that_changes_the_line_count_is_refused() {
+    let fixture = Fixture::new();
+    fixture.changed();
+    fixture.git(&["config", "color.diff", "always"]);
+    fixture.git(&["config", "interactive.diffFilter", "sed p"]);
+    let output = fixture
+        .command()
+        .args(["add", "-p", "--dry-run", "--overlay", "ov", "--target"])
+        .arg(&fixture.target)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("interactive.diffFilter"));
 }
 
 #[test]
@@ -431,7 +472,7 @@ fn patch_mode_without_files_offers_every_tracked_change_and_no_untracked_file() 
             .output()
             .unwrap(),
     );
-    let text = String::from_utf8_lossy(&output.stderr);
+    let text = String::from_utf8_lossy(&output.stdout);
     for offered in ["+accepted", "+nested change", "removed"] {
         assert!(text.contains(offered), "missing {offered}: {text}");
     }
