@@ -71,6 +71,12 @@ pub struct Params {
         help = "Use this branch, tag or commit as the new base of virtual checkouts whose base commit no longer exists"
     )]
     rebase_base: Option<String>,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets, to infer the overlay and for --dry-run"
+    )]
+    sudo: bool,
 }
 
 /// Make virtual checkouts of an overlay that was renamed in its source repository
@@ -198,6 +204,7 @@ pub async fn execute(
 
     let ctx = Context::builder()
         .dry_run(args.dry_run)
+        .privileged_inspection(args.sudo && args.dry_run)
         .source_read_only(args.read_only)
         .debug(cli.debug)
         .verbose(cli.verbose)
@@ -210,9 +217,9 @@ pub async fn execute(
         .repository(repo)
         .build();
 
-    // Cwd inference can probe targets of overlays that will never be applied.
+    // `--sudo` concerns inference alone; execution keeps its own elevation rules.
     let selection_ctx = Context {
-        read_only: true,
+        privileged_inspection: args.sudo,
         ..ctx.as_ref().clone()
     };
     let execution_ctx = ctx.clone();

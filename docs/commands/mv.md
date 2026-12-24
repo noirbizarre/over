@@ -19,6 +19,7 @@ Options:
   -v, --verbose            Toggle verbose output
   -f, --force              Overwrite an existing destination
       --log-file <PATH>    Append operation diagnostics to a private file
+      --sudo               Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help               Print help
 ```
 

@@ -364,6 +364,9 @@ pub async fn main() -> Result<()> {
         Ok(())
     }
     .await;
+    if let Err(error) = &result {
+        crate::target_fs::suggest_sudo(error);
+    }
     if let Some(log) = &diagnostic {
         let outcome = if result.is_ok() { "success" } else { "failure" };
         // A status report has already explained itself; any other failure is

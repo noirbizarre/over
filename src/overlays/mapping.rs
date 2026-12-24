@@ -314,9 +314,7 @@ impl ResolvedMappings {
         for (source, target) in &routing.boundaries {
             let key = source.display();
             let properties = super::rules::resolve_with_origins(overlay, source, false);
-            let access =
-                ctx.target_fs
-                    .target(properties.sudo, ctx.no_prompt, ctx.dry_run || ctx.read_only);
+            let access = ctx.target_fs.for_context(properties.sudo, ctx);
             let physical_target = if validate_targets {
                 access.physical_destination(target, &root.join(source))?
             } else {
@@ -374,9 +372,7 @@ impl ResolvedMappings {
         {
             let root_target = routing.target_for(Path::new(""));
             let properties = super::rules::resolve_with_origins(overlay, Path::new(""), true);
-            let access =
-                ctx.target_fs
-                    .target(properties.sudo, ctx.no_prompt, ctx.dry_run || ctx.read_only);
+            let access = ctx.target_fs.for_context(properties.sudo, ctx);
             let physical_target = if validate_targets {
                 access.physical_destination(&root_target, &root)?
             } else {
@@ -436,6 +432,11 @@ impl ResolvedMappings {
                     || location(target).is_ok_and(|found| found.starts_with(&physical_directory))
             })
             .cloned())
+    }
+
+    /// Target access following the context these mappings were resolved with.
+    pub(crate) fn access_for(&self, logical: &Path) -> crate::target_fs::Access {
+        self.access.child(logical, false)
     }
 
     pub fn reverse(&self, target: &Path) -> Result<ReverseResolution> {

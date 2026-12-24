@@ -25,6 +25,7 @@ Options:
       --log-file <PATH>   Append operation diagnostics to a private file
       --no-prompt         Disable prompts; require --yes and leave unapproved risky checkouts untouched
       --yes               Approve unapply without approving real-checkout disposal
+      --sudo              Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help              Print help
 ```
 

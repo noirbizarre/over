@@ -6,7 +6,8 @@ never asks for conflict, disposal, or commit confirmation, executes hooks,
 updates checkpoints, or writes Git objects, indexes, or refs. Read-only commands
 and dry runs inspect targets as the invoking account and report failures for
 inaccessible paths. The explicit `over status --sudo` option permits read-only
-elevated inspection of sudo-managed targets.
+elevated inspection of sudo-managed targets, as does `--sudo` on `diff` and on
+commands with `--dry-run`.
 A preview is a snapshot, not a reservation of those paths.
 
 ## Authorization contract

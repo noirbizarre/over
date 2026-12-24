@@ -137,7 +137,7 @@ impl Report {
                         &selection.routing.target_for(logical),
                         &overlay.root.join(logical),
                         &LinkType::Soft,
-                        &crate::target_fs::Access::inspection(overlay, logical),
+                        &selection.routing.access_for(logical),
                     )?;
                 }
                 linked

@@ -119,6 +119,10 @@ pub struct Context {
     pub read_only: bool,
     #[serde(skip)]
     pub(crate) privileged_inspection: bool,
+    /// A read-only inspection belonging to a command which writes afterwards: the single
+    /// privileged helper it may start must be able to serve those writes.
+    #[serde(skip)]
+    pub(crate) writes_follow: bool,
     /// Consume source inputs without repository writes or persistent deployment state.
     #[serde(skip)]
     pub source_read_only: bool,
@@ -369,6 +373,7 @@ impl ContextBuilder {
                 .unwrap_or_else(crate::target_fs::Session::shared),
             read_only: self.read_only,
             privileged_inspection: self.privileged_inspection,
+            writes_follow: false,
             source_read_only: self.source_read_only,
             defer_partials: false,
             path_inputs: self.path_inputs,

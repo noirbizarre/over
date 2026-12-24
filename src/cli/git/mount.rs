@@ -27,6 +27,12 @@ pub struct Params {
         help = "Select the target overlay (otherwise infer from repository context)"
     )]
     overlay: Option<String>,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets while inferring the overlay"
+    )]
+    sudo: bool,
 }
 
 /// Properties that can be exported from the local git repo to the overlay config.
@@ -71,11 +77,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let selection_repo = over_repo.clone();
     let git_path = git_repo.path().to_path_buf();
     let explicit = args.overlay.clone();
+    let sudo = args.sudo;
     let overlay = tokio::task::spawn_blocking(move || {
         select_overlay(
             &selection_repo,
             &git2::Repository::open(git_path)?,
             explicit.as_deref(),
+            super::Inspection {
+                sudo,
+                dry_run: false,
+            },
         )
     })
     .await??;
@@ -85,7 +96,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
 
     let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
-    mount_repository(&over_repo, &overlay, &git_repo, &root, true).await
+    mount_repository(&over_repo, &overlay, &git_repo, &root, true, sudo).await
 }
 
 /// Record `git_repo` in the overlay's `git:` entries and associate it with the overlay.
@@ -98,10 +109,20 @@ pub(crate) async fn mount_repository(
     git_repo: &git2::Repository,
     root: &Path,
     interactive: bool,
+    sudo: bool,
 ) -> Result<()> {
     let repo_root = main_repo_root(git_repo)?;
     // Compute relative path from overlay target to repo root (not worktree)
-    let rel_path = repo_relative_path(over_repo, overlay, root, &repo_root)?;
+    let rel_path = repo_relative_path(
+        over_repo,
+        overlay,
+        root,
+        &repo_root,
+        super::Inspection {
+            sudo,
+            dry_run: false,
+        },
+    )?;
     let rel_path_str = rel_path
         .to_str()
         .ok_or_else(|| anyhow!("repository path is not valid UTF-8"))?;

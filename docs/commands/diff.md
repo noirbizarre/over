@@ -24,6 +24,7 @@ Options:
       --staged           Show staged changes instead of unstaged changes
       --all-changes      Show both staged and unstaged changes
       --difftool         Use Git's configured difftool
+      --sudo             Use sudo to read protected targets
   -h, --help             Print help
 ```
 
@@ -71,6 +72,16 @@ changes can still be shown when deployment needs repair. Sources outside Git
 receive a diagnostic explaining that no Git comparison is available.
 
 ### Rendered files
+
+## Protected targets
+
+Without elevation, `diff` cannot compare a `sudo: true` target which your account
+cannot read. `over diff --sudo` reads such targets through a read-only helper.
+
+Their content is then printed to the terminal or pager, given to the difftool with
+`--difftool`, and copied to a temporary repository which only your account can
+access and which is removed when the command ends. An interrupted command can leave
+that directory behind.
 
 For templated symlink-mode files, diff compares the deployed content with the
 rendered output. This corrective comparison is **current target → desired rendered

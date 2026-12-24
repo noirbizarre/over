@@ -201,8 +201,10 @@ system sudo policy; Over does not collect passwords. `--no-prompt` uses sudo's
 noninteractive mode, allowing cached/passwordless authorization and failing if
 interaction is required. Read-only commands and dry runs inspect targets as the
 invoking account and report failures for inaccessible targets. The explicit
-`over status --sudo` option permits elevated reads of sudo-managed targets
-through a read-only helper. Previews cannot mutate targets or execute hooks.
+`--sudo` option of `status`, `diff` and commands with `--dry-run` permits elevated
+reads of sudo-managed targets through a read-only helper. Previews cannot mutate targets or execute hooks.
+[Inferring an overlay](../usage/selection.md#protected-targets) reads targets as
+the invoking account unless the command is given `--sudo`.
 
 Git, rendering, secrets resolution, source updates, and XDG state/artifacts retain
 the invoking account. Declared Git provisioning cannot use sudo. Newly created

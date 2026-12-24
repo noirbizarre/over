@@ -142,6 +142,17 @@ pub(crate) fn infer_history(ctx: &Context) -> Result<Option<Overlay>> {
         .map(|selection| selection.overlay))
 }
 
+/// The context every candidate overlay is examined with. Guessing must never start `sudo` on
+/// its own: most candidates are overlays the command will never touch, so only an explicit
+/// `--sudo` (`privileged_inspection`) may elevate, and only to read.
+fn discovery(ctx: &Context) -> Context {
+    let mut discovery = ctx.clone();
+    // The invocation shares one helper, so a command which writes later must not start it read-only.
+    discovery.writes_follow = ctx.writes_follow || !(ctx.read_only || ctx.dry_run);
+    discovery.read_only = true;
+    discovery
+}
+
 /// The one way to find the obvious overlay: what the named paths say and, when they end in a
 /// tie, what the working directory says about the tied candidates.
 fn find_overlay(
@@ -152,6 +163,8 @@ fn find_overlay(
     history: bool,
     association: bool,
 ) -> Result<Found> {
+    let ctx = &discovery(ctx);
+    let mut unreadable = false;
     let found = search_evidence(
         ctx,
         paths,
@@ -159,20 +172,31 @@ fn find_overlay(
         excluded_context,
         history,
         association,
-    )?;
+        &mut unreadable,
+    );
+    // Said even when another overlay matched: the unreadable one may be the one that was meant.
+    if unreadable && !ctx.privileged_inspection {
+        crate::ui::warn(
+            "some protected targets could not be read while inferring the overlay; rerun with `--sudo` or name the overlay",
+        );
+    }
+    let found = found?;
     let tie = match found {
         Found::Tie(tie) if !paths.is_empty() => tie,
         other => return Ok(other),
     };
-    let current = match search_evidence(ctx, &[], None, &mut false, history, association) {
-        Ok(Found::Obvious(current)) if tie.candidates.contains(&current.overlay.name) => current,
-        Ok(_) => return Ok(Found::Tie(tie)),
-        Err(error) => {
-            // Only a tie-breaker: an unusable working directory must not replace the choice.
-            tracing::debug!(%error, "working directory cannot break the overlay tie");
-            return Ok(Found::Tie(tie));
-        }
-    };
+    let current =
+        match search_evidence(ctx, &[], None, &mut false, history, association, &mut false) {
+            Ok(Found::Obvious(current)) if tie.candidates.contains(&current.overlay.name) => {
+                current
+            }
+            Ok(_) => return Ok(Found::Tie(tie)),
+            Err(error) => {
+                // Only a tie-breaker: an unusable working directory must not replace the choice.
+                tracing::debug!(%error, "working directory cannot break the overlay tie");
+                return Ok(Found::Tie(tie));
+            }
+        };
     let overlay = current.overlay;
     let own_ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let routing = overlay.resolve_mappings(&own_ctx)?;
@@ -201,6 +225,7 @@ fn search_evidence(
     excluded_context: &mut bool,
     history: bool,
     association: bool,
+    unreadable: &mut bool,
 ) -> Result<Found> {
     let from_context = paths.is_empty();
     let paths = if paths.is_empty() {
@@ -389,6 +414,7 @@ fn search_evidence(
                                 });
                             }
                         }
+                        *unreadable |= permission_denied(&error);
                         tracing::debug!(overlay = %directory.display(), %error, "skipping unresolved selection candidate");
                         // Remembered so the picker can say what it is not offering.
                         skipped.push(name.clone());
@@ -406,6 +432,9 @@ fn search_evidence(
         for candidate in candidates.as_ref().expect("candidates prepared above") {
             let mut owns = paths_inside_source(path, &candidate.overlay.root)?;
             let mut sibling = false;
+            if let Err(error) = &candidate.tree {
+                *unreadable |= permission_denied(error);
+            }
             for entry in candidate
                 .tree
                 .as_ref()
@@ -568,6 +597,14 @@ fn warn_overlapping_targets(
 
 pub fn infer(ctx: &Context, paths: &[PathBuf]) -> Result<Option<Overlay>> {
     Ok(infer_selection(ctx, paths)?.map(|selection| selection.overlay))
+}
+
+fn permission_denied(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+    })
 }
 
 fn paths_inside_source(path: &Path, source: &Path) -> Result<bool> {
@@ -994,6 +1031,65 @@ pub(crate) fn select_apply_with_exclusions(
 mod tests {
     use super::*;
     use assert_fs::prelude::*;
+
+    /// Infer the overlay deploying `target`, with a second overlay needing `sudo`. The closed
+    /// session fails any privileged request without starting `sudo`.
+    #[cfg(unix)]
+    fn infer_beside_a_sudo_overlay(target: &str, sudo_flag: bool) -> Option<String> {
+        let temp = assert_fs::TempDir::new().unwrap();
+        temp.child("repo/plain/over.toml")
+            .write_str(&format!(
+                "target = '{}'",
+                temp.path().join("home").display()
+            ))
+            .unwrap();
+        temp.child("repo/plain/plain.conf").write_str("").unwrap();
+        // Redirecting with `sudo` is what makes examining an overlay read a protected target.
+        temp.child("repo/system/over.toml")
+            .write_str(&format!(
+                "[[rules]]\npath = 'etc'\ntarget = '{}'\nsudo = true",
+                temp.path().join("etc").display()
+            ))
+            .unwrap();
+        temp.child("repo/system/etc/system.conf")
+            .write_str("")
+            .unwrap();
+        temp.child("home").create_dir_all().unwrap();
+        temp.child("etc").create_dir_all().unwrap();
+        let session = std::sync::Arc::new(crate::target_fs::Session::default());
+        session.shutdown().unwrap();
+        // A writable context, as `over sync` has: inference itself has to stay read-only.
+        let ctx = Context::builder()
+            .repository(crate::overlays::Repository::new(temp.path().join("repo")))
+            .root(temp.path().join("home"))
+            .target_fs(session)
+            .privileged_inspection(sudo_flag)
+            .build();
+        infer(&ctx, &[temp.path().join(target)])
+            .unwrap()
+            .map(|overlay| overlay.name)
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::beside_it("home/plain.conf", "plain")]
+    #[case::inside_it("etc/system.conf", "system")]
+    fn inferring_an_overlay_never_uses_sudo_on_its_own(
+        #[case] target: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            infer_beside_a_sudo_overlay(target, false).as_deref(),
+            Some(expected)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_explicit_sudo_reaches_the_targets_examined_while_inferring() {
+        // The unavailable helper drops the overlay which needs it, proving it was asked.
+        assert_eq!(infer_beside_a_sudo_overlay("etc/system.conf", true), None);
+    }
 
     #[test]
     fn ambiguity_only_offers_candidates_from_the_strongest_evidence_tier() {

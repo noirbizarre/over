@@ -125,6 +125,7 @@ fn declare(ctx: &Context, overlay: &str, directory: &Path) -> Result<()> {
         &git_repo,
         &ctx.root,
         false,
+        false,
     ))
 }
 

@@ -95,7 +95,15 @@ pub(crate) struct Scratch {
 
 impl Scratch {
     pub fn new(source: &Repository) -> Result<Self> {
-        let directory = tempfile::tempdir().context("failed to create diff scratch directory")?;
+        // Only Unix restricts the mode, so Windows would reject the unused `mut`.
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = tempfile::Builder::new();
+        // Copies of compared targets may come from files only `sudo` can read.
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let directory = builder
+            .tempdir()
+            .context("failed to create diff scratch directory")?;
         let repo = Repository::init_bare(directory.path().join("git"))?;
         let index = directory.path().join("index");
         if let Some(path) = source.index()?.path() {

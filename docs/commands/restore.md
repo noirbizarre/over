@@ -28,6 +28,7 @@ Options:
       --worktree           Restore materialized working-tree files
   -n, --dry-run            Show destructive effects without applying changes
       --yes                Approve discarding selected changes without prompting
+      --sudo               Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help               Print help
 
 Discard selected changes permanently. By default, restore the worktree from the index.

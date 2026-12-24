@@ -12,6 +12,12 @@ pub struct Params {
         help = "Select an overlay (infer active context, then host_overlay); emit local data, dependency overlays, and resolved host values"
     )]
     name: Option<String>,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets while inferring the overlay"
+    )]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -28,6 +34,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         )
         .no_prompt(true)
         .read_only(true)
+        .privileged_inspection(args.sudo)
         .build();
     let explicit = args.name.clone();
     let selection_ctx = ctx.clone();

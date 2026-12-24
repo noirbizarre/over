@@ -72,6 +72,9 @@ All three mutating commands accept `-n/--dry-run`, reporting source paths and
 planned settings without publishing changes. These commands do not apply the
 whole overlay, stage changes, or commit them.
 
+When `--overlay` is omitted, pass `--sudo` to let
+[inference](../usage/selection.md#protected-targets) read protected targets.
+
 ## Ignore settings
 
 Declare overlay-wide exclusions under `git_config.ignore`, and repository-specific

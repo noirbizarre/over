@@ -526,8 +526,9 @@ credential cache when sudo policy permits. One helper stays available for all
 selected overlays and explicitly elevated hooks. `--no-prompt` permits only
 noninteractive sudo authorization. Read-only commands and dry runs read targets
 as your account and report inspection failures for inaccessible targets. Use
-`over status --sudo` to explicitly allow read-only elevated inspection of
-sudo-managed targets.
+`--sudo` to explicitly allow read-only elevated inspection of sudo-managed targets
+by `status`, `diff` and dry runs. [Inferring an overlay](../usage/selection.md#protected-targets)
+also never elevates without `--sudo`.
 
 Git, source files, templates, and user state remain under your account. Hook
 commands opt in separately with `command: ...` and `sudo: true`; they do not
