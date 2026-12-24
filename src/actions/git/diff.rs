@@ -95,6 +95,8 @@ pub(crate) struct Scratch {
 
 impl Scratch {
     pub fn new(source: &Repository) -> Result<Self> {
+        // Only Unix restricts the mode, so Windows would reject the unused `mut`.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = tempfile::Builder::new();
         // Copies of compared targets may come from files only `sudo` can read.
         #[cfg(unix)]
