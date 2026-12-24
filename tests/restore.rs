@@ -135,7 +135,14 @@ fn inventory(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         .map(Result::unwrap)
         .filter(|entry| entry.file_type().is_file())
         // Over's private staging view is rebuilt on every change command.
-        .filter(|entry| !entry.path().to_string_lossy().contains(".git/over/"))
+        // Compared by component: Windows spells the same path with backslashes.
+        .filter(|entry| {
+            !entry
+                .path()
+                .strip_prefix(root)
+                .unwrap()
+                .starts_with(".git/over")
+        })
         .map(|entry| {
             (
                 entry.path().strip_prefix(root).unwrap().to_path_buf(),
