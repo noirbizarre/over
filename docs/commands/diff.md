@@ -102,8 +102,8 @@ Over constructs private temporary Git snapshots and asks Git to compare them:
 
 | View | Comparison |
 |---|---|
-| Default (unstaged) | Source index → materialized target |
-| `--staged` / `--cached` | Recorded base revision → source index |
+| Default (unstaged) | [Checkout index](add.md#virtual-checkout-staging) → materialized target |
+| `--staged` / `--cached` | Recorded base revision → checkout index |
 
 The recorded base is the revision saved when the virtual checkout was created
 or synchronized. If source `HEAD` has advanced, the staged view intentionally

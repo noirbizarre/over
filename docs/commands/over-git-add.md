@@ -45,6 +45,6 @@ over git add .editorconfig
 
 Rule targets are reversed just as for [`over add`](add.md), including
 repositories outside the overlay's base target. Virtual-checkout inputs stage
-selected snapshots in the overlay source index; symlink inputs retain
+selected snapshots in the [checkout index](add.md#virtual-checkout-staging); symlink inputs retain
 move-and-link ingestion. Use [`over git status`](over-git-status.md) to inspect
 the host association and [`over diff NAME --staged`](diff.md) for staged checkout changes.

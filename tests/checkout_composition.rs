@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -1148,9 +1150,7 @@ fn a_named_file_selects_its_owner_inside_a_shared_home(#[case] nested: bool) {
     let ssh = head.get_path(Path::new("apps/ssh/.env.d/ssh")).unwrap();
     assert_eq!(repo.find_blob(git.id()).unwrap().content(), b"current git");
     assert_eq!(repo.find_blob(ssh.id()).unwrap().content(), b"ssh\n");
-    let indexed = repo
-        .index()
-        .unwrap()
+    let indexed = common::staged_index(&repo)
         .get_path(Path::new("apps/ssh/.env.d/ssh"), 0)
         .unwrap();
     assert_eq!(repo.find_blob(indexed.id).unwrap().content(), b"staged ssh");
@@ -1473,7 +1473,7 @@ fn simultaneous_acquisitions_of_a_shared_leaf_have_only_one_owner() {
             .count(),
         1
     );
-    let index = fixture.repo().index().unwrap();
+    let index = common::staged_index(&fixture.repo());
     assert_eq!(
         ["apps/git/.env.d/fresh", "apps/ssh/.env.d/fresh"]
             .iter()

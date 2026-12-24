@@ -75,6 +75,8 @@ pub(crate) fn discover_source(source: &Path) -> Result<(Repository, PathBuf)> {
         .map(Path::to_path_buf)
         .unwrap_or_default();
 
+    // Every checkout command reads the index, and must see what Over staged.
+    super::staging::attach(&repo)?;
     Ok((repo, managed_path))
 }
 
@@ -1481,7 +1483,9 @@ pub(crate) fn commit_selected_prepared(
     ordinary: &BTreeMap<PathBuf, &OrdinaryUpdate>,
     before_publish: &mut dyn FnMut(Oid) -> Result<()>,
 ) -> Result<Oid> {
-    let index_path = repo.path().join("index");
+    super::staging::begin(repo)?;
+    let index_path = super::staging::path(repo);
+    let source_index_path = repo.path().join("index");
     let original_head = fs::read(repo.path().join("HEAD"))?;
     // Pair the validation baseline with the actual replacement input; a cached
     // repository index could otherwise overwrite staging captured by neither.
@@ -1623,6 +1627,10 @@ pub(crate) fn commit_selected_prepared(
         Some(parent.id()),
     )?;
     let mut index_lock = Some(crate::actions::git::index::IndexLock::acquire(&index_path)?);
+    // Also held across publication, so native Git cannot commit its index meanwhile.
+    let mut source_lock = Some(crate::actions::git::index::IndexLock::acquire(
+        &source_index_path,
+    )?);
     commit.validate(repo)?;
     anyhow::ensure!(
         fs::read(repo.path().join("HEAD"))? == original_head,
@@ -1745,6 +1753,14 @@ pub(crate) fn commit_selected_prepared(
             }
             drop(crypt_guard.take());
             drop(index_lock.take());
+            if let Some(mut lock) = source_lock.take()
+                && let Err(error) = super::staging::release(repo, &mut lock, oid, paths)
+            {
+                // HEAD is authoritative: the commit must not be reported as failed.
+                tracing::warn!(
+                    "commit {oid} succeeded, but the source index was not updated: {error:#}"
+                );
+            }
             crate::actions::git::commit::post_commit(repo);
             Ok(oid)
         }
@@ -1761,6 +1777,7 @@ pub(crate) fn commit_selected_prepared(
                 // Release the exclusive guard before the recovery routine reacquires it.
                 drop(crypt_guard.take());
                 drop(index_lock.take());
+                drop(source_lock.take());
                 crate::crypt::policy::recover_source(repo)?;
             }
             Err(error)

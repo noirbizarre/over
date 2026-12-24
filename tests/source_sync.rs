@@ -989,3 +989,26 @@ fn naming_several_overlays_refreshes_each_checkout_in_one_run() {
         "updated two"
     );
 }
+
+#[test]
+fn staged_checkout_content_no_longer_blocks_a_source_pull() {
+    let f = Fixture::new();
+    f.apply();
+    fs::write(f.home.join("checkout/new"), "staged").unwrap();
+    f.command("add")
+        .args(["--overlay", "ov"])
+        .arg(f.home.join("checkout/new"))
+        .assert()
+        .success();
+    f.advance("from upstream");
+    // The pull runs; sync then asks for the staged file to be committed.
+    f.command("sync")
+        .args(["ov", "--pull", "--no-push", "--no-prompt"])
+        .assert()
+        .failure()
+        .stdout(contains("uncommitted changes"));
+    assert_eq!(
+        fs::read_to_string(f.source.join("ov/file")).unwrap(),
+        "from upstream"
+    );
+}

@@ -1,6 +1,8 @@
 //! Files the overlay owns inside a repository it mounts, such as a project's
 //! `.config/mise.toml` that the project itself does not track.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -98,10 +100,7 @@ impl Fixture {
     }
 
     fn source_index_lists(&self, path: &str) -> bool {
-        git2::Repository::open(&self.source)
-            .unwrap()
-            .index()
-            .unwrap()
+        common::staged_index(&git2::Repository::open(&self.source).unwrap())
             .get_path(Path::new(path), 0)
             .is_some()
     }

@@ -13,7 +13,7 @@ use anyhow::{Context as _, Result, ensure};
 use crate::actions::git::diff::Scratch;
 use crate::desired::{DesiredEntry, DesiredTree, Provenance};
 use crate::exec::Ctx;
-use crate::materialize::virtual_checkout::{git, snapshot, state};
+use crate::materialize::virtual_checkout::{git, snapshot, staging, state};
 use crate::overlays::Overlay;
 
 pub(crate) fn owns(entry: &DesiredEntry, path: &Path) -> bool {
@@ -494,6 +494,7 @@ fn stage_entries_with(
     // each other's changes; write only after every selected unit passes preflight.
     let mut repositories: BTreeMap<PathBuf, (git2::Repository, git2::Index)> = BTreeMap::new();
     let mut originals = BTreeMap::new();
+    let mut sources = BTreeMap::new();
     let mut nested_repositories = BTreeSet::new();
     for entry in entries {
         if !selections
@@ -520,7 +521,14 @@ fn stage_entries_with(
         let (repo, managed) = git::discover_source(source)?;
         let key = repo.path().to_path_buf();
         if !repositories.contains_key(&key) {
+            if !dry_run {
+                staging::begin(&repo)?;
+            }
             originals.insert(
+                key.clone(),
+                crate::actions::git::index::read_index(&staging::path(&repo))?,
+            );
+            sources.insert(
                 key.clone(),
                 crate::actions::git::index::read_index(&repo.path().join("index"))?,
             );
@@ -678,7 +686,9 @@ fn stage_entries_with(
         // Preview filters can invoke arbitrary Git commands; don't accept their
         // concurrent changes as the next publication's starting snapshot.
         ensure!(
-            crate::actions::git::index::read_index(&repo.path().join("index"))? == originals[key],
+            crate::actions::git::index::read_index(&staging::path(repo))? == originals[key]
+                && crate::actions::git::index::read_index(&repo.path().join("index"))?
+                    == sources[key],
             "source index changed during staging; retry"
         );
     }
@@ -690,6 +700,9 @@ fn stage_entries_with(
         for (path, mut lock, bytes) in prepared {
             lock.publish(&path, &bytes)?;
         }
+        for (repo, _) in repositories.values() {
+            staging::record(repo)?;
+        }
     }
     Ok(nested_repositories)
 }
@@ -697,7 +710,7 @@ fn stage_entries_with(
 /// An index serialized while its lock is held, ready to be published.
 pub(crate) type PreparedIndex = (PathBuf, crate::actions::git::index::IndexLock, Vec<u8>);
 
-/// Lock a source index and serialize `index` for publication, after checking that no other
+/// Lock a staging index and serialize `index` for publication, after checking that no other
 /// process changed it since `original` was read. Locking every index before publishing any
 /// keeps a multi-repository staging from half-applying when one of them changed.
 pub(crate) fn prepare_index(
@@ -705,7 +718,8 @@ pub(crate) fn prepare_index(
     index: &git2::Index,
     original: &Option<Vec<u8>>,
 ) -> Result<PreparedIndex> {
-    let path = repo.path().join("index");
+    staging::ensure_current(repo)?;
+    let path = staging::path(repo);
     let lock = crate::actions::git::index::IndexLock::acquire(&path)?;
     ensure!(
         &crate::actions::git::index::read_index(&path)? == original,

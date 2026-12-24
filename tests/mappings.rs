@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -69,7 +71,7 @@ fn commit_path_prefixes_respect_mapped_source_and_target_namespaces(
                 format!("{name}\n").into_bytes()
             }
         );
-        let indexed = repo.index().unwrap().get_path(&path, 0).unwrap();
+        let indexed = common::staged_index(&repo).get_path(&path, 0).unwrap();
         assert_eq!(repo.find_blob(indexed.id).unwrap().content(), b"selected");
     }
 }
@@ -514,9 +516,7 @@ fn named_overlay_commit_records_current_mapped_checkout_contents() {
     fixture.add(&[&file], false);
     assert!(!file.is_symlink());
     let repo = fixture.repo();
-    let entry = repo
-        .index()
-        .unwrap()
+    let entry = common::staged_index(&repo)
         .get_path(Path::new("workspace/client/config/file"), 0)
         .unwrap();
     assert_eq!(repo.find_blob(entry.id).unwrap().content(), b"staged\n");
@@ -1147,10 +1147,7 @@ fn directory_staging_records_tracked_deletions_and_refuses_unknown_missing_paths
     fs::remove_file(fixture.config.join("file")).unwrap();
     fixture.add(&[&fixture.config], false);
     assert!(
-        fixture
-            .repo()
-            .index()
-            .unwrap()
+        common::staged_index(&fixture.repo())
             .get_path(Path::new("workspace/client/config/file"), 0)
             .is_none()
     );
@@ -1426,9 +1423,14 @@ fn sync_recovers_the_checkpoint_after_a_plain_git_commit_of_staged_target_conten
     fs::write(fixture.etc.join("file"), "staged externally").unwrap();
     fixture.add(&[&fixture.etc.join("file")], false);
     let repo = fixture.repo();
-    let tree = repo
-        .find_tree(repo.index().unwrap().write_tree().unwrap())
-        .unwrap();
+    // Commit what Over staged with plain Git, leaving the source index matching it.
+    let staged = common::staged_index(&repo);
+    let mut index = repo.index().unwrap();
+    for entry in staged.iter() {
+        index.add(&entry).unwrap();
+    }
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = repo.head().unwrap().peel_to_commit().unwrap();
     let signature = repo.signature().unwrap();
     repo.commit(
@@ -1502,9 +1504,7 @@ fn ancestor_aliases_preserve_mapped_checkout_staging_and_history_inference() {
     fixture.add(&[&new], false);
     assert!(!new.is_symlink());
     let repo = fixture.repo();
-    let staged = repo
-        .index()
-        .unwrap()
+    let staged = common::staged_index(&repo)
         .get_path(Path::new("workspace/client/etc/new"), 0)
         .unwrap();
     assert_eq!(

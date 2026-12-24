@@ -65,10 +65,18 @@ different metadata; `--force` does not discard them. Use `over crypt add` on the
 canonical source instead. Unrelated staged entries are preserved.
 
 Inside a virtual checkout, `over add` acts like `git add`: selected new,
-modified, or deleted files are staged in the overlay source repository's
-Git index at their reverse-mapped source paths. Target files remain ordinary
+modified, or deleted files are staged at their reverse-mapped source paths. Target files remain ordinary
 files. A directory selection includes tracked deletions beneath it; a
 missing literal path can select a deleted tracked file.
+
+Over keeps this staging in a checkout index of its own, not in the source repository's
+Git index, so `git status` in the source repository stays clean. `git diff --cached`
+and `git commit` there do not see it: use [`over diff --staged`](diff.md) and
+[`over commit`](commit.md). The checkout index is stored under
+`refs/worktree/over/staged` in the source repository. Entries you stage with `git add`
+in the source repository are also part of it. See
+[ADR-040](../adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md).
+`over add --crypt` is the exception: it stages in the source repository's index.
 
 Fresh virtual checkouts share directories and own individual projected files.
 Naming a new destination file acquires it for the selected overlay, whether that

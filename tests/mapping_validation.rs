@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -105,9 +107,7 @@ fn relative_roots_stage_checkout_files_without_ingesting_source_edits() {
     assert_eq!(fs::read(&target).unwrap(), b"selected target edit\n");
     assert_eq!(fs::read(&source).unwrap(), b"base\n");
     let repo = git2::Repository::open(&fixture.source).unwrap();
-    let staged = repo
-        .index()
-        .unwrap()
+    let staged = common::staged_index(&repo)
         .get_path(Path::new("ov/file"), 0)
         .unwrap();
     assert_eq!(

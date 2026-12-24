@@ -13,6 +13,10 @@
 > Relative destinations no longer use the deployment target as their base.
 > Checkout ownership and staged-snapshot safeguards below remain in effect.
 >
+> Where staged snapshots are kept is amended by
+> [ADR-040](040-virtual-checkout-staging-stays-out-of-the-source-index.md):
+> `over add` no longer stages them in the source repository's Git index.
+>
 > Diff views are amended by
 > [ADR-026](026-git-aware-diff-delegates-presentation-to-git.md). The staged
 > virtual-checkout view compares recorded base to source index; unstaged

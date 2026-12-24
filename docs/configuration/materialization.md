@@ -152,7 +152,7 @@ the source and target are separate snapshots:
 
 1. Edit ordinary target files.
 2. [`over add --overlay NAME PATH`](../commands/add.md) stages selected target
-   snapshots in the source index.
+   snapshots in the [checkout index](../commands/add.md#virtual-checkout-staging).
 3. [`over commit`](../commands/commit.md) without an explicit overlay or paths commits
    staged ordinary changes; later unstaged ordinary target edits remain outside that
    commit. Run it in a context that identifies the overlay, or select it in the picker.

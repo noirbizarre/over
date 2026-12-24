@@ -39,3 +39,31 @@ pub fn git_command() -> Command {
     command.env("PATH", path_with_over());
     command
 }
+
+/// The index as virtual checkout commands see it: what Over staged is kept apart from the
+/// source repository's own index, so assertions about staging cannot read that one.
+pub fn staged_index(repo: &git2::Repository) -> git2::Index {
+    let Ok(staged) = repo.refname_to_id("refs/worktree/over/staged") else {
+        let mut index = repo.index().unwrap();
+        index.read(true).unwrap();
+        return index;
+    };
+    let tree = repo.find_commit(staged).unwrap().tree().unwrap();
+    let mut index = git2::Index::new().unwrap();
+    index.read_tree(&tree).unwrap();
+    index
+}
+
+/// Point a `git` command that reads the index at what Over staged, when it staged anything.
+/// Commands that write are left on the source index: tests use them to set up their state.
+pub fn read_staged(command: &mut Command, source: &Path, args: &[&str]) {
+    if !matches!(args.first(), Some(&("show" | "ls-files" | "diff"))) {
+        return;
+    }
+    if let Ok(repo) = git2::Repository::discover(source) {
+        let staged = repo.path().join("over").join("index");
+        if staged.exists() {
+            command.env("GIT_INDEX_FILE", staged);
+        }
+    }
+}
