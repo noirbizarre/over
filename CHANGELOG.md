@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.1](https://github.com/noirbizarre/over/compare/0.17.0..0.17.1) - 2026-12-24
+
+### 🐛 Bug Fixes
+
+- **add** Keep virtual checkout staging out of the source index ([#523](https://github.com/noirbizarre/over/issues/523)) - ([489971d](https://github.com/noirbizarre/over/commit/489971d75fe0a2d604949cc3f531f61b9befc1cb))
+- **add** Show --patch changes the way git add -p does ([#520](https://github.com/noirbizarre/over/issues/520)) - ([80e0e96](https://github.com/noirbizarre/over/commit/80e0e966cdae219780a7ea5d1e73f9fa4c40ae94))
+- **add** Infer the overlay from context and allow --patch without files ([#518](https://github.com/noirbizarre/over/issues/518)) - ([c85460c](https://github.com/noirbizarre/over/commit/c85460ca2b1ae3293d06b5dcf15cfaedeeaed073))
+- **selection** Only use sudo to infer an overlay when --sudo is given ([#522](https://github.com/noirbizarre/over/issues/522)) - ([8eb25f5](https://github.com/noirbizarre/over/commit/8eb25f5a581952a4709b3f2823900ae1b5d7dc8b))
+- **selection** Never match a target from the source repository ([#521](https://github.com/noirbizarre/over/issues/521)) - ([9117455](https://github.com/noirbizarre/over/commit/91174558f00c1de850c7d168df7882ef4e7459f8))
+
 ## [0.17.0](https://github.com/noirbizarre/over/compare/0.16.1..0.17.0) - 2026-12-21
 
 ### 💫 Features
