@@ -25,8 +25,8 @@ use anyhow::{Context as _, Result};
 
 use crate::actions::git::index::IndexSnapshot;
 use crate::desired::{DesiredEntry, Provenance};
-use crate::materialize::virtual_checkout::git;
 use crate::materialize::virtual_checkout::state::{self, VirtualCheckoutRecord};
+use crate::materialize::virtual_checkout::{git, staging};
 use crate::status;
 use crate::ui::{emojis, style};
 
@@ -146,7 +146,8 @@ pub(crate) fn pending_changes(
 /// Capture publication inputs before prompting; never publish a silently changed index.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Snapshot {
-    repositories: std::collections::BTreeMap<PathBuf, (git2::Oid, IndexSnapshot)>,
+    repositories:
+        std::collections::BTreeMap<PathBuf, (git2::Oid, IndexSnapshot, Option<git2::Oid>)>,
 }
 
 pub(crate) fn snapshot(entries: &[DesiredEntry]) -> Result<Snapshot> {
@@ -162,6 +163,7 @@ pub(crate) fn snapshot(entries: &[DesiredEntry]) -> Result<Snapshot> {
             (
                 repo.head()?.peel_to_commit()?.id(),
                 IndexSnapshot::read(&index_path)?,
+                staging::revision(&repo)?,
             ),
         );
     }

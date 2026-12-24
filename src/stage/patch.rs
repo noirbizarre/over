@@ -18,7 +18,7 @@ use crate::materialize::virtual_checkout::git;
 use crate::materialize::virtual_checkout::snapshot::{
     canonical_entry, canonical_source_entry, target_content,
 };
-use crate::materialize::virtual_checkout::state;
+use crate::materialize::virtual_checkout::{staging, state};
 use crate::overlays::Overlay;
 
 pub(crate) enum Decision {
@@ -158,6 +158,7 @@ fn run_with(
             &record,
             &mut repositories,
             &mut checked,
+            ctx.dry_run,
         )?;
     }
     let checked: Vec<_> = checked.into_iter().collect();
@@ -253,6 +254,7 @@ fn run_with(
             read_index(&prepared.index_path)? == prepared.original,
             "source index changed during selection; rerun over add --patch"
         );
+        staging::ensure_current(&prepared.repo)?;
     }
     super::stage_entries_with(
         &entries,
@@ -302,6 +304,7 @@ fn run_with(
             &prepared.index_path,
             &fs::read(temporary.path().join("index"))?,
         )?;
+        staging::record(&prepared.repo)?;
     }
     Ok(())
 }
@@ -313,6 +316,7 @@ fn prepare_entry(
     record: &state::VirtualCheckoutRecord,
     repositories: &mut BTreeMap<PathBuf, Prepared>,
     checked: &mut BTreeSet<PathBuf>,
+    dry_run: bool,
 ) -> Result<()> {
     let Provenance::Overlay { source, .. } = &entry.provenance else {
         anyhow::bail!("checkout has no overlay source");
@@ -320,18 +324,19 @@ fn prepare_entry(
     let (repo, managed) = git::discover_source(source)?;
     let key = repo.path().to_path_buf();
     if !repositories.contains_key(&key) {
-        let index_path = repo
-            .index()?
-            .path()
-            .context("source index has no path")?
-            .to_path_buf();
+        if !dry_run {
+            staging::begin(&repo)?;
+        }
+        let index_path = staging::path(&repo);
         let original = read_index(&index_path)?;
         // Project exactly the bytes used by the freshness check, rather than a
         // repository-cached index that may predate that snapshot.
         let snapshot_directory = tempfile::tempdir()?;
         let snapshot_path = snapshot_directory.path().join("index");
-        if let Some(original) = &original {
-            fs::write(&snapshot_path, original)?;
+        match &original {
+            Some(original) if !dry_run => fs::write(&snapshot_path, original)?,
+            // A preview writes nothing into the repository, so build the view aside.
+            _ => staging::write_view(&repo, &snapshot_path)?,
         }
         let index = git2::Index::open(&snapshot_path)?;
         let scratch = Scratch::new(&repo)?;
@@ -585,8 +590,14 @@ mod tests {
         }
 
         fn indexed(&self, path: &str) -> Option<Vec<u8>> {
-            let mut index = self.repo.index().unwrap();
-            index.read(true).unwrap();
+            let staged = self.repo.path().join("over").join("index");
+            let index = if staged.exists() {
+                git2::Index::open(&staged).unwrap()
+            } else {
+                let mut index = self.repo.index().unwrap();
+                index.read(true).unwrap();
+                index
+            };
             index
                 .get_path(Path::new(path), 0)
                 .map(|entry| self.repo.find_blob(entry.id).unwrap().content().to_vec())
@@ -707,6 +718,10 @@ mod tests {
         // above establish that the skipped end remains an unstaged difference.
         let diff = std::process::Command::new("git")
             .current_dir(fixture.repo.workdir().unwrap())
+            .env(
+                "GIT_INDEX_FILE",
+                fixture.repo.path().join("over").join("index"),
+            )
             .args(["diff", "--cached", "--no-ext-diff", "--", "ov/file"])
             .output()
             .unwrap();
@@ -826,7 +841,14 @@ mod tests {
             Ok(Decision::Accept)
         });
         assert!(result.unwrap_err().to_string().contains("index changed"));
-        assert_eq!(fixture.indexed("unrelated").unwrap(), b"concurrent\n");
+        // The concurrent writer staged in the source index, which Over leaves alone.
+        let mut source = fixture.repo.index().unwrap();
+        source.read(true).unwrap();
+        let unrelated = source.get_path(Path::new("unrelated"), 0).unwrap();
+        assert_eq!(
+            fixture.repo.find_blob(unrelated.id).unwrap().content(),
+            b"concurrent\n"
+        );
         assert_ne!(fixture.indexed("ov/file").unwrap(), b"changed\n");
         assert!(!fixture.repo.path().join("index.lock").exists());
     }
@@ -835,7 +857,8 @@ mod tests {
     fn an_existing_lock_is_never_removed_by_patch_staging() {
         let fixture = Fixture::new();
         fs::write(fixture.target.join("file"), "changed\n").unwrap();
-        let lock = fixture.repo.path().join("index.lock");
+        fs::create_dir_all(fixture.repo.path().join("over")).unwrap();
+        let lock = fixture.repo.path().join("over").join("index.lock");
         fs::write(&lock, "another writer").unwrap();
         let original = fixture.index_bytes();
         assert!(

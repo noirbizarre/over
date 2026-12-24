@@ -1,6 +1,8 @@
 #![cfg(unix)]
 #![allow(deprecated)] // Fixtures use existing X25519 recipient formats.
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -475,8 +477,7 @@ fn path_operands_commit_current_contents_and_preserve_other_changes(
         fs::read(fixture.target.join("nested/second")).unwrap(),
         b"second unstaged"
     );
-    let mut index = repo.index().unwrap();
-    index.read(true).unwrap();
+    let index = common::staged_index(&repo);
     assert_ne!(
         index.get_path(Path::new("ov/file"), 0).unwrap().id,
         head.get_path(Path::new("ov/file")).unwrap().id()
@@ -832,9 +833,9 @@ fn unselected_unsupported_changes_or_index_conflicts_do_not_block_selected_paths
         index.add(&other).unwrap();
     }
     index.write().unwrap();
-    let before = fs::read(repo.path().join("index")).unwrap();
+    let before = entries_beside_the_committed_file(&repo);
     fixture.commit_command().arg("file").assert().success();
-    assert_eq!(fs::read(repo.path().join("index")).unwrap(), before);
+    assert_eq!(entries_beside_the_committed_file(&repo), before);
     assert_eq!(
         fs::read(fixture.source.join("ov/file")).unwrap(),
         b"selected"
@@ -1168,8 +1169,7 @@ fn full_staging_status_diff_commit_sync_and_unapply_share_clean_filters_and_igno
     fixture.add();
     // The CLI runs in another process; libgit2's cached index still contains
     // this fixture's original staging until explicitly refreshed.
-    let mut index = repo.index().unwrap();
-    index.read(true).unwrap();
+    let index = common::staged_index(&repo);
     let indexed = index.get_path(Path::new("ov/file"), 0).unwrap();
     assert_eq!(repo.find_blob(indexed.id).unwrap().content(), b"SELECTED\n");
     assert_eq!(indexed.mode, 0o100644);
@@ -1396,18 +1396,23 @@ fn full_staging_applies_non_idempotent_clean_filters_exactly_once() {
     // Materialization writes canonical blobs directly. Re-adding those exact
     // bytes must take the raw fast path rather than prepend a second prefix.
     fixture.add();
-    index.read(true).unwrap();
     assert_eq!(
-        repo.find_blob(index.get_path(Path::new("ov/file"), 0).unwrap().id)
-            .unwrap()
-            .content(),
+        repo.find_blob(
+            common::staged_index(&repo)
+                .get_path(Path::new("ov/file"), 0)
+                .unwrap()
+                .id
+        )
+        .unwrap()
+        .content(),
         b"clean:original"
     );
     fs::write(fixture.target.join("file"), "target\n").unwrap();
     for _ in 0..2 {
         fixture.add();
-        index.read(true).unwrap();
-        let staged = index.get_path(Path::new("ov/file"), 0).unwrap();
+        let staged = common::staged_index(&repo)
+            .get_path(Path::new("ov/file"), 0)
+            .unwrap();
         assert_eq!(
             repo.find_blob(staged.id).unwrap().content(),
             b"clean:target\n"
@@ -1452,7 +1457,6 @@ fn clean_symlinks_and_gitlinks_do_not_enter_checkout_views_or_regular_file_commi
         .id;
     fs::write(fixture.target.join("file"), "selected content").unwrap();
     fixture.add();
-    let index_before_commit = fs::read(repo.path().join("index")).unwrap();
 
     fixture.commit_overlay_command().assert().success();
 
@@ -1471,10 +1475,6 @@ fn clean_symlinks_and_gitlinks_do_not_enter_checkout_views_or_regular_file_commi
             .unwrap()
             .content(),
         b"selected content"
-    );
-    assert_eq!(
-        fs::read(repo.path().join("index")).unwrap(),
-        index_before_commit
     );
     assert_eq!(
         repo.index()
@@ -1543,7 +1543,7 @@ fn ignored_unsupported_staged_changes_do_not_block_or_enter_selected_commits() {
     index.write().unwrap();
     fs::write(fixture.target.join("file"), "selected content").unwrap();
     fixture.add();
-    let staged = fs::read(repo.path().join("index")).unwrap();
+    let staged = entries_beside_the_committed_file(&repo);
     fixture.commit_overlay_command().assert().success();
     let head = repo.head().unwrap().peel_to_tree().unwrap();
     for path in ["ov/link", "ov/module"] {
@@ -1552,7 +1552,7 @@ fn ignored_unsupported_staged_changes_do_not_block_or_enter_selected_commits() {
             old.get_path(Path::new(path)).unwrap().id()
         );
     }
-    assert_eq!(fs::read(repo.path().join("index")).unwrap(), staged);
+    assert_eq!(entries_beside_the_committed_file(&repo), staged);
 }
 
 #[test]
@@ -2079,4 +2079,15 @@ fn a_path_owned_by_several_overlays_is_refused_with_its_owners_listed() {
             .to_vec()
     };
     assert_eq!(blob("alpha/shared/alpha"), b"alpha edit");
+}
+
+/// Source index entries other than the committed file, which the commit brings up to date.
+fn entries_beside_the_committed_file(repo: &git2::Repository) -> Vec<(Vec<u8>, git2::Oid, u16)> {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    index
+        .iter()
+        .filter(|entry| entry.path != b"ov/file")
+        .map(|entry| (entry.path, entry.id, entry.flags & 0x3000))
+        .collect()
 }

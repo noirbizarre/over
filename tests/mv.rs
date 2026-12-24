@@ -1,5 +1,7 @@
 //! `over mv` moves tracked checkout files and stages the rename in the source index.
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -59,6 +61,7 @@ impl Fixture {
     fn git(&self, args: &[&str]) -> String {
         let mut command = Command::new("git");
         self.environment(&mut command);
+        common::read_staged(&mut command, &self.source, args);
         let output = checked(
             command
                 .current_dir(&self.source)
@@ -252,7 +255,8 @@ fn a_dry_run_changes_neither_the_target_nor_the_index() {
 fn a_failure_to_update_the_source_index_moves_the_files_back() {
     let fixture = Fixture::new();
     // A lock held by another process makes the index impossible to publish.
-    fs::write(fixture.source.join(".git/index.lock"), "").unwrap();
+    fs::create_dir_all(fixture.source.join(".git/over")).unwrap();
+    fs::write(fixture.source.join(".git/over/index.lock"), "").unwrap();
     failed(&fixture.mv(&[], &["dir", "moved"]));
     assert_eq!(
         fs::read_to_string(fixture.target.join("dir/nested/two")).unwrap(),

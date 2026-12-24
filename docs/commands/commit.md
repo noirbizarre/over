@@ -115,7 +115,7 @@ dependency's — that content belongs to a different overlay):
    target contents for the selected owned files. Only tracked paths, admitted paths and
    named files are read: the checkout is never listed to look for other files, so
    repositories nested in it are not read. Otherwise, selects files staged with
-   [`over add`](add.md) in the source repository's Git index.
+   [`over add`](add.md) in the [checkout index](add.md#virtual-checkout-staging).
 2. If a selected file changed both locally and in the source repository, to
    different content, refuses to commit at all. It does the same for a file that
    `over sync --merge` or `--mergetool` left unresolved, until `over add` or

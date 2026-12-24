@@ -462,6 +462,7 @@ impl Fixture {
         let mut command = common::git_command();
         command.current_dir(&self.source).args(args);
         self.environment(&mut command);
+        common::read_staged(&mut command, &self.source, args);
         checked(command.output().unwrap())
     }
 
@@ -755,6 +756,11 @@ fn staged_and_unstaged_views_match_git_and_leave_all_inputs_unchanged(#[case] ch
                 }
             }
         }
+        // The oracle has no `over`: give its one index what `over` sees as staged.
+        let staged_index = oracle.join(".git/over/index");
+        if staged_index.exists() {
+            fs::copy(staged_index, oracle.join(".git/index")).unwrap();
+        }
         fs::write(oracle.join("ov/file"), "unstaged\n").unwrap();
         fs::remove_file(oracle.join("ov/deleted")).unwrap();
         let mut command = common::git_command();
@@ -807,7 +813,8 @@ fn virtual_additions_deletions_binary_and_missing_newlines_have_real_git_patches
     fs::write(fixture.target.join("new"), "new without newline").unwrap();
     // Explicit admission survives reset; unrelated target files are no longer discovered.
     fixture.add_target("new");
-    fixture.git(&["reset", "-q", "HEAD", "--", "ov/new"]);
+    let new = fixture.target.join("new");
+    fixture.over("restore", &["--staged", "--yes", new.to_str().unwrap()]);
     fs::write(fixture.target.join("file"), b"binary\0content").unwrap();
     fs::remove_file(fixture.target.join("deleted")).unwrap();
     let output = fixture.over("diff", &[]);

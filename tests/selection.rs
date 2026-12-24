@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -1748,8 +1750,7 @@ fn add_takes_a_new_checkout_file_into_the_overlay_that_status_would_report(#[cas
         .success();
     let repo = git2::Repository::open(fixture.path("repo")).unwrap();
     assert!(
-        repo.index()
-            .unwrap()
+        common::staged_index(&repo)
             .get_path(Path::new(&format!("one/.config/hypr/{file}")), 0)
             .is_some()
     );

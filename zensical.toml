@@ -133,6 +133,7 @@ nav = [
     { "036: Renamed overlays" = "adr/036-a-checkout-follows-an-overlay-renamed-in-its-source-repository.md" },
     { "037: Unresolved merges" = "adr/037-a-merge-records-the-files-the-user-still-has-to-settle.md" },
     { "039: Overlay inference" = "adr/039-one-overlay-inference-and-a-named-file-can-be-acquired.md" },
+    { "040: Checkout staging" = "adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md" },
   ] },
 ]
 

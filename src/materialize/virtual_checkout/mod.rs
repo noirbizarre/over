@@ -29,6 +29,7 @@ pub(crate) mod rebase;
 pub(crate) mod renamed;
 pub(crate) mod safety;
 pub(crate) mod snapshot;
+pub(crate) mod staging;
 pub(crate) mod state;
 
 use std::path::Path;

@@ -1,7 +1,7 @@
 # `over mv`
 
 Move tracked files of a [virtual checkout](../adr/022-virtual-checkout-materialization.md)
-and stage the rename in the overlay source repository's Git index. It does for a
+and stage the rename in the [checkout index](add.md#virtual-checkout-staging). It does for a
 checkout what `git mv` does for a Git working tree.
 
 ```text
@@ -35,7 +35,7 @@ over commit --message "Rename the client configuration"
 For each file, `over mv` does two things:
 
 1. It renames the file in the target.
-2. It stages the rename in the source repository's index. The old source path is
+2. It stages the rename in the checkout index. The old source path is
    removed, and the new source path takes the index entry the old path had.
 
 The index entry keeps the content it had before the move, as in `git mv`:

@@ -9,6 +9,7 @@ use git2::{IndexEntryExtendedFlag, Oid, Repository};
 
 use super::index::{IndexLock, read_index};
 use crate::materialize::virtual_checkout::git::{self, SourceTransaction};
+use crate::materialize::virtual_checkout::staging;
 use crate::restore::RestoreOptions;
 
 pub(crate) struct RestorePath {
@@ -23,6 +24,8 @@ struct PreparedIndex {
     repo: Repository,
     path: PathBuf,
     original: Option<Vec<u8>>,
+    /// The source index the staging view was built on.
+    source: Option<Vec<u8>>,
     _directory: tempfile::TempDir,
     index: git2::Index,
     head: Oid,
@@ -38,6 +41,17 @@ struct TargetUpdate<'a> {
     after: Content,
 }
 
+impl PreparedIndex {
+    fn ensure_unchanged(&self) -> Result<()> {
+        ensure!(
+            read_index(&self.path)? == self.original
+                && read_index(&self.repo.path().join("index"))? == self.source,
+            "source index changed; rerun over restore"
+        );
+        Ok(())
+    }
+}
+
 pub(crate) fn restore_paths(
     paths: &[RestorePath],
     options: &RestoreOptions,
@@ -50,16 +64,17 @@ pub(crate) fn restore_paths(
     for request in paths {
         if !indexes.contains_key(&request.repository) {
             let repo = Repository::open(&request.repository)?;
-            let path = repo
-                .index()?
-                .path()
-                .context("source index has no path")?
-                .to_path_buf();
+            let source = read_index(&repo.path().join("index"))?;
+            if !dry_run {
+                staging::begin(&repo)?;
+            }
+            let path = staging::path(&repo);
             let original = read_index(&path)?;
             let directory = tempfile::tempdir()?;
             let copy = directory.path().join("index");
-            if let Some(bytes) = &original {
-                fs::write(&copy, bytes)?;
+            match &original {
+                Some(bytes) if !dry_run => fs::write(&copy, bytes)?,
+                _ => staging::write_view(&repo, &copy)?,
             }
             let index = git2::Index::open(&copy)?;
             let head = repo.head()?.peel_to_tree()?.id();
@@ -82,6 +97,7 @@ pub(crate) fn restore_paths(
                     repo,
                     path,
                     original,
+                    source,
                     _directory: directory,
                     index,
                     head,
@@ -218,10 +234,7 @@ pub(crate) fn restore_paths(
     }
     revalidate()?;
     for prepared in indexes.values() {
-        ensure!(
-            read_index(&prepared.path)? == prepared.original,
-            "source index changed; rerun over restore"
-        );
+        prepared.ensure_unchanged()?;
     }
     for target in &targets {
         crate::ui::info(format!(
@@ -252,11 +265,12 @@ pub(crate) fn restore_paths(
         .values()
         .map(|prepared| IndexLock::acquire(&prepared.path))
         .collect::<Result<Vec<_>>>()?;
+    let mut source_locks = indexes
+        .values()
+        .map(|prepared| IndexLock::acquire(&prepared.repo.path().join("index")))
+        .collect::<Result<Vec<_>>>()?;
     for prepared in indexes.values() {
-        ensure!(
-            read_index(&prepared.path)? == prepared.original,
-            "source index changed; rerun over restore"
-        );
+        prepared.ensure_unchanged()?;
     }
     revalidate()?;
     for target in &targets {
@@ -339,6 +353,17 @@ pub(crate) fn restore_paths(
         for ((prepared, lock), bytes) in indexes.values().zip(&mut locks).zip(publications) {
             if let Some(bytes) = bytes {
                 lock.publish(&prepared.path, &bytes)?;
+                staging::record(&prepared.repo)?;
+            }
+        }
+        if options.staged {
+            for ((repository, prepared), lock) in indexes.iter().zip(&mut source_locks) {
+                let selected: Vec<_> = paths
+                    .iter()
+                    .filter(|request| &request.repository == repository)
+                    .map(|request| request.source.clone())
+                    .collect();
+                staging::unstage_source(&prepared.repo, lock, &selected)?;
             }
         }
         Ok(())

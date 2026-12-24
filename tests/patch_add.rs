@@ -1,5 +1,7 @@
 //! Exercise the actual command, including its terminal interaction.
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -116,6 +118,7 @@ impl Fixture {
     fn git(&self, args: &[&str]) -> Output {
         let mut command = Command::new("git");
         self.environment(&mut command);
+        common::read_staged(&mut command, &self.source, args);
         checked(
             command
                 .current_dir(&self.source)

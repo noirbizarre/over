@@ -2294,8 +2294,7 @@ fn rendered_commit_selection_accepts_source_and_destination_paths(#[case] source
     );
     assert_eq!(
         repo.find_blob(
-            repo.index()
-                .unwrap()
+            common::staged_index(&repo)
                 .get_path(Path::new("app/plain"), 0)
                 .unwrap()
                 .id
@@ -3712,7 +3711,6 @@ fn staged_ordinary_changes_keep_a_generated_checkout_modified() {
 #[case("unchanged", Some('A'), None)]
 #[case("edited", Some('A'), Some('M'))]
 #[case("deleted", Some('A'), Some('D'))]
-#[case("intent", None, Some('A'))]
 fn index_only_ordinary_paths_are_inspected_without_adopting_untracked_siblings(
     #[case] change: &str,
     #[case] staged: Option<char>,
@@ -3722,10 +3720,6 @@ fn index_only_ordinary_paths_are_inspected_without_adopting_untracked_siblings(
     fixture.apply();
     fs::write(fixture.target.join("new"), "new staged content\n").unwrap();
     fixture.stage("new");
-    if change == "intent" {
-        // Keep the admitted ownership while replacing staged content with a reservation.
-        fixture.git(&["reset", "-N", "HEAD", "--", "app/new"]);
-    }
     match change {
         "edited" => fs::write(fixture.target.join("new"), "later edit\n").unwrap(),
         "deleted" => fs::remove_file(fixture.target.join("new")).unwrap(),

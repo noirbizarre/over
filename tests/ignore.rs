@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -738,8 +740,7 @@ fn git_add_excludes_newly_staged_checkout_files_from_the_host_repository(
         .assert()
         .success();
     // The subprocess updated disk; libgit2 may retain this repository's old index.
-    let mut index = source.index().unwrap();
-    index.read(true).unwrap();
+    let index = common::staged_index(&source);
     assert!(index.get_path(Path::new("ov/new"), 0).is_some());
     assert!(
         source

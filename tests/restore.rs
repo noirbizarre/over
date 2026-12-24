@@ -1,5 +1,7 @@
 //! Restore must change only the explicitly requested destinations.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,6 +74,7 @@ impl Fixture {
     fn git(&self, args: &[&str]) -> Output {
         let mut command = Command::new("git");
         self.environment(&mut command);
+        common::read_staged(&mut command, &self.source, args);
         checked(
             command
                 .current_dir(&self.source)
@@ -131,6 +134,8 @@ fn inventory(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         .into_iter()
         .map(Result::unwrap)
         .filter(|entry| entry.file_type().is_file())
+        // Over's private staging view is rebuilt on every change command.
+        .filter(|entry| !entry.path().to_string_lossy().contains(".git/over/"))
         .map(|entry| {
             (
                 entry.path().strip_prefix(root).unwrap().to_path_buf(),
@@ -179,8 +184,14 @@ fn restore_changes_only_the_requested_destinations(
     let mut source_after = inventory(&fixture.source);
     let mut source_before = source_before;
     if options.contains(&"--staged") {
-        source_after.remove(Path::new(".git/index"));
-        source_before.remove(Path::new(".git/index"));
+        // Changing what is staged rewrites the indexes and the objects they keep alive.
+        for inventory in [&mut source_after, &mut source_before] {
+            inventory.retain(|path, _| {
+                path != Path::new(".git/index")
+                    && !path.starts_with(".git/objects")
+                    && !path.starts_with(".git/refs/worktree")
+            });
+        }
     }
     assert_eq!(source_after, source_before);
     assert_eq!(inventory(&fixture.temp.path().join("state")), state_before);

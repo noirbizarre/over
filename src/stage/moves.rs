@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, ensure};
 use super::{acquire_paths, checkout_entries, owns, prepare_index};
 use crate::desired::{DesiredEntry, DesiredTree, Provenance};
 use crate::exec::Ctx;
-use crate::materialize::virtual_checkout::{git, snapshot, state};
+use crate::materialize::virtual_checkout::{git, snapshot, staging, state};
 use crate::overlays::Overlay;
 
 /// One file renamed in the checkout, with the paths that file has in the target.
@@ -82,7 +82,10 @@ pub(crate) fn run_blocking(
         "checkout initialization was interrupted; rerun over apply before moving files"
     );
     let (repo, managed) = git::discover_source(source)?;
-    let original = crate::actions::git::index::read_index(&repo.path().join("index"))?;
+    if !ctx.dry_run {
+        staging::begin(&repo)?;
+    }
+    let original = crate::actions::git::index::read_index(&staging::path(&repo))?;
     let mut index = repo.index()?;
     ensure!(
         !index.has_conflicts(),
@@ -306,7 +309,8 @@ pub(crate) fn run_blocking(
         return Err(error);
     }
     let published = prepare_index(&repo, &index, &original)
-        .and_then(|(path, mut lock, bytes)| lock.publish(&path, &bytes));
+        .and_then(|(path, mut lock, bytes)| lock.publish(&path, &bytes))
+        .and_then(|()| staging::record(&repo));
     if let Err(error) = published {
         moved.rollback();
         return Err(error.context("the source index was not updated; the files were moved back"));
