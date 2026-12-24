@@ -164,6 +164,9 @@ Partial-file blocks with distinct markers may share a file, provided their expli
 file permissions agree. Duplicate markers and incompatible file-wide permissions
 are errors.
 
+A target or rule target that is inside the source repository produces a warning,
+because [overlay selection](../usage/selection.md) ignores it there.
+
 ## Overlay rules
 
 Lint validates the shared `rules` list and reports obsolete configuration keys

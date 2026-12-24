@@ -847,6 +847,8 @@ fn lint_dirs(
     if let Some(ctx) = ctx {
         // Existing precise errors already prevent a complete ownership analysis.
         let mut seen = HashSet::new();
+        // A shared dependency belongs to several compositions but is one finding.
+        let mut overlapping = HashSet::new();
         for root in roots {
             // Known graph failures already have precise tolerant diagnostics.
             if !valid_closure(
@@ -888,6 +890,21 @@ fn lint_dirs(
                                 &selection.overlay,
                                 &selection.routing,
                             ));
+                        }
+                        match selection.routing.target_within(&repo.root) {
+                            Ok(Some(target))
+                                if overlapping.insert(selection.overlay.name.clone()) =>
+                            {
+                                diagnostics.push(checks::target_in_source_repository(
+                                    &selection.overlay.name,
+                                    &target,
+                                ));
+                            }
+                            Ok(_) => {}
+                            Err(error) => diagnostics.push(Diagnostic::error(
+                                &selection.overlay.name,
+                                format!("cannot check the target location: {error:#}"),
+                            )),
                         }
                     }
                     diagnostics.extend(ownership::check(&root, &tree, &mut seen));

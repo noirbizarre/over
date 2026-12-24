@@ -218,6 +218,7 @@ fn search_evidence(
     let mut resolved_paths = Vec::new();
     let mut constraints = Vec::new();
     let mut ambiguity = None;
+    let mut overlaps_reported = false;
     for path in &paths {
         if association && let Some(name) = git_association(path)? {
             if let Some(policy) = exclusions.as_deref_mut()
@@ -295,6 +296,15 @@ fn search_evidence(
                 )
             })?;
             selected.insert(overlay.name.clone(), overlay);
+            continue;
+        }
+        // The source repository is never part of a target: without this, every overlay
+        // targeting one of its ancestors (such as `~`) ties and hides the host fallback.
+        if paths_inside_source(path, &ctx.repository.root)? {
+            if !overlaps_reported {
+                warn_overlapping_targets(ctx, directories, exclusions.as_deref_mut(), history)?;
+                overlaps_reported = true;
+            }
             continue;
         }
         if candidates.is_none() {
@@ -508,6 +518,52 @@ fn search_evidence(
         })),
         None => Found::Nothing,
     })
+}
+
+/// Say which overlays target the source repository, so ignoring them is never silent.
+fn warn_overlapping_targets(
+    ctx: &Context,
+    directories: &[PathBuf],
+    mut exclusions: Option<&mut Exclusions>,
+    history: bool,
+) -> Result<()> {
+    // Read-only, and every overlay resolves the same ancestors.
+    let _memo = crate::memo::enter();
+    for directory in directories {
+        let name = ctx.repository.canonical_name(
+            &directory
+                .strip_prefix(&ctx.repository.root)?
+                .to_string_lossy(),
+        )?;
+        if let Some(policy) = exclusions.as_deref_mut()
+            && policy.excludes(&name)
+        {
+            continue;
+        }
+        let target = (|| -> Result<_> {
+            let overlay = ctx.repository.get(&name)?;
+            let own_ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
+            let routing = if history {
+                ResolvedMappings::for_history(&overlay, &own_ctx)?
+            } else {
+                overlay.resolve_mappings(&own_ctx)?
+            };
+            routing.target_within(&ctx.repository.root)
+        })();
+        match target {
+            Ok(Some(target)) => crate::ui::warn(format!(
+                "ignoring overlay {}: its target {} is inside the source repository",
+                crate::ui::style::overlay(&name).for_stderr(),
+                crate::ui::style::path(target.display()).for_stderr()
+            )),
+            Ok(None) => {}
+            // A broken or machine-specific overlay must not block selection from here.
+            Err(error) => {
+                tracing::debug!(overlay = %name, %error, "cannot check the target of an overlay")
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn infer(ctx: &Context, paths: &[PathBuf]) -> Result<Option<Overlay>> {

@@ -421,6 +421,23 @@ impl ResolvedMappings {
         join_suffix(&self.base, logical)
     }
 
+    /// The first effective target that is `directory` or lies inside it.
+    pub(crate) fn target_within(&self, directory: &Path) -> Result<Option<PathBuf>> {
+        let lexical_directory = absolute(directory)?;
+        let physical_directory = physical(directory)?;
+        let root_target = self.target_for(Path::new(""));
+        Ok(std::iter::once(&root_target)
+            .chain(self.boundaries.values())
+            .find(|target| {
+                target.starts_with(&lexical_directory)
+                    // The leaf is not followed: a deployed directory symlink points at
+                    // its source, which does not make its target part of the repository.
+                    // An unreadable target offers no physical evidence of an overlap.
+                    || location(target).is_ok_and(|found| found.starts_with(&physical_directory))
+            })
+            .cloned())
+    }
+
     pub fn reverse(&self, target: &Path) -> Result<ReverseResolution> {
         let target = absolute(target)?;
         if self.assignments.is_empty()

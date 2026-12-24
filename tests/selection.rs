@@ -185,7 +185,7 @@ fn choosing_an_overlay_cannot_resolve_ambiguous_source_mappings_at_cwd(
 ) {
     let fixture = Fixture::new();
     for name in ["one", "two"] {
-        fixture.overlay(name, "mode = 'symlink'\ntarget = '~/base'\n[[rules]]\npath = 'first'\ntarget = '../mapped'\n[[rules]]\npath = 'second'\ntarget = '../mapped/nested'");
+        fixture.overlay(name, "mode = 'symlink'\ntarget = '~/base'\n[[rules]]\npath = 'first'\ntarget = '../../mapped'\n[[rules]]\npath = 'second'\ntarget = '../../mapped/nested'");
         fixture
             .temp
             .child(format!("repo/{name}/first/file"))
@@ -199,12 +199,12 @@ fn choosing_an_overlay_cannot_resolve_ambiguous_source_mappings_at_cwd(
     }
     fixture
         .temp
-        .child("repo/mapped/nested")
+        .child("mapped/nested")
         .create_dir_all()
         .unwrap();
     let mut process = std::process::Command::new("python3");
     process
-        .current_dir(fixture.path("repo/mapped/nested"))
+        .current_dir(fixture.path("mapped/nested"))
         .args(["-c", include_str!("fixtures/age-pty.py")])
         .arg(serde_json::to_string(&[("Choose an overlay", "one\r")]).unwrap())
         .arg(assert_cmd::cargo::cargo_bin!("over"))
@@ -227,8 +227,8 @@ fn choosing_an_overlay_cannot_resolve_ambiguous_source_mappings_at_cwd(
     assert_ne!(output.status.code(), Some(124), "picker timed out: {text}");
     assert_ne!(output.status.code(), Some(125), "missing prompt: {text}");
     assert!(text.contains("ambiguous source path"), "{text}");
-    assert!(!fixture.path("repo/mapped/file").exists());
-    assert!(!fixture.path("repo/mapped/nested/file").exists());
+    assert!(!fixture.path("mapped/file").exists());
+    assert!(!fixture.path("mapped/nested/file").exists());
 }
 
 #[cfg(unix)]
@@ -449,7 +449,7 @@ fn mappings_infer_external_destinations_and_exclude_the_old_base_subtree() {
     let fixture = Fixture::new();
     fixture.overlay(
         "one",
-        "target = '~'\n[[rules]]\npath = 'config'\ntarget = '../mapped'",
+        "target = '~'\n[[rules]]\npath = 'config'\ntarget = '../../mapped'",
     );
     fixture
         .temp
@@ -457,7 +457,7 @@ fn mappings_infer_external_destinations_and_exclude_the_old_base_subtree() {
         .write_str("content")
         .unwrap();
     assert_eq!(
-        fixture.infer(&["repo/mapped/new"]).unwrap().as_deref(),
+        fixture.infer(&["mapped/new"]).unwrap().as_deref(),
         Some("one")
     );
     assert_eq!(fixture.infer(&["home/config/new"]).unwrap(), None);
@@ -468,9 +468,9 @@ fn target_inference_retains_the_rule_and_corresponding_source_directory() {
     let fixture = Fixture::new();
     fixture.overlay(
         "one",
-        "target = '~/base'\n[data]\nowner = 'one'\n[[rules]]\npath = 'config'\ntarget = '../mapped'",
+        "target = '~/base'\n[data]\nowner = 'one'\n[[rules]]\npath = 'config'\ntarget = '../../mapped'",
     );
-    let path = fixture.path("repo/mapped/editor/nested");
+    let path = fixture.path("mapped/editor/nested");
     let selected = selection::infer_selection(&fixture.ctx, std::slice::from_ref(&path))
         .unwrap()
         .unwrap();
@@ -485,7 +485,7 @@ fn target_inference_retains_the_rule_and_corresponding_source_directory() {
     assert_eq!(origin.index, 0);
     fixture
         .temp
-        .child("repo/mapped/editor/nested")
+        .child("mapped/editor/nested")
         .create_dir_all()
         .unwrap();
     fixture
@@ -498,7 +498,7 @@ fn target_inference_retains_the_rule_and_corresponding_source_directory() {
 #[test]
 fn overlapping_target_rules_in_one_overlay_do_not_guess_a_source() {
     let fixture = Fixture::new();
-    fixture.overlay("one", "target = '~/base'\n[[rules]]\npath = 'first'\ntarget = '../mapped'\n[[rules]]\npath = 'second'\ntarget = '../mapped/nested'");
+    fixture.overlay("one", "target = '~/base'\n[[rules]]\npath = 'first'\ntarget = '../../mapped'\n[[rules]]\npath = 'second'\ntarget = '../../mapped/nested'");
     fixture
         .temp
         .child("repo/over.toml")
@@ -507,7 +507,7 @@ fn overlapping_target_rules_in_one_overlay_do_not_guess_a_source() {
     let error = selection::select(
         &fixture.ctx,
         None,
-        &[fixture.path("repo/mapped/nested/new")],
+        &[fixture.path("mapped/nested/new")],
         selection::HostFallback::WhenAbsent,
     )
     .unwrap_err();
@@ -534,10 +534,10 @@ fn rule_targets_shared_by_two_overlays_remain_ambiguous() {
     for name in ["one", "two"] {
         fixture.overlay(
             name,
-            "target = '~/base'\n[[rules]]\npath = 'config'\ntarget = '../mapped'",
+            "target = '~/base'\n[[rules]]\npath = 'config'\ntarget = '../../mapped'",
         );
     }
-    let error = fixture.infer(&["repo/mapped/nested"]).unwrap_err();
+    let error = fixture.infer(&["mapped/nested"]).unwrap_err();
     assert!(error.to_string().contains("ambiguous overlay"), "{error:#}");
 }
 
@@ -953,7 +953,7 @@ fn reporting_paths_follow_routed_destinations(#[case] command: &str) {
     let fixture = Fixture::new();
     fixture.overlay(
         "one",
-        "target = '~/base'\n[[rules]]\npath = 'config'\ntarget = '../mapped'",
+        "target = '~/base'\n[[rules]]\npath = 'config'\ntarget = '../../mapped'",
     );
     for file in ["selected", "other"] {
         fixture
@@ -983,7 +983,7 @@ fn reporting_paths_follow_routed_destinations(#[case] command: &str) {
         .command(command, &fixture.path("outside"))
         .arg("--target")
         .arg(&fixture.ctx.root)
-        .arg(fixture.path("repo/mapped/selected"))
+        .arg(fixture.path("mapped/selected"))
         .assert()
         .success()
         .get_output()
@@ -1245,7 +1245,7 @@ fn ambiguous_reporting_requires_a_valid_configured_host(
 #[case("diff")]
 fn a_reporting_host_does_not_hide_ambiguous_source_mappings(#[case] command: &str) {
     let fixture = Fixture::new();
-    fixture.overlay("one", "target = '~/base'\n[[rules]]\npath = 'first'\ntarget = '../mapped'\n[[rules]]\npath = 'second'\ntarget = '../mapped/nested'");
+    fixture.overlay("one", "target = '~/base'\n[[rules]]\npath = 'first'\ntarget = '../../mapped'\n[[rules]]\npath = 'second'\ntarget = '../../mapped/nested'");
     fixture
         .temp
         .child("repo/over.toml")
@@ -1253,11 +1253,11 @@ fn a_reporting_host_does_not_hide_ambiguous_source_mappings(#[case] command: &st
         .unwrap();
     fixture
         .temp
-        .child("repo/mapped/nested/new")
+        .child("mapped/nested/new")
         .create_dir_all()
         .unwrap();
     fixture
-        .command(command, &fixture.path("repo/mapped/nested/new"))
+        .command(command, &fixture.path("mapped/nested/new"))
         .arg("--target")
         .arg(&fixture.ctx.root)
         .assert()
@@ -1778,4 +1778,107 @@ fn adding_a_directory_to_an_inferred_overlay_does_not_sweep_up_unowned_files() {
             .get_path(Path::new("one/.config/hypr/apps/new.lua"), 0)
             .is_none()
     );
+}
+
+#[rstest]
+fn the_source_repository_never_matches_a_target_so_sync_can_use_the_host(
+    #[values(false, true)] enabled: bool,
+    #[values("repo", "repo/notes")] cwd: &str,
+) {
+    let fixture = Fixture::new();
+    for name in ["one", "host"] {
+        fixture.overlay(name, "target = '~'");
+    }
+    fixture.temp.child("repo/notes").create_dir_all().unwrap();
+    fixture
+        .temp
+        .child("repo/over.toml")
+        .write_str(&format!(
+            "host_overlay = 'host'\nsync.default_to_host = {enabled}"
+        ))
+        .unwrap();
+    // The target root is the parent of the source repository, as `~` usually is.
+    let assertion = fixture
+        .command("sync", &fixture.path(cwd))
+        .args(["--verbose", "--no-prompt", "--target"])
+        .arg(fixture.temp.path())
+        .env("XDG_STATE_HOME", fixture.path("state"))
+        .assert();
+    if enabled {
+        assertion
+            .success()
+            .stdout(contains("Overlay host has no virtual checkout"));
+    } else {
+        assertion
+            .failure()
+            .stderr(contains("cannot infer an overlay"));
+    }
+}
+
+#[test]
+fn a_source_directory_still_selects_its_overlay_when_targets_contain_the_repository() {
+    let fixture = Fixture::new();
+    for name in ["one", "two"] {
+        fixture.overlay(name, "target = '~'");
+    }
+    let ctx = Context::builder()
+        .repository(Repository::new(fixture.path("repo")))
+        .root(fixture.temp.path().to_path_buf())
+        .build();
+    let found = selection::infer(&ctx, &[fixture.path("repo/one")]).unwrap();
+    assert_eq!(found.unwrap().name, "one");
+}
+
+#[rstest]
+#[case("sync")]
+#[case("lint")]
+#[case("doctor")]
+fn a_target_inside_the_source_repository_is_reported(#[case] command: &str) {
+    let fixture = Fixture::new();
+    fixture.overlay("inside", "target = '~/repo/notes'");
+    fixture.overlay("host", "target = '~/home'");
+    fixture.temp.child("repo/notes").create_dir_all().unwrap();
+    fixture
+        .temp
+        .child("repo/over.toml")
+        .write_str("host_overlay = 'host'\nsync.default_to_host = true")
+        .unwrap();
+    let mut invocation = fixture.command(command, &fixture.path("repo/notes"));
+    invocation
+        .arg("--target")
+        .arg(fixture.temp.path())
+        .env("XDG_STATE_HOME", fixture.path("state"))
+        .env("NO_COLOR", "1");
+    let output = invocation.assert().success().get_output().clone();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // Doctor only summarizes counts per overlay and leaves the details to lint.
+    let expected = if command == "doctor" {
+        "inside: ⚠ 1 warning(s)"
+    } else {
+        "inside the source repository"
+    };
+    assert!(text.contains(expected), "{text}");
+}
+
+#[test]
+fn a_deployed_directory_link_into_the_source_is_not_a_target_inside_it() {
+    #[cfg(unix)]
+    {
+        let fixture = Fixture::new();
+        fixture.overlay("linked", "target = '~/home/linked'");
+        std::os::unix::fs::symlink(fixture.path("repo/linked"), fixture.path("home/linked"))
+            .unwrap();
+        let output = fixture
+            .command("lint", &fixture.path("outside"))
+            .arg("--target")
+            .arg(fixture.temp.path())
+            .assert()
+            .get_output()
+            .clone();
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("inside the source repository"));
+    }
 }
