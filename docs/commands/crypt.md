@@ -49,6 +49,9 @@ and incompatible attribute overrides are rejected.
 
 For ingestion of destination files, use [`over add --crypt`](add.md) instead.
 
+When `add` or `remove` [infers an overlay](../usage/selection.md#protected-targets)
+from destination paths, pass `--sudo` to let it read protected targets.
+
 ## Remove protection
 
 `remove` accepts the same path/pattern model and requires unlock. It preserves

@@ -53,6 +53,12 @@ pub struct Params {
         help = "Approve unapply without approving real-checkout disposal"
     )]
     yes: bool,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets, to infer the overlay and for --dry-run"
+    )]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -70,6 +76,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let ctx = Context::builder()
         .dry_run(args.dry_run)
+        .privileged_inspection(args.sudo && args.dry_run)
         .discard_checkout(args.discard_checkout)
         .no_prompt(args.no_prompt)
         .debug(cli.debug)
@@ -78,7 +85,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .repository(repo)
         .build();
 
-    let selection_ctx = ctx.clone();
+    let mut selection_ctx = ctx.clone();
+    // Set on the selection copy only: `--sudo` concerns inference, not the later work.
+    std::sync::Arc::make_mut(&mut selection_ctx).privileged_inspection = args.sudo;
     let name = args.name.clone();
     let overlay =
         tokio::task::spawn_blocking(move || select_overlay(&selection_ctx, name.as_deref()))
@@ -214,6 +223,7 @@ mod tests {
             discard_checkout: false,
             no_prompt: true,
             yes: true,
+            sudo: false,
         }
     }
 

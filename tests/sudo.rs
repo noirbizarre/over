@@ -1316,3 +1316,82 @@ fn privileged_checkout_diffs_read_tracked_paths_of_projected_and_legacy_targets_
         "local edit\n"
     );
 }
+
+/// An applied checkout overlay redirecting `etc` with `sudo`, like a system configuration overlay.
+fn applied_system_overlay() -> (Fixture, PathBuf) {
+    let fixture = Fixture::new();
+    let etc = fixture.temp.path().join("etc");
+    fs::create_dir_all(&etc).unwrap();
+    fixture.config(json!({
+        "mode": "checkout",
+        "rules": [{"path": "etc", "target": etc, "sudo": true}]
+    }));
+    fs::create_dir_all(fixture.source.join("overlay/etc")).unwrap();
+    fs::write(fixture.source.join("overlay/etc/a.conf"), "one\n").unwrap();
+    fixture.commit();
+    fixture.command("apply").assert().success();
+    fs::write(&fixture.trace, "").unwrap();
+    (fixture, etc.join("a.conf"))
+}
+
+/// The previews and comparisons taking `--sudo`, with `FILE` standing for the managed target.
+#[rstest::rstest]
+#[case::diff(&["diff", "overlay"])]
+#[case::sync(&["sync", "overlay", "--dry-run"])]
+#[case::apply(&["apply", "overlay", "--dry-run"])]
+#[case::unapply(&["unapply", "overlay", "--dry-run"])]
+#[case::add(&["add", "--overlay", "overlay", "--dry-run", "FILE"])]
+#[case::mv(&["mv", "--overlay", "overlay", "--dry-run", "FILE", "FILE.moved"])]
+#[case::restore(&["restore", "--overlay", "overlay", "--dry-run", "FILE"])]
+fn previews_use_sudo_only_when_asked_and_only_to_read(#[case] arguments: &[&str]) {
+    let (fixture, file) = applied_system_overlay();
+    // A difference gives `restore` something to preview.
+    fs::write(&file, "changed\n").unwrap();
+    let preview = |sudo: bool| {
+        let mut command = fixture.base_command();
+        for argument in arguments {
+            command.arg(argument.replace("FILE", &file.to_string_lossy()));
+        }
+        command.arg("--target").arg(&fixture.target);
+        if sudo {
+            command.arg("--sudo");
+        }
+        command.output().unwrap();
+        fs::read_to_string(&fixture.trace).unwrap_or_default()
+    };
+
+    assert_eq!(preview(false), "", "{arguments:?} started sudo unasked");
+    let trace = preview(true);
+    assert_eq!(trace.lines().count(), 1, "{arguments:?}: {trace}");
+    assert!(trace.trim_end().ends_with(" read-only"), "{trace}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "changed\n");
+}
+
+#[test]
+fn git_add_preview_uses_sudo_only_when_asked_and_only_to_read() {
+    let (fixture, file) = applied_system_overlay();
+    let workdir = file.parent().unwrap();
+    // `git add` works from a repository below the overlay's mapped target.
+    git2::Repository::init(workdir).unwrap();
+    let preview = |sudo: bool| {
+        let mut command = fixture.base_command();
+        command
+            .args(["git", "add", "--overlay", "overlay", "--dry-run", "a.conf"])
+            .current_dir(workdir)
+            .env("HOME", &fixture.target);
+        if sudo {
+            command.arg("--sudo");
+        }
+        let output = command.output().unwrap();
+        (
+            fs::read_to_string(&fixture.trace).unwrap_or_default(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+
+    let (trace, stderr) = preview(false);
+    assert_eq!(trace, "", "{stderr}");
+    let (trace, stderr) = preview(true);
+    assert_eq!(trace.lines().count(), 1, "{stderr}");
+    assert!(trace.trim_end().ends_with(" read-only"), "{trace}");
+}

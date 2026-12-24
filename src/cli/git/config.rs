@@ -38,6 +38,12 @@ pub struct Target {
     exclude: Vec<String>,
     #[arg(long, help = "Include settings excluded by persistent ignore rules")]
     no_ignore: bool,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets while inferring the overlay"
+    )]
+    sudo: bool,
 }
 
 #[derive(Args, Clone, Debug)]
@@ -103,6 +109,16 @@ pub struct Remove {
 }
 
 impl Commands {
+    /// `diff` and previews write neither the declaration nor the repository.
+    fn is_read_only(&self) -> bool {
+        match self {
+            Self::Add(args) => args.dry_run,
+            Self::Diff(_) => true,
+            Self::Set(args) => args.dry_run,
+            Self::Rm(args) => args.selection.dry_run,
+        }
+    }
+
     fn target(&self) -> &Target {
         match self {
             Self::Add(args) => &args.target,
@@ -124,10 +140,19 @@ fn run(home: PathBuf, command: Commands) -> Result<()> {
     let repo = super::discover_repo()?;
     let over = Repository::new(home);
     let target = command.target();
-    let overlay = super::select_overlay(&over, &repo, target.overlay.as_deref())?;
+    let inspection = super::Inspection {
+        sudo: target.sudo,
+        dry_run: command.is_read_only(),
+    };
+    let overlay = super::select_overlay(&over, &repo, target.overlay.as_deref(), inspection)?;
     let root = dirs::home_dir().context("cannot determine home directory")?;
-    let logical =
-        super::repo_relative_path(&over, &overlay, &root, &super::main_repo_root(&repo)?)?;
+    let logical = super::repo_relative_path(
+        &over,
+        &overlay,
+        &root,
+        &super::main_repo_root(&repo)?,
+        inspection,
+    )?;
     let logical = if logical.as_os_str().is_empty() {
         ".".into()
     } else {

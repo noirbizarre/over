@@ -29,6 +29,7 @@ Options:
       --skip <NAME_OR_GLOB>  Skip overlay deployment by canonical name or glob (repeatable; quote 'workspace/*')
   -i, --install              Run root and overlay install lifecycle hooks
       --rebase-base <REV>    Use this branch, tag or commit as the new base of virtual checkouts whose base commit no longer exists
+      --sudo                 Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help                 Print help
 ```
 

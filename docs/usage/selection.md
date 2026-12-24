@@ -65,6 +65,28 @@ when prompting is unavailable; a uniquely owned
 file operand works even from a shared destination directory. The configured host is never a
 fallback for commit.
 
+## Protected targets
+
+Inferring an overlay never uses `sudo` on its own, even for a command which later
+writes protected targets. Once the overlay is selected, `apply`, `sync` and the other
+commands use `sudo` for its `sudo: true` targets as usual.
+
+When a protected target cannot be read, inference can miss the overlay which manages
+it, or select another one. Over then warns you. Rerun with `--sudo` to allow read-only
+elevated inspection while inferring, or name the overlay:
+
+```sh
+over sync --sudo
+```
+
+`add`, `apply`, `data`, `diff`, `mv`, `restore`, `status`, `sync`, `unapply`,
+`git add`, `git config`, `git mount`, `crypt add` and `crypt remove` accept `--sudo`.
+`commit` and `log` infer without reading targets.
+
+`--sudo` also covers what a command only reads: the whole preview of a `--dry-run`,
+and the comparisons of [`diff`](../commands/diff.md#protected-targets). The helper is
+then read-only, so it refuses any write.
+
 ## Fallbacks when no context matches
 
 | Commands | Fallback |

@@ -109,6 +109,12 @@ pub struct Params {
         help = "Never prompt for overlay selection or to commit local changes; report local changes as blocked instead"
     )]
     no_prompt: bool,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets, to infer the overlay and for --dry-run"
+    )]
+    sudo: bool,
 }
 
 impl Params {
@@ -152,7 +158,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .ok_or_else(|| anyhow!("could not determine home directory"))?;
     // Reject absent/ambiguous intent before an optional pull mutates the source repository.
     let opts = args.options();
-    let (selection, picked) = sync_selection(&repo, &root, &args.names, args.all, &opts).await?;
+    let (selection, picked) =
+        sync_selection(&repo, &root, &args.names, args.all, args.sudo, &opts).await?;
     let upstream = if remote.pull || remote.push {
         Some(
             source
@@ -209,7 +216,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             no_prompt: true,
             ..opts.clone()
         };
-        let (refreshed, _) = sync_selection(&repo, &root, &names, args.all, &refresh_opts).await?;
+        let (refreshed, _) =
+            sync_selection(&repo, &root, &names, args.all, args.sudo, &refresh_opts).await?;
         if args.names.is_empty() && !args.all {
             anyhow::ensure!(
                 selection.first().map(|overlay| &overlay.name)
@@ -245,7 +253,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let mut targets = Vec::new();
     let mut desired = Vec::new();
     for overlay in &overlays {
-        let (target, tree) = sync_desired(&repo, &root, overlay, args.no_uses, &opts)?;
+        let (target, tree) = sync_desired(&repo, &root, overlay, args.no_uses, args.sudo, &opts)?;
         targets.push(target);
         desired.push(tree);
     }
@@ -322,6 +330,7 @@ async fn sync_selection(
     root: &Path,
     names: &[String],
     all: bool,
+    sudo: bool,
     opts: &SyncOptions,
 ) -> Result<(Vec<Overlay>, bool)> {
     match (names.is_empty(), all) {
@@ -345,6 +354,7 @@ async fn sync_selection(
             let ctx = Context::builder()
                 .dry_run(opts.dry_run)
                 .no_prompt(opts.no_prompt)
+                .privileged_inspection(sudo)
                 .root(root.to_path_buf())
                 .repository(repo.clone())
                 .build();
@@ -378,10 +388,13 @@ fn sync_desired(
     root: &Path,
     overlay: &Overlay,
     no_uses: bool,
+    sudo: bool,
     opts: &SyncOptions,
 ) -> Result<(PathBuf, DesiredTree)> {
     let ctx = Context::builder()
         .dry_run(opts.dry_run)
+        // Only a preview needs the opt-in; a real sync elevates its targets already.
+        .privileged_inspection(sudo && opts.dry_run)
         .no_prompt(opts.no_prompt)
         .root(root.to_path_buf())
         .repository(repo.clone())
@@ -547,6 +560,7 @@ mod tests {
             mergetool: None,
             dry_run: false,
             no_prompt: false,
+            sudo: false,
         }
     }
 
@@ -674,6 +688,7 @@ mod tests {
             tmp.path(),
             &names,
             false,
+            false,
             &params(None, tmp.path().to_path_buf()).options(),
         )
         .await
@@ -698,6 +713,7 @@ mod tests {
             &repo,
             tmp.path(),
             &names,
+            false,
             false,
             &params(None, tmp.path().to_path_buf()).options(),
         )

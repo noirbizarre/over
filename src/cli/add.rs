@@ -57,6 +57,12 @@ pub struct Params {
         help = "Interactively stage virtual-checkout changes by hunk"
     )]
     patch: bool,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets, to infer the overlay and for --dry-run"
+    )]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -72,6 +78,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let ctx = Context::builder()
         .dry_run(args.dry_run)
+        .privileged_inspection(args.sudo && args.dry_run)
         .debug(cli.debug)
         .verbose(cli.verbose)
         .force(args.force)
@@ -85,10 +92,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
 
     let resolved = resolve_inputs_with_missing(&args.files, true)?;
-    // Inspecting every candidate overlay must never elevate privileges: only
-    // the overlay the user ends up adding to may require sudo.
     let mut selection_ctx = ctx.clone();
-    std::sync::Arc::make_mut(&mut selection_ctx).read_only = true;
+    // Set on the selection copy only: `--sudo` concerns inference, not the later work.
+    std::sync::Arc::make_mut(&mut selection_ctx).privileged_inspection = args.sudo;
     let paths = resolved.clone();
     let explicit = args.overlay.clone();
     let (overlay, chosen) = tokio::task::spawn_blocking(move || {
@@ -323,8 +329,15 @@ async fn resolve_nested_repositories(
     for repository in &undeclared {
         let git_repo = git2::Repository::open(&repository.path)
             .with_context(|| format!("failed to open '{}'", repository.path.display()))?;
-        super::git::mount::mount_repository(&ctx.repository, &overlay, &git_repo, &ctx.root, false)
-            .await?;
+        super::git::mount::mount_repository(
+            &ctx.repository,
+            &overlay,
+            &git_repo,
+            &ctx.root,
+            false,
+            false,
+        )
+        .await?;
     }
     if !undeclared.is_empty() {
         overlay = ctx.repository.get(&overlay.name)?;

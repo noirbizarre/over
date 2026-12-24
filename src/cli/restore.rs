@@ -53,6 +53,12 @@ pub struct Params {
     dry_run: bool,
     #[arg(long, help = "Approve discarding selected changes without prompting")]
     yes: bool,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets, to infer the overlay and for --dry-run"
+    )]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -70,10 +76,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             .debug(cli.debug)
             .verbose(cli.verbose)
             .dry_run(args.dry_run)
+            .privileged_inspection(args.sudo && args.dry_run)
             .read_only(read_only)
             .build()
     };
-    let inspect_ctx = build(true);
+    let mut inspect_ctx = build(true);
+    // Restoring writes after this inspection, so a `--sudo` helper must accept those writes.
+    std::sync::Arc::make_mut(&mut inspect_ctx).writes_follow = !args.dry_run;
     let (name, operands) = super::common::split_overlay_operand(
         &inspect_ctx,
         args.overlay.clone(),
@@ -94,7 +103,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
     let selection_paths = paths.clone();
-    let selection_ctx = inspect_ctx.clone();
+    let mut selection_ctx = inspect_ctx.clone();
+    // Set on the selection copy only: `--sudo` concerns inference, not the later work.
+    std::sync::Arc::make_mut(&mut selection_ctx).privileged_inspection = args.sudo;
     let (inspect_ctx, overlay) = tokio::task::spawn_blocking(move || {
         select(selection_ctx, name.as_deref(), &selection_paths)
     })

@@ -24,9 +24,13 @@ content. Authentication keeps normal sudo terminal behavior. Noninteractive
 invocations use `sudo -n`; cached authentication follows local sudo policy.
 Read-only capabilities reject effects and hook execution. Failure is not retried.
 Read-only commands and dry runs inspect targets as the invoking account and never
-start or use sudo, even with cached credentials. Inaccessible targets produce
+start or use sudo, even with cached credentials, unless given `--sudo`, which
+permits elevated reads only. Inaccessible targets produce
 inspection diagnostics instead of triggering elevation. Mutating operations
 retain configured elevation for both preparatory target reads and writes.
+Overlay inference is read-only even within a mutating operation, because it
+examines overlays the command will not touch. An explicit `--sudo` elevates its
+reads; the helper then starts in the mode the whole invocation needs.
 The helper terminates and is reaped when the invocation finishes. Launch it with
 sudo's background mode and no inherited standard input: a persistent foreground
 sudo PTY would otherwise consume keys meant for conflict prompts, crypto unlocks,

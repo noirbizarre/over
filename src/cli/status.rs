@@ -114,7 +114,7 @@ fn execute_blocking(
     let mut whole_collection = false;
     let overlays = match (args.name.is_empty(), args.all) {
         (false, _) if !paths.is_empty() => {
-            let mut selected = paths.owners(&repo, &root)?;
+            let mut selected = paths.owners(&repo, &root, args.sudo)?;
             for name in &names {
                 if !selected.iter().any(|overlay| &overlay.name == name) {
                     selected.push(repo.get(name)?);
@@ -134,6 +134,7 @@ fn execute_blocking(
         (true, false) => {
             let ctx = Context::builder()
                 .read_only(true)
+                .privileged_inspection(args.sudo)
                 .root(root.clone())
                 .repository(repo.clone())
                 .build();

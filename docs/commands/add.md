@@ -19,6 +19,7 @@ Options:
   -f, --force              Overwrite without prompting
   -p, --patch              Interactively stage virtual-checkout changes by hunk
       --crypt              Declare crypt policy and stage encrypted content
+      --sudo               Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help               Print help
 ```
 

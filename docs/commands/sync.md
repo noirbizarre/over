@@ -29,6 +29,7 @@ Options:
                          Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)
   -n, --dry-run          Report what would happen without syncing
       --no-prompt        Never prompt for overlay selection or to commit local changes; report local changes as blocked instead
+      --sudo             Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help             Print help
 ```
 

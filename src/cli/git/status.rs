@@ -36,7 +36,7 @@ pub async fn execute(cli: &CLI) -> Result<()> {
 
     // Use the main repo root (not worktree) for overlay path computation
     let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
-    let rel_path = repo_relative_path(&over_repo, &overlay, &root, &repo_root)?;
+    let rel_path = repo_relative_path(&over_repo, &overlay, &root, &repo_root, Default::default())?;
 
     ui::info(format!(
         "{} {} {}",

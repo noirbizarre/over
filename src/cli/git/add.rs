@@ -31,6 +31,12 @@ pub struct Params {
 
     #[arg(long, short, help = "Overwrite without prompting")]
     force: bool,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets, to infer the overlay and for --dry-run"
+    )]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -55,10 +61,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let resolved = resolve_inputs_with_missing(&args.files, true)?;
     let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
-    // Inspecting every candidate overlay must never elevate privileges.
     let selection_ctx = Context::builder()
         .dry_run(args.dry_run)
-        .read_only(true)
+        .privileged_inspection(args.sudo)
         .repository(over_repo.clone())
         .root(root.clone())
         .build();
@@ -75,7 +80,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     // Validate that the repo root is under the overlay target.
     // Use main repo root (not worktree) for the overlay path computation.
-    let _rel_path = repo_relative_path(&over_repo, &overlay, &root, &repo_root)?;
+    let _rel_path = repo_relative_path(
+        &over_repo,
+        &overlay,
+        &root,
+        &repo_root,
+        super::Inspection {
+            sudo: args.sudo,
+            dry_run: args.dry_run,
+        },
+    )?;
 
     ui::info(format!(
         "{} {} {} {} {}",
@@ -91,6 +105,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         // Naming or picking an overlay also lets added directories acquire their unowned files.
         .acquire_checkout_paths(chosen)
         .dry_run(args.dry_run)
+        .privileged_inspection(args.sudo && args.dry_run)
         .debug(cli.debug)
         .verbose(cli.verbose)
         .force(args.force)

@@ -13,6 +13,7 @@ Options:
   -d, --debug            Toggle debug traces
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+      --sudo             Use sudo to read protected targets while inferring the overlay
   -h, --help             Print help
 ```
 

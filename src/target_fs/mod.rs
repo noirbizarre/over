@@ -23,6 +23,22 @@ impl std::fmt::Display for InspectionPath {
     }
 }
 
+/// Point at the opt-in when a dry run or report could not read a `sudo` target.
+pub(crate) fn suggest_sudo(error: &anyhow::Error) {
+    // Only unelevated reads carry this context; the helper's replies do not.
+    let unelevated = error
+        .downcast_ref::<InspectionPath>()
+        .is_some_and(|inspection| inspection.sudo);
+    let denied = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|cause| cause.kind() == std::io::ErrorKind::PermissionDenied)
+    });
+    if unelevated && denied {
+        crate::ui::warn("a `sudo` target could not be read without elevation; rerun with `--sudo`");
+    }
+}
+
 /// Wire paths preserve Unix filenames which are not UTF-8.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct WirePath(Vec<u8>);
@@ -368,8 +384,23 @@ impl Session {
             sudo,
             no_prompt,
             read_only,
+            helper_read_only: read_only,
             privileged_inspection: false,
         }
+    }
+
+    /// Access for target effects requested on behalf of a command context.
+    pub(crate) fn for_context(
+        self: &Arc<Self>,
+        sudo: bool,
+        ctx: &crate::exec::Context,
+    ) -> TargetFs {
+        let mut fs = self.target(sudo, ctx.no_prompt, ctx.dry_run || ctx.read_only);
+        // An explicit `--sudo` elevates the reads of dry runs and reports, never their writes.
+        fs.privileged_inspection = fs.read_only && ctx.privileged_inspection;
+        // The helper keeps the mode it starts with for the whole invocation.
+        fs.helper_read_only = fs.read_only && !ctx.writes_follow;
+        fs
     }
 
     #[cfg(unix)]
@@ -393,6 +424,7 @@ pub struct TargetFs {
     sudo: bool,
     no_prompt: bool,
     read_only: bool,
+    helper_read_only: bool,
     privileged_inspection: bool,
 }
 
@@ -416,15 +448,6 @@ impl Default for Access {
 }
 
 impl Access {
-    pub(crate) fn inspection(overlay: &crate::overlays::Overlay, logical: &Path) -> Self {
-        let properties = crate::overlays::rules::resolve_with_origins(overlay, logical, false);
-        Self {
-            fs: Session::shared().target(properties.sudo, false, true),
-            permissions: properties.metadata,
-            overlay: Some(Arc::new(overlay.clone())),
-            logical: logical.to_owned(),
-        }
-    }
     pub(crate) fn new(
         ctx: &crate::exec::Context,
         overlay: Arc<crate::overlays::Overlay>,
@@ -432,10 +455,7 @@ impl Access {
         directory: bool,
     ) -> Self {
         let properties = crate::overlays::rules::resolve_with_origins(&overlay, logical, directory);
-        let mut fs =
-            ctx.target_fs
-                .target(properties.sudo, ctx.no_prompt, ctx.dry_run || ctx.read_only);
-        fs.privileged_inspection = ctx.read_only && ctx.privileged_inspection && !ctx.dry_run;
+        let fs = ctx.target_fs.for_context(properties.sudo, ctx);
         Self {
             fs,
             permissions: properties.metadata,
@@ -625,8 +645,16 @@ impl TargetFs {
             sudo: self.sudo,
         }
     }
+    /// Keep what `suggest_sudo` needs on failures of a `sudo` target read without elevation.
+    fn explain_unelevated<T>(&self, path: &Path, result: Result<T>) -> Result<T> {
+        if self.sudo {
+            result.with_context(|| self.inspection_context(path))
+        } else {
+            result
+        }
+    }
     fn elevates_reads(&self) -> bool {
-        // Only an explicit status opt-in may elevate a read-only inspection.
+        // Only an explicit `--sudo` may elevate a read-only inspection.
         self.sudo && (!self.read_only || self.privileged_inspection)
     }
 
@@ -698,7 +726,8 @@ impl TargetFs {
 
     pub(crate) fn physical_destination(&self, target: &Path, source: &Path) -> Result<PathBuf> {
         if !self.elevates_reads() {
-            return crate::overlays::mapping::physical_destination(target, source);
+            let physical = crate::overlays::mapping::physical_destination(target, source);
+            return self.explain_unelevated(target, physical);
         }
         let metadata = match self.metadata(target, false) {
             Ok(metadata) => Some(metadata),
@@ -737,7 +766,7 @@ impl TargetFs {
 
     pub(crate) fn physical(&self, path: &Path) -> Result<PathBuf> {
         if !self.elevates_reads() {
-            return crate::overlays::mapping::physical(path);
+            return self.explain_unelevated(path, crate::overlays::mapping::physical(path));
         }
         match self.request(Request::Physical {
             path: WirePath::new(path),
@@ -756,7 +785,7 @@ impl TargetFs {
             "read-only target access cannot mutate files or run hooks"
         );
         self.session
-            .request(request, self.no_prompt, self.read_only)
+            .request(request, self.no_prompt, self.helper_read_only)
     }
 
     pub fn read(&self, path: &Path) -> Result<Vec<u8>> {
@@ -793,7 +822,7 @@ impl TargetFs {
                     follow,
                 },
                 self.no_prompt,
-                self.read_only,
+                self.helper_read_only,
             )? {
                 Reply::Descriptor => match unix::receive_file(state.stream()?) {
                     Ok(file) => file
@@ -1176,6 +1205,24 @@ pub fn dispatch_helper() -> Option<Result<()>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case::a_command_which_writes_later(true, false)]
+    #[case::a_report(false, true)]
+    fn the_sudo_helper_opened_for_an_inspection_starts_in_the_mode_the_command_needs(
+        #[case] writes_follow: bool,
+        #[case] helper_read_only: bool,
+    ) {
+        let mut ctx = crate::exec::Context::builder()
+            .read_only(true)
+            .privileged_inspection(true)
+            .build();
+        Arc::make_mut(&mut ctx).writes_follow = writes_follow;
+        let fs = ctx.target_fs.for_context(true, &ctx);
+        // The inspection itself stays read-only whichever helper serves it.
+        assert!(fs.read_only && fs.elevates_reads());
+        assert_eq!(fs.helper_read_only, helper_read_only);
+    }
 
     #[test]
     fn read_only_access_inspects_locally_even_when_the_privileged_session_is_unavailable() {

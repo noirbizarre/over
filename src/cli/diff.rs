@@ -52,6 +52,9 @@ pub struct Params {
 
     #[arg(long, help = "Use Git's configured difftool")]
     difftool: bool,
+
+    #[arg(long, help = "Use sudo to read protected targets")]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -74,7 +77,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     );
     let overlays = match (args.name.is_empty(), args.all) {
         (false, _) if !paths.is_empty() => {
-            let mut selected = paths.owners(&repo, &root)?;
+            let mut selected = paths.owners(&repo, &root, args.sudo)?;
             for name in &names {
                 if !selected.iter().any(|overlay| &overlay.name == name) {
                     selected.push(repo.get(name)?);
@@ -87,6 +90,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         (true, false) => {
             let ctx = Context::builder()
                 .read_only(true)
+                .privileged_inspection(args.sudo)
                 .root(root.clone())
                 .repository(repo.clone())
                 .build();
@@ -138,12 +142,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 Some(paths.clone())
             },
             names.contains(&overlay.name),
+            args.sudo,
         )
         .await
         {
             Ok(report) => report,
             Err(error) => {
                 ui::warn(format!("Overlay {}: {error:#}", overlay.name));
+                crate::target_fs::suggest_sudo(&error);
                 failures += 1;
                 continue;
             }
@@ -229,6 +235,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     Ok(())
 }
 
+// The values differ per overlay, so grouping them would only rename the list.
+#[allow(clippy::too_many_arguments)]
 async fn build_overlay_diff(
     repo: &Repository,
     root: &Path,
@@ -237,9 +245,11 @@ async fn build_overlay_diff(
     views: Vec<View>,
     paths: Option<crate::reporting::Paths>,
     full: bool,
+    sudo: bool,
 ) -> Result<Report> {
     let ctx = Context::builder()
         .read_only(true)
+        .privileged_inspection(sudo)
         .root(root.to_path_buf())
         .repository(repo.clone())
         .overlay(overlay.clone())
@@ -299,6 +309,7 @@ mod tests {
             staged: false,
             all_changes: false,
             difftool: false,
+            sudo: false,
         }
     }
 

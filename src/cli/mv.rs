@@ -44,6 +44,12 @@ pub struct Params {
 
     #[arg(short, long, help = "Overwrite an existing destination")]
     force: bool,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets, to infer the overlay and for --dry-run"
+    )]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -54,6 +60,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let repository = Repository::new(cli.resolve_home()?);
     let ctx = Context::builder()
         .dry_run(args.dry_run)
+        .privileged_inspection(args.sudo && args.dry_run)
         .debug(cli.debug)
         .verbose(cli.verbose)
         .force(args.force)
@@ -80,9 +87,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let sources = paths;
 
     // The overlay is inferred from the files being moved, which exist; the destination may not.
-    // Inspecting candidate overlays must never elevate privileges.
     let mut selection_ctx = ctx.clone();
-    std::sync::Arc::make_mut(&mut selection_ctx).read_only = true;
+    // Set on the selection copy only: `--sudo` concerns inference, not the later work.
+    std::sync::Arc::make_mut(&mut selection_ctx).privileged_inspection = args.sudo;
     let selected = sources.clone();
     let explicit = args.overlay.clone();
     let (overlay, chosen) = tokio::task::spawn_blocking(move || {

@@ -13,6 +13,11 @@ pub enum Commands {
     Add {
         #[arg(required = true)]
         paths: Vec<String>,
+        #[arg(
+            long,
+            help = "Use sudo to read protected targets while inferring the overlay"
+        )]
+        sudo: bool,
     },
     /// Render an authenticated native-secret patch for Git
     Diff { args: Vec<std::ffi::OsString> },
@@ -34,6 +39,11 @@ pub enum Commands {
         /// Approve stopping protection and staging plaintext without prompting
         #[arg(long)]
         yes: bool,
+        #[arg(
+            long,
+            help = "Use sudo to read protected targets while inferring the overlay"
+        )]
+        sudo: bool,
     },
     /// Convert an encrypted Git file for diff display
     Textconv { file: PathBuf },
@@ -191,6 +201,7 @@ pub fn policy_inputs(
     repo: &git2::Repository,
     home: &std::path::Path,
     patterns: &[String],
+    sudo: bool,
 ) -> Result<(Vec<String>, std::collections::BTreeMap<PathBuf, PathBuf>)> {
     let cwd = crate::overlays::mapping::physical(&std::env::current_dir()?)?;
     let root = crate::overlays::mapping::physical(access::root(repo)?)?;
@@ -267,6 +278,7 @@ pub fn policy_inputs(
         ));
     }
     let ctx = crate::exec::Context::builder()
+        .privileged_inspection(sudo)
         .repository(crate::overlays::Repository::new(home.to_path_buf()))
         .root(dirs::home_dir().ok_or_else(|| anyhow::anyhow!("home directory unavailable"))?)
         .build();
@@ -961,12 +973,12 @@ pub fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
         Commands::FilterProcess => crate::crypt::filter::process(),
         Commands::Textconv { file } => crate::crypt::textconv::run(file),
         Commands::Diff { args } => crate::crypt::diff::run(args),
-        Commands::Add { paths } => {
+        Commands::Add { paths, sudo } => {
             let repo = policy_repository(cli, paths)?;
-            let (patterns, inputs) = policy_inputs(&repo, &cli.resolve_home()?, paths)?;
+            let (patterns, inputs) = policy_inputs(&repo, &cli.resolve_home()?, paths, *sudo)?;
             policy::update_inputs(&repo, &patterns, true, &inputs)
         }
-        Commands::Remove { paths, yes } => {
+        Commands::Remove { paths, yes, sudo } => {
             let repo = policy_repository(cli, paths)?;
             eprintln!(
                 "Removing crypt protection stages plaintext for future commits. Historical ciphertext/plaintext is unchanged."
@@ -979,7 +991,7 @@ pub fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
                 *yes,
                 false,
             )?;
-            let (patterns, inputs) = policy_inputs(&repo, &cli.resolve_home()?, paths)?;
+            let (patterns, inputs) = policy_inputs(&repo, &cli.resolve_home()?, paths, *sudo)?;
             policy::update_inputs(&repo, &patterns, false, &inputs)
         }
         Commands::List => {

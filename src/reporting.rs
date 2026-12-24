@@ -55,7 +55,7 @@ impl Paths {
         self.paths.is_empty()
     }
 
-    pub fn owners(&self, repo: &Repository, root: &Path) -> Result<Vec<Overlay>> {
+    pub fn owners(&self, repo: &Repository, root: &Path, sudo: bool) -> Result<Vec<Overlay>> {
         let mut names = BTreeSet::new();
         let mut state = None;
         for selected in &self.paths {
@@ -110,6 +110,7 @@ impl Paths {
             if !found {
                 let ctx = crate::exec::Context::builder()
                     .read_only(true)
+                    .privileged_inspection(sudo)
                     .root(root.to_path_buf())
                     .repository(repo.clone())
                     .no_uses(true)
