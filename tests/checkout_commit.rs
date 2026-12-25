@@ -1059,6 +1059,7 @@ fn full_staging_status_diff_commit_sync_and_unapply_share_clean_filters_and_igno
     index.add_frombuffer(&entry, b"ORIGINAL\n").unwrap();
     index.write().unwrap();
     commit_index(&repo);
+    record_source_file_statistics(&fixture);
     fixture.apply();
     fs::write(fixture.target.join("file"), "original\r\n").unwrap();
     fs::set_permissions(
@@ -1290,8 +1291,21 @@ fn configure_prefix_filter(fixture: &Fixture) -> git2::Repository {
     index.add_frombuffer(&entry, b"clean:original").unwrap();
     index.write().unwrap();
     commit_index(&repo);
+    record_source_file_statistics(fixture);
     assert_native_source_is_clean(fixture);
     repo
+}
+
+/// Stage `ov/file` again with native Git. `add_frombuffer` records the size of the blob
+/// instead of the file's, which older Git versions (2.56, for one) read as a local edit and then refuses
+/// to fast-forward over.
+fn record_source_file_statistics(fixture: &Fixture) {
+    let status = std::process::Command::new("git")
+        .current_dir(&fixture.source)
+        .args(["add", "--renormalize", "ov/file"])
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 fn assert_native_source_is_clean(fixture: &Fixture) {
