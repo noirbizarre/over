@@ -238,7 +238,7 @@ impl Initial {
             Err(error) => return Err(error),
         }
         let (repo, managed) = git::discover_source(source)?;
-        let base = repo.head()?.peel_to_commit()?.id();
+        let base = super::host::tip(&repo)?.id();
         let entries = {
             let head = git::base_tree(&repo, Some(&base.to_string()))?;
             // Classification must not publish synthetic trees into the source

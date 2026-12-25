@@ -51,6 +51,7 @@ impl Fixture {
             .unwrap();
         }
         let repo = git2::Repository::init(&source).unwrap();
+        common::integrate_on_commit(&source);
         repo.config().unwrap().set_str("user.name", "Test").unwrap();
         repo.config()
             .unwrap()

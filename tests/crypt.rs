@@ -368,6 +368,18 @@ fn a_virtual_crypt_commit_includes_canonical_policy_and_ciphertext(
         "ov"
     });
     over(root.path(), &args);
+    over(
+        root.path(),
+        &[
+            "--home",
+            root.path().to_str().unwrap(),
+            "sync",
+            "ov",
+            "--no-prompt",
+            "--target",
+            deployed.path().to_str().unwrap(),
+        ],
+    );
     over::crypt::format::inspect(&git(root.path(), &["show", "HEAD:ov/token"]).stdout).unwrap();
     assert!(
         String::from_utf8_lossy(&git(root.path(), &["show", "HEAD:.gitattributes"]).stdout)
@@ -495,6 +507,17 @@ fn composed_checkouts_keep_ciphertext_in_git_and_isolate_plaintext_destinations_
             "acquired target",
         ],
     );
+    // apps/ssh still has an uncommitted edit, which sync reports with a failing status
+    // after bringing in the commits that were made.
+    let sync = common::over_command()
+        .current_dir(root.path())
+        .env_remove("OVER_HOME")
+        .env("XDG_STATE_HOME", root.path().join(".git/test-state"))
+        .args(["--home", home, "sync", "hosts/laptop", "--no-prompt"])
+        .args(["--target", target])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&sync.stdout).contains("blocked: apps/ssh"));
     for path in [
         "apps/git/.env.d/git",
         "apps/git/.env.d/fresh",
@@ -1585,7 +1608,13 @@ fn one_damaged_envelope_does_not_block_an_independent_trusted_key() {
 }
 
 fn over(root: &Path, args: &[&str]) -> Output {
-    run(root, &cargo_bin("over"), args)
+    let o = run(root, &cargo_bin("over"), args);
+    eprintln!(
+        "{args:?} {}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    o
 }
 fn git(root: &Path, args: &[&str]) -> Output {
     run(root, Path::new("git"), args)

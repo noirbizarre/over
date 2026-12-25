@@ -271,7 +271,7 @@ fn inspect_with_details(
         Status::Applied
     } else if tracked_only && divergent.is_empty() {
         let base_commit = repo.find_commit(Oid::from_str(&record.base_oid)?)?;
-        let head_commit = repo.head()?.peel_to_commit()?;
+        let head_commit = crate::materialize::virtual_checkout::host::tip(&repo)?;
         Status::Behind(git::commits_between(
             &repo,
             base_commit.id(),
@@ -289,7 +289,7 @@ fn inspect_with_details(
             (true, true) => {
                 // `commits_between` needs commits, not trees, to walk history.
                 let base_commit = repo.find_commit(Oid::from_str(&record.base_oid)?)?;
-                let head_commit = repo.head()?.peel_to_commit()?;
+                let head_commit = crate::materialize::virtual_checkout::host::tip(&repo)?;
                 Status::Behind(git::commits_between(
                     &repo,
                     base_commit.id(),
@@ -299,7 +299,7 @@ fn inspect_with_details(
             (false, true) => {
                 if divergent.is_empty() {
                     let base_commit = repo.find_commit(Oid::from_str(&record.base_oid)?)?;
-                    let head_commit = repo.head()?.peel_to_commit()?;
+                    let head_commit = crate::materialize::virtual_checkout::host::tip(&repo)?;
                     Status::Diverged {
                         ahead: local_changes.len(),
                         behind: git::commits_between(&repo, base_commit.id(), head_commit.id())?,

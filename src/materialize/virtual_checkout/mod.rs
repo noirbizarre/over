@@ -22,6 +22,7 @@ pub(crate) mod generated;
 pub(crate) mod generated_migration;
 pub(crate) mod generated_snapshot;
 pub(crate) mod git;
+pub(crate) mod host;
 pub(crate) mod initial;
 pub(crate) mod legacy;
 pub(crate) mod metadata;

@@ -292,11 +292,7 @@ pub(crate) fn base_tree<'repo>(
             };
             commit.tree().map_err(Into::into)
         }
-        None => repo
-            .head()
-            .context("source repository has no HEAD yet (no commits)")?
-            .peel_to_tree()
-            .map_err(Into::into),
+        None => super::host::tip(repo)?.tree().map_err(Into::into),
     }
 }
 
@@ -1438,41 +1434,28 @@ pub(crate) fn ensure_supported_path(head: &Tree, index: &git2::Index, path: &Pat
     Ok(())
 }
 
-/// Commit exactly these repository-relative staged paths, preserving unrelated
-/// index entries and checking the source worktree before updating owned files.
+/// Commit exactly these repository-relative staged paths onto the host branch,
+/// preserving unrelated index entries. The source files are not touched.
 pub(crate) fn commit_staged(repo: &Repository, paths: &[PathBuf], message: &str) -> Result<Oid> {
-    commit_staged_prepared(repo, paths, message, &BTreeMap::new(), &mut |_| Ok(()))
+    commit_selected_prepared(
+        repo,
+        paths,
+        message,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &mut |_| Ok(()),
+    )
 }
 
-/// A translated template has separate selected-index and unstaged-worktree results.
+/// The snapshot a translated template is committed as.
 pub(crate) struct SourceUpdate {
     pub indexed: Vec<u8>,
-    pub worktree: Vec<u8>,
     pub mode: u32,
-    pub expected: (Oid, i32),
 }
 
 /// Explicit checkout operands replace selected snapshots without staging first.
 pub(crate) struct OrdinaryUpdate {
     pub content: Option<(Vec<u8>, u32)>,
-    pub expected: Option<(Oid, i32)>,
-}
-
-pub(crate) fn commit_staged_prepared(
-    repo: &Repository,
-    paths: &[PathBuf],
-    message: &str,
-    prepared: &BTreeMap<PathBuf, SourceUpdate>,
-    before_publish: &mut dyn FnMut(Oid) -> Result<()>,
-) -> Result<Oid> {
-    commit_selected_prepared(
-        repo,
-        paths,
-        message,
-        prepared,
-        &BTreeMap::new(),
-        before_publish,
-    )
 }
 
 pub(crate) fn commit_selected_prepared(
@@ -1483,21 +1466,20 @@ pub(crate) fn commit_selected_prepared(
     ordinary: &BTreeMap<PathBuf, &OrdinaryUpdate>,
     before_publish: &mut dyn FnMut(Oid) -> Result<()>,
 ) -> Result<Oid> {
+    super::host::ensure_not_checked_out(repo)?;
     super::staging::begin(repo)?;
     let index_path = super::staging::path(repo);
-    let source_index_path = repo.path().join("index");
-    let original_head = fs::read(repo.path().join("HEAD"))?;
     // Pair the validation baseline with the actual replacement input; a cached
     // repository index could otherwise overwrite staging captured by neither.
-    let (original_index, index_snapshot, mut index) = {
+    let (index_snapshot, mut index) = {
         let _reservation = crate::actions::git::index::IndexLock::acquire(&index_path)?;
         let bytes = crate::actions::git::index::read_index(&index_path)?;
         let snapshot = crate::actions::git::index::IndexSnapshot::from_bytes(bytes.as_deref())?;
         let mut index = repo.index()?;
         index.read(true)?;
-        (bytes, snapshot, index)
+        (snapshot, index)
     };
-    let parent = repo.head()?.peel_to_commit()?;
+    let parent = super::host::tip(repo)?;
     let head = parent.tree()?;
     for (path, update) in prepared {
         let mut entry = index
@@ -1529,19 +1511,6 @@ pub(crate) fn commit_selected_prepared(
             index.remove_path(path)?;
         }
     }
-    let prepared_index = if prepared.is_empty() && ordinary.is_empty() {
-        None
-    } else {
-        // Serialize privately: publication must not stage translations before preflight succeeds.
-        let directory = tempfile::tempdir_in(repo.path())?;
-        let path = directory.path().join("index");
-        let mut output = git2::Index::open(&path)?;
-        for entry in index.iter() {
-            output.add(&entry)?;
-        }
-        output.write()?;
-        Some(fs::read(path)?)
-    };
     for entry in index.iter().filter(|entry| entry.flags & 0x3000 != 0) {
         // Selected paths are already UTF-8; invalid unrelated names cannot match them.
         let path = std::str::from_utf8(&entry.path).ok().map(Path::new);
@@ -1550,18 +1519,10 @@ pub(crate) fn commit_selected_prepared(
             "source index has unresolved conflicts at a selected path"
         );
     }
-    let workdir = repo.workdir().context("source has no working directory")?;
-    let mut updates = Vec::new();
-    let mut source_snapshots = Vec::new();
-    let honor_mode = super::snapshot::honors_filemode(repo)?;
     let mut builder = git2::build::TreeUpdateBuilder::new();
-    // Overlapping selections must not back up and replace the same path twice.
+    // Overlapping selections must not update the same path twice.
     for path in paths.iter().collect::<std::collections::BTreeSet<_>>() {
         ensure_supported_path(&head, &index, path)?;
-        let old = head
-            .get_path(path)
-            .ok()
-            .map(|entry| (entry.id(), entry.filemode()));
         let staged = index.get_path(path, 0);
         anyhow::ensure!(
             !staged.as_ref().is_some_and(|entry| {
@@ -1569,22 +1530,6 @@ pub(crate) fn commit_selected_prepared(
             }),
             "'{}' is intent-to-add; stage or unstage it before committing",
             path.display()
-        );
-        let new = staged.as_ref().map(|entry| (entry.id, entry.mode as i32));
-        let file = workdir.join(path);
-        source_snapshots.push((file.clone(), hook_source_snapshot(&file, honor_mode)?));
-        let current = super::snapshot::canonical_source_entry(repo, path)?;
-        anyhow::ensure!(
-            if let Some(update) = prepared.get(path) {
-                current == Some(update.expected)
-            } else if let Some(update) = ordinary.get(path) {
-                current == update.expected
-            } else {
-                entries_match(current, old) || entries_match(current, new)
-            },
-            "source file '{}' has unstaged edits in the source repository checkout, not in the \
-             virtual checkout; commit or discard them in the source repository, then re-run",
-            file.display()
         );
         if let Some(entry) = staged {
             let mode =
@@ -1595,217 +1540,46 @@ pub(crate) fn commit_selected_prepared(
                 path.display()
             );
             builder.upsert(path.clone(), entry.id, mode);
-            // Already-converged sources need no filesystem writes, preserving
-            // their metadata and avoiding failures on read-only directories.
-            if let Some(update) = prepared.get(path) {
-                updates.push((
-                    file,
-                    Some((zeroize::Zeroizing::new(update.worktree.clone()), entry.mode)),
-                ));
-            } else if !entries_match(current, new) {
-                updates.push((
-                    file,
-                    Some((
-                        zeroize::Zeroizing::new(source_worktree_blob(repo, path, entry.id)?),
-                        entry.mode,
-                    )),
-                ));
-            }
         } else {
             builder.remove(path.clone());
-            if current.is_some() {
-                updates.push((file, None));
-            }
         }
     }
     let tree = repo.find_tree(builder.create_updated(repo, &head)?)?;
     crate::crypt::policy::validate_tree(repo, &tree)?;
-    let commit = crate::actions::git::commit::PreparedCommit::prepare(
+    let reference = super::host::reference();
+    let commit = crate::actions::git::commit::PreparedCommit::prepare_on(
         repo,
         tree.id(),
         message,
         Some(parent.id()),
+        Some(&reference),
     )?;
-    let mut index_lock = Some(crate::actions::git::index::IndexLock::acquire(&index_path)?);
-    // Also held across publication, so native Git cannot commit its index meanwhile.
-    let mut source_lock = Some(crate::actions::git::index::IndexLock::acquire(
-        &source_index_path,
-    )?);
+    let index_lock = crate::actions::git::index::IndexLock::acquire(&index_path)?;
     commit.validate(repo)?;
     anyhow::ensure!(
-        fs::read(repo.path().join("HEAD"))? == original_head,
+        super::host::tip(repo)?.id() == parent.id(),
         "source branch changed while preparing selected snapshots"
     );
     anyhow::ensure!(
         crate::actions::git::index::IndexSnapshot::read(&index_path)? == index_snapshot,
         "source index changed while preparing selected snapshots"
     );
-    for (file, expected) in source_snapshots {
-        anyhow::ensure!(
-            hook_source_snapshot(&file, honor_mode)? == expected,
-            "source file '{}' changed during commit hooks",
-            file.display()
-        );
+    before_publish(commit.oid)?;
+    let oid = commit.publish(repo).context("failed to publish commit")?;
+    drop(index_lock);
+    // The branch is authoritative from here: a failure must not report a failed commit.
+    let released = super::staging::release(repo, oid, paths).and_then(|()| {
+        // `over add --crypt` stages in the source index; left there, it would block
+        // the fast-forward that brings this commit in.
+        let index = repo.path().join("index");
+        let mut lock = crate::actions::git::index::IndexLock::acquire(&index)?;
+        super::staging::unstage_source(repo, &mut lock, paths)
+    });
+    if let Err(error) = released {
+        tracing::warn!("commit {oid} succeeded, but staging was not updated: {error:#}");
     }
-    let planned_commit = commit.oid;
-    let mut protected_updates = false;
-    for (path, _) in &updates {
-        // Attribute inspection errors must never select plaintext rollback handling.
-        protected_updates |= crate::crypt::policy::protected(repo, path.strip_prefix(workdir)?)?;
-    }
-    let mut protected_files = Vec::new();
-    let mut crypt_guard = None;
-    if protected_updates {
-        // Create the commit object before journaling, so recovery can recognize a published HEAD.
-        let committed = planned_commit;
-        crypt_guard = Some(crate::crypt::access::guard(repo, true)?);
-        let key = crate::crypt::access::local_key(repo)?;
-        let expected = updates
-            .iter()
-            .map(|(path, update)| {
-                (
-                    path.clone(),
-                    update.as_ref().map(|(bytes, _)| bytes.to_vec()),
-                )
-            })
-            .collect();
-        #[cfg(unix)]
-        let mut modes: BTreeMap<PathBuf, u32> = BTreeMap::new();
-        #[cfg(not(unix))]
-        let modes: BTreeMap<PathBuf, u32> = BTreeMap::new();
-        #[cfg(unix)]
-        for (path, update) in &updates {
-            if let Some((_, mode)) = update {
-                modes.insert(
-                    path.clone(),
-                    crate::crypt::transaction::desired_mode(
-                        fs::metadata(path).ok().as_ref(),
-                        Some(*mode),
-                    ),
-                );
-            }
-        }
-        crate::crypt::policy::begin_commit_with_modes(
-            repo,
-            &key,
-            &updates
-                .iter()
-                .map(|(path, _)| path.clone())
-                .collect::<Vec<_>>(),
-            Some(committed.to_string()),
-            expected,
-            modes,
-        )?;
-    }
-    // Prepare every write on the destination filesystem before changing any
-    // source file. Backups remain available until Git accepts the HEAD update.
-    let mut transaction = SourceTransaction::default();
-    let mut index_published = false;
-    let result = (|| {
-        for (file, update) in updates {
-            if protected_updates
-                && crate::crypt::policy::protected(repo, file.strip_prefix(workdir)?)?
-            {
-                // Protected rollback bytes live only in the encrypted journal, not adjacent backups.
-                protected_files.push((file, update));
-                continue;
-            }
-            transaction
-                .prepare(
-                    file.clone(),
-                    update.map(|(mut bytes, mode)| (std::mem::take(&mut *bytes), mode)),
-                )
-                .with_context(|| {
-                    format!("failed to prepare source update for '{}'", file.display())
-                })?;
-        }
-        before_publish(planned_commit)?;
-        if let (Some(lock), Some(bytes)) = (&mut index_lock, &prepared_index) {
-            lock.replace_while_locked(&index_path, bytes)?;
-            index_published = true;
-        }
-        transaction.apply()?;
-        for (file, update) in &protected_files {
-            if let Some((bytes, mode)) = update {
-                crate::crypt::transaction::worktree_write(file, bytes, Some(*mode))?;
-            } else {
-                fs::remove_file(file)?;
-            }
-        }
-        // Reference hooks may invoke filters; the journal excludes competing
-        // crypt writers without keeping a lifecycle lock across external code.
-        drop(crypt_guard.take());
-        commit.publish(repo).context("failed to publish commit")
-    })();
-    match result {
-        Ok(oid) => {
-            if protected_updates && let Err(error) = crate::crypt::policy::finish(repo) {
-                // HEAD is already authoritative; do not invite a duplicate commit on retry.
-                tracing::warn!(
-                    "commit {oid} was published, but encrypted recovery cleanup failed: {error:#}; run over crypt recover"
-                );
-            }
-            // Cleanup failure must not report a failed commit after HEAD moved.
-            if let Err(error) = transaction.cleanup() {
-                tracing::warn!(
-                    "commit {oid} succeeded, but source backup cleanup failed: {error:#}"
-                );
-            }
-            drop(crypt_guard.take());
-            drop(index_lock.take());
-            if let Some(mut lock) = source_lock.take()
-                && let Err(error) = super::staging::release(repo, &mut lock, oid, paths)
-            {
-                // HEAD is authoritative: the commit must not be reported as failed.
-                tracing::warn!(
-                    "commit {oid} succeeded, but the source index was not updated: {error:#}"
-                );
-            }
-            crate::actions::git::commit::post_commit(repo);
-            Ok(oid)
-        }
-        Err(error) => {
-            if index_published && let (Some(lock), Some(bytes)) = (&mut index_lock, &original_index)
-            {
-                lock.replace_while_locked(&index_path, bytes)
-                    .with_context(|| format!("{error:#}; source index rollback also failed"))?;
-            }
-            transaction
-                .rollback()
-                .with_context(|| format!("{error:#}; source rollback also failed"))?;
-            if protected_updates {
-                // Release the exclusive guard before the recovery routine reacquires it.
-                drop(crypt_guard.take());
-                drop(index_lock.take());
-                drop(source_lock.take());
-                crate::crypt::policy::recover_source(repo)?;
-            }
-            Err(error)
-        }
-    }
-}
-
-fn hook_source_snapshot(
-    path: &Path,
-    honor_mode: bool,
-) -> Result<Option<(zeroize::Zeroizing<Vec<u8>>, u32)>> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => {
-            anyhow::ensure!(
-                metadata.is_file() && !metadata.is_symlink(),
-                "source file '{}' is no longer regular",
-                path.display()
-            );
-            let mode = if honor_mode {
-                i32::from(on_disk_filemode(path)?) as u32
-            } else {
-                0o100644
-            };
-            Ok(Some((crate::crypt::buffer::read_file(path)?, mode)))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    crate::actions::git::commit::post_commit(repo);
+    Ok(oid)
 }
 
 /// Native Git applies external/process smudge filters as well as EOL conversion;
@@ -2338,6 +2112,7 @@ mod tests {
 
     fn init_committed_repo(path: &Path) -> Repository {
         let repo = Repository::init(path).unwrap();
+        crate::materialize::virtual_checkout::host::testing::integrate_on_commit(path);
         let mut cfg = repo.config().unwrap();
         cfg.set_str("user.name", "Test").unwrap();
         cfg.set_str("user.email", "test@test.com").unwrap();
@@ -2437,83 +2212,6 @@ mod tests {
                 Some(b"keep metadata".to_vec())
             );
         }
-    }
-
-    #[cfg(unix)]
-    #[rstest::rstest]
-    #[case(0o100644, 0o600)]
-    #[case(0o100755, 0o700)]
-    fn new_source_files_use_private_access_permissions(#[case] git_mode: u32, #[case] access: u32) {
-        use std::os::unix::fs::PermissionsExt;
-
-        let source = TempDir::new().unwrap();
-        source.child("existing").write_str("existing").unwrap();
-        let repo = init_committed_repo(source.path());
-        let mut index = repo.index().unwrap();
-        let mut entry = index.get_path(Path::new("existing"), 0).unwrap();
-        entry.path = b"nested/new".to_vec();
-        entry.mode = git_mode;
-        index
-            .add_frombuffer(&entry, b"new private content")
-            .unwrap();
-        index.write().unwrap();
-
-        let oid = commit_staged(&repo, &[PathBuf::from("nested/new")], "add private file").unwrap();
-
-        assert_eq!(repo.head().unwrap().target(), Some(oid));
-        assert_eq!(
-            fs::read(source.path().join("nested/new")).unwrap(),
-            b"new private content"
-        );
-        assert_eq!(
-            fs::metadata(source.path().join("nested/new"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            access
-        );
-        assert_eq!(
-            repo.find_commit(oid)
-                .unwrap()
-                .tree()
-                .unwrap()
-                .get_path(Path::new("nested/new"))
-                .unwrap()
-                .filemode() as u32,
-            git_mode
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn staged_executability_changes_do_not_broaden_private_read_or_write_access() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let source = TempDir::new().unwrap();
-        source.child("script").write_str("original").unwrap();
-        fs::set_permissions(
-            source.path().join("script"),
-            fs::Permissions::from_mode(0o600),
-        )
-        .unwrap();
-        let repo = init_committed_repo(source.path());
-        let mut index = repo.index().unwrap();
-        let mut entry = index.get_path(Path::new("script"), 0).unwrap();
-        entry.mode = 0o100755;
-        index.add_frombuffer(&entry, b"staged script").unwrap();
-        index.write().unwrap();
-
-        commit_staged(&repo, &[PathBuf::from("script")], "make executable").unwrap();
-
-        assert_eq!(
-            fs::metadata(source.path().join("script"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
     }
 
     #[cfg(unix)]

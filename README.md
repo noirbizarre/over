@@ -200,7 +200,8 @@ group, and encryption, access and secrets (`crypt`, `lock`, `unlock`, `user`, `k
 `secret`). `ls` aliases `list`; `show` aliases `status`.
 
 For editable checkouts, `over add` stages selected target snapshots and
-`over commit` records staged changes in the source repository. `over git mount`,
+`over commit` records staged changes on a local `host/<hostname>` branch, which `over sync` brings
+into the source repository. `over git mount`,
 `over git add`, `over git status`, and `over git config` integrate overlays with a host
 Git repository;
 see the [Git command group](docs/commands/git.md).

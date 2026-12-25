@@ -27,14 +27,19 @@ pub(crate) fn path(repo: &Repository) -> PathBuf {
 /// A repository where nothing was ever staged keeps its own index. The view is held
 /// in memory, so a writer that forgot [`begin`] fails instead of touching the source.
 pub(crate) fn attach(repo: &Repository) -> Result<()> {
-    let Some(delta) = delta(repo)? else {
+    let delta = delta(repo)?;
+    if delta.is_none()
+        && super::host::position(repo).ok() == Some(super::host::Position::Integrated)
+    {
         return Ok(());
-    };
+    }
     let mut view = Index::new()?;
-    for entry in source(repo)?.iter() {
+    for entry in baseline(repo)?.iter() {
         view.add(&entry)?;
     }
-    apply(&mut view, delta)?;
+    if let Some(delta) = delta {
+        apply(&mut view, delta)?;
+    }
     repo.set_index(&mut view)?;
     Ok(())
 }
@@ -76,7 +81,7 @@ pub(crate) fn begin(repo: &Repository) -> Result<()> {
 pub(crate) fn write_view(repo: &Repository, destination: &Path) -> Result<()> {
     let mut view = Index::open(destination)?;
     view.clear()?;
-    for entry in source(repo)?.iter() {
+    for entry in baseline(repo)?.iter() {
         view.add(&entry)?;
     }
     if let Some(delta) = delta(repo)? {
@@ -104,7 +109,7 @@ pub(crate) fn ensure_current(repo: &Repository) -> Result<()> {
 pub(crate) fn record(repo: &Repository) -> Result<()> {
     ensure_current(repo)?;
     let mut view = Index::open(&path(repo))?;
-    let mut base = source(repo)?;
+    let mut base = baseline(repo)?;
     // Unmerged paths have no tree representation and are never staged by Over.
     ensure!(
         !view.has_conflicts() && !base.has_conflicts(),
@@ -137,29 +142,9 @@ pub(crate) fn record(repo: &Repository) -> Result<()> {
     Ok(())
 }
 
-/// Bring committed paths up to `commit` in the source index, held by `lock`, so the
-/// source repository is clean for them, and drop what was staged for them.
-pub(crate) fn release(
-    repo: &Repository,
-    lock: &mut IndexLock,
-    commit: Oid,
-    paths: &[PathBuf],
-) -> Result<()> {
-    let index_path = repo.path().join("index");
+/// Drop what was staged for `paths`, now that `commit` holds them.
+pub(crate) fn release(repo: &Repository, commit: Oid, paths: &[PathBuf]) -> Result<()> {
     let tree = repo.find_commit(commit)?.tree()?;
-    let temporary = tempfile::tempdir_in(repo.path())?;
-    let copy = temporary.path().join("index");
-    if let Some(bytes) = read_index(&index_path)? {
-        fs::write(&copy, bytes)?;
-    }
-    let mut index = Index::open(&copy)?;
-    // An index that already agrees is left byte for byte as the user's tools wrote it.
-    if take(&mut index, &tree, paths)? {
-        index.write()?;
-        lock.replace_while_locked(&index_path, &fs::read(&copy)?)?;
-    }
-    // The staged view is rebuilt on the updated source index. Committed paths still
-    // carry their old staging there, which must not resurface.
     begin(repo)?;
     let mut view = Index::open(&self::path(repo))?;
     take(&mut view, &tree, paths)?;
@@ -198,7 +183,7 @@ pub(crate) fn forget(repo: &Repository, paths: &[PathBuf]) -> Result<()> {
         return Ok(());
     }
     begin(repo)?;
-    let source = source(repo)?;
+    let source = baseline(repo)?;
     let mut view = Index::open(&path(repo))?;
     for path in paths {
         match source.get_path(path, 0) {
@@ -270,6 +255,22 @@ fn source(repo: &Repository) -> Result<Index> {
     Ok(Index::open(&path)?)
 }
 
+/// The source index, with the commits only the host branch holds applied on top.
+fn baseline(repo: &Repository) -> Result<Index> {
+    let mut index = source(repo)?;
+    // An unborn branch has no host commits to apply.
+    let Ok(head) = repo.head().and_then(|head| head.peel_to_commit()) else {
+        return Ok(index);
+    };
+    let tip = super::host::tip(repo)?;
+    if tip.id() == head.id() {
+        return Ok(index);
+    }
+    let base = repo.find_commit(repo.merge_base(head.id(), tip.id())?)?;
+    apply(&mut index, changes(repo, &base.tree()?, &tip.tree()?)?)?;
+    Ok(index)
+}
+
 /// Staged changes by raw path; `None` is a staged deletion.
 type Delta = Vec<(Vec<u8>, Option<(Oid, u32)>)>;
 
@@ -279,7 +280,11 @@ fn delta(repo: &Repository) -> Result<Option<Delta>> {
     };
     let staged = repo.find_commit(oid)?;
     let base: Tree<'_> = staged.parent(0)?.tree()?;
-    let diff = repo.diff_tree_to_tree(Some(&base), Some(&staged.tree()?), None)?;
+    Ok(Some(changes(repo, &base, &staged.tree()?)?))
+}
+
+fn changes(repo: &Repository, base: &Tree<'_>, new: &Tree<'_>) -> Result<Delta> {
+    let diff = repo.diff_tree_to_tree(Some(base), Some(new), None)?;
     let mut delta = Delta::new();
     for change in diff.deltas() {
         let file = if change.status() == git2::Delta::Deleted {
@@ -293,7 +298,7 @@ fn delta(repo: &Repository) -> Result<Option<Delta>> {
             (change.status() != git2::Delta::Deleted).then(|| (file.id(), u32::from(file.mode()))),
         ));
     }
-    Ok(Some(delta))
+    Ok(delta)
 }
 
 fn apply(index: &mut Index, delta: Delta) -> Result<()> {
@@ -323,7 +328,7 @@ fn path_from(bytes: &[u8]) -> Result<PathBuf> {
     Ok(Path::new(std::str::from_utf8(bytes)?).to_path_buf())
 }
 
-fn entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
+pub(crate) fn entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
     IndexEntry {
         ctime: git2::IndexTime::new(0, 0),
         mtime: git2::IndexTime::new(0, 0),

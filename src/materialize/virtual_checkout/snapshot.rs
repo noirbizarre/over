@@ -7,9 +7,31 @@ use anyhow::{Context as _, Result, ensure};
 
 use super::git;
 
+/// The source file as checkout commands compare it. One that still holds what `HEAD`
+/// has is not edited, only behind the host branch, so it reads as the host branch has it.
+pub(crate) fn canonical_source_entry(
+    repo: &git2::Repository,
+    path: &Path,
+) -> Result<Option<(git2::Oid, i32)>> {
+    let current = source_worktree_entry(repo, path)?;
+    let entry_of = |tree: &git2::Tree<'_>| {
+        tree.get_path(path)
+            .ok()
+            .map(|entry| (entry.id(), entry.filemode()))
+    };
+    // An unborn branch has no host commits to be behind.
+    let Ok(head) = repo.head().and_then(|head| head.peel_to_tree()) else {
+        return Ok(current);
+    };
+    if current == entry_of(&head) {
+        return Ok(entry_of(&git::base_tree(repo, None)?));
+    }
+    Ok(current)
+}
+
 /// Source drift is a Git-content comparison too: clean filters and ignored
 /// executable bits must not make an unchanged source look independently edited.
-pub(crate) fn canonical_source_entry(
+pub(crate) fn source_worktree_entry(
     repo: &git2::Repository,
     path: &Path,
 ) -> Result<Option<(git2::Oid, i32)>> {
@@ -17,9 +39,11 @@ pub(crate) fn canonical_source_entry(
     if git::source_entry(repo, path)?.is_none() {
         return Ok(None);
     }
-    let head = git::base_tree(repo, None)?
-        .get_path(path)
+    let head = repo
+        .head()
+        .and_then(|head| head.peel_to_tree())
         .ok()
+        .and_then(|tree| tree.get_path(path).ok())
         .map(|entry| (entry.id(), entry.filemode()));
     let indexed = repo
         .index()?

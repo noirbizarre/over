@@ -42,8 +42,8 @@ The index entry keeps the content it had before the move, as in `git mv`:
 
 - Edits that were staged before the move stay staged, under the new path.
 - Edits to the target file that were not staged stay unstaged, under the new path.
-- The source working tree is not changed. [`over commit`](commit.md) updates it, as it
-  does for any other staged change.
+- The source working tree is not changed. [`over commit`](commit.md) records the move and
+  [`over sync`](sync.md#the-host-branch) updates the source files, as for any other change.
 
 [`over status`](status.md) and [`over diff`](diff.md) then show the old path as a staged
 deletion and the new path as a staged addition, and Git detects the rename in the

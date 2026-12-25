@@ -4,7 +4,8 @@ Show the git history behind a
 [virtual checkout](../adr/022-virtual-checkout-materialization.md)-materialized
 overlay — including commits made via [`over commit`](commit.md) — without
 needing to `cd` into the overlay's source repository and run `git log`
-yourself.
+yourself. A commit made by `over commit` appears after
+[`over sync`](sync.md#the-host-branch) has brought it into `HEAD`.
 
 ```text
 Usage: over log [OPTIONS] [NAME_OR_REVISION]

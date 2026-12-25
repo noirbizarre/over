@@ -70,3 +70,4 @@ semantics, use the [configuration reference](../configuration.md) and
 | [038](038-sync-runs-pre-sync-and-post-sync-hooks-around-the-source-remote-steps.md) | Sync runs pre-sync and post-sync hooks around the source remote steps |
 | [039](039-one-overlay-inference-and-a-named-file-can-be-acquired.md) | One overlay inference for every command, and a named file can be acquired |
 | [040](040-virtual-checkout-staging-stays-out-of-the-source-index.md) | Virtual checkout staging stays out of the source index |
+| [041](041-over-commit-records-on-a-host-branch.md) | `over commit` records on a host branch |

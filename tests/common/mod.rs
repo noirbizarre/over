@@ -67,3 +67,40 @@ pub fn read_staged(command: &mut Command, source: &Path, args: &[&str]) {
         }
     }
 }
+
+/// Make every reference update fail, standing in for another process holding the lock.
+pub fn refuse_reference_updates(source: &Path) -> std::path::PathBuf {
+    let repo = git2::Repository::open(source).unwrap();
+    let hook = repo.path().join("hooks/reference-transaction");
+    write_hook(&hook, "#!/bin/sh\n[ \"$1\" != prepared ]\n");
+    hook
+}
+
+fn write_hook(hook: &Path, script: &str) {
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(hook, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// Where `over commit` records this machine's commits.
+pub fn host_tip(repo: &git2::Repository) -> git2::Commit<'_> {
+    let mut branches = repo.references_glob("refs/heads/host/*").unwrap();
+    branches.next().unwrap().unwrap().peel_to_commit().unwrap()
+}
+
+/// Fast-forward `HEAD` after every `over commit`, as `over sync` would, for tests about
+/// what a commit records rather than about when it reaches the source files.
+pub fn integrate_on_commit(source: &Path) {
+    let repo = git2::Repository::open(source).unwrap();
+    write_hook(
+        &repo.path().join("hooks/post-commit"),
+        // Over's private index must not leak into the merge.
+        "#!/bin/sh\nunset GIT_INDEX_FILE\n\
+         branch=$(git for-each-ref --format='%(refname)' refs/heads/host/)\n\
+         [ -z \"$branch\" ] || git merge --quiet --ff-only --no-autostash \"$branch\"\n",
+    );
+}

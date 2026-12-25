@@ -28,8 +28,9 @@ Directories containing selected [file templates](overlay.md#file-templates) are
 expanded into individual leaf links instead, so generated files can be rendered.
 
 Fresh checkouts own projected files, sharing destination directories with other
-overlays. Initial materialization reads committed source `HEAD`, so commit source
-content before applying it. A virtual checkout is distinct from a declared `git` clone.
+overlays. Initial materialization reads committed source `HEAD`, plus commits on the
+[host branch](../commands/sync.md#the-host-branch) that were not synced yet, so commit
+source content before applying it. A virtual checkout is distinct from a declared `git` clone.
 
 The source repository may live inside its target, for example `OVER_HOME=~/.dotfiles`
 with checkouts targeting `~`. The home directory is a shared container: deployed

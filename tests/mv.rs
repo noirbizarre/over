@@ -39,6 +39,7 @@ impl Fixture {
         fixture.git(&["config", "maintenance.auto", "false"]);
         fixture.git(&["add", "."]);
         fixture.git(&["commit", "-qm", "initial"]);
+        common::integrate_on_commit(&fixture.source);
         let output = fixture
             .command("apply")
             .args(["ov", "--no-prompt"])

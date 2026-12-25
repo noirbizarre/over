@@ -1,3 +1,5 @@
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::{error::Error, fs};
 
@@ -3945,6 +3947,7 @@ fn virtual_checkout_commit_records_a_commit_in_the_source_repository() -> TestRe
     let canonical_tmp = canonical_for_matching(tmp.path())?;
     let ov = setup_checkout_overlay(&canonical_tmp, "dotfiles");
     git(&canonical_tmp, &["init"]);
+    common::integrate_on_commit(&canonical_tmp);
     commit_all(&canonical_tmp, "initial");
 
     let root = TempDir::new()?;

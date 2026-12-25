@@ -7,8 +7,10 @@ protected attribute. Resolve unstaged policy edits before committing; unrelated
 ordinary staged paths remain outside the selected commit.
 
 Record selected current contents, staged changes, and compatible rendered-file edits made in a
-[virtual checkout](../adr/022-virtual-checkout-materialization.md) back
-into the overlay's own source repository, as a normal git commit.
+[virtual checkout](../adr/022-virtual-checkout-materialization.md) on the
+`host/<hostname>` branch of the overlay's source repository, as a normal Git
+commit. `HEAD` and the source files do not change until
+[`over sync`](sync.md#the-host-branch).
 
 ```text
 Usage: over commit [OPTIONS] [PATH]...
@@ -124,16 +126,15 @@ dependency's — that content belongs to a different overlay):
 3. Otherwise, with something to commit, asks for a commit message
    (`--message` skips the prompt; `--no-prompt` with no `--message` falls
    back to an auto-generated one).
-4. Uses the selected snapshots, updates just those paths in the
-   source repository's current tree (everything else in that repository —
-   sibling overlays, unrelated files — is carried over untouched), and
-   creates a normal, single-parent commit on top of the source
-   repository's current `HEAD`.
+4. Uses the selected snapshots, updates just those paths in the tree
+   (everything else in that repository — sibling overlays, unrelated files — is
+   carried over untouched), and creates a normal, single-parent commit on the
+   [host branch](sync.md#the-host-branch). The first commit starts the branch from
+   `HEAD`.
 5. Advances participating checkout checkpoints to the new commit.
    Unselected target edits remain visible and unchanged. Without an explicit overlay or path operands,
-   later unstaged edits to staged files also remain outside the commit. Selected source
-   working-tree files are brought into agreement with the commit after
-   checking that doing so preserves existing source edits.
+   later unstaged edits to staged files also remain outside the commit. The source
+   working tree is not written.
 
 Mapped and residual checkout units are committed together. Unrelated
 staged files are preserved in the index and excluded from this commit.
@@ -148,24 +149,14 @@ Inspect hook-created working-file changes and retry. Hook or signing failures
 do not publish the commit. `post-commit` runs after HEAD advances; a failure in
 that hook does not undo the successful commit.
 
-Preparation remains bound to the original source parent and index. Source checks
-include file type and Git-relevant executable bits, so mode-only hook edits are
-preserved and require a retry. If Git exits unsuccessfully after publishing the
-prepared commit, Over recognizes that commit and finalizes it instead of restoring
-old source files. Staged deletion of root `.gitattributes` requires an explicit Git
-commit; it is not included implicitly with a selected checkout change.
+Preparation remains bound to the original parent commit and checkout staging.
+Staged deletion of root `.gitattributes` requires an explicit Git commit; it is
+not included implicitly with a selected checkout change. The command is refused
+while the host branch is checked out in the source repository.
 
-Sync preserves independent staged and unstaged edits while reconciling
-non-conflicting source advancement. Source updates are prepared before HEAD
-advances; failures applying them or creating the commit attempt to restore
-source backups. Failed restoration retains backups and reports their paths.
-Existing source access permissions are retained; ordinary unstaged source content or
-executable-bit edits are rejected rather than overwritten.
-
-This is limited source-update recovery, not whole-command/crash rollback.
-Checkpoint persistence happens after the commit: it can fail after HEAD has
-advanced, and participating checkpoints may be only partly updated. That error
-identifies the successful commit; inspect HEAD and checkout status before
+Checkpoint persistence happens after the commit: it can fail after the host
+branch has advanced, and participating checkpoints may be only partly updated. That error
+identifies the successful commit; inspect the host branch and checkout status before
 retrying. Use `over diff NAME` to inspect current target edits or
 `over diff NAME --staged` to inspect staged snapshots;
 commit has no dry-run flag. See [Safety and recovery](../usage/safety.md).
@@ -176,9 +167,9 @@ directly in `over commit PATH...` to commit their current contents. Naming an ov
 without paths selects all its current owned changes instead, and `--all` selects all
 modified or deleted tracked files without naming the overlay.
 
-The resulting commit is entirely ordinary: inspect it with `git log`/`git
-show`/`git diff` directly in the overlay's source repository, and push it
-to a remote like any other commit.
+The resulting commit is entirely ordinary: inspect it with `git log
+host/<hostname>` in the overlay's source repository. It reaches your branch, and a
+remote, through [`over sync`](sync.md#the-host-branch).
 
 ## Rendered-file edits
 
@@ -203,8 +194,8 @@ best-effort textual patching, not reverse Jinja evaluation. Files generated only
 by extension stripping can use direct textual patches.
 
 Independent source changes are allowed only when provably disjoint. Existing
-selected staged template edits are included, while unstaged source edits remain
-unstaged. Overlapping source changes are never overwritten. The resulting normal
+selected staged template edits are included, while unstaged source edits stay in
+the source file. Overlapping source changes are never overwritten. The resulting normal
 Git commit contains source templates, never rendered artifacts.
 
 Protected templates support the same literal reverse patches while the matching

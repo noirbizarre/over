@@ -59,6 +59,31 @@ host_overlay = "hosts/laptop"
 default_to_host = true
 ```
 
+## The host branch
+
+[`over commit`](commit.md) records on `host/<hostname>`, a local branch that is not
+checked out. `over sync` brings those commits into the branch checked out in the
+source repository:
+
+1. When that branch has moved, for example after a pull, sync rebases the host
+   branch onto it. Your files and both branches stay as they were if the two
+   changed the same lines; the message names the files. Resolve with
+   `git rebase HEAD host/<hostname>`, switch back to your branch, and rerun
+   `over sync`. `--push-only` skips the rebase.
+2. After reconciling the checkouts, sync fast-forwards your branch to the host
+   branch, which updates the source files. `--pull-only` skips this step.
+
+The fast-forward follows Git's rules: it is refused when you edited or staged a
+file that the commits change. Commit or discard that change, then sync again.
+Commits are brought in even when another file of a checkout is blocked or in
+conflict.
+
+Until then, checkouts read the host branch, so they do not see commits made on your
+branch since the host branch started. Meanwhile symlinked overlays, `over log`
+and `git log` show your branch without these commits. Over never pushes the host
+branch; you can push it with Git. See
+[ADR-041](../adr/041-over-commit-records-on-a-host-branch.md).
+
 ## Source-repository remote synchronization
 
 Enable operations per invocation or through root [`sync` settings](../configuration/root.md#source-synchronization):
@@ -84,7 +109,8 @@ The order is:
    contexts and desired state from the updated source. A removed explicit overlay
    or changed inferred/host identity requires correction and a rerun. A deliberate
    chooser selection survives the pull and is reloaded by name.
-4. Reconcile all selected virtual checkouts locally.
+4. Rebase the [host branch](#the-host-branch), reconcile all selected virtual
+   checkouts locally, then fast-forward to the host branch.
 5. Push existing source commits to the configured upstream, without force, only
    after every local operation succeeds. An empty selection is also successful.
 
