@@ -1,8 +1,7 @@
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use clap::Args;
-use dirs::home_dir;
 
-use crate::cli::common::resolve_inputs_with_missing;
+use crate::cli::common::{TargetRoot, resolve_inputs_with_missing};
 use crate::exec::Context;
 use crate::git_exclude;
 use crate::overlays::Repository;
@@ -25,6 +24,9 @@ pub struct Params {
         help = "Select the target overlay (otherwise infer from file context or choose interactively)"
     )]
     overlay: Option<String>,
+
+    #[command(flatten)]
+    target: TargetRoot,
 
     #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
@@ -60,7 +62,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let over_repo = Repository::new(home);
 
     let resolved = resolve_inputs_with_missing(&args.files, true)?;
-    let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
     let selection_ctx = Context::builder()
         .dry_run(args.dry_run)
         .privileged_inspection(args.sudo)
@@ -116,8 +118,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let ctx = ctx.resolve_data()?;
 
-    // `ingest` adds the overlay context to its own errors.
-    crate::cli::add::ingest(&overlay, &ctx, &resolved).await?;
+    // The same path as `over add`, so nested repositories are asked about, or reported.
+    let added = crate::cli::add::add_from_terminal(&ctx, &overlay, resolved, args.dry_run).await?;
+    let (overlay, ctx, resolved) = (added.overlay, added.ctx, added.selections);
 
     // Exclude the newly added files from this repo's `git status`, via the
     // same per-overlay `.git/info/exclude` block `over apply` maintains
@@ -148,21 +151,19 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         set_overlay_config(&git_repo, &overlay.name)?;
     }
 
-    // Compute relative paths within the overlay for display
+    // Relative to the worktree where possible; a file added from outside it still counts.
     let added_display: Vec<String> = resolved
         .iter()
-        .filter_map(|abs_path| {
-            abs_path
-                .strip_prefix(&workdir)
-                .ok()
-                .map(|rel| style::path(rel.display()).to_string())
+        .map(|path| match path.strip_prefix(&workdir) {
+            Ok(relative) => style::path(relative.display()).to_string(),
+            Err(_) => style::path(short_path(&path.to_string_lossy())).to_string(),
         })
         .collect();
 
     ui::info(format!(
         "{} {} {} {} {} ({})",
         emojis::SPARKLE,
-        style::white_b("Added"),
+        style::white_b(if args.dry_run { "Would add" } else { "Added" }),
         added_display.len(),
         style::white_b("file(s) to overlay"),
         style::overlay(&overlay.name),

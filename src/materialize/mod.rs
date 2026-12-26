@@ -34,7 +34,8 @@
 //! [`virtual_checkout`]'s module doc and ADR-022 for how this differs from
 //! `Checkout`). Neither `Checkout` nor `VirtualCheckout` implements
 //! content-level bidirectional sync (fetch/merge/push, or local commit)
-//! here: that's `over sync`/`over commit` (`crate::sync`, `crate::commit`),
+//! here: `Checkout` repositories are managed with ordinary Git, and virtual
+//! checkouts with `over sync`/`over commit` (`crate::sync`, `crate::commit`),
 //! separate, explicit operations — see
 //! [ADR-014](https://github.com/noirbizarre/over/blob/main/docs/adr/014-bidirectional-checkout-synchronization.md).
 //! #113's rule-migration semantics are a later extension of the same

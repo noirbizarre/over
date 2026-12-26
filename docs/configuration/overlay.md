@@ -60,12 +60,12 @@ other's files; overlapping ownership is a conflict.
 | `mode` | Directory materialization baseline | Ordered policy cascade |
 | `permissions` | Octal mode or mode/owner/group object | Ordered cascade, independent per component |
 | `sudo` | Elevated target-filesystem access | Ordered cascade; explicit false disables inheritance |
-| `rules` | Ordered path-specific target/mode/permission assignments | All scopes contribute; `[]` does not clear ancestor rules |
+| `rules` | Ordered path-specific target, mode, permission, `sudo`, `template` and `strip_extension` assignments | All scopes contribute; `[]` does not clear ancestor rules |
 | `data` | Consumer-owned metadata mapping | Local only; never inherited |
 | `host` | Local host defaults | Never inherited; configured host overrides local defaults |
 | `git` | Repositories/worktrees to provision | Tables merge by key; nearer conflicting values replace |
 | `git_config.ignore` | Unmanaged Git settings excluded from import/diff | All ancestor scopes contribute |
-| `hooks` | Overlay-local install and post-apply commands | Never inherited |
+| `hooks` | Overlay-local install, post-apply, pre-sync and post-sync commands | Never inherited |
 
 Root-only preferences are documented in [Root configuration](root.md). Runtime
 fields such as the overlay's name and source root are not descriptor settings.
@@ -241,7 +241,7 @@ templates change. If an older deployment lacks that association, a changed
 artifact link is a conflict; verify the destination and use `--force` to replace
 it and establish the association.
 In checkout mode, generated output is an ordinary physical file, rendered from
-committed source `HEAD`; commit template-file edits with Git in the source
+the last source commit (see [the host branch](../commands/sync.md#the-host-branch)); commit template-file edits with Git in the source
 repository before syncing them, or use
 [`over commit`](../commands/commit.md#rendered-file-edits) to propagate compatible
 literal edits from the rendered file. Context
@@ -689,7 +689,7 @@ The former top-level `install` field is ignored with a migration warning; see
 
 ## Overlay hooks
 
-Declare local commands under `hooks.install` and `hooks.post-apply`:
+Declare local commands under `hooks.install`, `hooks.post-apply`, `hooks.pre-sync` and `hooks.post-sync`:
 
 ```yaml
 # ~/.dotfiles/apps/editor/over.yaml

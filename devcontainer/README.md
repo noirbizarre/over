@@ -23,7 +23,7 @@ available, stage both binaries for the checked-out version. For a published
 release, for example:
 
 ```sh
-tag=0.4.0
+tag=$(jq -r .version devcontainer/devcontainer-feature.json)
 for arch in amd64 arm64; do
     mkdir -p "devcontainer/bin/$arch"
     gh release download "$tag" --repo noirbizarre/over \

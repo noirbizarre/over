@@ -1,4 +1,4 @@
-//! Move tracked checkout files and stage the rename in the source index, as `git mv` does.
+//! Move tracked checkout files and stage the rename in Over's staged view, as `git mv` does.
 
 use std::collections::BTreeSet;
 use std::fs;

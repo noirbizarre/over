@@ -1,7 +1,7 @@
 //! Local virtual-checkout reconciliation.
 //!
 //! Overlay-declared Git repositories have independent, user-managed lifecycles
-//! (#231). Provisioning remains in [`crate::materialize::CheckoutMaterializer`];
+//! (#231), apart from drifted remote URLs, which [`remotes`] reconciles. Provisioning remains in [`crate::materialize::CheckoutMaterializer`];
 //! source-repository remote synchronization is orchestrated separately by the CLI.
 
 mod merge;
@@ -1014,9 +1014,10 @@ async fn reconcile_virtual_checkout_with(
         vc_state::verify(&inspect_entry, &verification_record)?;
         let (repo, managed_path) = vc_git::discover_source(&source)?;
         let from_tree = vc_git::base_tree(&repo, Some(&base_oid))?;
-        // Native Git can advance HEAD while filters run; checkpoint only the
-        // revision whose contents this reconciliation actually publishes.
-        let source_commit = repo.head()?.peel_to_commit()?;
+        // The host branch tip, as status compares against it: `HEAD` lags behind until
+        // the end of `over sync`. Native Git can advance it while filters run;
+        // checkpoint only the revision whose contents this reconciliation publishes.
+        let source_commit = crate::materialize::virtual_checkout::host::tip(&repo)?;
         let to_tree = source_commit.tree()?;
         // Entry maps are read-only; filtered subtree construction writes objects.
         let base_entries = vc_git::scoped_entries(&repo, &from_tree, &managed_path, &scope)?;
@@ -1395,6 +1396,50 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn refreshing_a_checkout_delivers_commits_that_are_only_on_the_host_branch() {
+        let _xdg = isolate_xdg_state();
+        let source = TempDir::new().unwrap();
+        source.child("a.txt").write_str("original").unwrap();
+        init_committed_repo(source.path());
+        let repo = Repository::open(source.path()).unwrap();
+        let target = TempDir::new().unwrap();
+        materialize_virtual_checkout(source.path(), target.path()).await;
+        let entry = virtual_checkout_entry(target.path().into(), source.path().into());
+        // What `over commit` from another checkout leaves until `over sync` moves `HEAD`.
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut builder = repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+        builder
+            .insert("a.txt", repo.blob(b"pending").unwrap(), 0o100644)
+            .unwrap();
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let signature = Signature::now("Test", "test@example.com").unwrap();
+        let pending = repo
+            .commit(
+                Some(&crate::materialize::virtual_checkout::host::reference()),
+                &signature,
+                &signature,
+                "pending",
+                &tree,
+                &[&head],
+            )
+            .unwrap();
+
+        reconcile_virtual_checkout(&entry, false).await.unwrap();
+
+        assert_eq!(
+            fs::read_to_string(target.path().join("a.txt")).unwrap(),
+            "pending"
+        );
+        assert_eq!(
+            vc_state::record_for_entry(&entry)
+                .unwrap()
+                .unwrap()
+                .base_oid,
+            pending.to_string()
+        );
+    }
+
     #[rstest::rstest]
     #[case("index")]
     #[case("head")]
@@ -1449,7 +1494,7 @@ mod tests {
         }
         let error = result.unwrap_err();
         assert!(
-            error.to_string().contains("HEAD or index changed"),
+            error.to_string().contains("source repository changed"),
             "{error:#}"
         );
         assert_eq!(repo.head().unwrap().target(), head);

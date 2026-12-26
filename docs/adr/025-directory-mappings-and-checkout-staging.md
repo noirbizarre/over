@@ -24,7 +24,11 @@
 
 ## Status
 
-Accepted. Extends ADR-017 and amends ADR-022's commit workflow.
+Accepted. Extends ADR-017 and amends ADR-022's commit workflow. Amended by
+[ADR-040](040-virtual-checkout-staging-stays-out-of-the-source-index.md) on where
+staged snapshots are kept, and by
+[ADR-041](041-over-commit-records-on-a-host-branch.md) on where `over commit`
+records.
 
 ## Context
 

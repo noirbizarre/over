@@ -5,16 +5,20 @@ an earlier Git revision. **Restoring overwrites or removes selected content
 after confirmation, defaulting to No.** Inspect changes with [`over diff`](diff.md) or
 preview the destinations with `--dry-run` first.
 
+Name files to restore those files, or name an overlay alone to restore **every
+owned tracked file of that overlay**.
+
 Confirmation requires terminal stdin and stderr; use `--yes` for explicit
-approval in scripts. `--dry-run` never asks for this approval. Non-preview
-invocations confirm the selected operation even if validation later finds no
-changes to make. Approval does not bypass ownership or concurrent-change checks.
+approval in scripts. `--dry-run` never asks for this approval. When you name
+files, you confirm the operation even if it finds no changes to make. When a
+whole overlay has nothing to restore, the command says so and does not ask.
+Approval does not bypass ownership or concurrent-change checks.
 
 ```text
-Usage: over restore [OPTIONS] <FILES>...
+Usage: over restore [OPTIONS] [PATH]...
 
 Arguments:
-  <FILES>...  Explicit file paths to restore (destructive)
+  [PATH]...  Select an overlay name or file paths to restore (destructive; an overlay name alone restores all of its files)
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
@@ -24,7 +28,7 @@ Options:
       --source <REV>       Restore from a Git revision instead of the default source
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
-      --staged             Restore the source repository index (default source: HEAD)
+      --staged             Restore what is staged (default source: the last commit)
       --worktree           Restore materialized working-tree files
   -n, --dry-run            Show destructive effects without applying changes
       --yes                Approve discarding selected changes without prompting
@@ -32,9 +36,11 @@ Options:
   -h, --help               Print help
 
 Discard selected changes permanently. By default, restore the worktree from the index.
-With --staged, default to HEAD. With --source REV, default to worktree only;
+With --staged, unstage the selected files; the default source is then the last commit:
+HEAD, or the host branch while it has commits that are not synced. With --source REV, default to worktree only;
 historical recovery remains unstaged unless --staged is requested.
 Paths are literal files, including deleted tracked files; directories and globs are not expanded.
+Naming only an overlay restores every owned tracked file of that overlay; prefix a path with ./ if it shares an overlay's name.
 ```
 
 ## Sources and destinations
@@ -51,8 +57,8 @@ source repository's working-tree files.
 | Options | Read from | Restore to |
 | --- | --- | --- |
 | None, or `--worktree` | Index | Target worktree |
-| `--staged` | `HEAD` | Index |
-| `--staged --worktree` | `HEAD` | Index and target worktree |
+| `--staged` | Last commit | Index |
+| `--staged --worktree` | Last commit | Index and target worktree |
 | `--source REV` | Revision tree | Target worktree |
 | `--source REV --staged` | Revision tree | Index |
 | `--source REV --worktree` | Revision tree | Target worktree |
@@ -99,11 +105,21 @@ writing starts can leave partial content. On Linux, shared hard links are detach
 through a metadata-preserving replacement. Generated restore refuses shared-file
 updates on other platforms. Metadata that cannot be preserved causes refusal.
 
+The last commit is `HEAD`, or the [host branch](sync.md#the-host-branch) while
+it has commits that `over sync` has not yet brought into `HEAD`.
+
 ## Select files and an overlay
 
 Supply one or more literal file paths, relative to the current directory or
-absolute. Missing paths can select deleted tracked files. Directories and globs
+absolute, or an overlay name alone. Missing paths can select deleted tracked files. Directories and globs
 are not expanded; quote names containing shell metacharacters.
+
+An operand that names an overlay directory selects that overlay, even when a file
+has the same name. Prefix the file with `./` to restore only that file. With
+`--overlay NAME` and no paths, every owned tracked file of `NAME` is restored.
+
+Without `--target`, the command uses the target root the checkout was applied
+with, and names it in the confirmation.
 
 `--overlay NAME` takes priority, followed by [contextual inference](../usage/selection.md)
 from all selected paths, including mapped destinations outside the base target.

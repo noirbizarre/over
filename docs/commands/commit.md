@@ -32,7 +32,8 @@ Options:
 Each operand is either an overlay name or a path:
 
 - An overlay name records every current change of that overlay, as in `over commit work`.
-  An overlay name takes precedence over a matching path; use `./work` to select the
+  An overlay name is any directory of the collection, with or without a descriptor,
+  and takes precedence over a matching path; use `./work` to select the
   path instead.
 - A path records the current changes of that file, or of the files below that directory.
   The path must belong to a virtual checkout that `over apply` recorded. A path that
@@ -41,7 +42,7 @@ Each operand is either an overlay name or a path:
 Names and paths can be mixed and can belong to different overlays, as in
 `over commit work personal ~/.gitconfig`. Over finds the overlay of each path from the
 checkout that `over apply` recorded, including a checkout applied with `--target`, so
-no overlay or target option is needed. All selected
+no overlay or target option is needed (`OVER_TARGET` only says what `~` means while finding overlays). All selected
 overlays must share one source repository, and their files are recorded together in
 a single commit, so a change that spans overlays stays one change. A path contributes
 only its own files, even when overlays deploy into the same directory. `--message` is
@@ -146,7 +147,8 @@ Commits use Git's configured identity and signing settings, including
 index containing the selected snapshot. Message edits are accepted; hooks that
 change that snapshot are rejected so generated-file provenance stays accurate.
 Inspect hook-created working-file changes and retry. Hook or signing failures
-do not publish the commit. `post-commit` runs after HEAD advances; a failure in
+do not publish the commit. `post-commit` runs after the host branch advances (`HEAD` does not move yet);
+a failure in
 that hook does not undo the successful commit.
 
 Preparation remains bound to the original parent commit and checkout staging.

@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use clap::Args;
 
 use crate::cli::CLI;
@@ -13,6 +13,9 @@ pub struct Params {
     )]
     name: Option<String>,
 
+    #[command(flatten)]
+    target: super::common::TargetRoot,
+
     #[arg(
         long,
         help = "Use sudo to read protected targets while inferring the overlay"
@@ -26,12 +29,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let repo = Repository::new(cli.resolve_home()?);
     let ctx = Context::builder()
         .repository(repo.clone())
-        .root(
-            std::env::var_os("OVER_TARGET")
-                .map(std::path::PathBuf::from)
-                .or_else(dirs::home_dir)
-                .context("could not determine home directory")?,
-        )
+        .root(args.target.resolve()?)
         .no_prompt(true)
         .read_only(true)
         .privileged_inspection(args.sudo)

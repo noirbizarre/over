@@ -16,8 +16,9 @@ A preview is a snapshot, not a reservation of those paths.
   revoke`, `user key detach`, `secret remove`, `crypt remove`, `restore`, and
   `unapply`) require confirmation defaulting to No. Terminal stdin and stderr
   are required unless the command's `--yes` flag explicitly grants approval.
-  Restore/unapply previews need no approval; ordinary invocations confirm even
-  when no changes ultimately result. `unapply --no-prompt` requires `--yes`.
+  Restore/unapply previews need no approval. Restoring named files asks even when
+  no changes result; restoring a whole overlay with no changes, and unapplying an
+  overlay that is already unapplied, do not ask. `unapply --no-prompt` requires `--yes`.
   Approval never bypasses domain safeguards or separate checkout-disposal consent.
 - **Ordinary apply conflicts**, including `.link.*` sidecars, require a choice:
   skip, overwrite, absorb, or inspect a diff where applicable. Scaffold
@@ -80,13 +81,14 @@ post-install hooks. Opted-in root install hooks have already run before deployme
 | Virtual checkout initialization/refresh | Owned projected files and executable bits; explicit mode configuration or sync | Checks association/scope, selected paths and source/index/target compatibility; preserves unrelated mapped files, staging and existing private access permissions. Sync preview lists changed physical paths. |
 | Virtual checkout unapply | Only unchanged owned files and empty directories | Dirty content/executable-mode edits are retained; independent mappings and ignored files survive; association removed after successful teardown. |
 | Ordinary unapply | Matching links (including verified hard links), unchanged blocks, empty scaffolds; confirmation or `--yes` | Rechecks before removal, never recursively clears ordinary directories; reports retained directories and changed entries. No dependency recursion. |
-| Restore | Selected index/worktree changes, including file deletions; confirmation or `--yes` | Explicit literal paths, ownership and concurrent-change checks; `--dry-run` previews without approval. |
+| Restore | Selected index/worktree changes, including file deletions; confirmation or `--yes` | Explicit literal paths, or every owned file when only an overlay is named; ownership and concurrent-change checks; `--dry-run` previews without approval. |
 | Access/secret removal | User records, access envelopes, or encrypted secret entries; confirmation or `--yes` | Unlock and last-recovery-key safeguards remain; revocation rotates current state, while historical access/data remain. |
 | Declared Git provisioning | Clone destination, configured revisions, remotes, worktrees and repository config; explicit apply/configuration | Legacy deletion requires expected source-link ownership; existing revisions use safe Git checkout. Preview identifies the destination. Git configuration is not an index reset. An existing repository whose layout differs from the declaration (for example a regular clone where `worktree` is declared) is never changed silently: in a terminal you choose to reorganize it (keeping untracked, ignored and staged files), skip it (a warning) or replace it (after a confirmation); without a terminal the apply fails, and `--force` only reorganizes when that is safe. |
 | Source sync pull/rebase | Source worktree/index and current branch; root `sync.pull` or `--pull` | Dirty source refuses before fetch; no auto-stash. Conflicts retain native rebase state and block target reconciliation. Resolve with Git, then rerun. Dry-run performs no network or Git writes. |
 | Checkout merge (`sync --merge`, `--mergetool`) | Files edited in the target and in the source since the last sync; explicit flag | Only conflicting text files change, and only after every other refresh succeeded. Files that cannot merge, and files still holding overlapping edits, are recorded as unresolved: `status` and `sync` report them and `commit` refuses them until `add` or `restore`. The source repository is never written. Dry-run reports how many files it would merge and changes nothing. |
+| Host branch integration (`over sync`) | The `host/<hostname>` branch, `HEAD` and the source files; `--push` or root `sync.push` | Rebases the host branch onto `HEAD` and fast-forwards `HEAD`. A conflict leaves both branches unchanged. |
 | Source sync push | Configured source upstream branch; root `sync.push` or `--push` | Non-force push only after successful local reconciliation; never stages or commits. Failure does not roll back completed local work. Dry-run performs no network I/O. |
-| Virtual checkout commit | Selected source working-tree paths and HEAD; explicit commit, or confirmed sync commit | Preflight, prepared source updates and limited backup/restore; unrelated index entries and target edits survive. Inspect current contents with `diff`, or staged snapshots with `diff --staged`; commit has no dry-run flag. |
+| Virtual checkout commit | The `host/<hostname>` branch, checkout records and staged snapshots; explicit commit, or confirmed sync commit | Preflight; `HEAD` and source files do not change, and target edits survive. Inspect current contents with `diff`, or staged snapshots with `diff --staged`; commit has no dry-run flag. |
 | Reverse add/staging | Selected deployment/source paths or selected source-index entries; explicit `add`/`git add` | Source selection, checkout association and mapping checks apply. Virtual staging preserves source working files and unrelated staging. Ordinary reverse-add moves content into the source: inspect paths before running. |
 | Host Git excludes | Only the overlay's marker block in `.git/info/exclude` | Does not alter the host index or tracked files; malformed blocks remain intact. Unapply retains its block when unverifiable generated links remain. Dry-run leaves excludes untouched. |
 | Lifecycle hooks/external diff tools | Arbitrary effects of trusted repository commands | Lifecycle hooks run only at their documented events, stop on failure and are suppressed under dry-run; their effects are outside Over's filesystem ownership model. External inspection tools can have their own side effects. |
@@ -107,12 +109,11 @@ Unapply does not restore content previously overwritten/absorbed by apply, origi
 metadata, repository-local history/configuration, packages, or hook effects.
 Reapply reconstructs the current configured projection, not historical user data.
 
-Source-commit updates have a **limited** recovery mechanism: preparation happens
-before replacement, and apply/commit failures attempt to restore source backups.
-Rollback itself can fail; diagnostics identify retained backups. After a commit
-succeeds, checkpoint persistence can still fail: the error identifies the commit
-and affected checkpoint. Inspect source HEAD and checkout status before retrying;
-an error does not imply the commit was undone.
+A commit is recorded on the `host/<hostname>` branch and does not write the source
+files. After a commit succeeds, saving the checkout record can still fail: the
+error identifies the commit and the affected checkpoint. Inspect the host branch
+(`git log host/<hostname>`) and the checkout status before retrying; an error does
+not imply the commit was undone.
 
 Plans recheck ownership/transition conditions and detect changed physical parents.
 Established ancestor aliases are supported. These checks do not make concurrent

@@ -125,8 +125,9 @@ This does not select the source repository. Consult each page's syntax for suppo
 An explicit overlay name selects that overlay. Otherwise commands first try
 [contextual overlay selection](../usage/selection.md): Git associations, source context, destination ownership,
 managed siblings, then target containment. Active context precedes any permitted host fallback;
-single-overlay commands can offer a picker for equally strong candidates. Status/diff retain their
-all-overlay fallback without active or host context (`--all` forces all).
+single-overlay commands can offer a picker for equally strong candidates. Without active or host context,
+`status` reports every applied overlay and `diff` every overlay (`--all` forces every applied or
+every overlay respectively).
 Commit first infers ownership from named files' recorded checkout associations,
 then uses bounded inference from the current directory's Git association,
 recorded checkout/source ownership, or an ancestor source descriptor within the

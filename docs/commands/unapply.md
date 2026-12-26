@@ -56,6 +56,9 @@ over unapply apps/git --dry-run
 over unapply apps/git
 ```
 
+Without `--target` or `OVER_TARGET`, a virtual checkout is looked for under the target
+root it was applied with.
+
 Select the app itself to remove its files. Unapplying a host composition does
 not recursively remove its shared app dependencies. See
 [composition](../configuration/overlay.md#composition) and

@@ -3,6 +3,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use clap::Args;
 use dirs::home_dir;
 
 use crate::exec;
@@ -39,6 +40,52 @@ fn confirm_removal_with(
         "removal cancelled; use --yes to explicitly approve"
     );
     Ok(())
+}
+
+/// Parse a root given as an option or a variable. A quoted `~`, or one from an environment
+/// file, is never expanded by a shell and would otherwise name a directory called `~`.
+pub(crate) fn path_argument(value: &str) -> Result<PathBuf, std::convert::Infallible> {
+    Ok(expand_tilde(value))
+}
+
+/// The target root, as commands that resolve overlay targets accept it.
+#[derive(Args, Clone, Debug, Default)]
+pub struct TargetRoot {
+    #[arg(
+        short = 'r',
+        long = "target",
+        value_name = "TARGET",
+        env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
+        help = "Set the target directory (defaults to ~)"
+    )]
+    pub root: Option<PathBuf>,
+}
+
+impl TargetRoot {
+    /// What `~` means in a target: `--target`, then `OVER_TARGET`, then the home directory.
+    pub fn resolve(&self) -> Result<PathBuf> {
+        self.root
+            .clone()
+            .or_else(home_dir)
+            .context("could not determine home directory")
+    }
+}
+
+/// The root to rebuild one overlay under: an explicit `--target`, else the root its checkouts
+/// were applied with, else `fallback`. Without the recorded one, a checkout applied under a
+/// custom target would be looked for under the home directory.
+pub(crate) fn overlay_root(
+    explicit: Option<&Path>,
+    overlay: &Overlay,
+    fallback: &Path,
+) -> Result<PathBuf> {
+    if explicit.is_some() {
+        return Ok(fallback.to_path_buf());
+    }
+    let state = crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?;
+    let recorded = crate::materialize::virtual_checkout::state::recorded_root(&state, overlay)?;
+    Ok(recorded.unwrap_or_else(|| fallback.to_path_buf()))
 }
 
 /// Check whether a string contains glob metacharacters.
@@ -159,7 +206,9 @@ pub(super) fn split_overlay_operands(
     (names, remaining)
 }
 
-/// The overlay an operand names, if any. Only the name is probed, so path inference stays bounded.
+/// The overlay an operand names, if any: a directory of the collection, as `apply` and
+/// `status` read it. A descriptor is not required, since an overlay can inherit everything.
+/// Only the name is probed, so path inference stays bounded.
 fn overlay_operand(ctx: &exec::Context, path: &Path) -> Option<String> {
     let candidate = path.to_str()?;
     // Only bare relative names can be overlays; anything else is spelled as a path.
@@ -167,15 +216,14 @@ fn overlay_operand(ctx: &exec::Context, path: &Path) -> Option<String> {
         || !path
             .components()
             .all(|part| matches!(part, std::path::Component::Normal(_)))
+        // Neither Git's nor Over's own directories are overlays.
+        || matches!(path.components().next(), Some(part) if part.as_os_str() == ".git" || part.as_os_str() == ".over")
     {
         return None;
     }
     let directory = ctx.repository.root.join(path);
-    (crate::overlays::EXTENSIONS
-        .iter()
-        .any(|ext| directory.join(format!("over.{ext}")).is_file())
-        || ctx.repository.declared_overlay_dirs().contains(&directory))
-    .then(|| candidate.to_owned())
+    (directory.is_dir() || ctx.repository.declared_overlay_dirs().contains(&directory))
+        .then(|| candidate.to_owned())
 }
 
 /// Resolve single-overlay commands, asking for deliberate selection when necessary.
@@ -462,5 +510,25 @@ mod tests {
         let (name, paths) = split_overlay_operand(&ctx, None, vec![PathBuf::from(operand)]);
         assert_eq!(name.as_deref(), expected);
         assert_eq!(paths.len(), remaining);
+    }
+
+    #[test]
+    fn a_directory_without_a_descriptor_names_an_overlay_but_git_administration_does_not() {
+        let collection = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(collection.path().join("vim")).unwrap();
+        std::fs::create_dir_all(collection.path().join(".git/hooks")).unwrap();
+        let ctx = crate::exec::Context::builder()
+            .repository(crate::overlays::Repository::new(collection.path().into()))
+            .build();
+
+        let (names, paths) = split_overlay_operands(
+            &ctx,
+            ["vim", "./vim", ".git", "missing"]
+                .map(PathBuf::from)
+                .into(),
+        );
+
+        assert_eq!(names, ["vim"]);
+        assert_eq!(paths, ["./vim", ".git", "missing"].map(PathBuf::from));
     }
 }

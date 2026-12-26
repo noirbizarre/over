@@ -49,6 +49,7 @@ pub struct CLI {
         global = true,
         required = false,
         env = "OVER_HOME",
+        value_parser = crate::cli::common::path_argument,
         help = "Configuration and overlays root"
     )]
     home: Option<PathBuf>,
@@ -95,7 +96,7 @@ pub enum Commands {
     Cd(cd::Params),
     #[command(
         name = "commit",
-        about = "Commit staged changes in a checkout-materialized overlay back to its source repository"
+        about = "Commit staged checkout changes to the host branch of the source repository"
     )]
     Commit(commit::Params),
     #[command(name = "completion", about = "Generate shell completion scripts")]

@@ -10,6 +10,7 @@ Arguments:
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
+  -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug            Toggle debug traces
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
@@ -54,7 +55,7 @@ Every successful invocation emits the same three-part envelope:
 See [data resolution](../configuration/overlay.md#resolution-and-precedence) for
 examples, namespace collisions, bracket indexing, and migration guidance. Dependency
 target attributes are resolved just as for templates; invalid target templates fail.
-`OVER_TARGET` overrides the execution root used for `~` in those targets and for
+`--target`, or else `OVER_TARGET`, overrides the execution root used for `~` in those targets and for
 contextual selection, matching deployment. Without it, the root is your home
 directory. This does not expand or rewrite strings stored in `data`.
 

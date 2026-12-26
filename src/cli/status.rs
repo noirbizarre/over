@@ -34,6 +34,7 @@ pub struct Params {
         long = "target",
         value_name = "TARGET",
         env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
         help = "Set the target directory (defaults to ~)"
     )]
     root: Option<PathBuf>,
@@ -183,6 +184,7 @@ fn execute_blocking(
             .map_err(|error| anyhow!("{error}"))
             .and_then(|overlay| {
                 let path_only = !paths.is_empty() && !names.contains(&overlay.name);
+                let root = super::common::overlay_root(args.root.as_deref(), overlay, &root)?;
                 OverlayReport::inspect_mode_scoped(
                     &repo,
                     &root,

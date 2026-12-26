@@ -26,6 +26,7 @@ pub struct Params {
         long = "target",
         value_name = "TARGET",
         env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
         help = "Set the target directory (defaults to ~)"
     )]
     root: Option<PathBuf>,
@@ -79,7 +80,7 @@ pub struct Params {
     #[arg(
         long,
         conflicts_with = "pull_only",
-        help = "Only record virtual-checkout changes in the local source"
+        help = "Only record checkout changes and fast-forward the source to them"
     )]
     push_only: bool,
 

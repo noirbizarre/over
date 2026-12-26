@@ -328,6 +328,7 @@ hooks:
 An ordered fallback, `secret("op://dev/github/token | github-token")`, tries
 candidates in order. The pipe is inside the string, not a filter. Native names
 use the repository's existing unlock session; lookup does not prompt to unlock.
+Legacy Age stores can ask for the Age passphrase unless `--no-prompt` is set.
 See [hook secret resolution](root.md#templates-and-conditions) for provider,
 fallback, and error semantics. `secret()` is absent from ordinary path, file,
 and commit-message environments. Hook programs control their own output;

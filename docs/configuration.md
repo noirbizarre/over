@@ -110,7 +110,7 @@ See [Host overlay context](configuration/root.md#host-overlay-context).
 ## Lifecycle hooks
 
 See [Lifecycle hooks](configuration/root.md#lifecycle-hooks), including root events
-and overlay-local install/post-apply hooks.
+and overlay-local install, post-apply and sync hooks.
 
 ### Events and order
 

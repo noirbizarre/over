@@ -32,6 +32,8 @@ pub enum Commands {
 pub struct Target {
     #[arg(short, long, help = "Select the target overlay")]
     overlay: Option<String>,
+    #[command(flatten)]
+    root: crate::cli::common::TargetRoot,
     #[arg(long, help = "Target the current worktree's private configuration")]
     worktree: bool,
     #[arg(long, help = "Exclude a Git key glob (repeatable)")]
@@ -144,8 +146,9 @@ fn run(home: PathBuf, command: Commands) -> Result<()> {
         sudo: target.sudo,
         dry_run: command.is_read_only(),
     };
-    let overlay = super::select_overlay(&over, &repo, target.overlay.as_deref(), inspection)?;
-    let root = dirs::home_dir().context("cannot determine home directory")?;
+    let root = target.root.resolve()?;
+    let overlay =
+        super::select_overlay(&over, &repo, target.overlay.as_deref(), &root, inspection)?;
     let logical = super::repo_relative_path(
         &over,
         &overlay,
@@ -436,7 +439,8 @@ fn finish(snapshot: &Snapshot, edits: Edits, live: bool, dry_run: bool) -> Resul
     }
     if dry_run {
         for (key, value) in &edits {
-            println!(
+            // Through `ui`, which pauses the progress spinner that would share the line.
+            ui::literal(format!(
                 "{} {}{}",
                 if value.is_some() { "set" } else { "remove" },
                 escaped(key),
@@ -444,7 +448,7 @@ fn finish(snapshot: &Snapshot, edits: Edits, live: bool, dry_run: bool) -> Resul
                     .as_ref()
                     .map(|value| format!(" = {}", escaped(&value.to_string())))
                     .unwrap_or_default()
-            );
+            ))?;
         }
     } else {
         plan.publish()?;

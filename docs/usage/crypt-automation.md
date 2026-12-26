@@ -58,7 +58,7 @@ Description=Lock the Over repository
 [Service]
 Type=oneshot
 WorkingDirectory=/home/alice/.dotfiles
-ExecStart=/home/alice/.cargo/bin/over --home /home/alice/.dotfiles lock
+ExecStart=/usr/local/bin/over --home /home/alice/.dotfiles lock
 StandardInput=null
 StandardOutput=null
 StandardError=journal
@@ -74,7 +74,7 @@ Description=Unlock the Over repository
 [Service]
 Type=oneshot
 WorkingDirectory=/home/alice/.dotfiles
-ExecStart=/home/alice/.cargo/bin/over --home /home/alice/.dotfiles unlock --identity /home/alice/.config/age/over-alice.txt
+ExecStart=/usr/local/bin/over --home /home/alice/.dotfiles unlock --identity /home/alice/.config/age/over-alice.txt
 StandardInput=null
 StandardOutput=null
 StandardError=journal
@@ -206,7 +206,7 @@ terminal instead. GUI applications have a different environment from your shell;
 ensure any required helpers are available in Hammerspoon's task environment.
 
 ```lua
-local executable = "/Users/alice/.cargo/bin/over"
+local executable = "/opt/homebrew/bin/over"
 local repository = "/Users/alice/.dotfiles"
 local identity = "/Users/alice/.config/age/over-alice.txt"
 

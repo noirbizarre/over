@@ -25,6 +25,7 @@ pub struct Params {
         long = "target",
         value_name = "TARGET",
         env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
         help = "Set the target directory (defaults to ~)"
     )]
     root: Option<PathBuf>,
@@ -126,6 +127,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             Ok(overlay) => overlay,
             Err(error) => {
                 ui::warn(format!("{error:#}"));
+                failures += 1;
+                continue;
+            }
+        };
+        let root = match super::common::overlay_root(args.root.as_deref(), &overlay, &root) {
+            Ok(root) => root,
+            Err(error) => {
+                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
                 failures += 1;
                 continue;
             }

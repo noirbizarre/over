@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow};
-use dirs::home_dir;
+use anyhow::{Context, Result};
+use clap::Args;
 use walkdir::WalkDir;
 
 use crate::overlays::{self, Repository};
@@ -10,9 +10,17 @@ use crate::ui;
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
 
-use super::{CLI, discover_repo, get_overlay_config, main_repo_root, repo_relative_path};
+use super::{
+    CLI, discover_repo, get_overlay_config, main_repo_root, repo_relative_path, select_overlay,
+};
 
-pub async fn execute(cli: &CLI) -> Result<()> {
+#[derive(Args, Debug)]
+pub struct Params {
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
+}
+
+pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let git_repo = discover_repo()?;
     let repo_root = main_repo_root(&git_repo)?;
     let workdir = git_repo
@@ -25,17 +33,38 @@ pub async fn execute(cli: &CLI) -> Result<()> {
     let home = cli.resolve_home()?;
     let over_repo = Repository::new(home);
 
-    // Read overlay from git config
-    let overlay_name = get_overlay_config(&git_repo)?
-        .ok_or_else(|| anyhow!("no overlay configured; run `over git mount` first"))?;
-    let overlay = over_repo.get(&overlay_name)?;
+    let root = args.target.resolve()?;
+    // The association when there is one, else inferred as `add` and `mount` do.
+    let overlay = match get_overlay_config(&git_repo)? {
+        Some(name) => over_repo.get(&name)?,
+        None => {
+            let (repo, git_path, root) = (
+                over_repo.clone(),
+                git_repo.path().to_path_buf(),
+                root.clone(),
+            );
+            tokio::task::spawn_blocking(move || {
+                select_overlay(
+                    &repo,
+                    &git2::Repository::open(git_path)?,
+                    None,
+                    &root,
+                    super::Inspection {
+                        sudo: false,
+                        dry_run: true,
+                    },
+                )
+            })
+            .await?
+            .context("no overlay configured; run `over git mount` first")?
+        }
+    };
     let policy = std::sync::Arc::new(crate::overlays::ignore::SourcePolicy::new(
         &over_repo.root,
         &overlay,
     )?);
 
     // Use the main repo root (not worktree) for overlay path computation
-    let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
     let rel_path = repo_relative_path(&over_repo, &overlay, &root, &repo_root, Default::default())?;
 
     ui::info(format!(

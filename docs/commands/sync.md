@@ -313,7 +313,8 @@ See [Safety and recovery](../usage/safety.md) and
 
 Checkouts containing [file templates](../configuration/overlay.md#file-templates)
 use a generated desired snapshot rather than raw template text as their base.
-Source template contents come from committed `HEAD`; newly resolved context data
+Source template contents come from the last commit (`HEAD`, or the [host branch](#the-host-branch) while
+it has commits that are not synced); newly resolved context data
 can change the desired render without a source commit.
 
 Sync compares three versions: the previous generated snapshot, the physical local

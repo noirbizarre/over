@@ -23,6 +23,8 @@ fn git(path: &Path, args: &[&str]) -> String {
         ])
         .args(args)
         .current_dir(path)
+        // The variable outranks `core.editor`, so a caller's editor would reach `rebase --continue`.
+        .env_remove("GIT_EDITOR")
         .output()
         .unwrap();
     assert!(

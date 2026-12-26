@@ -69,11 +69,11 @@ staged diff.
 - A source is not tracked by the checkout. Run [`over add`](add.md) on it first.
 - A source does not exist in the target.
 - The destination is outside the checkout, or outside the paths the overlay can own.
-- The destination exists, or is tracked in the source index. Use `--force` to
+- The destination exists, or is tracked in the checkout index. Use `--force` to
   overwrite it. A destination that is a directory is never overwritten.
 - The sources belong to more than one checkout.
 - The checkout is behind its source. Run [`over sync`](sync.md) first.
-- The source index has conflicts, or the source working tree has edits to either path that
+- The checkout index has conflicts, or the source working tree has edits to either path that
   are neither in `HEAD` nor in the index.
 - More than one file would be moved to the same destination.
 
@@ -85,7 +85,7 @@ The old path keeps its ownership until the rename is committed. See
 
 ## Failures during the move
 
-If the source index cannot be updated, for example because another Git process holds
+If the [checkout index](add.md#virtual-checkout-staging) cannot be updated, for example because another Git process holds
 its lock, `over mv` moves the files back and removes the directories it created. An
 overwritten destination (with `--force`) cannot be restored.
 

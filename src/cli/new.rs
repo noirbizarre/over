@@ -6,7 +6,6 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use choisir::{DefaultDisplay, PromptLayout, SearchMode};
 use clap::Args;
 use config::{Config, File, FileFormat};
-use dirs::home_dir;
 
 use crate::exec::Context;
 use crate::overlays::{BASENAME, DEFAULT_TARGET, Format, Repository};
@@ -24,13 +23,19 @@ pub struct Params {
     #[arg(help = "Target directory for the overlay")]
     target: Option<String>,
 
+    #[command(flatten)]
+    root: super::common::TargetRoot,
+
     #[arg(long, short, value_enum, help = "Overlay descriptor format")]
     format: Option<Format>,
 
     #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[arg(long, help = "Overwrite without prompting")]
+    #[arg(
+        long,
+        help = "Overwrite an existing descriptor, without offering to absorb files"
+    )]
     force: bool,
 }
 
@@ -86,7 +91,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .debug(cli.debug)
         .verbose(cli.verbose)
         .force(args.force)
-        .root(home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?)
+        .root(args.root.resolve()?)
         .repository(repo.clone())
         .build();
     let (descriptor_target, resolved_target) = planned_target(&ctx, &overlay_root, &target_str)?;
@@ -139,7 +144,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
     ui::info(format!(
         "{} {} {}",
-        style::heading("Created overlay directory"),
+        style::heading(if args.dry_run {
+            "Would create overlay directory"
+        } else {
+            "Created overlay directory"
+        }),
         style::path(&path),
         style::white_b(&format!("({})", format)),
     ));
@@ -176,7 +185,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         "{} {} {} {}{}",
         style::heading("Overlay"),
         style::overlay(repo.canonical_name(&path)?),
-        style::white_b("created targeting"),
+        style::white_b(if args.dry_run {
+            "would be created targeting"
+        } else {
+            "created targeting"
+        }),
         style::path(resolved_target.display()),
         if files_to_absorb.is_empty() {
             String::new()
@@ -184,7 +197,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             format!(
                 " ({} {})",
                 files_to_absorb.len(),
-                if files_to_absorb.len() == 1 {
+                if args.dry_run {
+                    "to absorb"
+                } else if files_to_absorb.len() == 1 {
                     "path absorbed"
                 } else {
                     "paths absorbed"
@@ -310,6 +325,11 @@ fn discover_and_prompt_absorb(
             // Extract remote origin URL via git2
             if let Some((name, url)) = extract_git_remote(&path) {
                 git_entries.insert(name, url);
+            } else {
+                ui::warn(format!(
+                    "not declaring repository {}: it has no `origin` remote URL to clone from",
+                    style::path(path.display()).for_stderr()
+                ));
             }
         } else {
             files_to_absorb.push(path);

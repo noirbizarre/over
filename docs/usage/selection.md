@@ -46,7 +46,7 @@ or an explicit override.
 Multiple valid source explanations within one overlay are also ambiguous.
 Neither an explicit overlay nor a configured host chooses between its rules.
 
-`add`, `git add`, and `restore` infer from their operands, including missing literal paths
+`add`, `git add`, `mv`, and `restore` infer from their operands, including missing literal paths
 that represent tracked deletions. Inferred operands must agree on one overlay;
 an ambiguous operand is not resolved by another operand. Selection does not
 bypass the operation's path, materialization, or ownership validation. Commands
@@ -94,7 +94,7 @@ then read-only, so it refuses any write.
 | `apply` | Configured `host_overlay` only with root `apply.default_to_host` enabled (false by default), otherwise interactive selection or an explicit overlay |
 | `sync` | Configured host only with root `sync.default_to_host` enabled (false by default), otherwise interactive selection, an explicit overlay or `--all` |
 | `data` | Configured host, otherwise require an explicit overlay |
-| `add`, `git add`, `git mount`, `unapply`, `commit`, `restore` | Interactive selection or an explicit overlay |
+| `add`, `git add`, `git mount`, `mv`, `unapply`, `commit`, `restore` | Interactive selection or an explicit overlay |
 | `status` / `show` | Configured host, otherwise all applied overlays |
 | `diff` | Configured host, otherwise all overlays |
 | `log` | Whole history of the repository containing the configured Over home; also used for ambiguous context or an inferred non-checkout overlay |

@@ -29,7 +29,7 @@ init explains that configuration is missing and offers to create `over.toml`.
 Accepting opens a materialization choice:
 
 - **Virtual checkout (recommended)** is selected by default. Apply creates
-  ordinary target files from committed source `HEAD`, with changes recorded back
+  ordinary target files from the last source commit, with changes recorded back
   through the checkout workflow.
 - **Symlink** links target files to the source, so editing a target edits its source.
 

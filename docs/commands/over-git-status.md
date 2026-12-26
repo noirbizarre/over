@@ -10,6 +10,7 @@ Usage: over git status [OPTIONS]
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
+  -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug            Toggle debug traces
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
@@ -23,6 +24,6 @@ over git status
 ```
 
 Run inside a repository previously associated with an overlay through
-[`over git mount`](over-git-mount.md). This command requires the `over.overlay`
-Git setting; it does not prompt for a missing association. For full overlay
+[`over git mount`](over-git-mount.md). Without the `over.overlay` Git setting, the
+command [infers the overlay](../usage/selection.md) and does not record it. For full overlay
 configuration and reconciliation health, use [`over status NAME`](status.md).

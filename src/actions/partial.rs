@@ -79,9 +79,9 @@ pub fn discover_partials_selected(
     } else {
         WalkDir::new(overlay_root)
             .into_iter()
-            .filter_map(|e| e.ok())
-            .map(|entry| entry.into_path())
-            .collect()
+            .map(|entry| entry.map(walkdir::DirEntry::into_path))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .with_context(|| format!("failed to read overlay {}", overlay_root.display()))?
     };
     for path in &paths {
         let rel = path.strip_prefix(overlay_root)?;

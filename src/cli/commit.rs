@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
-use dirs::home_dir;
 
 use crate::cli::CLI;
 use crate::commit::{self, CommitOptions, CommitOutcome};
@@ -45,7 +44,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home).collecting_warnings().scoped_loading();
-    let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
+    // No `--target`: each overlay's recorded root decides where its checkout is. The
+    // variable still says what `~` means while finding the overlays.
+    let root = std::env::var_os("OVER_TARGET")
+        .map(|value| super::common::expand_tilde(&value.to_string_lossy()))
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| anyhow!("could not determine home directory"))?;
 
     let ctx = Context::builder()
         .debug(cli.debug)
@@ -71,7 +75,6 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         units.push(unit(cli, args, &ctx, selection).await?);
     }
     let prepared = prepare(args, units, whole_overlay).await?;
-    // Committing replaces these source edits, so nothing is written before the user agrees.
     let outcome = finish(args, prepared).await?;
 
     if outcome.needs_attention() {
@@ -112,14 +115,8 @@ async fn unit(cli: &CLI, args: &Params, ctx: &Context, selection: CommitSelectio
         tracing::debug!(?overlay, "resolved overlay");
     }
 
-    // The overlay's entries are rebuilt under the root it was applied with, not the caller's.
     let mut ctx = ctx.clone();
-    if let Some(root) = crate::materialize::virtual_checkout::state::recorded_root(
-        &crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?,
-        &overlay.name,
-    )? {
-        ctx.root = root;
-    }
+    ctx.root = super::common::overlay_root(None, &overlay, &ctx.root)?;
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let target = overlay.resolve_target(&ctx)?;
     let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
@@ -302,7 +299,7 @@ async fn prepare(args: &Params, units: Vec<Unit>, whole_overlay: bool) -> Result
                 .collect::<Vec<_>>();
             anyhow::ensure!(
                 commit::snapshot(&entries)? == snapshot,
-                "source HEAD or index changed while preparing the commit; retry the command"
+                "source repository changed while preparing the commit; retry the command"
             );
             Ok((units, pending_paths, conflicts, snapshot, reverse))
         })

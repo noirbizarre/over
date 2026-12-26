@@ -5,8 +5,8 @@
 //!
 //! Three states are compared per managed file: `base` (the tree recorded
 //! at the checkout's last-known `base_oid`), `local` (the target's current
-//! on-disk content), and `source` (the source repository's current
-//! `HEAD`). This is a 3-way comparison, not a 2-way diff: a file that
+//! on-disk content), and `source` (the host branch tip, which is
+//! `HEAD` when no commit is waiting for `over sync`). This is a 3-way comparison, not a 2-way diff: a file that
 //! changed in `local` *and* in `source` since `base`, to different
 //! content, is a per-file [`super::Status::Conflict`] — never silently
 //! resolved in either direction (AGENTS.md: never discard uncommitted

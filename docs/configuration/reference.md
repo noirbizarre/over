@@ -302,6 +302,7 @@ These fields belong to a detailed repository object, either directly under
 | `worktrees` | Both | Mapping | None | Worktree names mapped to branch strings or [worktree objects](#named-worktrees). |
 | `remotes` | Both | Mapping | No extra remotes | Remote names mapped to [remote objects](#remotes). |
 | `config` | Both | Git configuration mapping | No entries | Shared repository configuration. |
+| `config_ignore` | Both | List of Git key globs | `[]` | [Unmanaged settings](#git-configuration-selection-policy) omitted from import and diff. |
 | `worktree_config` | Both | Git configuration mapping | No entries | Repository's own worktree-level configuration when `per_worktree_config` is enabled. |
 
 Choose only one of `branch`, `tag`, and `rev`; lint rejects combinations. Bare/

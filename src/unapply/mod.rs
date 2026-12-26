@@ -24,6 +24,7 @@ use anyhow::{Context as _, Result};
 use crate::actions::partial::{self, BlockState};
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent};
 use crate::exec::Ctx;
+use crate::materialize::virtual_checkout::git as vc_git;
 use crate::plan::actual::{self, ActualState};
 use crate::plan::{Operation, Plan};
 use crate::status::{self, Status};
@@ -236,6 +237,9 @@ impl Report {
                     ) => match status::virtual_checkout::inspect(&step.entry)? {
                         Status::Missing => Outcome::AlreadyAbsent,
                         Status::Applied => Outcome::Removed,
+                        // An earlier unapply drops the record but can keep a shared or
+                        // non-empty directory, which alone reads as broken.
+                        Status::Broken if never_deployed(&step.entry)? => Outcome::AlreadyAbsent,
                         other => Outcome::CheckoutNotClean { status: other },
                     },
                     (MaterializationIntent::RenderedFile(_), operation) => {
@@ -491,6 +495,32 @@ impl Report {
         }
         Ok(executed)
     }
+}
+
+/// Whether a virtual checkout has neither a record nor any of its files at the target.
+///
+/// Files without a record are still reported: the record may have been lost, and calling
+/// them absent would also drop the Git exclude that hides them.
+fn never_deployed(entry: &DesiredEntry) -> Result<bool> {
+    let scope = entry.intent.checkout_scope();
+    // Rendered files do not keep their source names, so their absence cannot be told here.
+    if scope.rendered.is_some()
+        || crate::materialize::virtual_checkout::state::record_for_entry(entry)?.is_some()
+    {
+        return Ok(false);
+    }
+    let crate::desired::Provenance::Overlay { source, .. } = &entry.provenance else {
+        return Ok(false);
+    };
+    let (repo, managed_path) = vc_git::discover_source(source)?;
+    let tree = vc_git::base_tree(&repo, None)?;
+    for path in vc_git::scoped_entries(&repo, &tree, &managed_path, &scope)?.keys() {
+        let actual = actual::inspect_with(&entry.target.join(path), &scope.access.fs)?;
+        if !matches!(actual, ActualState::Missing) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn rendered_outcome(entry: &DesiredEntry, operation: &Operation) -> Result<Outcome> {

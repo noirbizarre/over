@@ -12,7 +12,7 @@ use crate::ui::style;
 
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Move tracked files of a virtual checkout and stage the rename in the source index, as `git mv` does.\nWith several sources, or with a directory as destination, each source is moved into that directory.\nOnly tracked files move: untracked files stay where they are. Commit the rename with `over commit`."
+    after_help = "Move tracked files of a virtual checkout and stage the rename for the next `over commit`, as `git mv` does for `git commit`.\nWith several sources, or with a directory as destination, each source is moved into that directory.\nOnly tracked files move: untracked files stay where they are. Commit the rename with `over commit`."
 )]
 pub struct Params {
     #[arg(
@@ -35,6 +35,7 @@ pub struct Params {
         long = "target",
         value_name = "TARGET",
         env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
         help = "Set the target directory (defaults to ~)"
     )]
     root: Option<PathBuf>,
