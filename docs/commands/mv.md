@@ -21,6 +21,10 @@ Options:
       --log-file <PATH>    Append operation diagnostics to a private file
       --sudo               Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help               Print help
+
+Move tracked files of a virtual checkout and stage the rename for the next `over commit`, as `git mv` does for `git commit`.
+With several sources, or with a directory as destination, each source is moved into that directory.
+Only tracked files move: untracked files stay where they are. Commit the rename with `over commit`.
 ```
 
 The last path is the destination. Every other path is a source.
