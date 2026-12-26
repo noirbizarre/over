@@ -38,7 +38,7 @@ publish = false
 # target, so this list never drifts from the publish matrix.
 #
 # `pkg-fmt = "tgz"`, not the template default of `"bin"`: unlike the
-# template's bare-binary default, this project's "Stage the asset" step in
+# template's bare-binary default, this project's "Build and stage the asset" step in
 # publish-release.yaml always archives (`.tar.gz`/`.zip`), because
 # Homebrew/AUR (packaging/) and the docs already expect that shape. The
 # Windows leg overrides `pkg-fmt` to `"zip"` to match.
