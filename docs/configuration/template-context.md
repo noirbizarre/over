@@ -244,7 +244,7 @@ invocation state, rather than descriptor metadata.
 | `discard_checkout` | Boolean | `false` | Explicitly allow discarding protected checkout state |
 | `no_prompt` | Boolean | `true` | Disable interactive prompts |
 | `no_uses` | Boolean | `false` | Skip operational dependency application |
-| `install` | Boolean | `true` | Enable root install phases |
+| `install` | Boolean | `true` | Run root and overlay install lifecycle hooks |
 | `root` | Path string | `"/home/alice"` | Execution target root, not necessarily detected user home |
 | `acquire_checkout_paths` | Boolean | `false` | A named or picked overlay permits added directories to acquire unowned shared-checkout files |
 
