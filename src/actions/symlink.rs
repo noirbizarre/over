@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,10 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 
-use noyalib::compat::serde_yaml as serde_yml;
 use serde::{Deserialize, Serialize};
 use symlink::{symlink_dir, symlink_file};
 
+use crate::actions::sidecar::{self, Sidecar};
 use crate::exec::{Action, Context, Ctx};
 use crate::ui::{emojis, style};
 
@@ -154,124 +153,19 @@ impl Action for EnsureSymlink {
 }
 
 pub fn discover_symlinks(overlay_root: &Path) -> Result<Vec<(String, SymlinkConfig)>> {
-    discover_symlinks_selected(overlay_root, None)
+    Ok(discover_symlinks_selected(overlay_root, None)?
+        .into_iter()
+        .map(|sidecar| (sidecar.name, sidecar.config))
+        .collect())
 }
 
-pub fn discover_symlinks_selected(
+pub(crate) fn discover_symlinks_selected(
     overlay_root: &Path,
     policy: Option<&crate::overlays::ignore::SourcePolicy>,
-) -> Result<Vec<(String, SymlinkConfig)>> {
-    use globset::GlobBuilder;
-    use walkdir::WalkDir;
-
-    let glob = GlobBuilder::new("**/*.link.{toml,yaml,yml}")
-        .literal_separator(true)
-        .build()?
-        .compile_matcher();
-
-    let mut results: Vec<(String, SymlinkConfig)> = Vec::new();
-    let mut seen_names: HashMap<String, PathBuf> = HashMap::new();
-
-    let paths = if let Some(policy) = policy {
-        policy.files().to_vec()
-    } else {
-        WalkDir::new(overlay_root)
-            .into_iter()
-            .map(|entry| entry.map(walkdir::DirEntry::into_path))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .with_context(|| format!("failed to read overlay {}", overlay_root.display()))?
-    };
-    for path in &paths {
-        let rel = path.strip_prefix(overlay_root)?;
-
-        if !glob.is_match(rel) {
-            continue;
-        }
-
-        // Normalize to `/` so symlink names are portable identifiers that
-        // don't leak the platform's native path separator (`\` on Windows).
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let stem = rel_str
-            .strip_suffix(".link.toml")
-            .or_else(|| rel_str.strip_suffix(".link.yaml"))
-            .or_else(|| rel_str.strip_suffix(".link.yml"))
-            .map(String::from)
-            .ok_or_else(|| anyhow::anyhow!("unexpected symlink config file: {}", rel.display()))?;
-
-        let content = fs::read_to_string(path)
-            .with_context(|| format!("failed to read symlink config: {}", rel.display()))?;
-
-        // Keep unknown attributes permissive, but make typos and their source actionable.
-        let warn_unknown = |field: String| {
-            tracing::warn!(
-                "{}: unknown key `{field}` ignored; check spelling and supported attributes",
-                path.display()
-            );
-        };
-        let config: SymlinkConfig = if rel_str.ends_with(".toml") {
-            let deserializer = toml::de::Deserializer::parse(&content)
-                .with_context(|| format!("failed to parse {}", rel.display()))?;
-            serde_ignored::deserialize(deserializer, |field| warn_unknown(field.to_string()))
-                .map_err(anyhow::Error::from)
-        } else {
-            // Deserialize through the compatibility parser so scalar typing and duplicate-field
-            // handling stay identical to ordinary typed YAML parsing, including source locations.
-            struct WithUnknownFields(SymlinkConfig, Vec<String>);
-            impl<'de> Deserialize<'de> for WithUnknownFields {
-                fn deserialize<D: serde::Deserializer<'de>>(
-                    deserializer: D,
-                ) -> Result<Self, D::Error> {
-                    let mut unknown = Vec::new();
-                    let config = serde_ignored::deserialize(deserializer, |field| {
-                        unknown.push(field.to_string());
-                    })?;
-                    Ok(Self(config, unknown))
-                }
-            }
-            let WithUnknownFields(config, unknown) = serde_yml::from_str(&content)
-                .with_context(|| format!("failed to parse {}", rel.display()))?;
-            for field in unknown {
-                warn_unknown(field);
-            }
-            Ok(config)
-        }
-        .with_context(|| format!("failed to parse {}", rel.display()))?;
-
-        if config.target.is_empty() {
-            tracing::warn!(
-                name = %stem,
-                path = %rel.display(),
-                "empty target in symlink config, skipping",
-            );
-            continue;
-        }
-
-        if let Some(existing_path) = seen_names.get(&stem) {
-            let (toml_path, yaml_path) = if rel.to_string_lossy().ends_with(".toml") {
-                (rel.to_path_buf(), existing_path.clone())
-            } else {
-                (existing_path.clone(), rel.to_path_buf())
-            };
-            tracing::warn!(
-                name = %stem,
-                toml = %toml_path.display(),
-                yaml = %yaml_path.display(),
-                "both TOML and YAML symlink configs exist; TOML takes precedence",
-            );
-            if rel.to_string_lossy().ends_with(".toml") {
-                results.retain(|(name, _)| name != &stem);
-                seen_names.insert(stem.clone(), rel.to_path_buf());
-                results.push((stem, config));
-            }
-            continue;
-        }
-
-        seen_names.insert(stem.clone(), rel.to_path_buf());
-        results.push((stem, config));
-    }
-
-    results.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(results)
+) -> Result<Vec<Sidecar<SymlinkConfig>>> {
+    sidecar::discover(overlay_root, policy, "link", |config: &SymlinkConfig| {
+        config.target.is_empty().then_some("empty target")
+    })
 }
 
 pub fn render_symlink_target(template: &str, ctx: &Context) -> Result<String> {

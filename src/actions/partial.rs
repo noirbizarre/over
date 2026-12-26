@@ -16,16 +16,14 @@
 //! not configurable. A target file that can't contain `#` comments (JSON,
 //! for instance) simply isn't a good fit for this feature yet.
 
-use std::collections::HashMap;
 use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context as _, Result};
 
-use noyalib::compat::serde_yaml as serde_yml;
 use serde::{Deserialize, Serialize};
 
+use crate::actions::sidecar::{self, Sidecar};
 use crate::diff::ContentDiff;
 use crate::exec::Ctx;
 use crate::ui;
@@ -52,134 +50,31 @@ pub struct PartialConfig {
 /// `content` values are skipped with a warning because an empty managed
 /// block has no useful effect.
 pub fn discover_partials(overlay_root: &Path) -> Result<Vec<(String, PartialConfig)>> {
-    discover_partials_selected(overlay_root, None)
+    Ok(discover_partials_selected(overlay_root, None)?
+        .into_iter()
+        .map(|sidecar| (sidecar.name, sidecar.config))
+        .collect())
 }
 
-pub fn discover_partials_selected(
+pub(crate) fn discover_partials_selected(
     overlay_root: &Path,
     policy: Option<&crate::overlays::ignore::SourcePolicy>,
-) -> Result<Vec<(String, PartialConfig)>> {
-    use globset::GlobBuilder;
-    use walkdir::WalkDir;
-
-    let glob = GlobBuilder::new("**/*.partial.{toml,yaml,yml}")
-        .literal_separator(true)
-        .build()?
-        .compile_matcher();
-
-    let mut results: Vec<(String, PartialConfig)> = Vec::new();
-    let mut seen_names: HashMap<String, PathBuf> = HashMap::new();
-
-    let paths = if let Some(policy) = policy {
-        policy.files().to_vec()
-    } else {
-        WalkDir::new(overlay_root)
-            .into_iter()
-            .map(|entry| entry.map(walkdir::DirEntry::into_path))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .with_context(|| format!("failed to read overlay {}", overlay_root.display()))?
-    };
-    for path in &paths {
-        let rel = path.strip_prefix(overlay_root)?;
-
-        if !glob.is_match(rel) {
-            continue;
-        }
-
-        // Normalize to `/` so partial names are portable identifiers that
-        // don't leak the platform's native path separator (`\` on Windows).
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let stem = rel_str
-            .strip_suffix(".partial.toml")
-            .or_else(|| rel_str.strip_suffix(".partial.yaml"))
-            .or_else(|| rel_str.strip_suffix(".partial.yml"))
-            .map(String::from)
-            .ok_or_else(|| anyhow::anyhow!("unexpected partial config file: {}", rel.display()))?;
-
-        let raw = fs::read_to_string(path)
-            .with_context(|| format!("failed to read partial config: {}", rel.display()))?;
-
-        // Keep unknown attributes permissive, but make typos and their source actionable.
-        let warn_unknown = |field: String| {
-            tracing::warn!(
-                "{}: unknown key `{field}` ignored; check spelling and supported attributes",
-                path.display()
-            );
-        };
-        let config: PartialConfig = if rel_str.ends_with(".toml") {
-            let deserializer = toml::de::Deserializer::parse(&raw)
-                .with_context(|| format!("failed to parse {}", rel.display()))?;
-            serde_ignored::deserialize(deserializer, |field| warn_unknown(field.to_string()))
-                .map_err(anyhow::Error::from)
-        } else {
-            // Deserialize through the compatibility parser so scalar typing and duplicate-field
-            // handling stay identical to ordinary typed YAML parsing, including source locations.
-            struct WithUnknownFields(PartialConfig, Vec<String>);
-            impl<'de> Deserialize<'de> for WithUnknownFields {
-                fn deserialize<D: serde::Deserializer<'de>>(
-                    deserializer: D,
-                ) -> Result<Self, D::Error> {
-                    let mut unknown = Vec::new();
-                    let config = serde_ignored::deserialize(deserializer, |field| {
-                        unknown.push(field.to_string());
-                    })?;
-                    Ok(Self(config, unknown))
-                }
-            }
-            let WithUnknownFields(config, unknown) = serde_yml::from_str(&raw)
-                .with_context(|| format!("failed to parse {}", rel.display()))?;
-            for field in unknown {
-                warn_unknown(field);
-            }
-            Ok(config)
-        }
-        .with_context(|| format!("failed to parse {}", rel.display()))?;
-
+) -> Result<Vec<Sidecar<PartialConfig>>> {
+    let results = sidecar::discover(overlay_root, policy, "partial", |config: &PartialConfig| {
         if config.target.is_empty() {
-            tracing::warn!(
-                name = %stem,
-                path = %rel.display(),
-                "empty target in partial config, skipping",
-            );
-            continue;
+            Some("empty target")
+        } else {
+            // An empty managed block has no useful effect.
+            config.content.is_empty().then_some("empty content")
         }
-        if config.content.is_empty() {
-            tracing::warn!(
-                name = %stem,
-                path = %rel.display(),
-                "empty content in partial config, skipping",
-            );
-            continue;
-        }
-
-        if let Some(existing_path) = seen_names.get(&stem) {
-            let (toml_path, yaml_path) = if rel.to_string_lossy().ends_with(".toml") {
-                (rel.to_path_buf(), existing_path.clone())
-            } else {
-                (existing_path.clone(), rel.to_path_buf())
-            };
-            tracing::warn!(
-                name = %stem,
-                toml = %toml_path.display(),
-                yaml = %yaml_path.display(),
-                "both TOML and YAML partial configs exist; TOML takes precedence",
-            );
-            if rel.to_string_lossy().ends_with(".toml") {
-                results.retain(|(name, _)| name != &stem);
-                seen_names.insert(stem.clone(), rel.to_path_buf());
-                results.push((stem, config));
-            }
-            continue;
-        }
-
-        seen_names.insert(stem.clone(), rel.to_path_buf());
-        results.push((stem, config));
-    }
-
-    results.sort_by(|a, b| a.0.cmp(&b.0));
-    for (stem, config) in &results {
-        validate_block(config.marker.as_deref().unwrap_or(stem), &config.content)
-            .with_context(|| format!("invalid partial config: {}", seen_names[stem].display()))?;
+    })?;
+    for Sidecar { name, path, config } in &results {
+        validate_block(config.marker.as_deref().unwrap_or(name), &config.content).with_context(
+            || {
+                let rel = path.strip_prefix(overlay_root).unwrap_or(path);
+                format!("invalid partial config: {}", rel.display())
+            },
+        )?;
     }
     Ok(results)
 }

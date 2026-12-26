@@ -4,6 +4,7 @@ use globset::GlobBuilder;
 use walkdir::WalkDir;
 
 use crate::actions::partial::discover_partials_selected;
+use crate::actions::sidecar::Sidecar;
 use crate::actions::symlink::{LinkType, discover_symlinks_selected};
 use crate::overlays::Overlay;
 use crate::ui::rich::{Rich, Span, config_key, rich};
@@ -681,7 +682,7 @@ fn check_symlinks_selected(
         }
     };
 
-    for (name, config) in &symlinks {
+    for Sidecar { name, config, .. } in &symlinks {
         if config.target.is_empty() {
             diagnostics.push(Diagnostic::error(
                 &overlay.name,
@@ -748,7 +749,7 @@ fn check_partials_selected(
         }
     };
 
-    for (name, config) in &partials {
+    for Sidecar { name, config, .. } in &partials {
         // `discover_partials` already skips (with a `tracing::warn!`) any
         // entry with an empty `target`/`content` before it ever reaches
         // `partials`, so neither can ever be empty here — the only thing

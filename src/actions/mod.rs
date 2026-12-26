@@ -2,6 +2,7 @@ pub mod fs;
 pub mod git;
 pub(crate) mod ingest;
 pub mod partial;
+pub(crate) mod sidecar;
 pub mod symlink;
 
 pub use fs::{EnsureDir, EnsureLink};

@@ -7,6 +7,7 @@ use anyhow::{Context as _, Result};
 use walkdir::WalkDir;
 
 use crate::actions::git::config::ROOT_PATH;
+use crate::actions::sidecar::Sidecar;
 use crate::actions::{partial, symlink};
 use crate::exec;
 use crate::overlays::{
@@ -1229,7 +1230,7 @@ fn walk_overlay_tree(
     }
     // An absent mapped directory can be populated later by reverse add.
     if !walk_root.exists() {
-        if sidecar_config_path(&overlay.root, &start.to_string_lossy(), policy).is_file() {
+        if has_link_sidecar(&overlay.root, start, policy) {
             // A link sidecar materializes its logical name later; a directory here would conflict.
             return Ok(());
         }
@@ -1483,18 +1484,17 @@ fn build_symlink_sidecars(
     inventory_only: bool,
 ) -> Result<()> {
     let symlinks = symlink::discover_symlinks_selected(&overlay.root, Some(policy))?;
-    for (name, config) in symlinks {
+    for Sidecar { name, path, config } in symlinks {
         let resolved = crate::overlays::mapping::resolve_path(&config.target, &overlay.root, ctx)?;
         let resolved_str = resolved.to_string_lossy();
         let is_dir = resolved.is_dir()
             || resolved_str.ends_with(std::path::MAIN_SEPARATOR_STR)
             || resolved_str.ends_with('/');
         let entry_target = routing.target_for(Path::new(&name));
-        let config_path = sidecar_config_path(&overlay.root, &name, policy);
 
         let provenance = Provenance::SymlinkSidecar {
             overlay: overlay.name.clone(),
-            config: config_path,
+            config: path,
             template: config.target.clone(),
             resolved: resolved.clone(),
         };
@@ -1529,6 +1529,13 @@ fn build_symlink_sidecars(
         });
     }
     Ok(())
+}
+
+fn has_link_sidecar(overlay_root: &Path, logical: &Path, policy: &SourcePolicy) -> bool {
+    ["toml", "yaml", "yml"].iter().any(|extension| {
+        let candidate = overlay_root.join(format!("{}.link.{extension}", logical.display()));
+        candidate.is_file() && !policy.is_ignored(&candidate, false)
+    })
 }
 
 fn checkout_intent(routing: &ResolvedMappings, logical: &Path) -> MaterializationIntent {
@@ -1566,22 +1573,6 @@ fn checkout_intent(routing: &ResolvedMappings, logical: &Path) -> Materializatio
     }
 }
 
-/// Reconstruct the sidecar file path for a symlink `stem`, since
-/// `discover_symlinks` only returns the stem and parsed config, not the
-/// originating file. Mirrors its own TOML > YAML > YML precedence.
-fn sidecar_config_path(overlay_root: &Path, stem: &str, policy: &SourcePolicy) -> PathBuf {
-    for ext in ["toml", "yaml", "yml"] {
-        let candidate = overlay_root.join(format!("{stem}.link.{ext}"));
-        if candidate.exists() && !policy.is_ignored(&candidate, false) {
-            return candidate;
-        }
-    }
-    // Shouldn't happen: `discover_symlinks` found this stem from one of
-    // these three files. Fall back to the canonical (TOML) form for a
-    // stable, if slightly inaccurate, diagnostic path.
-    overlay_root.join(format!("{stem}.link.toml"))
-}
-
 /// Resolve `.partial.{toml,yaml,yml}` sidecars into
 /// [`MaterializationIntent::PartialFile`] entries (#66): a managed block
 /// injected into `target` (rendered the same way a `.link.*` sidecar's
@@ -1600,9 +1591,8 @@ fn build_partial_sidecars(
     entries: &mut Vec<DesiredEntry>,
 ) -> Result<()> {
     let partials = partial::discover_partials_selected(&overlay.root, Some(policy))?;
-    for (name, config) in partials {
+    for Sidecar { name, path, config } in partials {
         let resolved = crate::overlays::mapping::resolve_path(&config.target, &overlay.root, ctx)?;
-        let config_path = partial_sidecar_config_path(&overlay.root, &name, policy);
         let marker = config.marker.unwrap_or_else(|| name.clone());
         // Resolve permissions against the sidecar's overlay-relative stem so
         // source rules keep matching even when rendering redirects the target
@@ -1614,7 +1604,7 @@ fn build_partial_sidecars(
             access: Default::default(),
             provenance: Provenance::PartialSidecar {
                 overlay: overlay.name.clone(),
-                config: config_path,
+                config: path,
             },
             intent: MaterializationIntent::PartialFile {
                 content: config.content,
@@ -1624,18 +1614,6 @@ fn build_partial_sidecars(
         });
     }
     Ok(())
-}
-
-/// Reconstruct the sidecar file path for a partial `stem`, mirroring
-/// [`sidecar_config_path`]'s own TOML > YAML > YML precedence.
-fn partial_sidecar_config_path(overlay_root: &Path, stem: &str, policy: &SourcePolicy) -> PathBuf {
-    for ext in ["toml", "yaml", "yml"] {
-        let candidate = overlay_root.join(format!("{stem}.partial.{ext}"));
-        if candidate.exists() && !policy.is_ignored(&candidate, false) {
-            return candidate;
-        }
-    }
-    overlay_root.join(format!("{stem}.partial.toml"))
 }
 
 #[cfg(test)]
@@ -2723,5 +2701,45 @@ mod tests {
             "{error:#}"
         );
         assert!(!target.exists());
+    }
+
+    #[rstest::rstest]
+    #[case::link("link", "target = \"\"", "target: /tmp/over-elsewhere")]
+    #[case::partial(
+        "partial",
+        "target = \"\"\ncontent = \"x\"",
+        "target: /tmp/over-elsewhere\ncontent: x"
+    )]
+    fn a_sidecar_entry_names_the_file_it_was_read_from(
+        #[case] kind: &str,
+        #[case] skipped_toml: &str,
+        #[case] used_yaml: &str,
+    ) {
+        let td = assert_fs::TempDir::new().unwrap();
+        let root = td.path().join("ov");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("over.toml"), "target = \"~\"").unwrap();
+        // Skipped for its empty target, so it must not be blamed for the entry.
+        std::fs::write(root.join(format!("app.{kind}.toml")), skipped_toml).unwrap();
+        std::fs::write(root.join(format!("app.{kind}.yaml")), used_yaml).unwrap();
+        let repository = crate::overlays::Repository::new(td.path().to_path_buf());
+        let overlay = repository.get("ov").unwrap();
+        let ctx = Context::builder()
+            .repository(repository)
+            .root(td.path().join("home"))
+            .build();
+
+        let tree = DesiredTree::build(&ctx, &overlay).unwrap();
+
+        let declared: Vec<_> = tree
+            .entries()
+            .iter()
+            .filter_map(|entry| match &entry.provenance {
+                Provenance::SymlinkSidecar { config, .. }
+                | Provenance::PartialSidecar { config, .. } => Some(config.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(declared, [overlay.root.join(format!("app.{kind}.yaml"))]);
     }
 }
