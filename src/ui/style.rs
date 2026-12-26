@@ -7,20 +7,13 @@ use clap::builder::styling;
 use console::{StyledObject, style};
 
 pub static TICK_CHARS_BRAILLE_4_6_DOWN: LazyLock<String> = LazyLock::new(|| String::from("⠶⢲⣰⣤⣆⡖"));
-pub static TICK_CHARS_BRAILLE_4_6_UP: LazyLock<String> = LazyLock::new(|| String::from("⠛⠹⠼⠶⠧⠏"));
-pub static BRAILLE_6: LazyLock<String> = LazyLock::new(|| String::from("⠿"));
 pub static THIN_PROGRESS: LazyLock<String> = LazyLock::new(|| String::from("━>-"));
-pub static THIN_DUAL_PROGRESS: LazyLock<String> = LazyLock::new(|| String::from("=>-"));
-pub static DOTS_4: LazyLock<String> = LazyLock::new(|| String::from("::"));
 
 pub fn white<D>(value: D) -> StyledObject<D> {
     style(value)
 }
 pub fn white_b<D>(value: D) -> StyledObject<D> {
     white(value).bold()
-}
-pub fn white_bi<D>(value: D) -> StyledObject<D> {
-    white_b(value).italic()
 }
 pub fn cyan<D>(value: D) -> StyledObject<D> {
     style(value).cyan()

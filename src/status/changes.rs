@@ -558,7 +558,9 @@ mod tests {
             ]
         );
         assert_eq!(
-            super::super::git::inspect_reporting(&checkout(temp.path())).unwrap(),
+            super::super::git::inspect_reporting_with_reason(&checkout(temp.path()))
+                .unwrap()
+                .0,
             super::super::Status::Applied
         );
         // Reporting must not make a staged checkout safe for destructive removal.

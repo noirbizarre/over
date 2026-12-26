@@ -12,11 +12,6 @@ use crate::ui::style;
 use super::Diagnostic;
 
 /// Run all per-overlay checks and return collected diagnostics.
-#[cfg(test)]
-pub fn check_overlay(overlay: &Overlay) -> Vec<Diagnostic> {
-    check_overlay_selected(overlay, None)
-}
-
 pub fn check_overlay_selected(
     overlay: &Overlay,
     policy: Option<&crate::overlays::ignore::SourcePolicy>,
@@ -669,11 +664,6 @@ fn check_git(overlay: &Overlay) -> Vec<Diagnostic> {
 
 // ── symlink checks ───────────────────────────────────────────────────────
 
-#[cfg(test)]
-fn check_symlinks(overlay: &Overlay) -> Vec<Diagnostic> {
-    check_symlinks_selected(overlay, None)
-}
-
 fn check_symlinks_selected(
     overlay: &Overlay,
     policy: Option<&crate::overlays::ignore::SourcePolicy>,
@@ -740,11 +730,6 @@ fn check_symlinks_selected(
 }
 
 // ── partial-file checks (#66) ────────────────────────────────────────────
-
-#[cfg(test)]
-fn check_partials(overlay: &Overlay) -> Vec<Diagnostic> {
-    check_partials_selected(overlay, None)
-}
 
 fn check_partials_selected(
     overlay: &Overlay,
@@ -1251,14 +1236,14 @@ worktree = true
     #[rstest]
     fn clean_overlay_produces_no_diagnostics() {
         let overlay = setup_overlay("target = \"~\"");
-        let diags = check_overlay(&overlay);
+        let diags = check_overlay_selected(&overlay, None);
         assert!(diags.is_empty());
     }
 
     #[rstest]
     fn overlay_with_multiple_issues_aggregates_all_warnings() {
         let overlay = setup_overlay("target = \"~\"\nuses = []\nexclude = []\nrules = []");
-        let diags = check_overlay(&overlay);
+        let diags = check_overlay_selected(&overlay, None);
         // Each explicitly empty collection should receive its own actionable warning.
         assert_eq!(diags.len(), 3);
         assert!(diags.iter().all(|d| d.severity == Severity::Warning));
@@ -1269,7 +1254,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let link_file = overlay.root.join("test.link.toml");
         std::fs::write(&link_file, "target = \"/foo\"\ntype = \"hard\"").unwrap();
-        let diags = check_symlinks(&overlay);
+        let diags = check_symlinks_selected(&overlay, None);
         assert!(
             diags
                 .iter()
@@ -1282,7 +1267,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let link_file = overlay.root.join("test.link.toml");
         std::fs::write(&link_file, "target = \"/foo\"").unwrap();
-        let diags = check_symlinks(&overlay);
+        let diags = check_symlinks_selected(&overlay, None);
         assert!(diags.is_empty());
     }
 
@@ -1291,7 +1276,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let link_file = overlay.root.join("test.link.toml");
         std::fs::write(&link_file, "target = \"{{ invalid\"").unwrap();
-        let diags = check_symlinks(&overlay);
+        let diags = check_symlinks_selected(&overlay, None);
         assert!(
             diags
                 .iter()
@@ -1306,7 +1291,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let partial_file = overlay.root.join("test.partial.toml");
         std::fs::write(&partial_file, "target = \"/foo\"\ncontent = \"x\"").unwrap();
-        let diags = check_partials(&overlay);
+        let diags = check_partials_selected(&overlay, None);
         assert!(diags.is_empty());
     }
 
@@ -1315,7 +1300,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let partial_file = overlay.root.join("test.partial.toml");
         std::fs::write(&partial_file, "target = \"{{ invalid\"\ncontent = \"x\"").unwrap();
-        let diags = check_partials(&overlay);
+        let diags = check_partials_selected(&overlay, None);
         assert!(
             diags
                 .iter()
@@ -1331,7 +1316,7 @@ worktree = true
         // `discover_partials` itself return an `Err`, not just skip an
         // entry.
         std::fs::write(&partial_file, "not valid toml [[[").unwrap();
-        let diags = check_partials(&overlay);
+        let diags = check_partials_selected(&overlay, None);
         assert!(diags.iter().any(|d| d.severity == Severity::Error
             && d.message.contains("failed to discover partial configs")));
     }
