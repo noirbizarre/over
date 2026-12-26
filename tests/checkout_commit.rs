@@ -2015,3 +2015,32 @@ fn restore_status_and_unapply_find_a_checkout_applied_to_a_custom_target_without
     fixture.command("unapply").arg("ov").assert().success();
     assert!(!edited.exists());
 }
+
+#[test]
+fn a_second_unapply_of_a_checkout_reports_it_as_already_absent() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    fixture.command("unapply").arg("ov").assert().success();
+    // The directory can outlive the first unapply.
+    fs::create_dir_all(&fixture.target).unwrap();
+    fixture
+        .command("unapply")
+        .args(["ov", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .success()
+        .stderr(contains("skip").not());
+
+    // A file left without a record is still reported rather than called absent.
+    fs::write(fixture.target.join("file"), "mine").unwrap();
+    fixture
+        .command("unapply")
+        .args(["ov", "--target"])
+        .arg(&fixture.home)
+        .assert()
+        .failure();
+    assert_eq!(
+        fs::read_to_string(fixture.target.join("file")).unwrap(),
+        "mine"
+    );
+}
