@@ -121,12 +121,25 @@ pub(crate) fn stamp_root(entry: &crate::desired::DesiredEntry, root: &Path) -> R
 /// The target root an overlay's checkouts were applied under, if they agree on one.
 pub(crate) fn recorded_root(
     state: &VirtualCheckoutState,
-    overlay: &str,
+    overlay: &crate::overlays::Overlay,
 ) -> Result<Option<PathBuf>> {
+    // Another collection can hold an overlay of the same name; its root must not be borrowed,
+    // as `restore` and `unapply` would then discard files under it.
+    let workdir = |path: &std::path::Path| path.canonicalize().ok();
+    let source = git2::Repository::discover(&overlay.root)
+        .ok()
+        .and_then(|repo| repo.workdir().and_then(workdir));
+    let overlay = &overlay.name;
     let mut roots: Vec<&PathBuf> = state
         .checkouts
         .values()
-        .filter(|record| record.overlay == overlay)
+        .filter(|record| record.overlay == *overlay)
+        .filter(|record| {
+            record
+                .source_repository
+                .as_deref()
+                .is_none_or(|recorded| workdir(recorded) == source)
+        })
         .filter_map(|record| record.root.as_ref())
         .collect();
     roots.sort();

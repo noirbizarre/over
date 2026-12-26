@@ -6,7 +6,6 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use choisir::{DefaultDisplay, PromptLayout, SearchMode};
 use clap::Args;
 use config::{Config, File, FileFormat};
-use dirs::home_dir;
 
 use crate::exec::Context;
 use crate::overlays::{BASENAME, DEFAULT_TARGET, Format, Repository};
@@ -23,6 +22,9 @@ pub struct Params {
 
     #[arg(help = "Target directory for the overlay")]
     target: Option<String>,
+
+    #[command(flatten)]
+    root: super::common::TargetRoot,
 
     #[arg(long, short, value_enum, help = "Overlay descriptor format")]
     format: Option<Format>,
@@ -86,7 +88,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .debug(cli.debug)
         .verbose(cli.verbose)
         .force(args.force)
-        .root(home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?)
+        .root(args.root.resolve()?)
         .repository(repo.clone())
         .build();
     let (descriptor_target, resolved_target) = planned_target(&ctx, &overlay_root, &target_str)?;

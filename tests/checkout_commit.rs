@@ -1985,3 +1985,33 @@ fn entries_beside_the_committed_file(repo: &git2::Repository) -> Vec<(Vec<u8>, g
         .map(|entry| (entry.path, entry.id, entry.flags & 0x3000))
         .collect()
 }
+
+#[test]
+fn restore_status_and_unapply_find_a_checkout_applied_to_a_custom_target_without_a_flag() {
+    let fixture = Fixture::new();
+    let custom = fixture.temp.path().join("custom-root");
+    fs::create_dir_all(&custom).unwrap();
+    fixture
+        .command("apply")
+        .args(["ov", "--no-prompt", "--target"])
+        .arg(&custom)
+        .assert()
+        .success();
+    let edited = custom.join("checkout/file");
+    fs::write(&edited, "edited").unwrap();
+    fixture
+        .command("status")
+        .args(["ov", "--short"])
+        .assert()
+        .success()
+        .stdout(contains("file"));
+    fixture
+        .command("restore")
+        .args(["ov", "--yes"])
+        .assert()
+        .success()
+        .stderr(contains("custom-root"));
+    assert_eq!(fs::read_to_string(&edited).unwrap(), "original");
+    fixture.command("unapply").arg("ov").assert().success();
+    assert!(!edited.exists());
+}

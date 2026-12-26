@@ -32,6 +32,8 @@ pub enum Commands {
 pub struct Target {
     #[arg(short, long, help = "Select the target overlay")]
     overlay: Option<String>,
+    #[command(flatten)]
+    root: crate::cli::common::TargetRoot,
     #[arg(long, help = "Target the current worktree's private configuration")]
     worktree: bool,
     #[arg(long, help = "Exclude a Git key glob (repeatable)")]
@@ -145,7 +147,7 @@ fn run(home: PathBuf, command: Commands) -> Result<()> {
         dry_run: command.is_read_only(),
     };
     let overlay = super::select_overlay(&over, &repo, target.overlay.as_deref(), inspection)?;
-    let root = dirs::home_dir().context("cannot determine home directory")?;
+    let root = target.root.resolve()?;
     let logical = super::repo_relative_path(
         &over,
         &overlay,

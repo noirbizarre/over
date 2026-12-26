@@ -1,8 +1,7 @@
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use clap::Args;
-use dirs::home_dir;
 
-use crate::cli::common::resolve_inputs_with_missing;
+use crate::cli::common::{TargetRoot, resolve_inputs_with_missing};
 use crate::exec::Context;
 use crate::git_exclude;
 use crate::overlays::Repository;
@@ -25,6 +24,9 @@ pub struct Params {
         help = "Select the target overlay (otherwise infer from file context or choose interactively)"
     )]
     overlay: Option<String>,
+
+    #[command(flatten)]
+    target: TargetRoot,
 
     #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
@@ -60,7 +62,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let over_repo = Repository::new(home);
 
     let resolved = resolve_inputs_with_missing(&args.files, true)?;
-    let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
     let selection_ctx = Context::builder()
         .dry_run(args.dry_run)
         .privileged_inspection(args.sudo)

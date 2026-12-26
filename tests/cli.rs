@@ -4361,3 +4361,38 @@ fn virtual_checkout_unapply_removes_only_when_clean() -> TestResult {
     assert!(!root.path().join("file.txt").exists());
     Ok(())
 }
+
+#[rstest]
+#[case::environment(false)]
+#[case::flag(true)]
+fn over_git_commands_resolve_targets_under_the_selected_root(#[case] flag: bool) -> TestResult {
+    let tmp = TempDir::new()?;
+    let source = tmp.path().join("source");
+    let root = canonical_for_matching(tmp.path())?.join("root");
+    fs::create_dir_all(source.join("ov"))?;
+    fs::write(source.join("ov/over.toml"), "target = '~'\n")?;
+    let repo = root.join("repo");
+    fs::create_dir_all(&repo)?;
+    git2::Repository::init(&repo)?;
+
+    // `HOME` points elsewhere, so only the selected root can contain the repository.
+    for verb in [&["mount", "--overlay", "ov"][..], &["status"]] {
+        let mut command = Command::cargo_bin("over")?;
+        command
+            .env("HOME", tmp.path().join("home"))
+            .env_remove("OVER_TARGET")
+            .env("XDG_STATE_HOME", tmp.path().join("state"))
+            .current_dir(&repo)
+            .arg("--home")
+            .arg(&source)
+            .arg("git")
+            .args(verb);
+        if flag {
+            command.arg("--target").arg(&root);
+        } else {
+            command.env("OVER_TARGET", &root);
+        }
+        command.assert().success();
+    }
+    Ok(())
+}

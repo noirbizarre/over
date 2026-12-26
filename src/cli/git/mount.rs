@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, anyhow, bail};
 use choisir::SearchMode;
 use clap::Args;
-use dirs::home_dir;
 use noyalib::compat::serde_yaml as serde_yml;
 
 use crate::actions::git::config::{GitConfig, GitRepoConfig, RemoteConfig, WorktreeEntry};
@@ -27,6 +26,9 @@ pub struct Params {
         help = "Select the target overlay (otherwise infer from repository context)"
     )]
     overlay: Option<String>,
+
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(
         long,
@@ -95,7 +97,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         tracing::debug!(?overlay, "resolved overlay");
     }
 
-    let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
     mount_repository(&over_repo, &overlay, &git_repo, &root, true, sudo).await
 }
 

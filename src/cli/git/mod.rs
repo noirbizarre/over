@@ -33,7 +33,7 @@ pub enum Commands {
     #[command(about = "Mount the current git repository to an overlay")]
     Mount(mount::Params),
     #[command(about = "Show overlay status for the current git repository")]
-    Status,
+    Status(status::Params),
     #[command(hide = true, about = "Convert an encrypted Git file for diff display")]
     Textconv { file: PathBuf },
 }
@@ -51,7 +51,7 @@ pub async fn execute(cli: &CLI, cmd: &Commands) -> Result<()> {
         Commands::Textconv { file } => crate::crypt::textconv::run(file),
         Commands::Mount(opt) => mount::execute(cli, opt).await,
         Commands::Add(opt) => add::execute(cli, opt).await,
-        Commands::Status => status::execute(cli).await,
+        Commands::Status(opt) => status::execute(cli, opt).await,
         Commands::Config(command) => config::execute(cli, command).await,
     }
 }

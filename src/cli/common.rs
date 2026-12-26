@@ -3,6 +3,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use clap::Args;
 use dirs::home_dir;
 
 use crate::exec;
@@ -39,6 +40,45 @@ fn confirm_removal_with(
         "removal cancelled; use --yes to explicitly approve"
     );
     Ok(())
+}
+
+/// The target root, as commands that resolve overlay targets accept it.
+#[derive(Args, Clone, Debug, Default)]
+pub struct TargetRoot {
+    #[arg(
+        short = 'r',
+        long = "target",
+        value_name = "TARGET",
+        env = "OVER_TARGET",
+        help = "Set the target directory (defaults to ~)"
+    )]
+    pub root: Option<PathBuf>,
+}
+
+impl TargetRoot {
+    /// What `~` means in a target: `--target`, then `OVER_TARGET`, then the home directory.
+    pub fn resolve(&self) -> Result<PathBuf> {
+        self.root
+            .clone()
+            .or_else(home_dir)
+            .context("could not determine home directory")
+    }
+}
+
+/// The root to rebuild one overlay under: an explicit `--target`, else the root its checkouts
+/// were applied with, else `fallback`. Without the recorded one, a checkout applied under a
+/// custom target would be looked for under the home directory.
+pub(crate) fn overlay_root(
+    explicit: Option<&Path>,
+    overlay: &Overlay,
+    fallback: &Path,
+) -> Result<PathBuf> {
+    if explicit.is_some() {
+        return Ok(fallback.to_path_buf());
+    }
+    let state = crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?;
+    let recorded = crate::materialize::virtual_checkout::state::recorded_root(&state, overlay)?;
+    Ok(recorded.unwrap_or_else(|| fallback.to_path_buf()))
 }
 
 /// Check whether a string contains glob metacharacters.

@@ -183,6 +183,7 @@ fn execute_blocking(
             .map_err(|error| anyhow!("{error}"))
             .and_then(|overlay| {
                 let path_only = !paths.is_empty() && !names.contains(&overlay.name);
+                let root = super::common::overlay_root(args.root.as_deref(), overlay, &root)?;
                 OverlayReport::inspect_mode_scoped(
                     &repo,
                     &root,

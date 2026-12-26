@@ -103,11 +103,17 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
     let selection_paths = paths.clone();
+    let explicit_root = args.root.clone();
     let mut selection_ctx = inspect_ctx.clone();
     // Set on the selection copy only: `--sudo` concerns inference, not the later work.
     std::sync::Arc::make_mut(&mut selection_ctx).privileged_inspection = args.sudo;
     let (inspect_ctx, overlay) = tokio::task::spawn_blocking(move || {
-        select(selection_ctx, name.as_deref(), &selection_paths)
+        select(
+            selection_ctx,
+            name.as_deref(),
+            &selection_paths,
+            explicit_root.as_deref(),
+        )
     })
     .await??;
     let options = RestoreOptions {
@@ -152,8 +158,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 crate::ui::style::overlay(&overlay.name).for_stderr(),
             )
         };
+        // The recorded root can differ from the home directory, so say where files are lost.
         let message = format!(
-            "Restore {subject} from {} to {} (selected changes may be lost and files deleted)?",
+            "Restore {subject} under {} from {} to {} (selected changes may be lost and files deleted)?",
+            crate::ui::style::path(overlay.resolve_target(&inspect_ctx)?.display()).for_stderr(),
             args.source.as_deref().unwrap_or(if args.staged {
                 "HEAD"
             } else {
@@ -172,21 +180,32 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let (ctx, overlay) = {
         let ctx = build(false);
         let overlay = overlay.clone();
-        tokio::task::spawn_blocking(move || resolved(&ctx, &overlay).map(|ctx| (ctx, overlay)))
-            .await??
+        let explicit_root = args.root.clone();
+        tokio::task::spawn_blocking(move || {
+            resolved(&ctx, &overlay, explicit_root.as_deref()).map(|ctx| (ctx, overlay))
+        })
+        .await??
     };
     restore::restore(&ctx, &overlay, &paths, &options).await
 }
 
-fn resolved(ctx: &Ctx, overlay: &Overlay) -> Result<Ctx> {
+fn resolved(ctx: &Ctx, overlay: &Overlay, explicit: Option<&std::path::Path>) -> Result<Ctx> {
+    let mut ctx = ctx.clone();
+    let root = super::common::overlay_root(explicit, overlay, &ctx.root)?;
+    std::sync::Arc::make_mut(&mut ctx).root = root;
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
     let target = overlay.resolve_target(&ctx)?;
     Ok(ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string()))
 }
 
-fn select(ctx: Ctx, name: Option<&str>, paths: &[PathBuf]) -> Result<(Ctx, Overlay)> {
+fn select(
+    ctx: Ctx,
+    name: Option<&str>,
+    paths: &[PathBuf],
+    explicit: Option<&std::path::Path>,
+) -> Result<(Ctx, Overlay)> {
     let overlay = super::selection::select(&ctx, name, paths)?;
-    Ok((resolved(&ctx, &overlay)?, overlay))
+    Ok((resolved(&ctx, &overlay, explicit)?, overlay))
 }
 
 #[cfg(test)]

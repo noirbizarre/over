@@ -130,6 +130,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 continue;
             }
         };
+        let root = match super::common::overlay_root(args.root.as_deref(), &overlay, &root) {
+            Ok(root) => root,
+            Err(error) => {
+                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
+                failures += 1;
+                continue;
+            }
+        };
         let report = match build_overlay_diff(
             &repo,
             &root,

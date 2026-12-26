@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
-use dirs::home_dir;
+use clap::Args;
 use walkdir::WalkDir;
 
 use crate::overlays::{self, Repository};
@@ -12,7 +12,13 @@ use crate::utils::short_path;
 
 use super::{CLI, discover_repo, get_overlay_config, main_repo_root, repo_relative_path};
 
-pub async fn execute(cli: &CLI) -> Result<()> {
+#[derive(Args, Debug)]
+pub struct Params {
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
+}
+
+pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let git_repo = discover_repo()?;
     let repo_root = main_repo_root(&git_repo)?;
     let workdir = git_repo
@@ -35,7 +41,7 @@ pub async fn execute(cli: &CLI) -> Result<()> {
     )?);
 
     // Use the main repo root (not worktree) for overlay path computation
-    let root = home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
     let rel_path = repo_relative_path(&over_repo, &overlay, &root, &repo_root, Default::default())?;
 
     ui::info(format!(
