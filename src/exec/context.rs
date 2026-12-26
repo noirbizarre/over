@@ -586,6 +586,19 @@ impl Context {
         })
     }
 
+    /// Bind the data and the resolved target of `overlay`, which its templates and entries read.
+    /// The target is returned too, for callers that report it.
+    pub(crate) fn prepare(
+        &self,
+        overlay: &crate::overlays::Overlay,
+    ) -> anyhow::Result<(Ctx, std::path::PathBuf)> {
+        let ctx = self.resolve_data()?;
+        let target = overlay.resolve_target(&ctx)?;
+        let ctx =
+            ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+        Ok((ctx, target))
+    }
+
     pub fn with_resolved_overlay(&self, name: String, target: String) -> Arc<Self> {
         let mut map = (*self.resolved_overlays).clone();
         map.insert(name, target);

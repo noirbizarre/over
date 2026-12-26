@@ -183,9 +183,8 @@ fn resolved(ctx: &Ctx, overlay: &Overlay, explicit: Option<&std::path::Path>) ->
     let mut ctx = ctx.clone();
     let root = super::common::overlay_root(explicit, overlay, &ctx.root)?;
     std::sync::Arc::make_mut(&mut ctx).root = root;
-    let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    Ok(ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string()))
+    let (ctx, _) = ctx.with_overlay(overlay.clone()).prepare(overlay)?;
+    Ok(ctx)
 }
 
 fn select(

@@ -117,9 +117,7 @@ async fn unit(cli: &CLI, args: &Params, ctx: &Context, selection: CommitSelectio
 
     let mut ctx = ctx.clone();
     ctx.root = super::common::overlay_root(None, &overlay, &ctx.root)?;
-    let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+    let (ctx, target) = ctx.with_overlay(overlay.clone()).prepare(&overlay)?;
 
     // This overlay's own entries only — never a `uses` dependency's: that
     // content belongs to a different overlay (and possibly a different

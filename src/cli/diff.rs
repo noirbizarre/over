@@ -252,9 +252,7 @@ async fn build_overlay_diff(
         .overlay(overlay.clone())
         .no_uses(no_uses)
         .build();
-    let ctx = ctx.resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+    let (ctx, _) = ctx.prepare(overlay)?;
 
     // Full `uses` graph (not `build_own`): diff reports on everything an
     // overlay pulls in, exactly like `status` and `Overlay::apply` do.

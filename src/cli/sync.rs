@@ -409,9 +409,7 @@ fn sync_desired(
         .overlay(overlay.clone())
         .no_uses(no_uses)
         .build();
-    let ctx = ctx.resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+    let (ctx, target) = ctx.prepare(overlay)?;
 
     // Full `uses` graph (not `build_own`): sync reconciles everything an
     // overlay pulls in, exactly like `status`/`diff`/`Overlay::apply` do.

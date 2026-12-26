@@ -266,9 +266,7 @@ fn checkout_scope(
         .overlay(overlay.clone())
         .read_only(true)
         .build();
-    let ctx = ctx.resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+    let (ctx, _) = ctx.prepare(overlay)?;
     let desired = DesiredTree::build_own_history(&ctx, overlay)?;
     checkout_tree_scope(&desired)?
         .context("no `checkout` materialization rule applies to this overlay")
