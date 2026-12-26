@@ -122,8 +122,8 @@ Existing `classify()` implementations already do blocking I/O
 (`symlink_metadata`, `git2` calls) directly, since `Plan::build` itself is
 a plain sync function. `VirtualCheckoutMaterializer::classify` needs to
 know whether a target already has a recorded association, so
-`xdg::state::StateFile` gained `load_blocking` (the same locked read,
-without the `spawn_blocking`/`.await` wrapper) rather than making
+`classify` reads through `xdg::state::StateFile::inspect_blocking` (a
+lock-free read of the atomically replaced file) rather than making
 `classify` — and therefore the whole `Materializer` trait — `async`.
 
 **`VirtualCheckoutMaterializer` leaves associated checkouts unchanged**:

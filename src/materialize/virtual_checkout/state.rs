@@ -635,8 +635,8 @@ fn resolve_projection_with_record(
 }
 
 /// Synchronous read, for use from [`crate::materialize::Materializer::classify`]
-/// (which is deliberately sync across every backend) — see
-/// `xdg::state::StateFile::load_blocking`'s own doc for why this is safe.
+/// (which is deliberately sync across every backend). It reads a small local
+/// file, which is acceptable there.
 pub(crate) fn record_for_blocking(target: &Path) -> Result<Option<VirtualCheckoutRecord>> {
     record_for_blocking_in(&state_file()?, target)
 }

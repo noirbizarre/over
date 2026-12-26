@@ -9,9 +9,8 @@
 //!   migrated or rejected loudly, never silently misread;
 //! - writes are atomic (temp file + rename), so a crash mid-write can never
 //!   leave a half-written document behind;
-//! - [`StateFile::load`] and [`StateFile::load_blocking`] take a shared advisory
-//!   lock; saves and updates take an exclusive lock, with read-modify-write
-//!   updates holding it throughout to prevent lost concurrent updates;
+//! - updates take an exclusive advisory lock and hold it for the whole
+//!   read-modify-write, so concurrent updates are not lost;
 //! - [`StateFile::inspect`] and [`StateFile::inspect_blocking`] are lock-free,
 //!   read-only inspections of an atomic old-or-new snapshot. They create no
 //!   lock file or state directory and migrate older schemas only in memory.
@@ -30,7 +29,7 @@ use serde::de::DeserializeOwned;
 /// A document that can be persisted under `$XDG_STATE_HOME/over`.
 ///
 /// `Default` is required because a missing state file is a normal, expected
-/// condition (first run, or the user deleted it): [`StateFile::load`]
+/// condition (first run, or the user deleted it): reading it
 /// returns `T::default()` rather than an error.
 pub trait VersionedState: Serialize + DeserializeOwned + Default {
     /// Current on-disk schema version for this document.
@@ -98,24 +97,6 @@ where
         lock_path.into()
     }
 
-    /// Returns `T::default()` if the file doesn't exist yet.
-    pub async fn load(&self) -> Result<T> {
-        let path = self.path.clone();
-        let lock_path = self.lock_path();
-        tokio::task::spawn_blocking(move || Self::load_blocking_at(&path, &lock_path)).await?
-    }
-
-    /// Synchronous equivalent of [`Self::load`], for callers that can't be
-    /// `async` (e.g. [`crate::materialize::Materializer::classify`], which
-    /// is deliberately sync across every backend). Performs the exact same
-    /// locked read, just without the `spawn_blocking` wrapper — acceptable
-    /// here since it's a small, local file read, and `classify()`
-    /// implementations already do blocking I/O directly (filesystem
-    /// `symlink_metadata`, `git2` calls) for the same reason.
-    pub fn load_blocking(&self) -> Result<T> {
-        Self::load_blocking_at(&self.path, &self.lock_path())
-    }
-
     /// Read an atomic old-or-new snapshot without creating a lock or state directory.
     /// Migrations run only in memory; writers still serialize atomic replacements.
     pub fn inspect_blocking(&self) -> Result<T> {
@@ -128,36 +109,6 @@ where
         tokio::task::spawn_blocking(move || Self::read(&path)).await?
     }
 
-    fn load_blocking_at(path: &std::path::Path, lock_path: &std::path::Path) -> Result<T> {
-        // A shared lock is defense-in-depth beyond the atomic-rename
-        // guarantee (helps on filesystems without atomic rename, e.g.
-        // some network filesystems) and serializes with concurrent
-        // `update()`/`save()` calls.
-        let lock_file = Self::open_lock_file(lock_path)?;
-        lock_file
-            .lock_shared()
-            .with_context(|| format!("failed to lock {}", lock_path.display()))?;
-        let state = Self::read(path)?;
-        lock_file.unlock().ok();
-        Ok(state)
-    }
-
-    /// Whole-document overwrite, written atomically.
-    pub async fn save(&self, value: T) -> Result<()> {
-        let path = self.path.clone();
-        let lock_path = self.lock_path();
-        tokio::task::spawn_blocking(move || {
-            let lock_file = Self::open_lock_file(&lock_path)?;
-            lock_file
-                .lock()
-                .with_context(|| format!("failed to lock {}", lock_path.display()))?;
-            Self::write_atomic(&path, &value)?;
-            lock_file.unlock().ok();
-            Ok(())
-        })
-        .await?
-    }
-
     /// Locked read-modify-write: loads the current document (or its
     /// default), lets `mutate` update it in place, then saves it — all
     /// inside a single critical section, so concurrent callers can't
@@ -166,34 +117,19 @@ where
         &self,
         mutate: impl FnOnce(&mut T) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        let path = self.path.clone();
-        let lock_path = self.lock_path();
-        tokio::task::spawn_blocking(move || {
-            // `lock`/`lock_shared` are blocking syscalls; running the whole
-            // read-modify-write sequence inside this one `spawn_blocking`
-            // closure keeps the lock held across the mutation without ever
-            // holding it across an `.await` point.
-            let lock_file = Self::open_lock_file(&lock_path)?;
-            lock_file
-                .lock()
-                .with_context(|| format!("failed to lock {}", lock_path.display()))?;
-
-            let mut state = Self::read(&path)?;
-            mutate(&mut state)?;
-            Self::write_atomic(&path, &state)?;
-
-            // Locks are released on drop too; unlocking explicitly makes
-            // the end of the critical section visible in the code.
-            lock_file.unlock().ok();
-            Ok(())
-        })
-        .await?
+        let file = Self::new(&self.path);
+        // The lock calls block, and the lock must not be held across an `.await`.
+        tokio::task::spawn_blocking(move || file.update_blocking(mutate)).await?
     }
 
     /// Blocking counterpart for transactional Git workers which already run off-runtime.
     pub(crate) fn update_blocking(&self, mutate: impl FnOnce(&mut T) -> Result<()>) -> Result<()> {
-        let lock_file = Self::open_lock_file(&self.lock_path())?;
-        lock_file.lock()?;
+        let lock_path = self.lock_path();
+        let lock_file = Self::open_lock_file(&lock_path)?;
+        // Released when `lock_file` is dropped.
+        lock_file
+            .lock()
+            .with_context(|| format!("failed to lock {}", lock_path.display()))?;
         let mut state = Self::read(&self.path)?;
         mutate(&mut state)?;
         Self::write_atomic(&self.path, &state)
@@ -333,40 +269,11 @@ mod tests {
         assert!(!state.lock_path().exists());
     }
 
-    #[tokio::test]
-    async fn load_returns_default_when_file_is_missing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let state_file: StateFile<Counter> = StateFile::new(tmp.path().join("state.toml"));
-
-        let value = state_file.load().await.unwrap();
-
-        assert_eq!(value, Counter::default());
-    }
-
     #[test]
-    fn load_blocking_returns_default_when_file_is_missing() {
+    fn a_missing_file_reads_as_the_default() {
         let tmp = tempfile::tempdir().unwrap();
         let state_file: StateFile<Counter> = StateFile::new(tmp.path().join("state.toml"));
-        assert_eq!(state_file.load_blocking().unwrap(), Counter::default());
-    }
-
-    #[tokio::test]
-    async fn load_blocking_sees_what_async_save_wrote() {
-        let tmp = tempfile::tempdir().unwrap();
-        let state_file: StateFile<Counter> = StateFile::new(tmp.path().join("state.toml"));
-        state_file.save(Counter { count: 7 }).await.unwrap();
-        assert_eq!(state_file.load_blocking().unwrap(), Counter { count: 7 });
-    }
-
-    #[tokio::test]
-    async fn save_then_load_round_trips_the_value() {
-        let tmp = tempfile::tempdir().unwrap();
-        let state_file: StateFile<Counter> = StateFile::new(tmp.path().join("state.toml"));
-
-        state_file.save(Counter { count: 42 }).await.unwrap();
-        let value = state_file.load().await.unwrap();
-
-        assert_eq!(value, Counter { count: 42 });
+        assert_eq!(state_file.inspect_blocking().unwrap(), Counter::default());
     }
 
     #[derive(Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -391,14 +298,14 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn load_migrates_an_older_schema_version() {
+    #[test]
+    fn an_older_schema_version_is_migrated() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("state.toml");
         fs::write(&path, "version = 1\n\n[state]\ncount = 7\n").unwrap();
         let state_file: StateFile<Migrated> = StateFile::new(path);
 
-        let value = state_file.load().await.unwrap();
+        let value = state_file.inspect_blocking().unwrap();
 
         assert_eq!(
             value,
@@ -409,14 +316,14 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn load_rejects_a_newer_schema_version() {
+    #[test]
+    fn a_newer_schema_version_is_rejected() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("state.toml");
         fs::write(&path, "version = 99\n\n[state]\ncount = 1\n").unwrap();
         let state_file: StateFile<Counter> = StateFile::new(path);
 
-        let err = state_file.load().await.unwrap_err();
+        let err = state_file.inspect_blocking().unwrap_err();
 
         assert!(err.to_string().contains("newer version"));
     }
@@ -441,7 +348,7 @@ mod tests {
         r1.unwrap();
         r2.unwrap();
 
-        let value = a.load().await.unwrap();
+        let value = a.inspect_blocking().unwrap();
         assert_eq!(value.count, 2);
     }
 }
