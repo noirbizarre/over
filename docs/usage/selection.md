@@ -129,7 +129,8 @@ when another overlay is selected; its data and unrelated dependencies do not.
 Invalid configured hosts remain errors during data resolution.
 
 `lint` and `doctor` retain their repository-wide diagnostic policies.
-`git status` requires an explicit repository association; it does not prompt.
+`git status` uses the repository association when there is one. Otherwise it infers
+the overlay as `git add` does, with a picker in a terminal, and records nothing.
 
 For example, if only `workspaces/client` manages files in `/etc/client`:
 

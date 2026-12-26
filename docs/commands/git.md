@@ -20,8 +20,8 @@ otherwise select an explicit overlay. Conflicting operand ownership and ambiguou
 mappings within one overlay remain errors. The picker requires terminal stdin and
 stderr: type to filter, use arrows or PageUp/PageDown to navigate, and Enter to
 choose. Escape clears a filter first; Escape with no filter or Ctrl+C cancels.
-Status requires an existing association and reports
-an error if none is configured. These commands do not use `host_overlay` as
+Status uses the existing association when there is one,
+and otherwise infers the overlay without recording it. These commands do not use `host_overlay` as
 their association-selection fallback. Only repository-local or enabled worktree
 associations count; worktree values override shared local values.
 
