@@ -151,7 +151,7 @@ profile/target options.
 | `mise cover` | Run the tests with coverage |
 | `mise format` | Format |
 | `mise format:check` | Check formatting without rewriting |
-| `mise lint` | Clippy, all Clippy lints denied |
+| `mise lint` | Clippy, with the `clippy::all` group denied |
 | `mise lint:actions` | actionlint over the workflows |
 | `mise lint:md` | Check all project Markdown except the generated root CHANGELOG.md |
 | `mise spell` | typos |

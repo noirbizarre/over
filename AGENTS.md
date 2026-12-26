@@ -58,7 +58,7 @@ reusable modules.
 
 - Full build: `mise run build`
 - Format: `mise run format`
-- Lint: `mise run lint`
+- Lint: `mise run lint` (denies the `clippy::all` group, not every warning)
 - Test all: `mise run test`
 - Single test: `mise run test <name::path>`
 - Coverage: `mise run cover`
