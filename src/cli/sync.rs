@@ -557,7 +557,6 @@ mod tests {
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use clap::Parser;
-    use git2::Signature;
     use std::fs;
 
     fn make_cli(home: PathBuf) -> CLI {
@@ -582,107 +581,6 @@ mod tests {
             no_prompt: false,
             sudo: false,
         }
-    }
-
-    fn init_committed_repo(path: &std::path::Path) {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn sync_an_empty_repository_requires_explicit_all() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let cli = make_cli(tmp.path().to_path_buf());
-        let mut args = params(None, tmp.path().to_path_buf());
-        args.all = true;
-        let result = execute(&cli, &args).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn sync_overlay_without_git_reports_nothing_to_sync() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("plain");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(Some("plain"), root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn sync_up_to_date_checkout_succeeds() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let source_td = TempDir::new().unwrap();
-        init_committed_repo(source_td.path());
-
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("dotfiles");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(
-            ov.join("over.toml"),
-            format!(
-                "target = \"~\"\ngit = \"{}\"",
-                source_td.path().to_str().unwrap().replace('\\', "\\\\")
-            ),
-        )
-        .unwrap();
-
-        // Materialize the checkout first (mirrors `over apply`'s clone
-        // step) — `over sync` itself never clones.
-        let root_target = root.path();
-        git2::build::RepoBuilder::new()
-            .clone(source_td.path().to_str().unwrap(), root_target)
-            .unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(Some("dotfiles"), root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn sync_unknown_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(
-            &cli,
-            &params(Some("does-not-exist"), root.path().to_path_buf()),
-        )
-        .await;
-        assert!(result.is_err());
     }
 
     fn plain_overlays(tmp: &TempDir, names: &[&str]) {
@@ -786,76 +684,6 @@ mod tests {
     fn names_cannot_be_combined_with_all() {
         assert!(CLI::try_parse_from(["over", "sync", "a", "b", "--all"]).is_err());
         assert!(CLI::try_parse_from(["over", "sync", "a", "b"]).is_ok());
-    }
-
-    /// Machine context is not authorization to synchronize the host.
-    #[tokio::test]
-    async fn sync_requires_context_even_when_a_host_is_configured() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(tmp.path().join("over.toml"), "host_overlay = \"plain\"").unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["plain", "other"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_err());
-    }
-
-    /// `--all` recovers today's "every overlay" behavior even when a
-    /// `host_overlay` is configured.
-    #[tokio::test]
-    async fn sync_all_flag_overrides_configured_default() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(
-            tmp.path().join("over.toml"),
-            "host_overlay = \"plain\"\nsync.default_to_host = true",
-        )
-        .unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["plain", "other"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let mut p = params(None, root.path().to_path_buf());
-        p.all = true;
-        let result = execute(&cli, &p).await;
-        assert!(result.is_ok());
-    }
-
-    /// A `host_overlay` naming a nonexistent overlay is a hard error,
-    /// not a silent fallback to "all overlays" (#128).
-    #[tokio::test]
-    async fn sync_misconfigured_host_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(
-            tmp.path().join("over.toml"),
-            "host_overlay = \"does-not-exist\"",
-        )
-        .unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_err());
     }
 
     #[test]

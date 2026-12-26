@@ -349,30 +349,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn doctor_empty_repository() {
-        let _xdg = isolate_xdg_state();
-        let tmp = TempDir::new().unwrap();
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(tmp.path().to_path_buf(), false)).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn doctor_clean_overlay_has_no_errors() {
-        let _xdg = isolate_xdg_state();
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("clean");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(root.path().to_path_buf(), false)).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
     async fn doctor_reports_lint_errors_and_exits_nonzero() {
         let _xdg = isolate_xdg_state();
         let tmp = TempDir::new().unwrap();

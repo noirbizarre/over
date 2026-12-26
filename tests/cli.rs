@@ -1683,6 +1683,29 @@ fn status_reports_conflict_for_existing_file() -> TestResult {
     Ok(())
 }
 
+#[rstest]
+#[case::status("status")]
+#[case::diff("diff")]
+#[case::sync("sync")]
+fn a_host_overlay_naming_no_overlay_is_an_error(#[case] command: &str) -> TestResult {
+    let xdg_state_home = TempDir::new()?;
+    let repo = setup_overlay_repo();
+    fs::write(
+        repo.path().join("over.toml"),
+        b"host_overlay = \"does-not-exist\"",
+    )?;
+
+    Command::cargo_bin("over")?
+        .current_dir(repo.path().parent().unwrap())
+        .arg("--home")
+        .arg(repo.path())
+        .arg(command)
+        .env("XDG_STATE_HOME", xdg_state_home.path())
+        .assert()
+        .failure();
+    Ok(())
+}
+
 #[test]
 fn status_unknown_overlay_fails() -> TestResult {
     let tmp = TempDir::new()?;
