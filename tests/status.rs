@@ -377,7 +377,7 @@ fn unapplied_status_resolves_inheritance_composition_mappings_and_rule_provenanc
         .stdout(contains("Dependency base:"))
         .stdout(contains("mode: symlink-directory"))
         .stdout(contains("rule 1: selected/config"))
-        .stdout(contains("✘ Missing\n    base ("))
+        .stdout(contains("⚠ Missing\n    base ("))
         .stdout(contains("\x1b[").not())
         .get_output()
         .clone();
@@ -691,7 +691,7 @@ fn status_checks_overlay_files_and_mount_configuration_without_reading_mount_con
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("✘ Missing\n"))
+        .stdout(contains("⚠ Missing\n"))
         .stdout(contains(format!(
             "selected (git[project] → {})",
             mounted.display()
@@ -908,7 +908,7 @@ fn root_declared_repositories_report_provisioning_without_repository_content(
         .stdout(contains(if worktrees {
             "✘ Broken\n"
         } else {
-            "✘ Missing\n"
+            "⚠ Missing\n"
         }))
         .stdout(if worktrees {
             contains("worktree registration or destination is inconsistent")
@@ -1029,7 +1029,7 @@ fn findings_only_status_succeeds_for_all_selected_overlays_and_short_output() {
         .arg("--all")
         .assert()
         .success()
-        .stdout(contains("✘ Missing\n"))
+        .stdout(contains("⚠ Missing\n"))
         .stdout(contains("✘ Conflict\n"))
         .stdout(contains("Reconciliation: Needs attention:").count(1))
         .stderr("");
@@ -1254,7 +1254,7 @@ fn source_updates_remain_actionable_independently_of_staging() {
         .arg("selected")
         .assert()
         .success()
-        .stdout(contains("✘ Behind\n"))
+        .stdout(contains("⚠ Behind\n"))
         // Source updates are not target edits, so there is no Changes section.
         .stdout(contains("Changes:").not());
     fs::write(fixture.root.join("file"), "independent\n").unwrap();

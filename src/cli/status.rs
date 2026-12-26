@@ -415,8 +415,13 @@ fn short_failures(report: &Report) -> Vec<String> {
     messages
 }
 
-fn issue_heading(label: &str) -> String {
-    format!("{} {}", style::red("✘"), style::yellow(label))
+fn issue_heading(label: &str, status: &Status) -> String {
+    // The same symbol as in the counts above the list.
+    let symbol = match status.health_severity() {
+        Some(crate::status::configuration::Severity::Error) => style::red("✘"),
+        _ => style::yellow("⚠"),
+    };
+    format!("{symbol} {}", style::yellow(label))
 }
 
 fn diagnostic_style<T>(label: console::StyledObject<T>, short: bool) -> console::StyledObject<T> {
@@ -824,7 +829,7 @@ fn render_health(
             }
             for ((_, label), rows) in groups {
                 let heading = if rows[0].0.status.needs_attention() {
-                    issue_heading(label)
+                    issue_heading(label, &rows[0].0.status)
                 } else {
                     style::green(format!("✔ {label}")).to_string()
                 };

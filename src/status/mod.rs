@@ -106,10 +106,10 @@ impl fmt::Display for EntryStatus {
                 label("locked:")
             )?,
             Status::Applied => write!(f, "{} {}", label("✔ applied:"), target)?,
-            Status::Missing => write!(f, "{} {}", label("✘ missing:"), target)?,
+            Status::Missing => write!(f, "{} {}", label("⚠ missing:"), target)?,
             Status::Modified => write!(f, "{} {}", label("⚠ modified:"), target)?,
-            Status::Broken => write!(f, "{} {}", label("⚠ broken:"), target)?,
-            Status::Conflict => write!(f, "{} {}", label("⚠ conflict:"), target)?,
+            Status::Broken => write!(f, "{} {}", label("✘ broken:"), target)?,
+            Status::Conflict => write!(f, "{} {}", label("✘ conflict:"), target)?,
             Status::Ahead(n) => write!(
                 f,
                 "{} {} {} ({} commit{} ahead)",
