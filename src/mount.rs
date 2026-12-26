@@ -692,8 +692,8 @@ fn update_overlay_descriptor(
         output
     };
     if output != content || creating {
-        fs::write(&descriptor_path, output)
-            .with_context(|| format!("cannot write {}", descriptor_path.display()))?;
+        let expected = (!creating).then_some(content.as_bytes());
+        crate::document_edit::publish(&descriptor_path, expected, output.as_bytes())?;
     }
 
     Ok(())
