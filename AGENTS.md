@@ -21,7 +21,7 @@ src/
 ├── commit/         `over commit` recording virtual-checkout changes on the host branch
 ├── crypt/          repository-scoped encryption shared by git filters and native secrets
 ├── desired/        the DesiredTree/DesiredEntry desired-state model
-├── diff/           Git-aware command comparisons; legacy reconciliation reports and partial-block rendering
+├── diff/           Git-aware command comparisons, diagnostics and partial-block rendering
 ├── doctor/         `over doctor` diagnostics aggregation and limited repair
 ├── document_edit/  localized edits to user-maintained declarations (entry point: document_edit.rs)
 ├── exec/           execution context and templating

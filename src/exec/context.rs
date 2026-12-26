@@ -3,7 +3,6 @@ use std::env::consts::{ARCH, OS};
 use std::{path::PathBuf, sync::Arc};
 
 use gethostname::gethostname;
-use indicatif::{MultiProgress, ProgressBar};
 use serde::{Serialize, ser::SerializeStruct};
 
 use crate::overlays::{DataMap, Overlay, Repository};
@@ -127,8 +126,6 @@ pub struct Context {
     #[serde(skip)]
     pub source_read_only: bool,
     #[serde(skip)]
-    pub(crate) defer_partials: bool,
-    #[serde(skip)]
     pub(crate) path_inputs: PathInputs,
 
     #[serde(skip)]
@@ -183,10 +180,7 @@ pub struct Context {
     #[serde(skip)]
     pub(crate) host_overrides: Arc<DataMap>,
 
-    #[serde(skip)]
-    pub progress: Option<Progress>,
-
-    /// Shared terminal UI survives context copies alongside legacy bar handles.
+    /// Shared terminal UI survives context copies.
     #[serde(skip)]
     pub ui_progress: crate::ui::progress::Progress,
 
@@ -201,29 +195,6 @@ impl std::fmt::Debug for Context {
             .field("root", &self.root)
             .field("dry_run", &self.dry_run)
             .finish_non_exhaustive()
-    }
-}
-
-// Store the current progress bar
-#[derive(Debug, Clone)]
-pub enum Progress {
-    Progress(ProgressBar),
-    MultiProgress(MultiProgress),
-}
-
-impl Progress {
-    pub fn try_progress(&self) -> Option<&ProgressBar> {
-        match self {
-            Progress::Progress(p) => Some(p),
-            _ => None,
-        }
-    }
-
-    pub fn try_multiprogress(&self) -> Option<&MultiProgress> {
-        match self {
-            Progress::MultiProgress(p) => Some(p),
-            _ => None,
-        }
     }
 }
 
@@ -253,7 +224,6 @@ pub struct ContextBuilder {
     overlay: Option<Overlay>,
     machine: MachineInfo,
     data: DataMap,
-    progress: Option<Progress>,
     ui_progress: Option<crate::ui::progress::Progress>,
     resolved_overlays: Arc<HashMap<String, String>>,
 }
@@ -344,11 +314,6 @@ impl ContextBuilder {
         self
     }
 
-    pub fn progress(mut self, progress: Progress) -> Self {
-        self.progress = Some(progress);
-        self
-    }
-
     /// Explicit sharing also works outside the CLI's process-scoped registration.
     pub fn ui_progress(mut self, progress: crate::ui::progress::Progress) -> Self {
         self.ui_progress = Some(progress);
@@ -375,7 +340,6 @@ impl ContextBuilder {
             privileged_inspection: self.privileged_inspection,
             writes_follow: false,
             source_read_only: self.source_read_only,
-            defer_partials: false,
             path_inputs: self.path_inputs,
             current_target: None,
             dry_run: self.dry_run,
@@ -393,7 +357,6 @@ impl ContextBuilder {
             data: self.data,
             host: DataMap::new(),
             host_overrides: Arc::default(),
-            progress: self.progress,
             ui_progress: self
                 .ui_progress
                 .unwrap_or_else(crate::ui::progress::current),
@@ -623,26 +586,17 @@ impl Context {
         })
     }
 
-    pub fn with_progress(&self, progress: ProgressBar) -> Arc<Self> {
-        Arc::new(Self {
-            progress: Some(Progress::Progress(progress)),
-            ..self.clone()
-        })
-    }
-
-    pub fn with_multiprogress(&self, progress: MultiProgress) -> Arc<Self> {
-        Arc::new(Self {
-            progress: Some(Progress::MultiProgress(progress)),
-            ..self.clone()
-        })
-    }
-
-    pub fn try_progress(&self) -> Option<&ProgressBar> {
-        self.progress.as_ref().and_then(|p| p.try_progress())
-    }
-
-    pub fn try_multiprogress(&self) -> Option<&MultiProgress> {
-        self.progress.as_ref().and_then(|p| p.try_multiprogress())
+    /// Bind the data and the resolved target of `overlay`, which its templates and entries read.
+    /// The target is returned too, for callers that report it.
+    pub(crate) fn prepare(
+        &self,
+        overlay: &crate::overlays::Overlay,
+    ) -> anyhow::Result<(Ctx, std::path::PathBuf)> {
+        let ctx = self.resolve_data()?;
+        let target = overlay.resolve_target(&ctx)?;
+        let ctx =
+            ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+        Ok((ctx, target))
     }
 
     pub fn with_resolved_overlay(&self, name: String, target: String) -> Arc<Self> {
@@ -676,7 +630,6 @@ pub type Ctx = Arc<Context>;
 mod tests {
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use indicatif::{MultiProgress, ProgressBar};
     use rstest::rstest;
 
     use super::*;
@@ -735,35 +688,6 @@ mod tests {
             .unwrap(),
             "unavailable"
         );
-    }
-
-    #[test]
-    fn bound_targets_survive_progress_copies_but_never_follow_an_overlay_switch() {
-        let (td, overlay) = make_overlay();
-        let ctx = Context::builder()
-            .root(td.path().join("deployment"))
-            .overlay(overlay.clone())
-            .build();
-        let prepared = ctx.prepare_overlay(&overlay).unwrap();
-        let target = prepared.current_target.clone();
-        assert_eq!(
-            prepared.with_progress(ProgressBar::hidden()).current_target,
-            target
-        );
-        assert_eq!(
-            prepared
-                .with_multiprogress(MultiProgress::new())
-                .current_target,
-            target
-        );
-        assert_eq!(
-            prepared
-                .with_resolved_overlay("other".into(), "/other".into())
-                .current_target,
-            target
-        );
-        assert!(prepared.with_overlay(overlay).current_target.is_none());
-        assert!(prepared.without_target().current_target.is_none());
     }
 
     #[test]
@@ -878,14 +802,6 @@ mod tests {
     fn checkout_disposal_authorization_survives_context_copies() {
         let ctx = super::Context::builder().discard_checkout(true).build();
         assert!(
-            ctx.with_progress(indicatif::ProgressBar::hidden())
-                .discard_checkout
-        );
-        assert!(
-            ctx.with_multiprogress(indicatif::MultiProgress::new())
-                .discard_checkout
-        );
-        assert!(
             ctx.with_resolved_overlay("ov".into(), "/target".into())
                 .discard_checkout
         );
@@ -922,7 +838,6 @@ mod tests {
         assert!(!ctx.no_prompt);
         assert_eq!(ctx.root, PathBuf::default());
         assert!(ctx.overlay.is_none());
-        assert!(ctx.progress.is_none());
         // Default `machine` is the real detected machine, not an empty value.
         assert_eq!(ctx.machine.os, std::env::consts::OS);
         assert_eq!(ctx.machine.arch, std::env::consts::ARCH);
@@ -1001,43 +916,6 @@ mod tests {
     }
 
     #[test]
-    fn with_progress_sets_progress_bar() {
-        #[cfg(unix)]
-        let root_path = PathBuf::from("/tmp");
-        #[cfg(windows)]
-        let root_path = PathBuf::from("C:\\tmp");
-
-        let ctx = Context::builder()
-            .root(root_path)
-            .repository(dummy_repo())
-            .build();
-        let pb = ProgressBar::hidden();
-        let new_ctx = ctx.with_progress(pb.clone());
-        // Original context should remain without progress
-        assert!(ctx.try_progress().is_none());
-        // New context should have the progress bar
-        let stored = new_ctx.try_progress().expect("progress bar present");
-        assert_eq!(stored.position(), pb.position());
-    }
-
-    #[test]
-    fn with_multiprogress_sets_multi() {
-        #[cfg(unix)]
-        let root_path = PathBuf::from("/tmp");
-        #[cfg(windows)]
-        let root_path = PathBuf::from("C:\\tmp");
-
-        let ctx = Context::builder()
-            .root(root_path)
-            .repository(dummy_repo())
-            .build();
-        let mp = MultiProgress::new();
-        let new_ctx = ctx.with_multiprogress(mp.clone());
-        assert!(ctx.try_multiprogress().is_none());
-        assert!(new_ctx.try_multiprogress().is_some());
-    }
-
-    #[test]
     fn with_resolved_overlay_adds_entry() {
         #[cfg(unix)]
         let root_path = PathBuf::from("/tmp");
@@ -1084,29 +962,6 @@ mod tests {
     }
 
     #[test]
-    fn progress_try_progress_returns_some() {
-        let pb = ProgressBar::hidden();
-        let progress = Progress::Progress(pb.clone());
-        assert!(progress.try_progress().is_some());
-        assert!(progress.try_multiprogress().is_none());
-    }
-
-    #[test]
-    fn progress_try_multiprogress_returns_some() {
-        let mp = MultiProgress::new();
-        let progress = Progress::MultiProgress(mp.clone());
-        assert!(progress.try_multiprogress().is_some());
-        assert!(progress.try_progress().is_none());
-    }
-
-    #[test]
-    fn try_progress_without_progress_returns_none() {
-        let ctx = Context::builder().build();
-        assert!(ctx.try_progress().is_none());
-        assert!(ctx.try_multiprogress().is_none());
-    }
-
-    #[test]
     fn builder_with_overlay() {
         let (_td, overlay) = make_overlay();
         let ctx = Context::builder()
@@ -1115,16 +970,6 @@ mod tests {
             .build();
         assert!(ctx.overlay.is_some());
         assert_eq!(ctx.overlay.as_ref().unwrap().name, overlay.name);
-    }
-
-    #[test]
-    fn builder_with_progress() {
-        let pb = ProgressBar::hidden();
-        let ctx = Context::builder()
-            .repository(dummy_repo())
-            .progress(Progress::Progress(pb))
-            .build();
-        assert!(ctx.progress.is_some());
     }
 
     #[test]

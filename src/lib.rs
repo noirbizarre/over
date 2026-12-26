@@ -9,7 +9,7 @@ pub mod cli;
 pub mod commit;
 pub mod crypt;
 pub mod desired;
-pub mod diff;
+pub(crate) mod diff;
 pub mod doctor;
 mod document_edit;
 pub mod editor;
@@ -31,6 +31,8 @@ pub mod stage;
 pub mod status;
 pub mod sync;
 pub mod target_fs;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod ui;
 pub mod unapply;
 pub mod xdg;

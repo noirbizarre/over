@@ -133,7 +133,7 @@ fn inventory_with(path: &Path, access: &crate::target_fs::Access) -> Result<Inve
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         let destination = join_relative(path, &relative);
-        let node_access = access.child(&relative, false);
+        let node_access = access.child(&relative);
         let metadata = match node_access.fs.metadata(&destination, false) {
             Ok(metadata) => metadata,
             Err(error)
@@ -268,7 +268,7 @@ impl Initial {
                 current.push(component);
                 match scope
                     .access
-                    .child(&current, false)
+                    .child(&current)
                     .fs
                     .metadata(&target.join(&current), false)
                 {
@@ -278,7 +278,7 @@ impl Initial {
                         let directory = target.join(&current);
                         let git = scope
                             .access
-                            .child(&current, true)
+                            .child(&current)
                             .fs
                             .metadata(&directory.join(".git"), false);
                         let declared = match git {
@@ -318,7 +318,7 @@ impl Initial {
                 )?;
                 let before = inventory_with(
                     &target.join(&obstruction),
-                    &scope.access.child(&obstruction, false),
+                    &scope.access.child(&obstruction),
                 )?;
                 ensure!(
                     legacy::observation(scope, &obstruction).is_some()
@@ -431,15 +431,15 @@ fn validate_group(root: &Path, group: &Group, scope: &CheckoutScope, source: boo
         &root.join(&group.path),
         &access,
     )?;
-    if !access.child(&group.path, false).fs.is_privileged() {
+    if !access.child(&group.path).fs.is_privileged() {
         ensure_unprotected_target(&root.join(&group.path))?;
     } else {
         access
-            .child(&group.path, false)
+            .child(&group.path)
             .validate_removal(&root.join(&group.path))?;
     }
     let metadata = access
-        .child(&group.path, false)
+        .child(&group.path)
         .fs
         .metadata(&root.join(&group.path), false)?;
     ensure!(
@@ -553,7 +553,7 @@ fn initialize_with_finalize(
         .map(|group| {
             PathGuard::capture_with(
                 &target.join(&group.path),
-                &scope.access.child(&group.path, false).fs,
+                &scope.access.child(&group.path).fs,
             )
         })
         .collect::<Result<Vec<_>>>()?;
@@ -652,7 +652,7 @@ fn initialize_with_finalize(
                     );
                     write_inventory(&existing, observed)?;
                     diff(&committed, &existing, comparison.path())?;
-                } else if scope.access.child(&group.path, false).fs.is_privileged()
+                } else if scope.access.child(&group.path).fs.is_privileged()
                     || !group
                         .before
                         .values()
@@ -702,10 +702,8 @@ fn initialize_with_finalize(
     // may gain new deletion authority while the user is deciding.
     for group in &initial.groups {
         ensure!(
-            inventory_with(
-                &target.join(&group.path),
-                &scope.access.child(&group.path, false)
-            )? == group.before,
+            inventory_with(&target.join(&group.path), &scope.access.child(&group.path))?
+                == group.before,
             "virtual checkout target changed during conflict resolution"
         );
     }
@@ -735,13 +733,12 @@ fn initialize_with_finalize(
                         )?);
                         continue;
                     }
-                    let group_access = scope.access.child(&group.path, false);
+                    let group_access = scope.access.child(&group.path);
                     ensure!(
-                        contents.keys().all(|path| group_access
-                            .child(path, false)
-                            .fs
-                            .is_privileged()
-                            == group_access.fs.is_privileged()),
+                        contents
+                            .keys()
+                            .all(|path| group_access.child(path).fs.is_privileged()
+                                == group_access.fs.is_privileged()),
                         "a structural checkout replacement cannot cross differing sudo policies; resolve its directory obstruction first"
                     );
                     prepare_update(
@@ -750,7 +747,7 @@ fn initialize_with_finalize(
                         target.join(&group.path),
                         &contents,
                         false,
-                        Some(&scope.access.child(&group.path, false).fs),
+                        Some(&scope.access.child(&group.path).fs),
                     )?;
                 }
                 ConflictChoice::Absorb => {
@@ -885,10 +882,8 @@ fn initialize_with_finalize(
                 &scope.access,
             )?;
             ensure!(
-                inventory_with(
-                    &target.join(&group.path),
-                    &scope.access.child(&group.path, false)
-                )? == group.before,
+                inventory_with(&target.join(&group.path), &scope.access.child(&group.path))?
+                    == group.before,
                 "virtual checkout target changed before initialization"
             );
             if let Some(referent) = referents.get(&group.path) {

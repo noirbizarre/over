@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
+use crate::utils::permission_bits;
 use anyhow::{Context as _, Result, ensure};
 use git2::{Oid, Repository};
 use serde::{Deserialize, Serialize};
@@ -89,14 +90,10 @@ impl CaseRename {
             // exists() follows case aliases and would count the same entry twice.
             if exact_exists(path)? {
                 let bytes = optional(path)?.context("rename entry disappeared")?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    ensure!(
-                        self.mode == Some(fs::metadata(path)?.permissions().mode() & 0o7777),
-                        "rename permissions changed; preserve edits before recovery"
-                    );
-                }
+                ensure!(
+                    self.mode == permission_bits(&fs::metadata(path)?),
+                    "rename permissions changed; preserve edits before recovery"
+                );
                 ensure!(
                     bytes == self.before || (path != &self.source && bytes == self.after),
                     "rename path changed; preserve edits before recovery"
@@ -556,13 +553,7 @@ impl Mutation {
                     let temporary_path = temporary.path().to_path_buf();
                     drop(temporary);
                     renames.push(CaseRename {
-                        #[cfg(unix)]
-                        mode: {
-                            use std::os::unix::fs::PermissionsExt as _;
-                            Some(fs::metadata(&source_path)?.permissions().mode() & 0o7777)
-                        },
-                        #[cfg(not(unix))]
-                        mode: None,
+                        mode: permission_bits(&fs::metadata(&source_path)?),
                         before: optional(&source_path)?.context("secret does not exist")?,
                         after: after.clone(),
                         parent: crate::overlays::mapping::location(
@@ -609,13 +600,7 @@ impl Mutation {
                 identity: Some(transaction::file_identity(&source)?),
                 #[cfg(not(unix))]
                 identity: None,
-                #[cfg(unix)]
-                mode: {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    Some(metadata.permissions().mode() & 0o7777)
-                },
-                #[cfg(not(unix))]
-                mode: None,
+                mode: permission_bits(&metadata),
             });
         }
         let mut observed = SensitiveFiles::default();
@@ -995,15 +980,9 @@ impl Mutation {
                 }
                 parent = parent.parent().context("mutation parent has no ancestor")?;
             }
-            #[cfg(unix)]
-            let mode = {
-                use std::os::unix::fs::PermissionsExt as _;
-                fs::metadata(path)
-                    .ok()
-                    .map(|metadata| metadata.permissions().mode() & 0o7777)
-            };
-            #[cfg(not(unix))]
-            let mode = None;
+            let mode = fs::metadata(path)
+                .ok()
+                .and_then(|metadata| permission_bits(&metadata));
             journal.before.insert(
                 path.clone(),
                 Before {

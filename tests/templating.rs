@@ -27,7 +27,7 @@ fn rendered_artifacts_preserve_reuse_and_repair_special_permission_bits(
         format!("{original}\npermissions: '{configured}'\n"),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let target = fixture.target.join("config");
     let metadata = fs::metadata(&target).unwrap();
@@ -61,7 +61,7 @@ fn generated_checkouts_sync_and_repair_special_modes_without_rewriting_content(
         format!("{original}  - {{path: config.jinja, permissions: '{configured}'}}\n"),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let target = fixture.target.join("config");
     let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
@@ -94,7 +94,7 @@ fn generated_checkouts_sync_and_repair_special_modes_without_rewriting_content(
     if mode & 0o6000 != 0 {
         // A metadata-only repair must not grant permission to rewrite set-ID content.
         fs::write(fixture.source.join("app/config.jinja"), "source update\n").unwrap();
-        commit_all(&fixture.repo());
+        common::commit_all(&fixture.repo(), "source");
         fixture
             .sync()
             .arg("--pull-only")
@@ -109,14 +109,14 @@ fn generated_checkouts_sync_and_repair_special_modes_without_rewriting_content(
 fn generated_sync_previews_list_clean_creates_replacements_and_removals_without_writing() {
     let fixture = Fixture::new(true);
     fs::write(fixture.source.join("app/old.jinja"), "old render\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let state = fixture.temp.path().join("state/over/virtual_checkout.toml");
     let before = fs::read(&state).unwrap();
     fs::write(fixture.source.join("app/config.jinja"), "updated render\n").unwrap();
     fs::write(fixture.source.join("app/new.jinja"), "new render\n").unwrap();
     fs::remove_file(fixture.source.join("app/old.jinja")).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let output = fixture
         .sync()
         .args(["--dry-run", "--pull-only"])
@@ -153,7 +153,7 @@ fn generated_sync_previews_classify_ordinary_changes_after_the_planned_pull(
 ) {
     let fixture = Fixture::new(true);
     fs::write(fixture.source.join("app/independent"), "base\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let name = if change == "addition" {
         "added"
@@ -165,7 +165,7 @@ fn generated_sync_previews_classify_ordinary_changes_after_the_planned_pull(
     } else {
         fs::write(fixture.source.join("app").join(name), "source update\n").unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     if remaining != "none" {
         fs::write(fixture.target.join("independent"), "local edit\n").unwrap();
         if remaining == "staged" {
@@ -246,7 +246,7 @@ fn templates_explicitly_access_dependency_data_without_inheriting_it(#[case] che
     fs::write(descriptor, configuration).unwrap();
     let template = "{{ data.config.root | default('absent') }}/{{ overlays.base.data.config.dependency }}/{{ data.config.selected }}";
     fs::write(fixture.source.join("app/config.jinja"), template).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     assert_eq!(
         fs::read_to_string(fixture.target.join("config")).unwrap(),
@@ -278,7 +278,7 @@ fn explicitly_composed_roots_render_from_their_own_local_contexts(#[case] checko
         )
         .unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     for _ in 0..2 {
         fixture
             .command("apply")
@@ -325,7 +325,7 @@ fn shared_utilities_render_file_contents_and_destination_paths(#[case] checkout:
         "data: {hostname: first, names: ['utility'], arguments: ['a b', '']}",
     );
     fs::write(descriptor, configuration).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     assert_eq!(
         fs::read_to_string(fixture.target.join("utility")).unwrap(),
@@ -350,7 +350,7 @@ fn generated_conflicts_require_attention_in_preview_without_changing_files_or_gi
         fixture.git(&["add", "app/config.jinja"]);
         fixture.git(&["commit", "-qm", "update protected template"]);
     } else {
-        commit_all(&fixture.repo());
+        common::commit_all(&fixture.repo(), "source");
     }
     let snapshot = || -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
         walkdir::WalkDir::new(fixture.temp.path())
@@ -390,13 +390,17 @@ fn generated_conflicts_require_attention_in_preview_without_changing_files_or_gi
 
 #[cfg(unix)]
 #[rstest]
-#[case("template")]
-#[case("environment")]
-#[case("missing_artifact")]
-#[case("artifact_content")]
-#[case("artifact_permissions")]
-#[case("clean")]
-fn rendered_unapply_reports_retained_links_and_keeps_their_exclusions(#[case] change: &str) {
+#[case::current("clean", true)]
+#[case::outdated_template("template", true)]
+#[case::outdated_environment("environment", true)]
+#[case::missing_artifact("missing_artifact", true)]
+#[case::artifact_permissions("artifact_permissions", true)]
+#[case::edited("artifact_content", false)]
+#[case::edited_before_the_template_changed("both", false)]
+fn rendered_unapply_removes_its_links_unless_the_file_was_edited(
+    #[case] change: &str,
+    #[case] removed: bool,
+) {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = Fixture::new(false);
@@ -409,6 +413,10 @@ fn rendered_unapply_reports_retained_links_and_keeps_their_exclusions(#[case] ch
         "environment" | "clean" => {}
         "missing_artifact" => fs::remove_file(&artifact).unwrap(),
         "artifact_content" => fs::write(&artifact, "changed\n").unwrap(),
+        "both" => {
+            fs::write(&artifact, "changed\n").unwrap();
+            fs::write(fixture.source.join("app/config.jinja"), "changed again\n").unwrap();
+        }
         "artifact_permissions" => {
             fs::set_permissions(&artifact, fs::Permissions::from_mode(0o644)).unwrap()
         }
@@ -421,7 +429,7 @@ fn rendered_unapply_reports_retained_links_and_keeps_their_exclusions(#[case] ch
     if change == "environment" {
         command.env("OVER_UNAPPLY_REGRESSION", "changed");
     }
-    if change == "clean" {
+    if removed {
         command.assert().success();
         assert!(!target.is_symlink());
     } else {
@@ -439,7 +447,7 @@ fn sync_protects_new_nested_checkout_leaves_without_hiding_neighbors(#[case] gen
     if !generated {
         fs::write(fixture.source.join("app/over.yaml"), "mode: checkout\n").unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let host = git2::Repository::init(&fixture.target).unwrap();
     fixture.apply();
     let exclude = host.commondir().join("info/exclude");
@@ -454,7 +462,7 @@ fn sync_protects_new_nested_checkout_leaves_without_hiding_neighbors(#[case] gen
         "new\n",
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .sync()
         .args(["--pull-only", "--dry-run"])
@@ -475,7 +483,7 @@ fn sync_refuses_malformed_exclusions_before_publishing_new_checkout_content() {
     let host = git2::Repository::init(&fixture.target).unwrap();
     fixture.apply();
     fs::write(fixture.source.join("app/new.jinja"), "new\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fs::write(
         host.commondir().join("info/exclude"),
         "# >>> over: exclude:app >>>\n",
@@ -493,7 +501,7 @@ fn partially_conflicting_sync_keeps_both_new_and_retained_checkout_leaves_protec
     fs::write(fixture.target.join("config"), "local conflict\n").unwrap();
     fs::write(fixture.source.join("app/config.jinja"), "source conflict\n").unwrap();
     fs::write(fixture.source.join("app/new.jinja"), "new\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.sync().arg("--pull-only").assert().failure();
     assert_eq!(
         fs::read(fixture.target.join("config")).unwrap(),
@@ -511,7 +519,7 @@ fn partially_conflicting_sync_keeps_both_new_and_retained_checkout_leaves_protec
 fn reapply_keeps_unsynchronized_historical_checkout_leaves_excluded(#[case] local_edit: bool) {
     let fixture = Fixture::new(true);
     fs::write(fixture.source.join("app/over.yaml"), "mode: checkout\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let host = git2::Repository::init(&fixture.target).unwrap();
     fixture.apply();
     assert!(host.is_path_ignored(Path::new("plain")).unwrap());
@@ -519,7 +527,7 @@ fn reapply_keeps_unsynchronized_historical_checkout_leaves_excluded(#[case] loca
         fs::write(fixture.target.join("plain"), "local\n").unwrap();
     }
     fs::remove_file(fixture.source.join("app/plain")).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     assert!(fixture.target.join("plain").exists());
     assert!(host.is_path_ignored(Path::new("plain")).unwrap());
@@ -544,7 +552,7 @@ fn checkout_sync_refuses_read_only_leaves_before_other_updates(
         fs::write(fixture.source.join("app/over.yaml"), "mode: checkout\n").unwrap();
     }
     fs::write(fixture.source.join("app/aaa"), "before\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     fs::set_permissions(
         fixture.target.join("plain"),
@@ -557,7 +565,7 @@ fn checkout_sync_refuses_read_only_leaves_before_other_updates(
     } else {
         fs::write(fixture.source.join("app/plain"), "changed\n").unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.sync().arg("--pull-only").assert().failure();
     assert_eq!(
         fs::read(fixture.target.join("plain")).unwrap(),
@@ -577,7 +585,7 @@ fn checkout_sync_retains_private_access_when_a_file_becomes_executable(#[case] g
     if !generated {
         fs::write(fixture.source.join("app/over.yaml"), "mode: checkout\n").unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     fs::set_permissions(
         fixture.target.join("plain"),
@@ -589,7 +597,7 @@ fn checkout_sync_retains_private_access_when_a_file_becomes_executable(#[case] g
         fs::Permissions::from_mode(0o755),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.sync().arg("--pull-only").assert().success();
     assert_eq!(
         fs::metadata(fixture.target.join("plain"))
@@ -617,7 +625,7 @@ fn checkout_sync_preserves_native_metadata_without_editing_other_hard_links(
     if !generated {
         fs::write(fixture.source.join("app/over.yaml"), "mode: checkout\n").unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let target = fixture.target.join("plain");
     xattr::set(&target, "user.over-regression", b"retained").unwrap();
@@ -627,7 +635,7 @@ fn checkout_sync_preserves_native_metadata_without_editing_other_hard_links(
         fs::hard_link(&target, &neighbor).unwrap();
     }
     fs::write(fixture.source.join("app/plain"), "changed\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.sync().arg("--pull-only").assert().success();
     assert_eq!(
         xattr::get(&target, "user.over-regression")
@@ -740,7 +748,7 @@ impl Fixture {
             .set_bool("maintenance.auto", false)
             .unwrap();
         repo.config().unwrap().set_i32("gc.auto", 0).unwrap();
-        commit_all(&repo);
+        common::commit_all(&repo, "source");
         Self {
             temp,
             source,
@@ -1038,169 +1046,64 @@ fn key_rotation_refuses_to_strand_protected_snapshot_bases_before_publishing_any
     assert_eq!(fixture.snapshot(), snapshot);
 }
 
-fn legacy_snapshot(fixture: &Fixture) -> git2::Oid {
+/// Rewrite the current snapshot tip without its manifest, updating every pointer to it.
+fn snapshot_without_manifest(fixture: &Fixture) -> git2::Oid {
     let repo = fixture.repo();
-    let name = repo
+    let mut reference = repo
         .references_glob("refs/over/generated/*")
         .unwrap()
         .next()
         .unwrap()
-        .unwrap()
-        .name()
-        .unwrap()
-        .to_owned();
-    legacy_snapshot_ref(fixture, &name)
-}
-
-fn legacy_snapshot_ref(fixture: &Fixture, reference: &str) -> git2::Oid {
-    fn rewrite(
-        repo: &git2::Repository,
-        id: git2::Oid,
-        key: Option<&over::crypt::format::RepositoryKey>,
-        replacements: &mut Vec<(git2::Oid, git2::Oid)>,
-    ) -> git2::Oid {
-        if let Some((_, new)) = replacements.iter().find(|(old, _)| *old == id) {
-            return *new;
-        }
-        let commit = repo.find_commit(id).unwrap();
-        let parents = commit
-            .parent_ids()
-            .map(|id| rewrite(repo, id, key, replacements))
-            .collect::<Vec<_>>();
-        let tree = commit.tree().unwrap();
-        let mut builder = git2::build::TreeUpdateBuilder::new();
-        for leaf in tree.iter() {
-            let blob = repo.find_blob(leaf.id()).unwrap();
-            if over::crypt::format::recognized(blob.content()) {
-                let plaintext = key.unwrap().decrypt(blob.content(), 0).unwrap();
-                builder.upsert(
-                    leaf.name().unwrap(),
-                    repo.blob(&plaintext).unwrap(),
-                    git2::FileMode::Blob,
-                );
-            }
-        }
-        let tree = repo
-            .find_tree(builder.create_updated(repo, &tree).unwrap())
-            .unwrap();
-        let parents = parents
-            .iter()
-            .map(|id| repo.find_commit(*id).unwrap())
-            .collect::<Vec<_>>();
-        let new = repo
-            .commit(
-                None,
-                &commit.author(),
-                &commit.committer(),
-                commit.summary().unwrap().unwrap(),
-                &tree,
-                &parents.iter().collect::<Vec<_>>(),
-            )
-            .unwrap();
-        replacements.push((id, new));
-        new
-    }
-    let repo = fixture.repo();
-    let key = over::crypt::access::local_key(&repo).ok();
-    let old = repo.refname_to_id(reference).unwrap();
-    let mut replacements = Vec::new();
-    let new = rewrite(&repo, old, key.as_ref(), &mut replacements);
-    repo.reference(reference, new, true, "legacy fixture")
         .unwrap();
+    let old = repo.find_commit(reference.target().unwrap()).unwrap();
+    let parents: Vec<_> = old.parents().collect();
+    let new = repo
+        .commit(
+            None,
+            &old.author(),
+            &old.committer(),
+            old.summary().unwrap().unwrap(),
+            &old.tree().unwrap(),
+            &parents.iter().collect::<Vec<_>>(),
+        )
+        .unwrap();
+    reference.set_target(new, "manifest-less fixture").unwrap();
     let state = fixture.temp.path().join("state/over/virtual_checkout.toml");
-    let mut text = fs::read_to_string(&state).unwrap();
-    for (old, new) in replacements {
-        text = text.replace(&old.to_string(), &new.to_string());
-    }
-    fs::write(state, text).unwrap();
+    let text = fs::read_to_string(&state).unwrap();
+    fs::write(state, text.replace(&old.id().to_string(), &new.to_string())).unwrap();
     new
 }
 
 #[rstest]
-#[case("loose")]
-#[case("packed")]
-#[case("alternate")]
-fn legacy_migration_rewrites_history_but_does_not_claim_unreachable_plaintext_was_erased(
-    #[case] storage: &str,
+#[case::associated(false, "has no provenance manifest")]
+#[case::orphaned(true, "orphan generated snapshot")]
+fn a_snapshot_without_provenance_blocks_lock_and_keeps_the_key(
+    #[case] orphaned: bool,
+    #[case] diagnostic: &str,
 ) {
     let fixture = Fixture::new(true);
     fixture.protect();
     fixture.apply();
-    let legacy = legacy_snapshot(&fixture);
-    if storage == "packed" {
-        fixture.git(&["repack", "-ad"]);
-    } else if storage == "alternate" {
-        let alternate =
-            git2::Repository::init_bare(fixture.temp.path().join("alternate.git")).unwrap();
-        let repo = fixture.repo();
-        let odb = repo.odb().unwrap();
-        odb.foreach(&mut |id: &git2::Oid| {
-            let object = odb.read(*id).unwrap();
-            if object.kind() == git2::ObjectType::Blob
-                && object
-                    .data()
-                    .windows(b"sentinel".len())
-                    .any(|bytes| bytes == b"sentinel")
-            {
-                alternate.blob(object.data()).unwrap();
-            }
-            true
-        })
-        .unwrap();
-        fs::write(
-            fixture.source.join(".git/objects/info/alternates"),
-            format!("{}\n", alternate.path().join("objects").display()),
-        )
-        .unwrap();
+    let snapshot = snapshot_without_manifest(&fixture);
+    if orphaned {
+        fs::remove_file(fixture.temp.path().join("state/over/virtual_checkout.toml")).unwrap();
+        fixture
+            .repo()
+            .references_glob("refs/over/generated/*")
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .delete()
+            .unwrap();
     }
-    let key = fs::read(fixture.source.join(".git/over-crypt/key")).unwrap();
     fixture
         .command("lock")
         .assert()
         .failure()
-        .stderr(contains("known protected plaintext Git objects remain"));
-    assert_ne!(fixture.snapshot(), legacy);
-    assert_eq!(
-        fs::read(fixture.source.join(".git/over-crypt/key")).unwrap(),
-        key
-    );
-    let migrated = fixture.snapshot();
-    fixture
-        .command("unlock")
-        .assert()
-        .failure()
-        .stderr(contains("known protected plaintext Git objects remain"));
-    assert_eq!(
-        fixture.snapshot(),
-        migrated,
-        "migration must be idempotent while cleanup is pending"
-    );
-    fixture
-        .command("crypt")
-        .arg("list")
-        .assert()
-        .success()
-        .stdout(contains("known protected plaintext Git objects remain"));
-    // Only this isolated fixture deliberately expires Git recovery data to verify actual erasure.
-    fixture.git(&["reflog", "expire", "--expire=now", "--all"]);
-    fixture.git(&["gc", "--prune=now"]);
-    if storage == "alternate" {
-        fixture
-            .command("lock")
-            .assert()
-            .failure()
-            .stderr(contains("known protected plaintext Git objects remain"));
-        fs::remove_file(fixture.source.join(".git/objects/info/alternates")).unwrap();
-    }
-    fixture.command("lock").assert().success();
-    fixture
-        .command("unlock")
-        .arg("--identity")
-        .arg(fixture.temp.path().join("identity.age"))
-        .assert()
-        .success();
-    fixture.sync().assert().success();
-    fixture.assert_no_protected_plaintext();
+        .stderr(contains(diagnostic));
+    assert!(fixture.repo().find_commit(snapshot).is_ok());
+    assert!(fixture.source.join(".git/over-crypt/key").exists());
 }
 
 #[test]
@@ -1282,512 +1185,6 @@ fn failed_protected_reverse_patches_do_not_publish_plaintext_or_overwrite_source
     assert_eq!(fs::read(fixture.source.join(".git/index")).unwrap(), index);
     assert_eq!(fixture.snapshot(), snapshot);
     assert_eq!(fs::read_to_string(target).unwrap(), edited);
-    fixture.assert_no_protected_plaintext();
-}
-
-#[rstest]
-#[case(false, false, false)]
-#[case(true, false, false)]
-#[case(false, true, false)]
-#[case(true, true, false)]
-#[case(true, true, true)]
-fn interrupted_snapshot_migration_recovers_both_ref_and_state_publication(
-    #[case] ref_published: bool,
-    #[case] state_published: bool,
-    #[case] cleanup_locked: bool,
-) {
-    let fixture = Fixture::new(true);
-    fixture.protect();
-    fixture.apply();
-    let old = legacy_snapshot(&fixture);
-    let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
-    let old_text = fs::read_to_string(&state_path).unwrap();
-    let old_state: toml::Value = toml::from_str(&old_text).unwrap();
-    fixture.command("lock").assert().failure();
-    let new = fixture.snapshot();
-    let new_text = fs::read_to_string(&state_path).unwrap();
-    let new_state: toml::Value = toml::from_str(&new_text).unwrap();
-    let repo = fixture.repo();
-    let reference = repo
-        .references_glob("refs/over/generated/*")
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .name()
-        .unwrap()
-        .to_owned();
-    let ledger_path = fixture
-        .source
-        .join(".git/over-crypt/generated-snapshots.json");
-    let mut ledger: serde_json::Value =
-        serde_json::from_slice(&fs::read(&ledger_path).unwrap()).unwrap();
-    let mut refs = serde_json::Map::new();
-    refs.insert(
-        reference.clone(),
-        serde_json::json!([old.to_string(), new.to_string()]),
-    );
-    let retained = format!(
-        "refs/over/generated-retained/{}/{old}",
-        reference.strip_prefix("refs/over/generated/").unwrap()
-    );
-    let retained_lock = repo.path().join(format!("{retained}.lock"));
-    if cleanup_locked {
-        repo.reference(&retained, new, true, "retained ref awaiting cleanup")
-            .unwrap();
-        refs.insert(
-            retained.clone(),
-            serde_json::json!([old.to_string(), new.to_string()]),
-        );
-        fs::write(&retained_lock, b"cleanup is temporarily blocked").unwrap();
-    }
-    let records: serde_json::Map<String, serde_json::Value> = old_state["state"]["checkouts"]
-        .as_table()
-        .unwrap()
-        .iter()
-        .map(|(name, old)| {
-            (
-                name.clone(),
-                serde_json::json!([old, new_state["state"]["checkouts"][name].clone()]),
-            )
-        })
-        .collect();
-    ledger["pending"] = serde_json::json!({
-        "administrative": fs::canonicalize(repo.commondir()).unwrap(),
-        "refs": refs,
-        "records": records,
-        "replacements": [new.to_string()],
-    });
-    fs::write(&ledger_path, serde_json::to_vec(&ledger).unwrap()).unwrap();
-    repo.reference(
-        &format!("refs/over/crypt-migration/{new}"),
-        new,
-        true,
-        "migration recovery fixture",
-    )
-    .unwrap();
-    if !ref_published {
-        repo.reference(&reference, old, true, "interrupted migration")
-            .unwrap();
-    }
-    if !state_published {
-        fs::write(&state_path, old_text).unwrap();
-    }
-    let before_ref = fixture.snapshot();
-    let before_state = fs::read(&state_path).unwrap();
-    for verb in ["sync", "commit", "unapply"] {
-        let mut command = match verb {
-            "sync" => fixture.sync(),
-            "commit" => fixture.commit_overlay(),
-            _ => {
-                let mut command = fixture.command(verb);
-                command.args(["app", "--target"]).arg(&fixture.target);
-                command
-            }
-        };
-        command
-            .assert()
-            .failure()
-            .stderr(contains("generated snapshot migration interrupted"));
-        assert_eq!(fixture.snapshot(), before_ref);
-        assert_eq!(fs::read(&state_path).unwrap(), before_state);
-    }
-    let recovered = fixture.command("crypt").arg("recover").assert().failure();
-    if !cleanup_locked {
-        recovered.stderr(contains("known protected plaintext Git objects remain"));
-    }
-    assert_eq!(fixture.snapshot(), new);
-    assert_eq!(fs::read_to_string(&state_path).unwrap(), new_text);
-    let ledger: serde_json::Value =
-        serde_json::from_slice(&fs::read(ledger_path).unwrap()).unwrap();
-    assert!(ledger["pending"].is_null());
-    if cleanup_locked {
-        assert!(
-            repo.find_reference(&retained).is_ok(),
-            "unfinished cleanup must not invalidate a pending intent"
-        );
-        fs::remove_file(retained_lock).unwrap();
-        fixture
-            .command("unlock")
-            .assert()
-            .failure()
-            .stderr(contains("known protected plaintext Git objects remain"));
-        assert!(repo.find_reference(&retained).is_err());
-    }
-    assert!(
-        repo.find_reference(&format!("refs/over/crypt-migration/{new}"))
-            .is_err()
-    );
-}
-
-#[rstest]
-#[case(false)]
-#[case(true)]
-fn a_renamed_public_template_cannot_declassify_older_protected_renderings(
-    #[case] lost_source_ancestry: bool,
-) {
-    let fixture = Fixture::new(true);
-    fixture.protect();
-    fixture.apply();
-    let original = fs::read(fixture.target.join("config")).unwrap();
-    let exposed = git2::Oid::hash_object(git2::ObjectType::Blob, &original).unwrap();
-    fs::remove_file(fixture.source.join("app/config.jinja")).unwrap();
-    fs::write(
-        fixture.source.join("app/config.tmpl"),
-        "host={{ data.hostname }}\npublic=output\n",
-    )
-    .unwrap();
-    let descriptor = fixture.source.join("app/over.yaml");
-    fs::write(
-        &descriptor,
-        fs::read_to_string(&descriptor)
-            .unwrap()
-            .replace("**/*.jinja", "**/*.tmpl"),
-    )
-    .unwrap();
-    if lost_source_ancestry {
-        fixture
-            .command("crypt")
-            .current_dir(&fixture.source)
-            .args(["remove", "app/plain", "--yes"])
-            .assert()
-            .success();
-        fs::write(fixture.source.join("app/plain"), "a new public sibling\n").unwrap();
-    }
-    fixture.git(&["add", "--all"]);
-    if lost_source_ancestry {
-        let repo = fixture.repo();
-        let tree = repo
-            .find_tree(repo.index().unwrap().write_tree().unwrap())
-            .unwrap();
-        let signature = git2::Signature::now("Test", "test@example.invalid").unwrap();
-        let orphan = repo
-            .commit(
-                None,
-                &signature,
-                &signature,
-                "replacement source history",
-                &tree,
-                &[],
-            )
-            .unwrap();
-        let mut head = repo.head().unwrap();
-        head.set_target(orphan, "simulate replaced source ancestry")
-            .unwrap();
-    } else {
-        fixture.git(&[
-            "commit",
-            "-qm",
-            "replace the protected template with a public source",
-        ]);
-    }
-    fixture.sync().assert().success();
-    let legacy = legacy_snapshot(&fixture);
-    fixture
-        .command("lock")
-        .assert()
-        .failure()
-        .stderr(contains("known protected plaintext Git objects remain"));
-    assert_ne!(fixture.snapshot(), legacy);
-    assert!(fixture.source.join(".git/over-crypt/key").exists());
-    let repo = fixture.repo();
-    let tip = repo.find_commit(fixture.snapshot()).unwrap();
-    let blob = repo
-        .find_blob(
-            tip.tree()
-                .unwrap()
-                .get_path(Path::new("config"))
-                .unwrap()
-                .id(),
-        )
-        .unwrap();
-    assert!(
-        over::crypt::format::recognized(blob.content()),
-        "unknown historical renderings must be conservatively protected"
-    );
-    let ledger: serde_json::Value = serde_json::from_slice(
-        &fs::read(
-            fixture
-                .source
-                .join(".git/over-crypt/generated-snapshots.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(
-        ledger["leaked"]
-            .as_array()
-            .unwrap()
-            .contains(&exposed.to_string().into())
-    );
-}
-
-#[test]
-fn legacy_snapshot_migration_uses_each_linked_worktrees_own_source_root() {
-    let fixture = Fixture::new(true);
-    fixture.protect();
-    fixture.apply();
-    legacy_snapshot(&fixture);
-    let linked = fixture.temp.path().join("linked");
-    fixture.git(&["worktree", "add", "-qb", "linked", linked.to_str().unwrap()]);
-    let descriptor = linked.join("app/over.yaml");
-    fs::write(
-        &descriptor,
-        fs::read_to_string(&descriptor)
-            .unwrap()
-            .replace("hostname: first", "hostname: linked"),
-    )
-    .unwrap();
-    let output = common::git_command()
-        .current_dir(&linked)
-        .args(["commit", "-qam", "linked rendering context"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let target = fixture.temp.path().join("linked-target");
-    fixture
-        .command_at(&linked, "apply")
-        .args(["app", "--no-prompt", "--target"])
-        .arg(&target)
-        .assert()
-        .success();
-    let repo = fixture.repo();
-    let references = repo
-        .references_glob("refs/over/generated/*")
-        .unwrap()
-        .map(|reference| reference.unwrap().name().unwrap().to_owned())
-        .collect::<Vec<_>>();
-    assert_eq!(references.len(), 2);
-    for reference in &references {
-        legacy_snapshot_ref(&fixture, reference);
-    }
-    fixture
-        .command("lock")
-        .assert()
-        .failure()
-        .stderr(contains("known protected plaintext Git objects remain"));
-    fixture.git(&["reflog", "expire", "--expire=now", "--all"]);
-    fixture.git(&["gc", "--prune=now"]);
-    fixture.command_at(&linked, "lock").assert().success();
-    fixture
-        .command_at(&linked, "unlock")
-        .arg("--identity")
-        .arg(fixture.temp.path().join("identity.age"))
-        .assert()
-        .success();
-    fixture.sync().assert().success();
-    fixture
-        .command_at(&linked, "sync")
-        .args(["app", "--no-prompt", "--target"])
-        .arg(&target)
-        .assert()
-        .success();
-    assert!(
-        fs::read_to_string(target.join("config"))
-            .unwrap()
-            .contains("host=linked")
-    );
-    fixture.assert_no_protected_plaintext();
-}
-
-#[cfg(unix)]
-#[test]
-fn legacy_snapshot_provenance_resolves_logical_source_aliases() {
-    let mut fixture = Fixture::new(true);
-    let alias = fixture.temp.path().join("source-alias");
-    std::os::unix::fs::symlink(&fixture.source, &alias).unwrap();
-    fixture.source = alias;
-    fixture.protect();
-    fixture.apply();
-    legacy_snapshot(&fixture);
-    fixture
-        .command("lock")
-        .assert()
-        .failure()
-        .stderr(contains("known protected plaintext Git objects remain"));
-}
-
-#[test]
-fn unencrypted_legacy_snapshots_support_no_op_ordinary_and_reverse_commits_without_a_key() {
-    let fixture = Fixture::new(true);
-    fixture.apply();
-    legacy_snapshot(&fixture);
-    fixture
-        .commit_overlay()
-        .assert()
-        .success()
-        .stdout(contains("nothing to commit"));
-    fs::write(fixture.target.join("plain"), "ordinary sibling edit\n").unwrap();
-    fixture.stage("plain");
-    fixture
-        .commit()
-        .arg(fixture.target.join("plain"))
-        .assert()
-        .success();
-    legacy_snapshot(&fixture);
-    let target = fixture.target.join("config");
-    fs::write(
-        &target,
-        fs::read_to_string(&target)
-            .unwrap()
-            .replace("first=base", "first=edited"),
-    )
-    .unwrap();
-    fixture.commit().arg(&target).assert().success();
-    assert!(
-        fs::read_to_string(fixture.source.join("app/config.jinja"))
-            .unwrap()
-            .contains("first=edited")
-    );
-    assert!(!fixture.source.join(".over/crypt/access.json").exists());
-    assert!(!fixture.source.join(".git/over-crypt/key").exists());
-}
-
-#[test]
-fn interrupted_unencrypted_legacy_sync_finishes_without_enabling_encryption() {
-    let fixture = Fixture::new(true);
-    fixture.apply();
-    let source = fixture.source.join("app/config.jinja");
-    fs::write(
-        &source,
-        fs::read_to_string(&source)
-            .unwrap()
-            .replace("last=base", "last=upstream"),
-    )
-    .unwrap();
-    commit_all(&fixture.repo());
-    fixture.sync().assert().success();
-    let pending = legacy_snapshot(&fixture);
-    let repo = fixture.repo();
-    let base = repo.find_commit(pending).unwrap().parent_id(0).unwrap();
-    let path = fixture.temp.path().join("state/over/virtual_checkout.toml");
-    let mut metadata: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    let generated = metadata["state"]["checkouts"]
-        .as_table_mut()
-        .unwrap()
-        .iter_mut()
-        .next()
-        .unwrap()
-        .1["generated"]
-        .as_table_mut()
-        .unwrap();
-    generated.insert("base".into(), base.to_string().into());
-    generated.insert("pending".into(), pending.to_string().into());
-    fs::write(path, toml::to_string(&metadata).unwrap()).unwrap();
-    repo.references_glob("refs/over/generated/*")
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .set_target(base, "interrupted legacy pending sync")
-        .unwrap();
-    fixture.sync().assert().success();
-    assert_eq!(fixture.snapshot(), pending);
-    fixture.sync().assert().success();
-    assert!(
-        fs::read_to_string(fixture.target.join("config"))
-            .unwrap()
-            .contains("last=upstream")
-    );
-    assert!(!fixture.source.join(".over/crypt/access.json").exists());
-}
-
-#[test]
-fn an_orphan_legacy_snapshot_blocks_lifecycle_without_guessing_its_protection() {
-    let fixture = Fixture::new(true);
-    fixture.protect();
-    fixture.apply();
-    let legacy = legacy_snapshot(&fixture);
-    fs::remove_file(fixture.temp.path().join("state/over/virtual_checkout.toml")).unwrap();
-    fixture
-        .command("lock")
-        .assert()
-        .failure()
-        .stderr(contains("orphan legacy generated snapshot"));
-    assert_eq!(fixture.snapshot(), legacy);
-    assert!(fixture.source.join(".git/over-crypt/key").exists());
-    fixture
-        .command("crypt")
-        .arg("list")
-        .assert()
-        .success()
-        .stdout(contains(
-            "legacy generated snapshots need provenance migration",
-        ));
-}
-
-#[test]
-fn an_unreferenced_legacy_snapshot_left_by_failed_publication_is_still_diagnosed() {
-    let fixture = Fixture::new(true);
-    fixture.protect();
-    fixture.apply();
-    let legacy = legacy_snapshot(&fixture);
-    fs::remove_file(fixture.temp.path().join("state/over/virtual_checkout.toml")).unwrap();
-    let repo = fixture.repo();
-    repo.references_glob("refs/over/generated/*")
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .delete()
-        .unwrap();
-    assert!(repo.find_commit(legacy).is_ok());
-    fixture
-        .command("lock")
-        .assert()
-        .failure()
-        .stderr(contains("orphan legacy generated snapshot").and(contains("object database")));
-    assert!(fixture.source.join(".git/over-crypt/key").exists());
-}
-
-#[test]
-fn legacy_migration_preserves_reverse_snapshot_parentage_and_source_history() {
-    let fixture = Fixture::new(true);
-    fixture.protect();
-    fixture.apply();
-    let target = fixture.target.join("config");
-    fs::write(
-        &target,
-        fs::read_to_string(&target)
-            .unwrap()
-            .replace("last=base", "last=protected-reverse-sentinel"),
-    )
-    .unwrap();
-    fixture.commit_overlay().assert().success();
-    let head = fixture.repo().head().unwrap().target();
-    let legacy = legacy_snapshot(&fixture);
-    assert_eq!(
-        fixture.repo().find_commit(legacy).unwrap().parent_count(),
-        2
-    );
-    fixture
-        .command("lock")
-        .assert()
-        .failure()
-        .stderr(contains("known protected plaintext Git objects remain"));
-    assert_eq!(
-        fixture
-            .repo()
-            .find_commit(fixture.snapshot())
-            .unwrap()
-            .parent_count(),
-        2
-    );
-    assert_eq!(fixture.repo().head().unwrap().target(), head);
-    fixture.git(&["reflog", "expire", "--expire=now", "--all"]);
-    fixture.git(&["gc", "--prune=now"]);
-    fixture.command("lock").assert().success();
-    fixture
-        .command("unlock")
-        .arg("--identity")
-        .arg(fixture.temp.path().join("identity.age"))
-        .assert()
-        .success();
-    fixture.sync().assert().success();
     fixture.assert_no_protected_plaintext();
 }
 
@@ -1926,26 +1323,6 @@ fn ciphertext_authentication_failure_never_replaces_local_rendered_content() {
     assert_eq!(fs::read(fixture.target.join("config")).unwrap(), target);
     assert_eq!(fs::read_to_string(state_path).unwrap(), state);
     fixture.assert_no_protected_plaintext();
-}
-
-fn commit_all(repo: &git2::Repository) {
-    let mut index = repo.index().unwrap();
-    index
-        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
-    repo.commit(
-        Some("HEAD"),
-        &signature,
-        &signature,
-        "source",
-        &tree,
-        &parent.iter().collect::<Vec<_>>(),
-    )
-    .unwrap();
 }
 
 #[test]
@@ -2088,7 +1465,7 @@ fn committed_disjoint_source_changes_are_preserved_by_reverse_patches() {
             .replace("last=base", "last=upstream"),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fs::write(
         fixture.target.join("config"),
         "host=first\nfirst=edited\nmiddle=stable\nlast=base",
@@ -2114,7 +1491,7 @@ fn overlapping_source_changes_are_never_overwritten(#[case] layer: &str) {
     )
     .unwrap();
     if layer == "HEAD" {
-        commit_all(&fixture.repo());
+        common::commit_all(&fixture.repo(), "source");
     }
     if layer == "index" {
         let repo = fixture.repo();
@@ -2151,7 +1528,7 @@ fn successful_and_conflicting_templates_are_reported_independently() {
         "name={{ data.hostname }}\nvalue=old\n",
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let good = "host=first\nfirst=edited\nmiddle=stable\nlast=base";
     let bad = "name=untranslatable\nvalue=old\n";
@@ -2207,7 +1584,7 @@ fn reverse_patches_follow_directory_mappings_for_both_operand_namespaces(
     let descriptor = fixture.source.join("app/over.yaml");
     let config = fs::read_to_string(&descriptor).unwrap() + "  - {path: sub, target: '~/mapped'}\n";
     fs::write(descriptor, config).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let target = fixture.target.join("mapped/config");
     let source = fixture.source.join("app/sub/config.jinja");
@@ -2343,7 +1720,7 @@ fn ambiguous_or_structurally_transformed_output_requires_manual_source_edits(
     let fixture = Fixture::new(true);
     let source = fixture.source.join("app/config.jinja");
     fs::write(&source, template).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     fs::write(fixture.target.join("config"), edited).unwrap();
     fixture
@@ -2369,7 +1746,7 @@ fn extension_stripping_without_rendering_propagates_literal_jinja_bytes_as_text(
             .replace("template: true", "template: false"),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let edited = "host={{ another.expression }}\nfirst=edited\n";
     fs::write(fixture.target.join("config"), edited).unwrap();
@@ -2606,7 +1983,7 @@ fn checkout_templates_store_complete_snapshots_and_merge_disjoint_local_edits() 
             .unwrap()
             .contains("last=base")
     );
-    commit_all(&repo);
+    common::commit_all(&repo, "source");
     let head_after_commit = repo.head().unwrap().target();
     let index_after_commit = fs::read(repo.path().join("index")).unwrap();
     let local = fs::read_to_string(fixture.target.join("config"))
@@ -2680,7 +2057,7 @@ fn overlapping_checkout_edits_remain_conflicted_after_the_desired_ref_advances(
         fixture.git(&["add", "app/config.jinja"]);
         fixture.git(&["commit", "-qm", "update protected source"]);
     } else {
-        commit_all(&fixture.repo());
+        common::commit_all(&fixture.repo(), "source");
     }
     let destination = fixture.target.join("config");
     let local = fs::read_to_string(&destination)
@@ -2783,7 +2160,7 @@ fn reporting_and_previews_do_not_write_generated_objects_or_state(#[case] protec
         fixture.git(&["add", "app/config.jinja"]);
         fixture.git(&["commit", "-qm", "update protected source"]);
     } else {
-        commit_all(&repo);
+        common::commit_all(&repo, "source");
     }
     let after_commit = count();
     assert!(after_commit > before);
@@ -2847,7 +2224,7 @@ fn retained_virtual_checkouts_keep_host_exclusions(#[case] generated: bool, #[ca
     let host = git2::Repository::init(fixture.temp.path()).unwrap();
     if !generated {
         fs::write(fixture.source.join("app/over.yaml"), "mode: checkout\n").unwrap();
-        commit_all(&fixture.repo());
+        common::commit_all(&fixture.repo(), "source");
     }
     fixture.apply();
     let name = if generated { "config" } else { "config.jinja" };
@@ -2901,7 +2278,7 @@ fn binary_conflicts_preserve_the_local_file_and_template_source() {
         .unwrap()
         .replace("first=base", "first=upstream");
     fs::write(&source, &updated).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.sync().assert().failure();
     assert_eq!(fs::read(destination).unwrap(), b"local\0private");
     assert_eq!(fs::read_to_string(source).unwrap(), updated);
@@ -3006,7 +2383,7 @@ fn a_source_template_deletion_preserves_local_edits_until_explicit_restore() {
     let local = "keep my local generated edit\n";
     fs::write(&destination, local).unwrap();
     fs::remove_file(fixture.source.join("app/config.jinja")).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.sync().assert().failure();
     let snapshot = fixture.snapshot();
     for _ in 0..2 {
@@ -3077,7 +2454,7 @@ fn a_locked_generated_ref_preserves_the_sync_journal_until_publication_can_recov
             .replace("last=base", "last=upstream"),
     )
     .unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "source");
     fixture
         .sync()
         .assert()
@@ -3135,7 +2512,7 @@ fn an_interrupted_ref_publication_does_not_apply_a_local_merge_twice() {
             .replace("last=base", "last=upstream"),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.sync().assert().success();
     let second = fixture.snapshot();
     let merged = fs::read(&destination).unwrap();
@@ -3187,7 +2564,7 @@ fn enabling_templates_migrates_an_existing_source_based_checkout_without_changin
     let descriptor = fixture.source.join("app/over.yaml");
     let config = fs::read_to_string(&descriptor).unwrap();
     fs::write(&descriptor, "mode: checkout\ndata: {hostname: first}\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let original = fs::read(fixture.source.join("app/config.jinja")).unwrap();
     assert_eq!(
@@ -3195,7 +2572,7 @@ fn enabling_templates_migrates_an_existing_source_based_checkout_without_changin
         original
     );
     fs::write(descriptor, config).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.sync().assert().success();
     assert!(!fixture.target.join("config.jinja").exists());
     assert!(
@@ -3216,7 +2593,7 @@ fn enabling_templates_migrates_an_existing_source_based_checkout_without_changin
 fn rendered_destination_collisions_fail_before_materialization(#[case] checkout: bool) {
     let fixture = Fixture::new(checkout);
     fs::write(fixture.source.join("app/config"), "a different source\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("apply")
         .args(["app", "--no-prompt", "--target"])
@@ -3245,7 +2622,7 @@ fn force_cannot_render_over_a_tracked_source_file(#[case] checkout: bool) {
         .unwrap()
         .replace("strip_extension: true", "strip_extension: false");
     fs::write(descriptor, config).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let source = fixture.source.join("app/config.jinja");
     let original = fs::read(&source).unwrap();
     fixture
@@ -3367,7 +2744,7 @@ fn rendered_diff_can_inspect_another_dotfiles_repository_without_claiming_its_li
     let foreign = fixture.temp.path().join("other-dotfiles");
     let repo = git2::Repository::init(&foreign).unwrap();
     fs::write(foreign.join("config"), "foreign-dotfile-sentinel\n").unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "source");
     let target = fixture.target.join("config");
     fs::remove_file(&target).unwrap();
     let (location, referent) = match link {
@@ -3445,7 +2822,7 @@ fn sync_requires_an_initialized_deployment_for_both_checkout_backends(
     let fixture = Fixture::new(true);
     if !generated {
         fs::write(fixture.source.join("app/over.yaml"), "mode: checkout\n").unwrap();
-        commit_all(&fixture.repo());
+        common::commit_all(&fixture.repo(), "source");
     }
     if lifecycle != "never" {
         fixture.apply();
@@ -3556,7 +2933,7 @@ fn rendered_checkout_leaves_cannot_overlap_independently_mapped_targets(#[case] 
         fs::read_to_string(&descriptor).unwrap()
     );
     fs::write(descriptor, config).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("apply")
         .args(["app", "--no-prompt", "--target"])
@@ -3587,7 +2964,7 @@ fn disabling_rendering_restores_ordinary_source_ingestion_after_safe_resolution(
             .replace("**/*.jinja", "config"),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
     let initial: toml::Value = toml::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
@@ -3609,7 +2986,7 @@ fn disabling_rendering_restores_ordinary_source_ingestion_after_safe_resolution(
         .unwrap();
     }
     fs::write(descriptor, "mode: checkout\ndata: {hostname: first}\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     if conflicting {
         fixture.sync().assert().failure();
         fixture
@@ -4103,7 +3480,7 @@ fn restoring_generated_executables_preserves_snapshot_executable_bits() {
         fs::Permissions::from_mode(0o755),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     fs::write(fixture.target.join("config"), "local script edit").unwrap();
     fixture.restore("config", &[]);
@@ -4182,7 +3559,7 @@ fn generated_restore_prepares_only_safe_missing_parents_with_source_directory_po
         "nested generated output\n",
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     fs::remove_dir_all(fixture.target.join("nested")).unwrap();
     if ancestor == "existing" {

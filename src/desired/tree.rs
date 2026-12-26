@@ -7,6 +7,7 @@ use anyhow::{Context as _, Result};
 use walkdir::WalkDir;
 
 use crate::actions::git::config::ROOT_PATH;
+use crate::actions::sidecar::Sidecar;
 use crate::actions::{partial, symlink};
 use crate::exec;
 use crate::overlays::{
@@ -108,15 +109,11 @@ impl DesiredTree {
         })
     }
 
-    /// Compose explicit roots as one flat union, deduplicating shared dependencies.
-    pub fn build_many(ctx: &exec::Context, overlays: &[Overlay]) -> Result<Self> {
-        Self::build_roots(ctx, overlays, EntryPurpose::Deployment)
-    }
-
     pub(crate) fn build_apply(ctx: &exec::Context, overlays: &[Overlay]) -> Result<Self> {
         Self::build_roots(ctx, overlays, EntryPurpose::Apply)
     }
 
+    /// Compose explicit roots as one flat union, deduplicating shared dependencies.
     fn build_roots(
         ctx: &exec::Context,
         overlays: &[Overlay],
@@ -839,8 +836,7 @@ fn attach_rendered_checkouts(
             }
             transformed |= content.generated;
             if content.generated {
-                let properties =
-                    crate::overlays::rules::resolve_with_origins(overlay, logical, false);
+                let properties = crate::overlays::rules::resolve_with_origins(overlay, logical);
                 let access = ctx.target_fs.target(
                     properties.sudo,
                     ctx.no_prompt,
@@ -945,12 +941,7 @@ fn finalize_entries(
                 .with_extension(""),
             Provenance::Git { repo_key, .. } => PathBuf::from(repo_key),
         };
-        entry.access = crate::target_fs::Access::new(
-            ctx,
-            overlay.clone(),
-            &logical,
-            entry.kind() == super::EntryKind::Directory,
-        );
+        entry.access = crate::target_fs::Access::new(ctx, overlay.clone(), &logical);
         if entry.permissions.is_none() {
             // Existing mode baselines must not chmod scaffolds or source-link referents.
             entry.access.permissions.mode = None;
@@ -1037,8 +1028,7 @@ fn finalize_entries(
             for (source, destination) in &routing.boundaries {
                 // Lexically distinct aliases must not punch holes into indivisible units.
                 // Each mapped sibling retains its own privilege policy during validation.
-                let properties =
-                    crate::overlays::rules::resolve_with_origins(&overlay, source, false);
+                let properties = crate::overlays::rules::resolve_with_origins(&overlay, source);
                 let access = ctx.target_fs.target(
                     properties.sudo,
                     ctx.no_prompt,
@@ -1139,7 +1129,7 @@ fn validate_directory_link_policy(
     if !has_descendant_assignment {
         return Ok(());
     }
-    let baseline = crate::overlays::rules::resolve_with_origins(overlay, logical, true);
+    let baseline = crate::overlays::rules::resolve_with_origins(overlay, logical);
     let policy = ctx.repository.source_policy(overlay)?;
     let identity = |identity: &Option<crate::overlays::Identity>, group| -> Result<Option<u32>> {
         identity
@@ -1159,11 +1149,7 @@ fn validate_directory_link_policy(
             continue;
         }
         let relative = logical.join(child.path().strip_prefix(source)?);
-        let properties = crate::overlays::rules::resolve_with_origins(
-            overlay,
-            &relative,
-            child.file_type().is_dir(),
-        );
+        let properties = crate::overlays::rules::resolve_with_origins(overlay, &relative);
         // A directory link has one destination inode; enforcing child policy would touch source referents.
         anyhow::ensure!(
             properties.sudo == baseline.sudo
@@ -1244,7 +1230,7 @@ fn walk_overlay_tree(
     }
     // An absent mapped directory can be populated later by reverse add.
     if !walk_root.exists() {
-        if sidecar_config_path(&overlay.root, &start.to_string_lossy(), policy).is_file() {
+        if has_link_sidecar(&overlay.root, start, policy) {
             // A link sidecar materializes its logical name later; a directory here would conflict.
             return Ok(());
         }
@@ -1384,7 +1370,7 @@ fn walk_overlay_tree(
                 permissions: None,
             });
         } else {
-            let properties = crate::overlays::rules::resolve_with_origins(overlay, rel_path, false);
+            let properties = crate::overlays::rules::resolve_with_origins(overlay, rel_path);
             let rendered = if properties.template || properties.strip_extension {
                 anyhow::ensure!(
                     !encrypted && entry.file_type().is_file(),
@@ -1455,7 +1441,6 @@ fn subtree_has_transform(overlay: &Overlay, root: &Path) -> Result<bool> {
             let properties = crate::overlays::rules::resolve_with_origins(
                 overlay,
                 item.path().strip_prefix(&overlay.root)?,
-                false,
             );
             if properties.template || properties.strip_extension {
                 return Ok(true);
@@ -1499,18 +1484,17 @@ fn build_symlink_sidecars(
     inventory_only: bool,
 ) -> Result<()> {
     let symlinks = symlink::discover_symlinks_selected(&overlay.root, Some(policy))?;
-    for (name, config) in symlinks {
+    for Sidecar { name, path, config } in symlinks {
         let resolved = crate::overlays::mapping::resolve_path(&config.target, &overlay.root, ctx)?;
         let resolved_str = resolved.to_string_lossy();
         let is_dir = resolved.is_dir()
             || resolved_str.ends_with(std::path::MAIN_SEPARATOR_STR)
             || resolved_str.ends_with('/');
         let entry_target = routing.target_for(Path::new(&name));
-        let config_path = sidecar_config_path(&overlay.root, &name, policy);
 
         let provenance = Provenance::SymlinkSidecar {
             overlay: overlay.name.clone(),
-            config: config_path,
+            config: path,
             template: config.target.clone(),
             resolved: resolved.clone(),
         };
@@ -1545,6 +1529,13 @@ fn build_symlink_sidecars(
         });
     }
     Ok(())
+}
+
+fn has_link_sidecar(overlay_root: &Path, logical: &Path, policy: &SourcePolicy) -> bool {
+    ["toml", "yaml", "yml"].iter().any(|extension| {
+        let candidate = overlay_root.join(format!("{}.link.{extension}", logical.display()));
+        candidate.is_file() && !policy.is_ignored(&candidate, false)
+    })
 }
 
 fn checkout_intent(routing: &ResolvedMappings, logical: &Path) -> MaterializationIntent {
@@ -1582,22 +1573,6 @@ fn checkout_intent(routing: &ResolvedMappings, logical: &Path) -> Materializatio
     }
 }
 
-/// Reconstruct the sidecar file path for a symlink `stem`, since
-/// `discover_symlinks` only returns the stem and parsed config, not the
-/// originating file. Mirrors its own TOML > YAML > YML precedence.
-fn sidecar_config_path(overlay_root: &Path, stem: &str, policy: &SourcePolicy) -> PathBuf {
-    for ext in ["toml", "yaml", "yml"] {
-        let candidate = overlay_root.join(format!("{stem}.link.{ext}"));
-        if candidate.exists() && !policy.is_ignored(&candidate, false) {
-            return candidate;
-        }
-    }
-    // Shouldn't happen: `discover_symlinks` found this stem from one of
-    // these three files. Fall back to the canonical (TOML) form for a
-    // stable, if slightly inaccurate, diagnostic path.
-    overlay_root.join(format!("{stem}.link.toml"))
-}
-
 /// Resolve `.partial.{toml,yaml,yml}` sidecars into
 /// [`MaterializationIntent::PartialFile`] entries (#66): a managed block
 /// injected into `target` (rendered the same way a `.link.*` sidecar's
@@ -1616,9 +1591,8 @@ fn build_partial_sidecars(
     entries: &mut Vec<DesiredEntry>,
 ) -> Result<()> {
     let partials = partial::discover_partials_selected(&overlay.root, Some(policy))?;
-    for (name, config) in partials {
+    for Sidecar { name, path, config } in partials {
         let resolved = crate::overlays::mapping::resolve_path(&config.target, &overlay.root, ctx)?;
-        let config_path = partial_sidecar_config_path(&overlay.root, &name, policy);
         let marker = config.marker.unwrap_or_else(|| name.clone());
         // Resolve permissions against the sidecar's overlay-relative stem so
         // source rules keep matching even when rendering redirects the target
@@ -1630,7 +1604,7 @@ fn build_partial_sidecars(
             access: Default::default(),
             provenance: Provenance::PartialSidecar {
                 overlay: overlay.name.clone(),
-                config: config_path,
+                config: path,
             },
             intent: MaterializationIntent::PartialFile {
                 content: config.content,
@@ -1642,25 +1616,14 @@ fn build_partial_sidecars(
     Ok(())
 }
 
-/// Reconstruct the sidecar file path for a partial `stem`, mirroring
-/// [`sidecar_config_path`]'s own TOML > YAML > YML precedence.
-fn partial_sidecar_config_path(overlay_root: &Path, stem: &str, policy: &SourcePolicy) -> PathBuf {
-    for ext in ["toml", "yaml", "yml"] {
-        let candidate = overlay_root.join(format!("{stem}.partial.{ext}"));
-        if candidate.exists() && !policy.is_ignored(&candidate, false) {
-            return candidate;
-        }
-    }
-    overlay_root.join(format!("{stem}.partial.toml"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::actions::symlink::LinkType;
     use crate::exec::Context;
-    use crate::overlays::Repository;
+    use crate::overlays::{Overlay, Repository};
     use assert_fs::TempDir;
+    use assert_fs::fixture::ChildPath;
     use assert_fs::prelude::*;
     use rstest::rstest;
 
@@ -1692,6 +1655,30 @@ mod tests {
                 .contains("indivisible Git checkout")
         );
         assert!(!temp.path().join("home/base/new").exists());
+    }
+
+    /// An overlay named `ov` whose `over.toml` holds `config`.
+    fn configured(config: &str) -> (TempDir, Repository, ChildPath) {
+        let (td, repo) = repo_and_root();
+        let overlay_dir = td.child("ov");
+        overlay_dir.child("over.toml").write_str(config).unwrap();
+        (td, repo, overlay_dir)
+    }
+
+    /// Build the desired tree of `ov`, targeting the fixture root.
+    fn build(td: &TempDir, repo: &Repository) -> (Overlay, DesiredTree) {
+        let overlay = repo.get("ov").unwrap();
+        let context = ctx(td.path().to_path_buf(), repo.clone());
+        let tree = DesiredTree::build(&context, &overlay).unwrap();
+        (overlay, tree)
+    }
+
+    fn entry(tree: &DesiredTree, target: impl AsRef<Path>) -> &DesiredEntry {
+        let target = target.as_ref();
+        tree.entries()
+            .iter()
+            .find(|e| e.target == target)
+            .unwrap_or_else(|| panic!("no entry at {}", target.display()))
     }
 
     fn ctx(root: PathBuf, repo: Repository) -> exec::Ctx {
@@ -1760,17 +1747,8 @@ mod tests {
 
     #[rstest]
     fn empty_overlay_has_only_root_directory_entry() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (td, repo, _) = configured("target = \"~\"");
+        let (_, tree) = build(&td, &repo);
         assert_eq!(tree.len(), 1);
         let entry = &tree.entries()[0];
         assert_eq!(entry.target, td.path().to_path_buf());
@@ -1779,13 +1757,7 @@ mod tests {
 
     #[rstest]
     fn plain_files_and_nested_dirs_produce_expected_entries() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         overlay_dir.child("file.txt").write_str("content").unwrap();
         overlay_dir.child("sub").create_dir_all().unwrap();
         overlay_dir
@@ -1793,19 +1765,13 @@ mod tests {
             .write_str("nested")
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (overlay, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
         // root dir + file.txt + sub (dir) + sub/nested.txt
         assert_eq!(tree.len(), 4);
 
-        let file_entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("file.txt"))
-            .expect("file.txt entry present");
+        let file_entry = entry(&tree, root.join("file.txt"));
         match &file_entry.intent {
             MaterializationIntent::SymlinkFile { source, link_type } => {
                 assert_eq!(source, &overlay.root.join("file.txt"));
@@ -1814,18 +1780,10 @@ mod tests {
             other => panic!("unexpected intent: {other:?}"),
         }
 
-        let sub_entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("sub"))
-            .expect("sub dir entry present");
+        let sub_entry = entry(&tree, root.join("sub"));
         assert!(matches!(sub_entry.intent, MaterializationIntent::Directory));
 
-        let nested_entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("sub/nested.txt"))
-            .expect("sub/nested.txt entry present");
+        let nested_entry = entry(&tree, root.join("sub/nested.txt"));
         assert!(matches!(
             nested_entry.intent,
             MaterializationIntent::SymlinkFile { .. }
@@ -1834,19 +1792,11 @@ mod tests {
 
     #[rstest]
     fn excluded_files_are_absent() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"\nexclude = \"*.bak\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"\nexclude = \"*.bak\"");
         overlay_dir.child("file.txt").write_str("keep").unwrap();
         overlay_dir.child("file.bak").write_str("skip").unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
         assert!(
@@ -1864,29 +1814,18 @@ mod tests {
 
     #[rstest]
     fn a_directory_link_rule_produces_one_entry_without_children() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"\n[[rules]]\npath = 'mydir'\nmode = 'symlink-directory'")
-            .unwrap();
+        let (td, repo, overlay_dir) =
+            configured("target = \"~\"\n[[rules]]\npath = 'mydir'\nmode = 'symlink-directory'");
         overlay_dir.child("mydir").create_dir_all().unwrap();
         overlay_dir
             .child("mydir/inner.txt")
             .write_str("content")
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (overlay, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
-        let dir_entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("mydir"))
-            .expect("mydir entry present");
+        let dir_entry = entry(&tree, root.join("mydir"));
         match &dir_entry.intent {
             MaterializationIntent::SymlinkDirectory { source, link_type } => {
                 assert_eq!(source, &overlay.root.join("mydir"));
@@ -1903,70 +1842,20 @@ mod tests {
         );
     }
 
-    /// Explicit rules select whole-directory ownership, not individual child links.
-    #[rstest]
-    fn a_materialization_rule_produces_a_symlink_directory_entry() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"\n[[rules]]\npath = \"mydir\"\nmode = \"symlink-directory\"")
-            .unwrap();
-        overlay_dir.child("mydir").create_dir_all().unwrap();
-        overlay_dir
-            .child("mydir/inner.txt")
-            .write_str("content")
-            .unwrap();
-
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
-
-        let root = td.path().to_path_buf();
-        let dir_entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("mydir"))
-            .expect("mydir entry present");
-        assert!(matches!(
-            dir_entry.intent,
-            MaterializationIntent::SymlinkDirectory { .. }
-        ));
-        assert!(
-            !tree
-                .entries()
-                .iter()
-                .any(|e| e.target == root.join("mydir/inner.txt"))
-        );
-    }
-
     /// The baseline applies to every directory without a later rule override.
     #[rstest]
     fn the_mode_baseline_applies_to_every_directory_without_a_rule() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"\nmode = \"symlink-directory\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"\nmode = \"symlink-directory\"");
         overlay_dir.child("sub").create_dir_all().unwrap();
         overlay_dir
             .child("sub/inner.txt")
             .write_str("content")
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
-        let sub_entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("sub"))
-            .expect("sub entry present");
+        let sub_entry = entry(&tree, root.join("sub"));
         assert!(matches!(
             sub_entry.intent,
             MaterializationIntent::SymlinkDirectory { .. }
@@ -1979,13 +1868,7 @@ mod tests {
     /// a regression test, not new behavior.
     #[rstest]
     fn a_newly_added_file_is_picked_up_without_any_rule_change() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
 
         let overlay = repo.get("ov").unwrap();
         let c = ctx(td.path().to_path_buf(), repo.clone());
@@ -2002,11 +1885,7 @@ mod tests {
         overlay_dir.child("new.txt").write_str("content").unwrap();
 
         let after = DesiredTree::build(&c, &overlay).unwrap();
-        let entry = after
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("new.txt"))
-            .expect("newly added file should appear in the next build");
+        let entry = entry(&after, root.join("new.txt"));
         assert!(matches!(
             entry.intent,
             MaterializationIntent::SymlinkFile { .. }
@@ -2028,16 +1907,10 @@ mod tests {
             .write_str(&format!("target = {:?}", referent.to_str().unwrap()))
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (overlay, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("nvim"))
-            .expect("nvim entry present");
+        let entry = entry(&tree, root.join("nvim"));
         match &entry.intent {
             MaterializationIntent::SymlinkFile { source, link_type } => {
                 assert_eq!(source, &referent);
@@ -2062,13 +1935,7 @@ mod tests {
 
     #[rstest]
     fn symlink_sidecar_directory_target_produces_symlink_directory_entry() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         let real_dir = td.child("real_target_dir");
         real_dir.create_dir_all().unwrap();
         // Escape backslashes so Windows paths don't get misparsed as TOML
@@ -2079,16 +1946,10 @@ mod tests {
             .write_str(&format!("target = \"{}\"", target_toml))
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("app"))
-            .expect("app entry present");
+        let entry = entry(&tree, root.join("app"));
         assert!(matches!(
             entry.intent,
             MaterializationIntent::SymlinkDirectory { .. }
@@ -2097,28 +1958,16 @@ mod tests {
 
     #[rstest]
     fn symlink_sidecar_hard_type_is_preserved() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         overlay_dir
             .child("hard.link.toml")
             .write_str("target = \"/opt/hard-target\"\ntype = \"hard\"")
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("hard"))
-            .expect("hard entry present");
+        let entry = entry(&tree, root.join("hard"));
         match &entry.intent {
             MaterializationIntent::SymlinkFile { link_type, .. } => {
                 assert_eq!(*link_type, LinkType::Hard);
@@ -2129,13 +1978,7 @@ mod tests {
 
     #[rstest]
     fn partial_sidecar_produces_partial_file_entry_at_rendered_target() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         let external = td.child("external.zshrc");
         external.write_str("export FOO=bar\n").unwrap();
         let target_toml = external.path().to_string_lossy().replace('\\', "\\\\");
@@ -2147,15 +1990,9 @@ mod tests {
             ))
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (overlay, tree) = build(&td, &repo);
 
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == external.path().to_path_buf())
-            .expect("partial entry present at the rendered target");
+        let entry = entry(&tree, external.path());
         match &entry.intent {
             MaterializationIntent::PartialFile { content, marker } => {
                 assert_eq!(content, "alias x=y");
@@ -2173,13 +2010,7 @@ mod tests {
 
     #[rstest]
     fn partial_sidecar_custom_marker_is_used() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         let target_toml = td
             .path()
             .join("out.txt")
@@ -2193,15 +2024,9 @@ mod tests {
             ))
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == td.path().join("out.txt"))
-            .expect("partial entry present");
+        let entry = entry(&tree, td.path().join("out.txt"));
         match &entry.intent {
             MaterializationIntent::PartialFile { marker, .. } => assert_eq!(marker, "custom"),
             other => panic!("unexpected intent: {other:?}"),
@@ -2212,13 +2037,7 @@ mod tests {
 
     #[rstest]
     fn a_partial_sidecar_resolves_the_permission_baseline() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"\npermissions = \"600\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"\npermissions = \"600\"");
         let target_toml = td
             .path()
             .join("out.txt")
@@ -2229,15 +2048,9 @@ mod tests {
             .write_str(&format!("target = \"{}\"\ncontent = \"x\"", target_toml))
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == td.path().join("out.txt"))
-            .expect("partial entry present");
+        let entry = entry(&tree, td.path().join("out.txt"));
         assert_eq!(
             entry.permissions,
             Some(crate::overlays::FileMode::parse("600").unwrap())
@@ -2246,15 +2059,9 @@ mod tests {
 
     #[rstest]
     fn a_partial_sidecar_rule_overrides_the_permission_baseline() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str(
-                "target = \"~\"\npermissions = \"644\"\n\n[[rules]]\npath = \"aliases\"\npermissions = \"600\"",
-            )
-            .unwrap();
+        let (td, repo, overlay_dir) = configured(
+            "target = \"~\"\npermissions = \"644\"\n\n[[rules]]\npath = \"aliases\"\npermissions = \"600\"",
+        );
         let target_toml = td
             .path()
             .join("out.txt")
@@ -2265,15 +2072,9 @@ mod tests {
             .write_str(&format!("target = \"{}\"\ncontent = \"x\"", target_toml))
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == td.path().join("out.txt"))
-            .expect("partial entry present");
+        let entry = entry(&tree, td.path().join("out.txt"));
         assert_eq!(
             entry.permissions,
             Some(crate::overlays::FileMode::parse("600").unwrap())
@@ -2282,13 +2083,7 @@ mod tests {
 
     #[rstest]
     fn partial_sidecar_without_any_rule_has_no_permission() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         let target_toml = td
             .path()
             .join("out.txt")
@@ -2299,15 +2094,9 @@ mod tests {
             .write_str(&format!("target = \"{}\"\ncontent = \"x\"", target_toml))
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == td.path().join("out.txt"))
-            .expect("partial entry present");
+        let entry = entry(&tree, td.path().join("out.txt"));
         assert_eq!(entry.permissions, None);
     }
 
@@ -2318,27 +2107,15 @@ mod tests {
     /// when the rule's `path` matches exactly.
     #[rstest]
     fn symlinked_file_never_carries_a_permission_even_with_a_matching_rule() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str(
-                "target = \"~\"\npermissions = \"600\"\n\n[[rules]]\npath = \"file.txt\"\npermissions = \"600\"",
-            )
-            .unwrap();
+        let (td, repo, overlay_dir) = configured(
+            "target = \"~\"\npermissions = \"600\"\n\n[[rules]]\npath = \"file.txt\"\npermissions = \"600\"",
+        );
         overlay_dir.child("file.txt").write_str("content").unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
-        let file_entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join("file.txt"))
-            .expect("file.txt entry present");
+        let file_entry = entry(&tree, root.join("file.txt"));
         assert!(matches!(
             file_entry.intent,
             MaterializationIntent::SymlinkFile { .. }
@@ -2348,13 +2125,7 @@ mod tests {
 
     #[rstest]
     fn partial_sidecar_config_files_are_not_entries() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         let target_toml = td
             .path()
             .join("out.txt")
@@ -2365,9 +2136,7 @@ mod tests {
             .write_str(&format!("target = \"{}\"\ncontent = \"x\"", target_toml))
             .unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (overlay, tree) = build(&td, &repo);
 
         assert!(
             !tree
@@ -2379,17 +2148,9 @@ mod tests {
 
     #[rstest]
     fn git_root_path_produces_checkout_entry_at_target_root() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"\ngit = \"https://example.com/repo.git\"")
-            .unwrap();
+        let (td, repo, _) = configured("target = \"~\"\ngit = \"https://example.com/repo.git\"");
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
         let entry = tree
@@ -2410,24 +2171,14 @@ mod tests {
 
     #[rstest]
     fn git_named_path_produces_checkout_entry_at_that_path() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"\n[git]\n\".config/nvim\" = \"https://example.com/nvim.git\"")
-            .unwrap();
+        let (td, repo, _) = configured(
+            "target = \"~\"\n[git]\n\".config/nvim\" = \"https://example.com/nvim.git\"",
+        );
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
         let root = td.path().to_path_buf();
-        let entry = tree
-            .entries()
-            .iter()
-            .find(|e| e.target == root.join(".config/nvim"))
-            .expect("checkout entry at .config/nvim present");
+        let entry = entry(&tree, root.join(".config/nvim"));
         assert!(matches!(entry.intent, MaterializationIntent::Checkout));
     }
 
@@ -2578,22 +2329,14 @@ mod tests {
 
     #[rstest]
     fn descriptor_and_sidecar_config_files_are_not_entries() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         overlay_dir
             .child("app.link.toml")
             .write_str("target = \"/opt/app\"")
             .unwrap();
         overlay_dir.child("file.txt").write_str("content").unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (overlay, tree) = build(&td, &repo);
 
         assert!(
             !tree
@@ -2611,21 +2354,13 @@ mod tests {
 
     #[rstest]
     fn entries_are_sorted_by_target() {
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         overlay_dir.child("zeta.txt").write_str("z").unwrap();
         overlay_dir.child("alpha.txt").write_str("a").unwrap();
         overlay_dir.child("mid").create_dir_all().unwrap();
         overlay_dir.child("mid/file.txt").write_str("m").unwrap();
 
-        let overlay = repo.get("ov").unwrap();
-        let c = ctx(td.path().to_path_buf(), repo.clone());
-        let tree = DesiredTree::build(&c, &overlay).unwrap();
+        let (_, tree) = build(&td, &repo);
 
         let targets: Vec<_> = tree.entries().iter().map(|e| e.target.clone()).collect();
         let mut sorted = targets.clone();
@@ -2646,13 +2381,7 @@ mod tests {
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
 
-        let (td, repo) = repo_and_root();
-        let overlay_dir = td.child("ov");
-        overlay_dir.create_dir_all().unwrap();
-        overlay_dir
-            .child("over.toml")
-            .write_str("target = \"~\"")
-            .unwrap();
+        let (td, repo, overlay_dir) = configured("target = \"~\"");
         overlay_dir.child("good.txt").write_str("ok").unwrap();
         let bad_dir = overlay_dir.child("bad_dir");
         bad_dir.create_dir_all().unwrap();
@@ -2739,5 +2468,45 @@ mod tests {
             "{error:#}"
         );
         assert!(!target.exists());
+    }
+
+    #[rstest::rstest]
+    #[case::link("link", "target = \"\"", "target: /tmp/over-elsewhere")]
+    #[case::partial(
+        "partial",
+        "target = \"\"\ncontent = \"x\"",
+        "target: /tmp/over-elsewhere\ncontent: x"
+    )]
+    fn a_sidecar_entry_names_the_file_it_was_read_from(
+        #[case] kind: &str,
+        #[case] skipped_toml: &str,
+        #[case] used_yaml: &str,
+    ) {
+        let td = assert_fs::TempDir::new().unwrap();
+        let root = td.path().join("ov");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("over.toml"), "target = \"~\"").unwrap();
+        // Skipped for its empty target, so it must not be blamed for the entry.
+        std::fs::write(root.join(format!("app.{kind}.toml")), skipped_toml).unwrap();
+        std::fs::write(root.join(format!("app.{kind}.yaml")), used_yaml).unwrap();
+        let repository = crate::overlays::Repository::new(td.path().to_path_buf());
+        let overlay = repository.get("ov").unwrap();
+        let ctx = Context::builder()
+            .repository(repository)
+            .root(td.path().join("home"))
+            .build();
+
+        let tree = DesiredTree::build(&ctx, &overlay).unwrap();
+
+        let declared: Vec<_> = tree
+            .entries()
+            .iter()
+            .filter_map(|entry| match &entry.provenance {
+                Provenance::SymlinkSidecar { config, .. }
+                | Provenance::PartialSidecar { config, .. } => Some(config.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(declared, [overlay.root.join(format!("app.{kind}.yaml"))]);
     }
 }

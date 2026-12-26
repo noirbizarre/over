@@ -1683,6 +1683,29 @@ fn status_reports_conflict_for_existing_file() -> TestResult {
     Ok(())
 }
 
+#[rstest]
+#[case::status("status")]
+#[case::diff("diff")]
+#[case::sync("sync")]
+fn a_host_overlay_naming_no_overlay_is_an_error(#[case] command: &str) -> TestResult {
+    let xdg_state_home = TempDir::new()?;
+    let repo = setup_overlay_repo();
+    fs::write(
+        repo.path().join("over.toml"),
+        b"host_overlay = \"does-not-exist\"",
+    )?;
+
+    Command::cargo_bin("over")?
+        .current_dir(repo.path().parent().unwrap())
+        .arg("--home")
+        .arg(repo.path())
+        .arg(command)
+        .env("XDG_STATE_HOME", xdg_state_home.path())
+        .assert()
+        .failure();
+    Ok(())
+}
+
 #[test]
 fn status_unknown_overlay_fails() -> TestResult {
     let tmp = TempDir::new()?;
@@ -1851,13 +1874,16 @@ fn overlay_root_subcommand_debug_output_logs_cli_args(#[case] subcommand: &str) 
     Ok(())
 }
 
-#[test]
-fn diff_unknown_overlay_fails() -> TestResult {
+#[rstest]
+#[case::diff("diff")]
+#[case::show("show")]
+#[case::unapply("unapply")]
+fn an_unknown_overlay_is_an_error(#[case] command: &str) -> TestResult {
     let tmp = TempDir::new()?;
     Command::cargo_bin("over")?
         .arg("--home")
         .arg(tmp.path())
-        .args(["diff", "does-not-exist"])
+        .args([command, "does-not-exist"])
         .assert()
         .failure();
     Ok(())
@@ -2345,18 +2371,6 @@ fn legacy_symlink_installation_with_drift_is_reported_as_conflict_not_replaced()
 
 // ── unapply integration tests ────────────────────────────────────────────
 
-#[test]
-fn unapply_unknown_overlay_fails() -> TestResult {
-    let tmp = TempDir::new()?;
-    Command::cargo_bin("over")?
-        .arg("--home")
-        .arg(tmp.path())
-        .args(["unapply", "does-not-exist"])
-        .assert()
-        .failure();
-    Ok(())
-}
-
 /// Apply opt-in never authorizes implicit unapplication of the host.
 #[test]
 fn unapply_without_context_rejects_the_configured_host_overlay() -> TestResult {
@@ -2512,19 +2526,6 @@ fn show_overlay_with_target() -> TestResult {
         .stdout(contains(&target_str))
         .stdout(contains("My test overlay"))
         .stdout(contains("Configuration:"));
-    Ok(())
-}
-
-#[test]
-fn show_nonexistent_overlay_fails() -> TestResult {
-    let tmp = TempDir::new()?;
-
-    Command::cargo_bin("over")?
-        .arg("--home")
-        .arg(tmp.path())
-        .args(["show", "does_not_exist"])
-        .assert()
-        .failure();
     Ok(())
 }
 
@@ -2833,9 +2834,12 @@ fn add_symlink_to_overlay_dry_run() -> TestResult {
         repo.path().to_str().unwrap(),
         "--dry-run",
     ]);
-    // add with symlinks prompts for target input which will fail in non-interactive test
-    // so we just verify the command starts and then fails on input
-    let _ = cmd.assert();
+    cmd.assert().success();
+
+    // A dry run moves nothing into the overlay and leaves the link alone.
+    assert_eq!(fs::read_link(&link_path)?, target_file);
+    assert_eq!(fs::read(&target_file)?, b"hello");
+    assert!(!repo.path().join("dev/link_to_sample.txt").exists());
     Ok(())
 }
 
@@ -3646,46 +3650,19 @@ fn add_file_outside_root_fails() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn completion_bash() -> TestResult {
+#[rstest]
+#[case::bash("bash", "COMPREPLY")]
+#[case::zsh("zsh", "#compdef over")]
+#[case::fish("fish", "complete -c over")]
+#[case::powershell("powershell", "over")]
+#[case::elvish("elvish", "over")]
+fn completion_prints_a_script_for_the_shell(
+    #[case] shell: &str,
+    #[case] marker: &str,
+) -> TestResult {
     let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "bash"]);
-    cmd.assert()
-        .success()
-        .stdout(contains("_over"))
-        .stdout(contains("COMPREPLY"));
-    Ok(())
-}
-
-#[test]
-fn completion_zsh() -> TestResult {
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "zsh"]);
-    cmd.assert().success().stdout(contains("#compdef over"));
-    Ok(())
-}
-
-#[test]
-fn completion_fish() -> TestResult {
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "fish"]);
-    cmd.assert().success().stdout(contains("complete -c over"));
-    Ok(())
-}
-
-#[test]
-fn completion_powershell() -> TestResult {
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "powershell"]);
-    cmd.assert().success().stdout(contains("over"));
-    Ok(())
-}
-
-#[test]
-fn completion_elvish() -> TestResult {
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "elvish"]);
-    cmd.assert().success().stdout(contains("over"));
+    cmd.args(["completion", shell]);
+    cmd.assert().success().stdout(contains(marker));
     Ok(())
 }
 
@@ -4454,5 +4431,196 @@ fn unapplying_twice_does_not_ask_to_confirm_removing_nothing() -> TestResult {
 
     // Neither `--yes` nor a terminal to ask on.
     command("unapply")?.assert().success();
+    Ok(())
+}
+
+/// `status` calls this drift "modified", so `diff` has to show what differs.
+#[cfg(unix)]
+#[rstest]
+#[case::links("symlink")]
+#[case::checkout("checkout")]
+fn diff_reports_the_ownership_drift_that_status_reports(#[case] mode: &str) -> TestResult {
+    use std::os::unix::fs::MetadataExt;
+
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    let home = temp.path().join("home");
+    let state = temp.path().join("state");
+    fs::create_dir_all(repository.join("ov"))?;
+    fs::create_dir(&home)?;
+    let group = fs::metadata(&home)?.gid();
+    fs::write(
+        repository.join("ov/over.toml"),
+        format!("target = '~'\nmode = '{mode}'\npermissions = {{ group = '{group}' }}\n"),
+    )?;
+    fs::write(repository.join("ov/file"), "content")?;
+    common::commit_all(&git2::Repository::init(&repository)?, "source");
+    let over = |command: &str| {
+        let mut over = Command::cargo_bin("over").unwrap();
+        over.arg("--home")
+            .arg(&repository)
+            .args([command, "ov", "--target"])
+            .arg(&home)
+            .env("XDG_STATE_HOME", &state);
+        over
+    };
+    over("apply").assert().success();
+
+    // Only an account with a second group can give a file away without privileges.
+    let mut groups = [0; 256];
+    // SAFETY: the length passed matches the buffer.
+    let count = unsafe { libc::getgroups(groups.len() as i32, groups.as_mut_ptr()) };
+    let Some(other) = groups[..count.max(0) as usize]
+        .iter()
+        .copied()
+        .find(|other| *other != group)
+    else {
+        eprintln!("skipped: no second group to drift to");
+        return Ok(());
+    };
+    std::os::unix::fs::lchown(home.join("file"), None, Some(other))?;
+
+    over("status").assert().stdout(contains("Modified"));
+    over("diff")
+        .assert()
+        .success()
+        .stderr(contains(format!("group={other}")).and(contains(format!("group={group}"))));
+    Ok(())
+}
+
+/// Discovery lists only innermost directories; applying a parent by name is still valid.
+#[rstest]
+#[case::parent("a")]
+#[case::repository_root(".")]
+fn status_without_operands_reports_an_applied_overlay_that_discovery_omits(
+    #[case] name: &str,
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    let home = temp.path().join("home");
+    fs::create_dir_all(repository.join("a/b"))?;
+    fs::create_dir(&home)?;
+    fs::write(repository.join("a/over.toml"), "target = '~'")?;
+    fs::write(repository.join("a/file"), "content")?;
+    fs::write(repository.join("a/b/over.toml"), "target = '~/other'")?;
+    let over = |args: &[&str]| {
+        let mut over = Command::cargo_bin("over").unwrap();
+        over.current_dir(temp.path())
+            .arg("--home")
+            .arg(&repository)
+            .args(args)
+            .arg("--target")
+            .arg(&home)
+            .env("XDG_STATE_HOME", temp.path().join("state"));
+        over
+    };
+    over(&["apply", name]).assert().success();
+
+    over(&["status"])
+        .assert()
+        .success()
+        .stdout(contains(format!("─→ {name}\n")));
+    Ok(())
+}
+
+/// Git's directory holds no overlay, although it is a directory in the repository.
+#[rstest]
+#[case::apply("apply")]
+#[case::status("status")]
+#[case::show("show")]
+fn the_git_directory_is_not_an_overlay(#[case] command: &str) -> TestResult {
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    fs::create_dir_all(repository.join(".git/hooks"))?;
+
+    Command::cargo_bin("over")?
+        .current_dir(temp.path())
+        .arg("--home")
+        .arg(&repository)
+        .args([command, ".git"])
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .assert()
+        .failure()
+        .stderr(contains("not an overlay"));
+    Ok(())
+}
+
+/// The expected overlay is reported as not applied; what stands in the way of applying it
+/// can belong to an overlay it uses.
+#[rstest]
+#[case::nothing_in_the_way(false)]
+#[case::conflict_in_a_dependency(true)]
+fn doctor_reports_a_conflict_below_an_overlay_that_is_not_applied_yet(
+    #[case] conflict: bool,
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    let home = temp.path().join("home");
+    fs::create_dir_all(repository.join("h"))?;
+    fs::create_dir_all(repository.join("x"))?;
+    fs::create_dir(&home)?;
+    fs::write(repository.join("over.toml"), "host_overlay = 'h'\n")?;
+    fs::write(
+        repository.join("h/over.toml"),
+        "target = '~'\nuses = ['x']\n",
+    )?;
+    fs::write(repository.join("x/over.toml"), "target = '~'\n")?;
+    fs::write(repository.join("x/file"), "content")?;
+    git2::Repository::init(&repository)?;
+    if conflict {
+        fs::write(home.join("file"), "foreign")?;
+    }
+
+    let assert = Command::cargo_bin("over")?
+        .current_dir(temp.path())
+        .arg("--home")
+        .arg(&repository)
+        .args(["doctor", "--target"])
+        .arg(&home)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .assert()
+        .failure()
+        .stdout(contains("h:"));
+    let output = String::from_utf8(assert.get_output().stdout.clone())?;
+    assert_eq!(output.contains("x:"), conflict, "{output}");
+    Ok(())
+}
+
+/// `status` calls a link through another spelling of the repository a conflict, so the Git
+/// view must not call it managed.
+#[cfg(unix)]
+#[rstest]
+#[case::exact_source("repo", true)]
+#[case::through_an_alias("alias", false)]
+fn git_status_counts_only_links_that_name_the_overlay_source(
+    #[case] via: &str,
+    #[case] managed: bool,
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    let project = temp.path().join("home/project");
+    fs::create_dir_all(repository.join("ov"))?;
+    fs::create_dir_all(&project)?;
+    fs::write(repository.join("ov/over.toml"), "target = '~/project'")?;
+    fs::write(repository.join("ov/file"), "content")?;
+    std::os::unix::fs::symlink(&repository, temp.path().join("alias"))?;
+    std::os::unix::fs::symlink(temp.path().join(via).join("ov/file"), project.join("file"))?;
+    git2::Repository::init(&project)?
+        .config()?
+        .set_str("over.overlay", "ov")?;
+
+    let assert = Command::cargo_bin("over")?
+        .current_dir(&project)
+        .arg("--home")
+        .arg(&repository)
+        .args(["git", "status", "--target"])
+        .arg(temp.path().join("home"))
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .assert()
+        .success();
+    let printed = assert.get_output();
+    let output = String::from_utf8([&printed.stdout[..], &printed.stderr[..]].concat())?;
+    assert_eq!(output.contains("Managed files"), managed, "{output}");
+    assert_eq!(output.contains("not applied"), !managed, "{output}");
     Ok(())
 }

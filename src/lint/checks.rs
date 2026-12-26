@@ -4,6 +4,7 @@ use globset::GlobBuilder;
 use walkdir::WalkDir;
 
 use crate::actions::partial::discover_partials_selected;
+use crate::actions::sidecar::Sidecar;
 use crate::actions::symlink::{LinkType, discover_symlinks_selected};
 use crate::overlays::Overlay;
 use crate::ui::rich::{Rich, Span, config_key, rich};
@@ -12,11 +13,6 @@ use crate::ui::style;
 use super::Diagnostic;
 
 /// Run all per-overlay checks and return collected diagnostics.
-#[cfg(test)]
-pub fn check_overlay(overlay: &Overlay) -> Vec<Diagnostic> {
-    check_overlay_selected(overlay, None)
-}
-
 pub fn check_overlay_selected(
     overlay: &Overlay,
     policy: Option<&crate::overlays::ignore::SourcePolicy>,
@@ -249,9 +245,9 @@ fn check_duplicate_rule_paths(overlay: &Overlay) -> Vec<Diagnostic> {
                 let literal = !rule.is_glob() && !later.is_glob();
                 let witness = if literal {
                     if first.starts_with(&second) {
-                        Some((first.clone(), first.is_dir()))
+                        Some(first.clone())
                     } else if second.starts_with(&first) {
-                        Some((second.clone(), second.is_dir()))
+                        Some(second.clone())
                     } else {
                         None
                     }
@@ -261,18 +257,10 @@ fn check_duplicate_rule_paths(overlay: &Overlay) -> Vec<Diagnostic> {
                     for entry in WalkDir::new(&overlay.root).sort_by_file_name() {
                         match entry {
                             Ok(entry)
-                                if scope.matches(
-                                    rule,
-                                    entry.path(),
-                                    entry.file_type().is_dir(),
-                                ) && scope.matches(
-                                    later,
-                                    entry.path(),
-                                    entry.file_type().is_dir(),
-                                ) =>
+                                if scope.matches(rule, entry.path())
+                                    && scope.matches(later, entry.path()) =>
                             {
-                                witness =
-                                    Some((entry.path().to_path_buf(), entry.file_type().is_dir()));
+                                witness = Some(entry.path().to_path_buf());
                                 break;
                             }
                             Ok(_) => {}
@@ -287,13 +275,13 @@ fn check_duplicate_rule_paths(overlay: &Overlay) -> Vec<Diagnostic> {
                     }
                     witness
                 };
-                let Some((witness, is_dir)) = witness else {
+                let Some(witness) = witness else {
                     continue;
                 };
                 let Ok(relative) = witness.strip_prefix(&overlay.root) else {
                     continue;
                 };
-                let resolved = resolve_with_origins(overlay, relative, is_dir);
+                let resolved = resolve_with_origins(overlay, relative);
                 let mut winners = Vec::new();
                 for (property, active, origin, value) in [
                     (
@@ -404,7 +392,7 @@ fn check_rules_paths_exist(overlay: &Overlay) -> Vec<Diagnostic> {
         let exists = WalkDir::new(&overlay.root)
             .into_iter()
             .filter_map(Result::ok)
-            .any(|e| scope.matches(rule, e.path(), e.file_type().is_dir()));
+            .any(|e| scope.matches(rule, e.path()));
         // An ancestor scope may intentionally configure another overlay's tree.
         if !exists
             && (scope.root == overlay.root
@@ -464,9 +452,7 @@ fn check_terminal_rules_with_boundaries(
                 candidates = WalkDir::new(&overlay.root)
                     .into_iter()
                     .filter_map(Result::ok)
-                    .filter(|entry| {
-                        entry.file_type().is_dir() && scope.matches(rule, entry.path(), true)
-                    })
+                    .filter(|entry| entry.file_type().is_dir() && scope.matches(rule, entry.path()))
                     .map(|entry| entry.into_path())
                     .collect();
             }
@@ -679,11 +665,6 @@ fn check_git(overlay: &Overlay) -> Vec<Diagnostic> {
 
 // ── symlink checks ───────────────────────────────────────────────────────
 
-#[cfg(test)]
-fn check_symlinks(overlay: &Overlay) -> Vec<Diagnostic> {
-    check_symlinks_selected(overlay, None)
-}
-
 fn check_symlinks_selected(
     overlay: &Overlay,
     policy: Option<&crate::overlays::ignore::SourcePolicy>,
@@ -701,7 +682,7 @@ fn check_symlinks_selected(
         }
     };
 
-    for (name, config) in &symlinks {
+    for Sidecar { name, config, .. } in &symlinks {
         if config.target.is_empty() {
             diagnostics.push(Diagnostic::error(
                 &overlay.name,
@@ -751,11 +732,6 @@ fn check_symlinks_selected(
 
 // ── partial-file checks (#66) ────────────────────────────────────────────
 
-#[cfg(test)]
-fn check_partials(overlay: &Overlay) -> Vec<Diagnostic> {
-    check_partials_selected(overlay, None)
-}
-
 fn check_partials_selected(
     overlay: &Overlay,
     policy: Option<&crate::overlays::ignore::SourcePolicy>,
@@ -773,7 +749,7 @@ fn check_partials_selected(
         }
     };
 
-    for (name, config) in &partials {
+    for Sidecar { name, config, .. } in &partials {
         // `discover_partials` already skips (with a `tracing::warn!`) any
         // entry with an empty `target`/`content` before it ever reaches
         // `partials`, so neither can ever be empty here — the only thing
@@ -1261,14 +1237,14 @@ worktree = true
     #[rstest]
     fn clean_overlay_produces_no_diagnostics() {
         let overlay = setup_overlay("target = \"~\"");
-        let diags = check_overlay(&overlay);
+        let diags = check_overlay_selected(&overlay, None);
         assert!(diags.is_empty());
     }
 
     #[rstest]
     fn overlay_with_multiple_issues_aggregates_all_warnings() {
         let overlay = setup_overlay("target = \"~\"\nuses = []\nexclude = []\nrules = []");
-        let diags = check_overlay(&overlay);
+        let diags = check_overlay_selected(&overlay, None);
         // Each explicitly empty collection should receive its own actionable warning.
         assert_eq!(diags.len(), 3);
         assert!(diags.iter().all(|d| d.severity == Severity::Warning));
@@ -1279,7 +1255,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let link_file = overlay.root.join("test.link.toml");
         std::fs::write(&link_file, "target = \"/foo\"\ntype = \"hard\"").unwrap();
-        let diags = check_symlinks(&overlay);
+        let diags = check_symlinks_selected(&overlay, None);
         assert!(
             diags
                 .iter()
@@ -1292,7 +1268,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let link_file = overlay.root.join("test.link.toml");
         std::fs::write(&link_file, "target = \"/foo\"").unwrap();
-        let diags = check_symlinks(&overlay);
+        let diags = check_symlinks_selected(&overlay, None);
         assert!(diags.is_empty());
     }
 
@@ -1301,7 +1277,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let link_file = overlay.root.join("test.link.toml");
         std::fs::write(&link_file, "target = \"{{ invalid\"").unwrap();
-        let diags = check_symlinks(&overlay);
+        let diags = check_symlinks_selected(&overlay, None);
         assert!(
             diags
                 .iter()
@@ -1316,7 +1292,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let partial_file = overlay.root.join("test.partial.toml");
         std::fs::write(&partial_file, "target = \"/foo\"\ncontent = \"x\"").unwrap();
-        let diags = check_partials(&overlay);
+        let diags = check_partials_selected(&overlay, None);
         assert!(diags.is_empty());
     }
 
@@ -1325,7 +1301,7 @@ worktree = true
         let overlay = setup_overlay("target = \"~\"");
         let partial_file = overlay.root.join("test.partial.toml");
         std::fs::write(&partial_file, "target = \"{{ invalid\"\ncontent = \"x\"").unwrap();
-        let diags = check_partials(&overlay);
+        let diags = check_partials_selected(&overlay, None);
         assert!(
             diags
                 .iter()
@@ -1341,7 +1317,7 @@ worktree = true
         // `discover_partials` itself return an `Err`, not just skip an
         // entry.
         std::fs::write(&partial_file, "not valid toml [[[").unwrap();
-        let diags = check_partials(&overlay);
+        let diags = check_partials_selected(&overlay, None);
         assert!(diags.iter().any(|d| d.severity == Severity::Error
             && d.message.contains("failed to discover partial configs")));
     }

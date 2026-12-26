@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::Path;
 
@@ -190,7 +192,7 @@ fn doctor_judges_a_checkout_overlay_by_its_own_setup_not_by_its_applied_dependen
         fs::write(source.join(name).join("file.txt"), name).unwrap();
     }
     let repo = git2::Repository::init(&source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     command(&source, &root, "apply")
         .args(["base", "--no-prompt"])
         .env("XDG_STATE_HOME", &state)
@@ -279,7 +281,7 @@ fn doctor_inspects_a_shared_checkout_once_across_consumers() {
     fs::write(source.join("base/file.txt"), "original\n").unwrap();
     fs::write(source.join(".gitattributes"), "*.txt filter=probe text\n").unwrap();
     let repo = git2::Repository::init(&source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     for name in ["alpha", "beta"] {
         command(&source, &root, "apply")
             .args([name, "--no-prompt"])
@@ -531,18 +533,6 @@ fn both_command_names_explain_the_same_inspection_options(#[case] verb: &str) {
         .stdout(contains("--target"));
 }
 
-fn commit_all(repo: &git2::Repository) {
-    let mut index = repo.index().unwrap();
-    index
-        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])
-        .unwrap();
-}
-
 #[rstest::rstest]
 #[case::checkout(false)]
 #[case::linked_worktree(true)]
@@ -558,7 +548,7 @@ fn status_checks_overlay_files_and_mount_configuration_without_reading_mount_con
     fs::create_dir_all(&root).unwrap();
     let upstream_repo = git2::Repository::init(&upstream).unwrap();
     fs::write(upstream.join("repository.txt"), "repository content\n").unwrap();
-    commit_all(&upstream_repo);
+    common::commit_all(&upstream_repo, "fixture");
     fs::write(
         source.join("selected/over.yaml"),
         "target: '~'\nmode: checkout\n",
@@ -568,7 +558,7 @@ fn status_checks_overlay_files_and_mount_configuration_without_reading_mount_con
     fs::write(source.join("selected/project/managed.txt"), "managed\n").unwrap();
     fs::write(source.join(".gitattributes"), "*.txt filter=probe text\n").unwrap();
     let source_repo = git2::Repository::init(&source).unwrap();
-    commit_all(&source_repo);
+    common::commit_all(&source_repo, "fixture");
     command(&source, &root, "apply")
         .env("XDG_STATE_HOME", &state)
         .args(["selected", "--no-prompt"])
@@ -748,7 +738,7 @@ fn index_only_overlay_additions_remain_visible_after_target_discovery_is_disable
     .unwrap();
     fs::write(source.join("selected/file"), "original\n").unwrap();
     let repo = git2::Repository::init(&source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     command(&source, &root, "apply")
         .env("XDG_STATE_HOME", &state)
         .args(["selected", "--no-prompt"])
@@ -816,7 +806,7 @@ fn root_declared_repositories_report_provisioning_without_repository_content(
     let upstream_repo = git2::Repository::init(&upstream).unwrap();
     upstream_repo.set_head("refs/heads/main").unwrap();
     fs::write(upstream.join("repository.txt"), "original\n").unwrap();
-    commit_all(&upstream_repo);
+    common::commit_all(&upstream_repo, "fixture");
     fs::create_dir_all(source.join("selected")).unwrap();
     fs::write(
         source.join("selected/over.yaml"),
@@ -1065,7 +1055,7 @@ impl CheckoutFixture {
         .unwrap();
         fs::write(source.join("selected/file"), "original\n").unwrap();
         let repo = git2::Repository::init(&source).unwrap();
-        commit_all(&repo);
+        common::commit_all(&repo, "fixture");
         let fixture = Self {
             temp,
             source,
@@ -1446,7 +1436,7 @@ fn native_source_changes_remain_selected_through_directory_aliases() {
     fs::write(source.join("selected/over.yaml"), "target: '~'\n").unwrap();
     fs::write(source.join("selected/file"), "original\n").unwrap();
     let repo = git2::Repository::init(&source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     std::os::unix::fs::symlink(&source, &alias).unwrap();
     command(&alias, &root, "apply")
         .args(["selected", "--no-prompt"])
@@ -1473,7 +1463,7 @@ fn short_source_status_distinguishes_index_and_worktree_changes_without_unrelate
     fs::write(source.join("selected/file"), "original\n").unwrap();
     fs::write(source.join("unrelated"), "original\n").unwrap();
     let repo = git2::Repository::init(&source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     command(&source, &root, "apply")
         .args(["selected", "--no-prompt"])
         .assert()
@@ -1519,7 +1509,7 @@ fn native_changes_use_resolved_destinations_and_label_source_only_rows() {
     fs::write(selected.join("config/deleted.age"), "encrypted fixture\n").unwrap();
     fs::write(selected.join("mapped/shadowed"), "tracked\n").unwrap();
     let repo = git2::Repository::init(&source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
 
     fs::write(&descriptor, format!("{rules}# changed\n")).unwrap();
     fs::write(selected.join("config/added"), "new\n").unwrap();
@@ -1586,7 +1576,7 @@ fn native_git_failure_keeps_rows_from_other_members_of_the_same_worktree() {
     fs::write(source.join("bad/file"), "original\n").unwrap();
     fs::write(source.join("good/file"), "original\n").unwrap();
     let repo = git2::Repository::init(&source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     let mut index = repo.index().unwrap();
     let mut entry = index.get_path(Path::new("bad/file"), 0).unwrap();
     entry.path = b"bad/invalid-\xff".to_vec();

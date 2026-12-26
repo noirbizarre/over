@@ -6,11 +6,9 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 use clap::Args;
-use dirs::home_dir;
 
 use crate::cli::CLI;
 use crate::desired::{DesiredEntry, Provenance};
-use crate::exec::Context;
 #[cfg(test)]
 use crate::overlays::Overlay;
 use crate::overlays::Repository;
@@ -29,15 +27,8 @@ pub struct Params {
     )]
     name: Vec<String>,
 
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
@@ -99,57 +90,20 @@ fn execute_blocking(
     let _pause = args.short.then(ui::progress::pause).transpose()?;
     // Schema diagnostics belong to lint/doctor; status still propagates load errors.
     let repo = Repository::new(home).collecting_warnings().scoped_loading();
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
 
     let (names, paths) = crate::reporting::operands(&repo, &args.name)?;
     anyhow::ensure!(
         !args.all || names.is_empty(),
         "--all cannot be combined with overlay names"
     );
+    // Drop secret-bearing parser/template causes while preserving diagnostic context.
+    let (overlays, whole_collection) =
+        crate::reporting::overlays(&repo, &root, &names, &paths, args.all, args.sudo, |error| {
+            anyhow!("{error}")
+        })?;
     // Only a listing of the whole collection is narrowed to applied overlays: a name
     // or path asks for exactly what it names, and a host overlay is one overlay.
-    let mut whole_collection = false;
-    let overlays = match (args.name.is_empty(), args.all) {
-        (false, _) if !paths.is_empty() => {
-            let mut selected = paths.owners(&repo, &root, args.sudo)?;
-            for name in &names {
-                if !selected.iter().any(|overlay| &overlay.name == name) {
-                    selected.push(repo.get(name)?);
-                }
-            }
-            selected.into_iter().map(Ok).collect()
-        }
-        (false, _) => names
-            .iter()
-            .map(|name| repo.get(name).map_err(|error| anyhow!("{error}")))
-            .collect(),
-        (true, true) => {
-            whole_collection = true;
-            repo.inspect_overlays()
-                .map_err(|error| anyhow!("{error}"))?
-        }
-        (true, false) => {
-            let ctx = Context::builder()
-                .read_only(true)
-                .privileged_inspection(args.sudo)
-                .root(root.clone())
-                .repository(repo.clone())
-                .build();
-            // Drop secret-bearing parser/template causes while preserving diagnostic context.
-            match crate::selection::infer_or_host(&ctx).map_err(|error| anyhow!("{error}"))? {
-                Some(overlay) => vec![Ok(overlay)],
-                None => {
-                    whole_collection = true;
-                    repo.inspect_overlays()
-                        .map_err(|error| anyhow!("{error}"))?
-                }
-            }
-        }
-    };
     let (overlays, not_applied) = if whole_collection {
         applied_only(&repo, &root, overlays, args.no_uses)
     } else {
@@ -184,7 +138,8 @@ fn execute_blocking(
             .map_err(|error| anyhow!("{error}"))
             .and_then(|overlay| {
                 let path_only = !paths.is_empty() && !names.contains(&overlay.name);
-                let root = super::common::overlay_root(args.root.as_deref(), overlay, &root)?;
+                let root =
+                    super::common::overlay_root(args.target.root.as_deref(), overlay, &root)?;
                 OverlayReport::inspect_mode_scoped(
                     &repo,
                     &root,
@@ -985,7 +940,7 @@ mod tests {
     fn params(name: Option<&str>, root: PathBuf) -> Params {
         Params {
             name: name.into_iter().map(String::from).collect(),
-            root: Some(root),
+            target: crate::cli::common::TargetRoot { root: Some(root) },
             no_uses: false,
             all: false,
             short: false,
@@ -1045,72 +1000,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn status_empty_repository() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, tmp.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn status_missing_overlay_target_reports_missing() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("myoverlay");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~/sub\"").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-        assert!(!root.path().join("sub").exists());
-    }
-
-    #[tokio::test]
-    async fn status_named_overlay_only() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["first", "second"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(Some("first"), root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn status_unknown_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(
-            &cli,
-            &params(Some("does-not-exist"), root.path().to_path_buf()),
-        )
-        .await;
-        assert!(result.is_err());
-    }
-
     /// End-to-end smoke test for #148: a managed target landing inside a
     /// git repository with no `.git/info/exclude` block yet must not
     /// create the block as a side effect; a reported finding is a successful check.
@@ -1141,110 +1030,5 @@ mod tests {
             !content.contains("over: exclude:"),
             "`over status` must never write to .git/info/exclude:\n{content}"
         );
-    }
-
-    #[tokio::test]
-    async fn status_conflicting_file_is_reported() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("conflicted");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        fs::write(ov.join("file.txt"), "overlay").unwrap();
-        fs::write(root.path().join("file.txt"), "existing").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn status_multiple_overlays() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["alpha", "beta", "gamma"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    /// An omitted `NAME` narrows to just the configured `host_overlay`
-    /// instead of reporting on every overlay (#128).
-    #[tokio::test]
-    async fn status_host_overlay_narrows_omitted_name() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(tmp.path().join("over.toml"), "host_overlay = \"alpha\"").unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["alpha", "beta"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    /// `--all` recovers today's "every overlay" behavior even when a
-    /// `host_overlay` is configured.
-    #[tokio::test]
-    async fn status_all_flag_overrides_configured_default() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(tmp.path().join("over.toml"), "host_overlay = \"alpha\"").unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["alpha", "beta"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let mut p = params(None, root.path().to_path_buf());
-        p.all = true;
-        let result = execute(&cli, &p).await;
-        assert!(result.is_ok());
-    }
-
-    /// A `host_overlay` naming a nonexistent overlay is a hard error,
-    /// not a silent fallback to "all overlays" (#128).
-    #[tokio::test]
-    async fn status_misconfigured_host_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(
-            tmp.path().join("over.toml"),
-            "host_overlay = \"does-not-exist\"",
-        )
-        .unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_err());
     }
 }

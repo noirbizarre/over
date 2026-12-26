@@ -7,7 +7,7 @@ use predicates::str::contains;
 use rstest::rstest;
 use tempfile::TempDir;
 
-use over::actions::git::init::initialize;
+use over::actions::git::init::prepare;
 
 const CANONICAL: &str = "git@example.invalid:user/dotfiles.git";
 
@@ -192,7 +192,7 @@ fn origin_changes_during_confirmation_are_not_overwritten() {
     let repo = source(tmp.path(), "over.yaml", &format!("repository: {CANONICAL}"));
     repo.remote("origin", "https://example.invalid/old.git")
         .unwrap();
-    let mut pending = initialize(tmp.path().to_path_buf(), None).unwrap();
+    let mut pending = prepare(tmp.path().to_path_buf(), None).unwrap();
     repo.remote_set_url("origin", "https://example.invalid/new.git")
         .unwrap();
     assert!(
@@ -499,7 +499,7 @@ fn missing_configuration_can_be_created_after_a_fresh_clone(#[case] mode: &str) 
 fn configuration_created_while_setup_is_pending_is_never_overwritten() {
     let tmp = TempDir::new().unwrap();
     source(tmp.path(), "readme.txt", "fixture");
-    let pending = over::actions::git::init::prepare(tmp.path().to_path_buf(), None).unwrap();
+    let pending = prepare(tmp.path().to_path_buf(), None).unwrap();
     fs::write(tmp.path().join("over.yml"), "mode: symlink\n").unwrap();
     assert!(
         pending

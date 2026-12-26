@@ -26,19 +26,12 @@ pub(crate) fn git_command(repo: &git2::Repository) -> Result<Command> {
     command.arg("-C").arg(access::root(repo)?);
     command.env_remove(super::bootstrap::ENV);
     // Parent hooks/scratch Git processes must not redirect canonical repository operations.
-    for name in [
-        "GIT_DIR",
-        "GIT_COMMON_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_PREFIX",
+    for name in crate::utils::GIT_ROUTING_VARIABLES.into_iter().chain([
         "GIT_CONFIG",
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_PARAMETERS",
         "GIT_ATTR_SOURCE",
-    ] {
+    ]) {
         command.env_remove(name);
     }
     Ok(command)
@@ -109,15 +102,69 @@ pub(crate) fn bootstrap_equal(path: &Path, staged: &[u8], working: &[u8]) -> boo
 }
 
 fn tracked(repo: &git2::Repository) -> Result<Vec<PathBuf>> {
-    git(repo, &["ls-files", "-z"])?
-        .split(|b| *b == 0)
-        .filter(|b| !b.is_empty())
-        .map(|bytes| {
-            Ok(PathBuf::from(
-                std::str::from_utf8(bytes).context("crypt requires UTF-8 Git paths")?,
-            ))
-        })
-        .collect()
+    utf8_paths(repo, &git(repo, &["ls-files", "-z"])?)
+}
+
+/// Decode a NUL-separated path listing. Encryption only handles UTF-8 names, so any other
+/// name is left out, unless an encryption attribute covers it: skipping that one would skip
+/// the encryption checks.
+fn utf8_paths(repo: &git2::Repository, listing: &[u8]) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let mut other = Vec::new();
+    for bytes in listing.split(|b| *b == 0).filter(|b| !b.is_empty()) {
+        match std::str::from_utf8(bytes) {
+            Ok(path) => paths.push(PathBuf::from(path)),
+            Err(_) => {
+                other.extend_from_slice(bytes);
+                other.push(0);
+            }
+        }
+    }
+    if !other.is_empty() {
+        ensure_unprotected(repo, &other)?;
+    }
+    Ok(paths)
+}
+
+fn ensure_unprotected(repo: &git2::Repository, listing: &[u8]) -> Result<()> {
+    // The working tree, the index and HEAD can disagree while a policy is being changed.
+    let mut sources = vec![None, Some("--cached")];
+    if repo.head().is_ok() {
+        sources.push(Some("--source=HEAD"));
+    }
+    for source in sources {
+        let mut command = git_command(repo)?;
+        command.args(["check-attr", "-z", "--stdin"]);
+        command.args(source);
+        let mut child = command
+            .args(["filter", "diff"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().context("missing Git attribute stdin")?;
+        let output = std::thread::scope(|scope| -> Result<_> {
+            let writer = scope.spawn(move || input.write_all(listing));
+            let output = child.wait_with_output()?;
+            writer
+                .join()
+                .map_err(|_| anyhow::anyhow!("Git attribute input failed"))??;
+            Ok(output)
+        })?;
+        ensure!(
+            output.status.success(),
+            "could not inspect effective Git encryption attributes"
+        );
+        let fields: Vec<_> = output.stdout.split(|b| *b == 0).collect();
+        for triple in fields.as_chunks::<3>().0 {
+            ensure!(
+                !matches!(triple[2], b"over" | b"over-secret"),
+                "crypt cannot protect '{}': its name is not valid UTF-8",
+                String::from_utf8_lossy(triple[0])
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn attribute_map(
@@ -206,7 +253,7 @@ fn read_attribute_map(
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Operation {
+pub(crate) enum Operation {
     #[default]
     Generic,
     Unlock {
@@ -246,17 +293,7 @@ struct Snapshot {
     #[serde(default)]
     created_directories: Vec<PathBuf>,
     #[serde(default)]
-    directory_moves: BTreeMap<PathBuf, DirectoryMove>,
-    #[serde(default)]
     head_references: BTreeMap<PathBuf, Vec<u8>>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct DirectoryMove {
-    backup: PathBuf,
-    files: BTreeMap<PathBuf, Vec<u8>>,
-    #[serde(default)]
-    identity: Option<String>,
 }
 
 impl Drop for Snapshot {
@@ -271,122 +308,34 @@ impl Drop for Snapshot {
     }
 }
 
-fn begin(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-) -> Result<()> {
-    begin_commit(repo, key, files, None, expected)
+/// What a transaction is about to write, recorded so that it can be undone.
+#[derive(Default)]
+pub(crate) struct JournalPlan<'a> {
+    pub files: &'a [PathBuf],
+    pub expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
+    pub expected_links: BTreeMap<PathBuf, PathBuf>,
+    pub expected_modes: BTreeMap<PathBuf, u32>,
+    pub operation: Operation,
+    pub replacing: bool,
+    /// The commit that makes the new content authoritative. Releases up to
+    /// 0.17.1 recorded it, so recovery still honours it; only tests set it now.
+    pub committed: Option<String>,
 }
 
-pub(crate) fn begin_commit(
+pub(crate) fn begin(
     repo: &git2::Repository,
     key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
+    plan: JournalPlan<'_>,
 ) -> Result<()> {
-    begin_commit_with_links(repo, key, files, committed, expected, BTreeMap::new())
-}
-
-#[cfg(test)]
-pub(crate) fn begin_secret_commit(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    committed: String,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    directory_backup: Option<PathBuf>,
-) -> Result<()> {
-    begin_operation(
-        repo,
-        key,
-        &expected.keys().cloned().collect::<Vec<_>>(),
-        Some(committed),
-        expected,
-        BTreeMap::new(),
-        BTreeMap::new(),
-        Operation::Generic,
-        false,
-        directory_backup,
-    )
-}
-
-pub(crate) fn begin_commit_with_links(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    expected_links: BTreeMap<PathBuf, PathBuf>,
-) -> Result<()> {
-    begin_states(
-        repo,
-        key,
+    let JournalPlan {
         files,
-        committed,
-        expected,
-        expected_links,
-        BTreeMap::new(),
-    )
-}
-
-pub(crate) fn begin_commit_with_modes(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    modes: BTreeMap<PathBuf, u32>,
-) -> Result<()> {
-    begin_states(
-        repo,
-        key,
-        files,
-        committed,
-        expected,
-        BTreeMap::new(),
-        modes,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn begin_states(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    expected_links: BTreeMap<PathBuf, PathBuf>,
-    expected_modes: BTreeMap<PathBuf, u32>,
-) -> Result<()> {
-    begin_operation(
-        repo,
-        key,
-        files,
-        committed,
         expected,
         expected_links,
         expected_modes,
-        Operation::Generic,
-        false,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn begin_operation(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    expected_links: BTreeMap<PathBuf, PathBuf>,
-    expected_modes: BTreeMap<PathBuf, u32>,
-    operation: Operation,
-    replacing: bool,
-    directory_backup: Option<PathBuf>,
-) -> Result<()> {
+        operation,
+        replacing,
+        committed,
+    } = plan;
     // Own all sensitive buffers before the first fallible read, including partial preparation.
     let mut snapshot = Snapshot {
         version: 1,
@@ -405,7 +354,6 @@ fn begin_operation(
         heads: BTreeMap::new(),
         identities: BTreeMap::new(),
         created_directories: Vec::new(),
-        directory_moves: BTreeMap::new(),
         head_references: BTreeMap::new(),
     };
     snapshot.administrative = fs::canonicalize(repo.commondir())?;
@@ -435,33 +383,6 @@ fn begin_operation(
             )?,
         );
         let bytes = match fs::symlink_metadata(path) {
-            Ok(metadata)
-                if metadata.is_dir()
-                    && directory_backup.is_some()
-                    && *path == access::root(repo)?.join(crate::secrets::layout::PATH) =>
-            {
-                let backup = directory_backup
-                    .as_ref()
-                    .context("missing directory backup")?;
-                ensure!(
-                    backup.parent() == Some(access::private_dir(repo).as_path())
-                        && !backup.try_exists()?,
-                    "invalid or occupied legacy directory backup"
-                );
-                snapshot.directory_moves.insert(
-                    path.clone(),
-                    DirectoryMove {
-                        backup: backup.clone(),
-                        files: crate::secrets::layout::legacy_files(path)?,
-                        #[cfg(unix)]
-                        identity: Some(super::transaction::file_identity(path)?),
-                        // std::fs::File::open cannot identify directories on Windows.
-                        #[cfg(not(unix))]
-                        identity: None,
-                    },
-                );
-                None
-            }
             Ok(metadata) if metadata.is_symlink() => {
                 snapshot.links.insert(path.clone(), fs::read_link(path)?);
                 None
@@ -540,31 +461,21 @@ pub(crate) fn finish(repo: &git2::Repository) -> Result<()> {
 
 pub fn recover(repo: &git2::Repository) -> Result<()> {
     let _mutation = super::mutation::ownership(repo)?;
-    // Check migration state only after ownership: it can become pending while waiting for crypto.
     let _ownership =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let _guard = access::raw_guard(repo, true)?;
     if super::mutation::pending(repo)? {
         return super::mutation::recover_locked(repo);
-    }
-    if crate::materialize::virtual_checkout::generated_migration::recover(repo)?
-        && !access::private_dir(repo)
-            .join("transaction.json")
-            .try_exists()?
-    {
-        return crate::materialize::virtual_checkout::generated_migration::verify_exposure(repo);
     }
     let key = access::recovery_key(repo)?;
     recover_locked(repo, &key)
 }
 
 pub(crate) fn recover_source(repo: &git2::Repository) -> Result<()> {
-    // Source rollback may already own checkout mutation; it never recovers generated migrations.
     let _guard = access::raw_guard(repo, true)?;
     if super::mutation::pending(repo)? {
         return super::mutation::recover_locked(repo);
     }
-    crate::materialize::virtual_checkout::generated_migration::ensure_ready(repo)?;
     let key = access::recovery_key(repo)?;
     recover_locked(repo, &key)
 }
@@ -639,45 +550,6 @@ fn restore_snapshot(repo: &git2::Repository, mut snapshot: Snapshot, finalize: b
     }
     // Refuse intervening edits before restoring even the first path.
     for (path, old) in &snapshot.files {
-        if let Some(directory) = snapshot.directory_moves.get(path) {
-            let original = fs::symlink_metadata(path)
-                .is_ok_and(|metadata| metadata.is_dir() && !metadata.is_symlink());
-            if original {
-                if let Some(parent) = snapshot.parents.get(path) {
-                    ensure!(
-                        crate::overlays::mapping::location(
-                            path.parent().context("directory has no parent")?
-                        )? == *parent,
-                        "legacy directory ancestry changed before recovery"
-                    );
-                }
-                if let Some(identity) = &directory.identity {
-                    ensure!(
-                        super::transaction::file_identity(path)? == *identity,
-                        "legacy directory identity changed before recovery"
-                    );
-                }
-                ensure!(
-                    crate::secrets::layout::legacy_files(path)? == directory.files
-                        && !directory.backup.try_exists()?,
-                    "legacy directory changed before recovery"
-                );
-                continue;
-            }
-            ensure!(
-                directory.backup.parent() == Some(access::private_dir(repo).as_path())
-                    && fs::symlink_metadata(&directory.backup)
-                        .is_ok_and(|metadata| metadata.is_dir() && !metadata.is_symlink())
-                    && crate::secrets::layout::legacy_files(&directory.backup)? == directory.files,
-                "legacy directory backup changed or disappeared; preserve remaining data before recovery"
-            );
-            if let Some(identity) = &directory.identity {
-                ensure!(
-                    super::transaction::file_identity(&directory.backup)? == *identity,
-                    "legacy directory backup identity changed before recovery"
-                );
-            }
-        }
         if let Some(parent) = snapshot.parents.get(path) {
             ensure!(
                 crate::overlays::mapping::location(
@@ -774,17 +646,6 @@ fn restore_snapshot(repo: &git2::Repository, mut snapshot: Snapshot, finalize: b
             "could not move the original ingestion inode back; recovery journal retained",
         )?;
     }
-    // Restore the original directory inode before generic files; children were
-    // never rewritten and the authenticated backup retains their permissions.
-    for (path, directory) in &snapshot.directory_moves {
-        if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
-            if path.try_exists()? {
-                fs::remove_file(path)?;
-            }
-            fs::rename(&directory.backup, path)?;
-        }
-        snapshot.files.remove(path);
-    }
     let mut restore: Vec<_> = snapshot.files.iter().collect();
     // Restore attributes/files first, publishing the coherent old index last.
     restore.sort_by_key(|(path, _)| index_locks.contains_key(*path));
@@ -863,20 +724,11 @@ pub(crate) fn stage_blob(
     // Raw IndexEntry paths bypass git2's Path conversion and always use Git separators.
     #[cfg(windows)]
     let serialized = serialized.replace('\\', "/");
-    let mut entry = index.get_path(path, 0).unwrap_or(git2::IndexEntry {
-        ctime: git2::IndexTime::new(0, 0),
-        mtime: git2::IndexTime::new(0, 0),
-        dev: 0,
-        ino: 0,
-        mode: 0o100644,
-        uid: 0,
-        gid: 0,
-        file_size: 0,
-        id: git2::Oid::ZERO_SHA1,
-        flags: 0,
-        flags_extended: 0,
-        path: serialized.as_bytes().to_vec(),
-    });
+    let mut entry = index.get_path(path, 0).unwrap_or(crate::utils::index_entry(
+        serialized.as_bytes().to_vec(),
+        git2::Oid::ZERO_SHA1,
+        0o100644,
+    ));
     ensure!(
         matches!(entry.mode, 0o100644 | 0o100755),
         "crypt only supports regular files"
@@ -1014,10 +866,6 @@ fn validate_bootstrap_policy(
         }
     }
     Ok(())
-}
-
-pub fn update(repo: &git2::Repository, patterns: &[String], add: bool) -> Result<()> {
-    update_inputs(repo, patterns, add, &BTreeMap::new())
 }
 
 pub fn update_inputs(
@@ -1175,7 +1023,15 @@ fn update_with_ingestion(
     // an absent legacy header must not replace the flattened bootstrap paths.
     let mut bootstrap_paths = bootstrap_paths;
     for entry in index.iter() {
-        let path = PathBuf::from(std::str::from_utf8(&entry.path)?);
+        let Ok(name) = std::str::from_utf8(&entry.path) else {
+            // An attributes file decides what is encrypted, so it cannot be passed over.
+            ensure!(
+                !entry.path.ends_with(b".gitattributes"),
+                "crypt cannot read attributes below a directory whose name is not valid UTF-8"
+            );
+            continue;
+        };
+        let path = PathBuf::from(name);
         if is_bootstrap(&path) {
             if path
                 .file_name()
@@ -1357,7 +1213,16 @@ fn update_with_ingestion(
         .as_ref()
         .map(|ingestion| ingestion.journal(&mut snapshots, &mut expected))
         .unwrap_or_default();
-    begin_commit_with_links(repo, &key, &snapshots, None, expected, expected_links)?;
+    begin(
+        repo,
+        &key,
+        JournalPlan {
+            files: &snapshots,
+            expected,
+            expected_links,
+            ..Default::default()
+        },
+    )?;
     let result = (|| -> Result<()> {
         super::transaction::worktree_write(&attributes_path, working_proposed.as_bytes(), None)?;
         lock.replace_while_locked(&repo.path().join("index"), &index_bytes)?;
@@ -1522,7 +1387,9 @@ impl Refresh {
                 {
                     use std::os::unix::fs::PermissionsExt;
                     ensure!(
-                        (metadata.permissions().mode() & 0o111 != 0) == (entry.mode == 0o100755),
+                        !crate::materialize::virtual_checkout::snapshot::honors_filemode(repo)?
+                            || (metadata.permissions().mode() & 0o111 != 0)
+                                == (entry.mode == 0o100755),
                         "protected file {} has an unstaged executable-mode edit",
                         path.display()
                     );
@@ -1556,11 +1423,7 @@ impl Refresh {
                 continue;
             }
             let others = git(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-            let others: Vec<PathBuf> = others
-                .split(|byte| *byte == 0)
-                .filter(|path| !path.is_empty())
-                .map(|path| Ok(PathBuf::from(std::str::from_utf8(path)?)))
-                .collect::<Result<_>>()?;
+            let others = utf8_paths(repo, &others)?;
             for (path, selected) in attribute_map(repo, &others, None)? {
                 if !selected {
                     continue;
@@ -1635,17 +1498,16 @@ impl Refresh {
             .iter()
             .map(|file| (file.path.clone(), Some(file.after.to_vec())))
             .collect();
-        begin_operation(
+        begin(
             repo,
             key,
-            &paths,
-            None,
-            expected,
-            BTreeMap::new(),
-            BTreeMap::new(),
-            operation,
-            replacing,
-            None,
+            JournalPlan {
+                files: &paths,
+                expected,
+                operation,
+                replacing,
+                ..Default::default()
+            },
         )?;
         let result = (|| {
             for file in &self.files {
@@ -1675,26 +1537,13 @@ impl Refresh {
     }
 }
 
-/// One guarded credential-to-worktree transition; filters never participate in authentication.
-pub fn unlock(
-    repo: &git2::Repository,
-    identity: Option<&Path>,
-    passphrase: Option<age::secrecy::SecretString>,
-    user: Option<&str>,
-    name: Option<&str>,
-) -> Result<()> {
-    unlock_with(repo, |repo| {
-        access::unwrap_key(repo, identity, passphrase, user, name)
-    })
-}
-
 /// Authenticate once under lifecycle ownership, then publish the existing refresh transaction.
 pub fn unlock_with(
     repo: &git2::Repository,
     authenticate: impl FnOnce(&git2::Repository) -> Result<format::RepositoryKey>,
 ) -> Result<()> {
     let _ownership =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let _guard = access::raw_guard(repo, true)?;
     ensure!(
         !super::mutation::pending(repo)?,
@@ -1716,7 +1565,7 @@ pub fn unlock_with(
         (access::local_key(repo).is_ok(), BTreeMap::new())
     };
     let key = authenticate(repo)?;
-    crate::materialize::virtual_checkout::generated_migration::migrate(repo, &key)?;
+    crate::materialize::virtual_checkout::generated_history::verify_and_retain(repo, &key)?;
     let prepared = Refresh::prepare_with(repo, &key, false, repair, indices)?;
     access::configure_filters(repo)?;
     let previous = if access::local_key_missing(repo)? {
@@ -1759,10 +1608,10 @@ pub fn refresh(repo: &git2::Repository, locking: bool) -> Result<()> {
         });
     }
     let _ownership =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let _guard = access::lifecycle_guard(repo, true)?;
     let key = access::local_key(repo)?;
-    crate::materialize::virtual_checkout::generated_migration::migrate(repo, &key)?;
+    crate::materialize::virtual_checkout::generated_history::verify_and_retain(repo, &key)?;
     let prepared = Refresh::prepare(repo, &key, locking)?;
     // A successful lock must leave required fail-closed filters, not merely remove a key.
     access::configure_filters(repo)?;
@@ -1885,25 +1734,26 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
         }
     };
     if let Err(error) =
-        crate::materialize::virtual_checkout::generated_migration::inspect(repo, key.as_ref())
+        crate::materialize::virtual_checkout::generated_history::inspect(repo, key.as_ref())
     {
         findings.push(Diagnostic::Error(format!(
             "ERROR generated snapshot protection: {error:#}"
         )));
     }
     let mut paths: std::collections::BTreeSet<_> = tracked(repo)?.into_iter().collect();
-    if let Some(head) = &head {
-        head.walk(git2::TreeWalkMode::PreOrder, |prefix, entry| {
-            if entry.kind() == Some(git2::ObjectType::Blob) {
-                match entry.name() {
-                    Ok(name) => {
-                        paths.insert(Path::new(prefix).join(name));
-                    }
-                    Err(_) => return git2::TreeWalkResult::Abort,
-                }
+    if head.is_some() {
+        // git2 cannot walk a tree holding a name that is not UTF-8.
+        let mut listing = Vec::new();
+        for record in git(repo, &["ls-tree", "-r", "-z", "HEAD"])?.split(|b| *b == 0) {
+            let mut parts = record.splitn(2, |b| *b == b'\t');
+            if let (Some(header), Some(path)) = (parts.next(), parts.next())
+                && header.split(|b| *b == b' ').nth(1) == Some(b"blob")
+            {
+                listing.extend_from_slice(path);
+                listing.push(0);
             }
-            git2::TreeWalkResult::Ok
-        })?;
+        }
+        paths.extend(utf8_paths(repo, &listing)?);
     }
     let paths: Vec<_> = paths.into_iter().collect();
     let effective = attribute_map(repo, &paths, None)?;
@@ -2134,223 +1984,6 @@ fn rotate_blob(
     }
 }
 
-pub fn rotate(
-    repo: &git2::Repository,
-    revoke: Option<(&str, Option<&str>)>,
-    password: impl FnMut(&str) -> Result<age::secrecy::SecretString>,
-) -> Result<()> {
-    rotate_with(repo, revoke, password, age::NoCallbacks)
-}
-
-pub fn rotate_with<C: age::Callbacks>(
-    repo: &git2::Repository,
-    revoke: Option<(&str, Option<&str>)>,
-    mut password: impl FnMut(&str) -> Result<age::secrecy::SecretString>,
-    callbacks: C,
-) -> Result<()> {
-    for worktree in access::worktrees(repo)? {
-        if matches!(
-            super::access_storage::layout(&super::access_storage::worktree(&worktree)?)?,
-            Some(super::access_storage::Layout::Split(_))
-        ) {
-            // A legacy caller must not serialize an aggregate into a linked
-            // worktree's v2 header; mixed layouts use the inventory-based path.
-            return rotate_committed_with(repo, revoke, password, callbacks);
-        }
-    }
-    let _ownership =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
-    let _guard = access::guard(repo, true)?;
-    crate::materialize::virtual_checkout::generated_migration::rotation_preflight(repo)?;
-    let old = access::local_key(repo)?;
-    access::configure_filters(repo)?;
-    let mut new = format::RepositoryKey::generate()?;
-    new.repository = old.repository;
-    let mut registry = access::load(repo)?;
-    let original_registry = serde_json::to_vec(&registry)?;
-    if let Some((user, name)) = revoke {
-        let keys = registry.users.get_mut(user).context("unknown user")?;
-        if let Some(name) = name {
-            ensure!(keys.remove(name).is_some(), "unknown key");
-        } else {
-            keys.clear();
-        }
-    }
-    ensure!(
-        registry.users.values().any(|keys| !keys.is_empty()),
-        "cannot revoke the only recovery key; add a trusted recovery key first"
-    );
-    for (user, keys) in &mut registry.users {
-        for (name, key) in keys {
-            let passphrase = if key.recipient.is_none() {
-                Some(password(&format!(
-                    "Passphrase for retained key {user}/{name}"
-                ))?)
-            } else {
-                None
-            };
-            if let Some(passphrase) = &passphrase {
-                access::verify_passphrase(key, passphrase.clone(), &old)?;
-            }
-            *key = access::envelope_with(
-                &new,
-                key.recipient.as_deref(),
-                passphrase,
-                callbacks.clone(),
-            )?;
-        }
-    }
-    registry.generation = new.generation;
-    let mut updates = Vec::new();
-    let mut observations = BTreeMap::new();
-    let mut observed_heads = BTreeMap::new();
-    let mut indices = Vec::new();
-    let worktrees = access::worktrees(repo)?;
-    for worktree in &worktrees {
-        let repo = worktree;
-        ensure!(
-            serde_json::to_vec(&access::load(repo)?)? == original_registry,
-            "linked worktrees have divergent access metadata; reconcile it before rotation"
-        );
-        let lock = crate::actions::git::index::IndexLock::acquire(&repo.path().join("index"))?;
-        let root = access::root(repo)?;
-        observed_heads.insert(repo.path().to_path_buf(), head_value(repo));
-        let mut index = repo.index()?;
-        ensure!(
-            !index.has_conflicts(),
-            "resolve index conflicts before rotation"
-        );
-        let mut protected_paths = tracked(repo)?;
-        if !crate::secrets::layout::native_paths(root)?.is_empty() {
-            let relative = Path::new(super::access_storage::ATTRIBUTES);
-            let path = root.join(relative);
-            let before = super::buffer::read_file(&path)?;
-            let after = super::access_storage::native_attributes(&before);
-            if before.as_slice() != after {
-                let staged = index
-                    .get_path(relative, 0)
-                    .context("commit native secret attributes before rotation")?;
-                let head = repo.head()?.peel_to_tree()?;
-                ensure!(
-                    head.get_path(relative)?.id() == staged.id
-                        && bootstrap_equal(relative, repo.find_blob(staged.id)?.content(), &before),
-                    "commit native secret attribute edits before rotation"
-                );
-                // A legacy access layout can still contain per-entry secrets needing this upgrade.
-                stage_blob(&mut index, repo, relative, &after)?;
-                observations.insert(path.clone(), before);
-                updates.push((path, after));
-            }
-        }
-        for path in [
-            crate::secrets::layout::PATH,
-            crate::secrets::layout::OLD_PATH,
-        ] {
-            if root.join(path).is_file() && !protected_paths.contains(&PathBuf::from(path)) {
-                protected_paths.push(PathBuf::from(path));
-            }
-        }
-        for path in protected_paths {
-            let selected = protected(repo, &path)?;
-            let stored_ciphertext = index
-                .get_path(&path, 0)
-                .map(|entry| repo.find_blob(entry.id))
-                .transpose()?
-                .is_some_and(|blob| format::recognized(blob.content()));
-            ensure!(
-                selected || !stored_ciphertext,
-                "effective attributes disable an encrypted index path; resolve policy overrides before rotation"
-            );
-            if !selected {
-                continue;
-            }
-            let physical = root.join(&path);
-            crate::materialize::disposal::validate_relative_ancestors(root, &physical)?;
-            let metadata = fs::symlink_metadata(&physical)?;
-            ensure!(
-                metadata.is_file() && !metadata.is_symlink() && !metadata.permissions().readonly(),
-                "rotation requires writable regular protected files"
-            );
-            let stored = if let Some(entry) = index.get_path(&path, 0) {
-                repo.find_blob(entry.id)?.content().to_vec()
-            } else {
-                fs::read(root.join(&path))?
-            };
-            let domain = format::file_domain(&stored)?;
-            let plaintext = context::decrypt(&old, &stored, &path)?;
-            let current = zeroize::Zeroizing::new(fs::read(&physical)?);
-            ensure!(
-                current.as_slice() == stored || current.as_slice() == plaintext.as_slice(),
-                "stage protected edits before rotation"
-            );
-            let ciphertext = rotate_blob(&old, &new, &stored, &path)?;
-            stage_blob(&mut index, repo, &path, &ciphertext)?;
-            if domain != 0 || current.as_slice() == stored {
-                observations.insert(physical.clone(), current);
-                updates.push((physical, ciphertext));
-            }
-        }
-        let metadata = serde_json::to_vec_pretty(&registry)?;
-        stage_blob(
-            &mut index,
-            repo,
-            Path::new(".over/crypt/access.json"),
-            &metadata,
-        )?;
-        let path = access::metadata_path(repo)?;
-        ensure!(
-            !fs::metadata(&path)?.permissions().readonly(),
-            "rotation access metadata is read-only"
-        );
-        observations.insert(path.clone(), zeroize::Zeroizing::new(fs::read(&path)?));
-        updates.push((path, metadata));
-        indices.push((repo, index_bytes(repo, &index)?, lock));
-    }
-    let mut snapshots: Vec<_> = updates.iter().map(|(path, _)| path.clone()).collect();
-    snapshots.extend(indices.iter().map(|(repo, _, _)| repo.path().join("index")));
-    let mut expected: BTreeMap<_, _> = updates
-        .iter()
-        .map(|(path, bytes)| (path.clone(), Some(bytes.clone())))
-        .collect();
-    expected.extend(
-        indices
-            .iter()
-            .map(|(repo, bytes, _)| (repo.path().join("index"), Some(bytes.clone()))),
-    );
-    for (path, bytes) in &observations {
-        ensure!(
-            zeroize::Zeroizing::new(fs::read(path)?) == *bytes,
-            "protected file changed during rotation preparation"
-        );
-    }
-    for (directory, expected) in &observed_heads {
-        ensure!(
-            head_value(&git2::Repository::open(directory)?) == *expected,
-            "worktree HEAD changed during rotation preparation"
-        );
-    }
-    begin(repo, &old, &snapshots, expected)?;
-    for (path, bytes) in updates {
-        ensure!(
-            observations.get(&path).is_some_and(|old| fs::read(&path)
-                .map(zeroize::Zeroizing::new)
-                .is_ok_and(|current| current == *old)),
-            "protected file changed before rotation publication"
-        );
-        super::transaction::worktree_write(&path, &bytes, None)?;
-    }
-    for (repo, bytes, mut lock) in indices {
-        lock.publish(&repo.path().join("index"), &bytes)?;
-    }
-    finish(repo)?;
-    // A crash here leaves a stale local key, recoverable through the new Age envelopes.
-    access::install(repo, &new)?;
-    eprintln!(
-        "Rotation protects new state only. Old commits, clones, backups and copied plaintext remain accessible with old keys."
-    );
-    Ok(())
-}
-
 /// Rotate committed snapshots, preserving unrelated staging and unlocked representations.
 pub fn rotate_committed_with<C: age::Callbacks>(
     repo: &git2::Repository,
@@ -2360,9 +1993,9 @@ pub fn rotate_committed_with<C: age::Callbacks>(
 ) -> Result<()> {
     let _mutation = super::mutation::ownership(repo)?;
     let _generated =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let guard = access::guard(repo, true)?;
-    crate::materialize::virtual_checkout::generated_migration::rotation_preflight(repo)?;
+    crate::materialize::virtual_checkout::generated_history::rotation_preflight(repo)?;
     let old = access::local_key(repo)?;
     let original = access::load(repo)?;
     let mut registry = original.clone();
@@ -2542,7 +2175,7 @@ pub fn rotate_committed_with<C: age::Callbacks>(
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
-                if worktree.config()?.get_bool("core.filemode").unwrap_or(true) {
+                if crate::materialize::virtual_checkout::snapshot::honors_filemode(worktree)? {
                     ensure!(
                         (metadata.permissions().mode() & 0o111 != 0) == (entry.mode == 0o100755),
                         "commit protected executable-bit edits before rotation"
@@ -2841,60 +2474,6 @@ mod tests {
         git2::Repository::open(root).unwrap()
     }
 
-    #[rstest::rstest]
-    #[case(0, false)]
-    #[case(1, false)]
-    #[case(2, false)]
-    #[case(2, true)]
-    fn interrupted_secret_directory_replacement_restores_or_keeps_the_published_state(
-        #[case] writes: usize,
-        #[case] published: bool,
-    ) {
-        let (_directory, repo, key) = protected_repository();
-        // libgit2 resolves macOS's /var alias; journal only the repository's
-        // owned physical path, just as production mutation preparation does.
-        let store = access::root(&repo)
-            .unwrap()
-            .join(crate::secrets::layout::PATH);
-        fs::create_dir(&store).unwrap();
-        fs::write(store.join("TOKEN.age"), b"legacy encrypted bytes").unwrap();
-        let backup = access::private_dir(&repo).join("legacy-secrets-test-backup");
-        let ciphertext = key.encrypt(b"native encrypted map", 1).unwrap();
-        let planned = advance_head(&repo, false);
-        begin_secret_commit(
-            &repo,
-            &key,
-            planned.to_string(),
-            [(store.clone(), Some(ciphertext.clone()))].into(),
-            Some(backup.clone()),
-        )
-        .unwrap();
-        if writes > 0 {
-            fs::rename(&store, &backup).unwrap();
-        }
-        if writes > 1 {
-            super::super::transaction::worktree_write(&store, &ciphertext, None).unwrap();
-        }
-        if published {
-            repo.set_head_detached(planned).unwrap();
-        }
-        recover_source(&repo).unwrap();
-        if published {
-            assert_eq!(fs::read(&store).unwrap(), ciphertext);
-            assert_eq!(
-                fs::read(backup.join("TOKEN.age")).unwrap(),
-                b"legacy encrypted bytes"
-            );
-        } else {
-            assert_eq!(
-                fs::read(store.join("TOKEN.age")).unwrap(),
-                b"legacy encrypted bytes"
-            );
-            assert!(!backup.exists());
-        }
-        assert!(!access::private_dir(&repo).join("transaction.json").exists());
-    }
-
     fn advance_head(repo: &git2::Repository, publish: bool) -> git2::Oid {
         let parent = repo.head().unwrap().peel_to_commit().unwrap();
         let tree = parent.tree().unwrap();
@@ -2920,8 +2499,11 @@ mod tests {
         begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            BTreeMap::from([(path.clone(), Some(b"first".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                expected: BTreeMap::from([(path.clone(), Some(b"first".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         let journal = fs::read(access::private_dir(&repo).join("transaction.json")).unwrap();
@@ -2929,8 +2511,11 @@ mod tests {
             begin(
                 &repo,
                 &key,
-                std::slice::from_ref(&path),
-                BTreeMap::from([(path.clone(), Some(b"second".to_vec()))])
+                JournalPlan {
+                    files: std::slice::from_ref(&path),
+                    expected: BTreeMap::from([(path.clone(), Some(b"second".to_vec()))]),
+                    ..Default::default()
+                }
             )
             .is_err()
         );
@@ -2996,17 +2581,15 @@ mod tests {
             .iter()
             .map(|file| (file.path.clone(), Some(file.after.to_vec())))
             .collect();
-        begin_operation(
+        begin(
             repo,
             key,
-            &paths,
-            None,
-            expected,
-            BTreeMap::new(),
-            BTreeMap::new(),
-            Operation::Unlock { repair: false },
-            false,
-            None,
+            JournalPlan {
+                files: &paths,
+                expected,
+                operation: Operation::Unlock { repair: false },
+                ..Default::default()
+            },
         )
         .unwrap();
         for file in prepared.files.iter().take(published) {
@@ -3105,8 +2688,11 @@ mod tests {
         begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            BTreeMap::from([(path.clone(), Some(b"expected".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                expected: BTreeMap::from([(path.clone(), Some(b"expected".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         for legacy in [false, true] {
@@ -3171,11 +2757,14 @@ mod tests {
         begin(
             &repo,
             &key,
-            &[first.clone(), second.clone()],
-            BTreeMap::from([
-                (first.clone(), Some(b"prepared".to_vec())),
-                (second.clone(), Some(b"prepared".to_vec())),
-            ]),
+            JournalPlan {
+                files: &[first.clone(), second.clone()],
+                expected: BTreeMap::from([
+                    (first.clone(), Some(b"prepared".to_vec())),
+                    (second.clone(), Some(b"prepared".to_vec())),
+                ]),
+                ..Default::default()
+            },
         )
         .unwrap();
         fs::write(&first, b"prepared").unwrap();
@@ -3201,12 +2790,15 @@ mod tests {
         let path = directory.path().join("transaction-file");
         fs::write(&path, b"old").unwrap();
         let published = advance_head(&repo, false);
-        begin_commit(
+        begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            Some(published.to_string()),
-            BTreeMap::from([(path.clone(), Some(b"published data".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                committed: Some(published.to_string()),
+                expected: BTreeMap::from([(path.clone(), Some(b"published data".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         fs::write(&path, b"published data").unwrap();
@@ -3231,8 +2823,11 @@ mod tests {
         begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            BTreeMap::from([(path.clone(), Some(b"prepared".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                expected: BTreeMap::from([(path.clone(), Some(b"prepared".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         fs::write(&path, b"prepared").unwrap();
@@ -3271,8 +2866,11 @@ mod tests {
         begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            BTreeMap::from([(path.clone(), Some(b"new sentinel".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                expected: BTreeMap::from([(path.clone(), Some(b"new sentinel".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         let journal = fs::read(access::private_dir(&repo).join("transaction.json")).unwrap();
@@ -3327,7 +2925,13 @@ mod tests {
         }
         let before = fs::read(access::metadata_path(&repo).unwrap()).unwrap();
         let key = access::local_key(&repo).unwrap().encode();
-        let error = rotate(&repo, None, |_| Ok("wrong credential".into())).unwrap_err();
+        let error = rotate_committed_with(
+            &repo,
+            None,
+            |_| Ok("wrong credential".into()),
+            age::NoCallbacks,
+        )
+        .unwrap_err();
         let message = format!("{error:#}");
         assert!(
             message.contains(if excessive_work {
@@ -3346,14 +2950,10 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(false, "owner", Some("first"))]
-    #[case(false, "other", Some("first"))]
-    #[case(false, "other", None)]
-    #[case(true, "owner", Some("first"))]
-    #[case(true, "other", Some("first"))]
-    #[case(true, "other", None)]
+    #[case("owner", Some("first"))]
+    #[case("other", Some("first"))]
+    #[case("other", None)]
     fn revocation_removes_the_selected_envelope_even_when_a_retained_passphrase_is_shared(
-        #[case] committed: bool,
         #[case] retained_user: &str,
         #[case] revoked_key: Option<&str>,
     ) {
@@ -3412,17 +3012,13 @@ mod tests {
         )
         .unwrap();
         let revoke = Some(("owner", revoked_key));
-        if committed {
-            rotate_committed_with(
-                &repo,
-                revoke,
-                |_| Ok("shared credential".into()),
-                age::NoCallbacks,
-            )
-            .unwrap();
-        } else {
-            rotate(&repo, revoke, |_| Ok("shared credential".into())).unwrap();
-        }
+        rotate_committed_with(
+            &repo,
+            revoke,
+            |_| Ok("shared credential".into()),
+            age::NoCallbacks,
+        )
+        .unwrap();
         let registry = access::load(&repo).unwrap();
         assert!(!registry.users["owner"].contains_key("first"));
         let new = access::local_key(&repo).unwrap();

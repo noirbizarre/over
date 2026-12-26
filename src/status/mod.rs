@@ -348,7 +348,6 @@ impl Report {
         configuration: bool,
         mut inspect: impl FnMut(&DesiredEntry) -> Result<(Status, Option<Reason>)>,
     ) -> Result<Self> {
-        let registry = crate::materialize::MaterializerRegistry::default();
         let mut report = Self::default();
         let mut inspectable = vec![false; desired.len()];
         let mut protection_complete = true;
@@ -358,7 +357,7 @@ impl Report {
                 report.fail_with(Some(entry), InspectionDetail::from_error(&error));
                 continue;
             }
-            let operation = match Plan::classify_for_reporting(desired, entry, &registry) {
+            let operation = match Plan::classify_for_reporting(desired, entry) {
                 Ok(operation) => operation,
                 Err(error) => {
                     protection_complete = false;
@@ -643,9 +642,7 @@ impl Report {
 /// same inode), and `Directory` has no such concept, so both stay
 /// `Applied`.
 ///
-/// `pub(crate)`: `crate::diff` reuses this exact check for the same
-/// `Noop` case instead of re-deriving it (#109).
-pub(crate) fn classify_noop(intent: &MaterializationIntent) -> Status {
+fn classify_noop(intent: &MaterializationIntent) -> Status {
     match intent {
         MaterializationIntent::SymlinkFile { source, link_type }
         | MaterializationIntent::SymlinkDirectory { source, link_type }
@@ -708,6 +705,7 @@ mod tests {
     use super::*;
     use crate::exec::Context;
     use crate::overlays::Repository;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use rstest::rstest;
@@ -742,24 +740,6 @@ mod tests {
         let td = TempDir::new().unwrap();
         let repo = Repository::new(td.path().to_path_buf());
         (td, repo)
-    }
-
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime — needed only by the one
-    /// test here that persists a `VirtualCheckoutState` record via the
-    /// real, non-injectable `XdgDirs::new()`, so it never pollutes the
-    /// real `$XDG_STATE_HOME/over/virtual_checkout.toml`.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
     }
 
     #[rstest]
@@ -863,8 +843,6 @@ mod tests {
                 .iter()
                 .all(|issue| !issue.repository.starts_with(td.path().join("foreign")))
         );
-        let error = crate::diff::Report::build(&desired).unwrap_err();
-        assert!(error.to_string().contains("scaffold"));
     }
 
     #[tokio::test]
@@ -1327,7 +1305,7 @@ mod tests {
     #[test]
     fn report_build_reports_ok_when_the_exclude_block_already_matches() {
         use crate::desired::Provenance;
-        use crate::git_exclude::{self, ManagedTarget};
+        use crate::git_exclude;
 
         let td = TempDir::new().unwrap();
         git2::Repository::init(td.path()).unwrap();
@@ -1336,7 +1314,7 @@ mod tests {
 
         let desired = DesiredTree::from_entries(vec![DesiredEntry {
             access: Default::default(),
-            target: target.clone(),
+            target,
             provenance: Provenance::Overlay {
                 overlay: "demo".to_string(),
                 source: std::path::PathBuf::new(),
@@ -1348,13 +1326,8 @@ mod tests {
             permissions: None,
         }]);
 
-        // Pre-reconcile so the block already matches what `diagnose` would
-        // expect to find.
-        git_exclude::reconcile(&[ManagedTarget {
-            target,
-            overlay: "demo".to_string(),
-        }])
-        .unwrap();
+        // Write the block first, so the report finds the target already ignored.
+        git_exclude::reconcile_desired(&desired).unwrap();
 
         let report = Report::build(&desired).unwrap();
 

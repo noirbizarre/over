@@ -128,29 +128,26 @@ pub(super) fn merge(
 /// of the user's: no signing, no hooks, and a fixed identity.
 fn git(dir: &Path) -> Command {
     let mut command = Command::new("git");
-    command
-        .current_dir(dir)
-        // An inherited repository location would send these commands to the user's repository.
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .args([
-            "-c",
-            "commit.gpgSign=false",
-            "-c",
-            "user.name=over",
-            "-c",
-            "user.email=over@localhost",
-            "-c",
-            "core.autocrlf=false",
-            "-c",
-            if cfg!(windows) {
-                "core.hooksPath=NUL"
-            } else {
-                "core.hooksPath=/dev/null"
-            },
-        ]);
+    // An inherited repository location would send these commands to the user's repository.
+    for name in crate::utils::GIT_ROUTING_VARIABLES {
+        command.env_remove(name);
+    }
+    command.current_dir(dir).args([
+        "-c",
+        "commit.gpgSign=false",
+        "-c",
+        "user.name=over",
+        "-c",
+        "user.email=over@localhost",
+        "-c",
+        "core.autocrlf=false",
+        "-c",
+        if cfg!(windows) {
+            "core.hooksPath=NUL"
+        } else {
+            "core.hooksPath=/dev/null"
+        },
+    ]);
     command
 }
 
@@ -257,7 +254,7 @@ pub(super) fn write_merged(
         "refusing to write through symlink '{}'",
         on_disk.display()
     );
-    let access = access.child(relative, false);
+    let access = access.child(relative);
     #[cfg(unix)]
     let file_mode = {
         use std::os::unix::fs::PermissionsExt;
@@ -438,5 +435,17 @@ mod tests {
     #[test]
     fn different_mode_changes_on_both_sides_have_no_merged_mode() {
         assert_eq!(merged_mode(0o100644, 0o100755, 0o120000), None);
+    }
+
+    #[test]
+    fn scratch_git_commands_ignore_every_inherited_repository_location() {
+        let command = git(Path::new("."));
+        let removed: Vec<_> = command
+            .get_envs()
+            .filter_map(|(name, value)| value.is_none().then_some(name))
+            .collect();
+        for name in crate::utils::GIT_ROUTING_VARIABLES {
+            assert!(removed.contains(&std::ffi::OsStr::new(name)), "{name}");
+        }
     }
 }

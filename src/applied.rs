@@ -412,7 +412,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let file: StateFile<AppliedState> = StateFile::new(temp.path().join("applied.toml"));
         let state = scope_with("apps/git", Some(PathBuf::from("/t/.gitconfig")));
-        file.save(state.clone()).await.unwrap();
+        let saved = state.clone();
+        file.update(|stored| {
+            *stored = saved;
+            Ok(())
+        })
+        .await
+        .unwrap();
         assert_eq!(file.inspect_blocking().unwrap(), state);
     }
 

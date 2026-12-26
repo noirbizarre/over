@@ -44,7 +44,7 @@ fn typed_assignments(entry: &DesiredEntry) -> Result<BTreeMap<PathBuf, (Access, 
         for (relative, file) in rendered.iter() {
             let source_relative = file.source.strip_prefix(source)?;
             add_directories(entry, relative, source_relative, &mut assignments)?;
-            let mut access = entry.access.child(source_relative, false);
+            let mut access = entry.access.child(source_relative);
             access.permissions.mode = file.permissions;
             assignments.insert(entry.target.join(relative), (access, false));
         }
@@ -53,7 +53,7 @@ fn typed_assignments(entry: &DesiredEntry) -> Result<BTreeMap<PathBuf, (Access, 
         let tree = super::git::base_tree(&repo, None)?;
         for relative in super::git::scoped_entries(&repo, &tree, &managed, &scope)?.keys() {
             add_directories(entry, relative, relative, &mut assignments)?;
-            let mut access = entry.access.child(relative, false);
+            let mut access = entry.access.child(relative);
             // Ordinary checkout modes remain Git-owned; owner/group are independent policy.
             access.permissions.mode = None;
             assignments.insert(entry.target.join(relative), (access, false));
@@ -77,7 +77,7 @@ fn add_directories(
         }
         // Additional generated scaffolds inherit the checkout root's source policy.
         let source = parents.next().unwrap_or_else(|| Path::new(""));
-        let access = entry.access.child(source, true);
+        let access = entry.access.child(source);
         let path = entry.target.join(destination);
         if let Some((previous, _)) = assignments.get_mut(&path) {
             anyhow::ensure!(
@@ -212,7 +212,7 @@ mod tests {
                 .unwrap(),
         );
         let ctx = Context::builder().build();
-        let access = Access::new(&ctx, overlay, Path::new(""), true);
+        let access = Access::new(&ctx, overlay, Path::new(""));
         let inventory = ["first", "second"]
             .into_iter()
             .map(|name| {

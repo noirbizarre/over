@@ -51,7 +51,7 @@ impl Fixture {
         fs::write(fixture.source.join("ov/new-in-head"), "new\n").unwrap();
         fixture.git(&["add", "."]);
         fixture.git(&["commit", "-qm", "current"]);
-        checked(
+        common::checked(
             fixture
                 .command("apply")
                 .args(["ov", "--no-prompt"])
@@ -75,7 +75,7 @@ impl Fixture {
         let mut command = Command::new("git");
         self.environment(&mut command);
         common::read_staged(&mut command, &self.source, args);
-        checked(
+        common::checked(
             command
                 .current_dir(&self.source)
                 .args(args)
@@ -120,15 +120,6 @@ impl Fixture {
     }
 }
 
-fn checked(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 fn inventory(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     walkdir::WalkDir::new(root)
         .into_iter()
@@ -170,7 +161,7 @@ fn restore_changes_only_the_requested_destinations(
     fixture.staged_and_unstaged();
     let source_before = inventory(&fixture.source);
     let state_before = inventory(&fixture.temp.path().join("state"));
-    checked(fixture.restore(options, &["file"]));
+    common::checked(fixture.restore(options, &["file"]));
     assert_eq!(fixture.git(&["show", ":ov/file"]).stdout, index.as_bytes());
     assert_eq!(
         fs::read(fixture.target.join("file")).unwrap(),
@@ -209,7 +200,7 @@ fn deleted_indexed_files_are_recreated_without_changing_the_index() {
     let fixture = Fixture::new();
     fs::remove_file(fixture.target.join("deleted")).unwrap();
     let before = inventory(&fixture.source);
-    checked(fixture.restore(&[], &["deleted"]));
+    common::checked(fixture.restore(&[], &["deleted"]));
     assert_eq!(
         fs::read(fixture.target.join("deleted")).unwrap(),
         b"historical\n"
@@ -230,7 +221,7 @@ fn unstaging_a_new_file_removes_only_requested_destinations(#[case] worktree: bo
     } else {
         vec!["--staged"]
     };
-    checked(fixture.restore(&flags, &["added"]));
+    common::checked(fixture.restore(&flags, &["added"]));
     assert!(fixture.git(&["ls-files", "ov/added"]).stdout.is_empty());
     assert_eq!(fixture.target.join("added").exists(), !worktree);
     assert_eq!(
@@ -251,7 +242,7 @@ fn historical_absence_removes_only_selected_destinations(
     let fixture = Fixture::new();
     let mut options = vec!["--source", "HEAD~1"];
     options.extend(flags);
-    checked(fixture.restore(&options, &["new-in-head"]));
+    common::checked(fixture.restore(&options, &["new-in-head"]));
     assert_eq!(
         !fixture
             .git(&["ls-files", "ov/new-in-head"])
@@ -269,7 +260,7 @@ fn historical_only_files_can_be_recovered_but_untracked_collisions_are_preserved
     fixture.git(&["commit", "-qm", "remove historical file"]);
     fs::remove_file(fixture.target.join("deleted")).unwrap();
     let before = inventory(&fixture.source);
-    checked(fixture.restore(&["--source", "HEAD~1"], &["deleted"]));
+    common::checked(fixture.restore(&["--source", "HEAD~1"], &["deleted"]));
     assert_eq!(
         fs::read(fixture.target.join("deleted")).unwrap(),
         b"historical\n"
@@ -316,7 +307,7 @@ fn deleted_rule_selected_checkout_roots_remain_restorable(
     if dry_run {
         options.push("--dry-run");
     }
-    checked(fixture.restore(&options, &["sub/file"]));
+    common::checked(fixture.restore(&options, &["sub/file"]));
     if dry_run {
         assert_eq!(inventory(&fixture.source), source);
         assert_eq!(inventory(&fixture.target), target);
@@ -378,7 +369,7 @@ fn dry_run_and_existing_index_locks_leave_all_inputs_unchanged() {
     fixture.staged_and_unstaged();
     let source = inventory(&fixture.source);
     let target = inventory(&fixture.target);
-    checked(fixture.restore(&["--dry-run", "--staged", "--worktree"], &["file"]));
+    common::checked(fixture.restore(&["--dry-run", "--staged", "--worktree"], &["file"]));
     assert_eq!(inventory(&fixture.source), source);
     assert_eq!(inventory(&fixture.target), target);
     fs::write(fixture.source.join(".git/index.lock"), "another writer\n").unwrap();
@@ -401,7 +392,7 @@ fn dry_run_and_existing_index_locks_leave_all_inputs_unchanged() {
 fn ownership_is_inferred_and_literal_metacharacters_are_not_pathspecs() {
     let fixture = Fixture::new();
     fs::write(fixture.target.join("literal[1]"), "edited\n").unwrap();
-    checked(
+    common::checked(
         fixture
             .command("restore")
             .current_dir(&fixture.target)
@@ -448,7 +439,7 @@ fn restoring_private_hardlinked_files_preserves_access_and_other_links() {
     .unwrap();
     let other = fixture.temp.path().join("other-link");
     fs::hard_link(fixture.target.join("file"), &other).unwrap();
-    checked(fixture.restore(&[], &["file"]));
+    common::checked(fixture.restore(&[], &["file"]));
     assert_eq!(fs::read(&other).unwrap(), b"local\n");
     assert_eq!(fs::read(fixture.target.join("file")).unwrap(), b"HEAD\n");
     assert_ne!(
@@ -473,7 +464,7 @@ fn restoring_macos_hardlinks_preserves_exact_acls_xattrs_resource_forks_and_owne
     let fixture = Fixture::new();
     let file = fixture.target.join("file");
     let native = |program: &str, arguments: &[&str], path: &Path| {
-        checked(
+        common::checked(
             Command::new(program)
                 .args(arguments)
                 .arg(path)
@@ -524,7 +515,7 @@ fn restoring_macos_hardlinks_preserves_exact_acls_xattrs_resource_forks_and_owne
     let other = fixture.temp.path().join("other-link");
     fs::hard_link(&file, &other).unwrap();
 
-    checked(fixture.restore(&[], &["file"]));
+    common::checked(fixture.restore(&[], &["file"]));
 
     let restored = fs::metadata(&file).unwrap();
     assert_eq!(
@@ -556,7 +547,7 @@ fn linked_worktrees_restore_their_own_index_only() {
     fixture.git(&["worktree", "add", "-qb", "linked", linked.to_str().unwrap()]);
     fixture.source = linked;
     fixture.target = fixture.temp.path().join("linked-target");
-    checked(
+    common::checked(
         fixture
             .command("apply")
             .args(["ov", "--no-prompt"])
@@ -564,7 +555,7 @@ fn linked_worktrees_restore_their_own_index_only() {
             .unwrap(),
     );
     fixture.staged_and_unstaged();
-    checked(fixture.restore(&["--staged"], &["file"]));
+    common::checked(fixture.restore(&["--staged"], &["file"]));
     assert_eq!(fixture.git(&["show", ":ov/file"]).stdout, b"HEAD\n");
     assert_eq!(
         fs::read(fixture.temp.path().join("source/.git/index")).unwrap(),
@@ -600,7 +591,7 @@ fn unrelated_conflicts_survive_but_selected_conflicts_are_rejected() {
     add_conflict("unrelated");
     fs::write(fixture.target.join("file"), "edited\n").unwrap();
     let conflict_before = fixture.git(&["ls-files", "--unmerged"]).stdout;
-    checked(fixture.restore(&["--staged", "--worktree"], &["file"]));
+    common::checked(fixture.restore(&["--staged", "--worktree"], &["file"]));
     assert_eq!(
         fixture.git(&["ls-files", "--unmerged"]).stdout,
         conflict_before
@@ -673,7 +664,7 @@ fn overlapping_inference_remains_ambiguous_with_a_default_and_accepts_an_explici
         fs::read(fixture.target.join("file")).unwrap(),
         b"preserved\n"
     );
-    checked(
+    common::checked(
         fixture
             .command("restore")
             .args(["--overlay", "ov"])
@@ -687,7 +678,7 @@ fn overlapping_inference_remains_ambiguous_with_a_default_and_accepts_an_explici
 #[test]
 fn help_explains_destructive_destinations_and_missing_patch_support() {
     let fixture = Fixture::new();
-    let help = checked(fixture.command("restore").arg("--help").output().unwrap());
+    let help = common::checked(fixture.command("restore").arg("--help").output().unwrap());
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(help.contains("Discard selected changes permanently"));
     assert!(help.contains("historical recovery remains unstaged"));
@@ -747,7 +738,7 @@ fn executable_state_is_restored_without_broadening_private_access() {
         fs::Permissions::from_mode(0o600),
     )
     .unwrap();
-    checked(fixture.restore(&[], &["file"]));
+    common::checked(fixture.restore(&[], &["file"]));
     assert_eq!(
         fs::metadata(fixture.target.join("file"))
             .unwrap()
@@ -841,7 +832,7 @@ fn a_no_op_does_not_rewrite_the_index_or_target() {
     let fixture = Fixture::new();
     let source = inventory(&fixture.source);
     let target = inventory(&fixture.target);
-    checked(fixture.restore(&["--staged", "--worktree"], &["file"]));
+    common::checked(fixture.restore(&["--staged", "--worktree"], &["file"]));
     assert_eq!(inventory(&fixture.source), source);
     assert_eq!(inventory(&fixture.target), target);
 }
@@ -856,7 +847,7 @@ fn naming_only_an_overlay_restores_every_changed_file_of_it(#[case] selection: &
     fs::remove_file(fixture.target.join("deleted")).unwrap();
     fs::write(fixture.target.join("untracked"), "keep me\n").unwrap();
     let mut command = fixture.command("restore");
-    checked(command.args(selection).output().unwrap());
+    common::checked(command.args(selection).output().unwrap());
     assert_eq!(fs::read(fixture.target.join("file")).unwrap(), b"HEAD\n");
     assert_eq!(
         fs::read(fixture.target.join("sub/file")).unwrap(),
@@ -906,7 +897,7 @@ fn restoring_an_overlay_with_no_differences_reports_that_nothing_needs_restoring
     let fixture = Fixture::new();
     let target = inventory(&fixture.target);
     let mut command = fixture.command("restore");
-    let output = checked(command.arg("ov").output().unwrap());
+    let output = common::checked(command.arg("ov").output().unwrap());
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -921,7 +912,7 @@ fn an_overlay_wide_dry_run_lists_only_the_files_that_differ() {
     let fixture = Fixture::new();
     fs::write(fixture.target.join("file"), "edited\n").unwrap();
     let mut command = fixture.command("restore");
-    let output = checked(command.args(["ov", "--dry-run"]).output().unwrap());
+    let output = common::checked(command.args(["ov", "--dry-run"]).output().unwrap());
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -940,7 +931,7 @@ fn an_overlay_wide_staged_restore_unstages_only_the_staged_files() {
     fixture.git(&["add", "ov/file"]);
     fs::write(fixture.target.join("sub/file"), "worktree only\n").unwrap();
     let mut command = fixture.command("restore");
-    checked(command.args(["ov", "--staged"]).output().unwrap());
+    common::checked(command.args(["ov", "--staged"]).output().unwrap());
     assert_eq!(fixture.git(&["show", ":ov/file"]).stdout, b"HEAD\n");
     assert_eq!(
         fs::read(fixture.target.join("sub/file")).unwrap(),
@@ -964,7 +955,7 @@ fn the_files_to_restore_are_listed_on_stderr_before_the_approval(
         // Only one of the two edited files is named, so the list must not widen the request.
         command.arg(fixture.target.join("file"));
     }
-    let output = checked(command.output().unwrap());
+    let output = common::checked(command.output().unwrap());
     // Windows prints backslashes; without this the nested-path check could never match there.
     let stderr = String::from_utf8_lossy(&output.stderr).replace('\\', "/");
     assert!(stderr.contains("Would restore"), "{stderr}");

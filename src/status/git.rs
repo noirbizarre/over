@@ -103,11 +103,6 @@ pub(crate) fn inspect_runtime(entry: &DesiredEntry) -> Result<Status> {
 }
 
 /// Reporting treats every declared repository as a provisioned resource, not owned content.
-#[cfg(test)]
-pub(crate) fn inspect_reporting(entry: &DesiredEntry) -> Result<Status> {
-    Ok(inspect_reporting_with_reason(entry)?.0)
-}
-
 pub(crate) fn inspect_reporting_with_reason(
     entry: &DesiredEntry,
 ) -> Result<(Status, Option<&'static str>)> {
@@ -408,17 +403,9 @@ mod tests {
         worktrees: Option<HashMap<String, crate::actions::git::config::WorktreeEntry>>,
     ) -> GitRepoConfig {
         GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree,
-            per_worktree_config: false,
             worktrees,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         }
     }
 
@@ -475,25 +462,12 @@ mod tests {
     /// Init a repo with a committer identity and one commit, so `head()`
     /// resolves and `graph_ahead_behind` has something to compare.
     fn init_committed_repo(path: &std::path::Path) -> Repository {
-        let repo = Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        cfg.set_str("over.overlay", "ov").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        let repo = crate::test_support::init_committed_repo(path);
+        repo.config()
+            .unwrap()
+            .set_str("over.overlay", "ov")
             .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        {
-            let tree = repo.find_tree(tree_id).unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-                .unwrap();
-        }
         repo
     }
 
@@ -503,7 +477,10 @@ mod tests {
         let target = td.path().join("does-not-exist");
         let e = entry(target, git_config(false, None));
         assert_eq!(inspect(&e).unwrap(), Status::Missing);
-        assert_eq!(inspect_reporting(&e).unwrap(), Status::Missing);
+        assert_eq!(
+            inspect_reporting_with_reason(&e).unwrap().0,
+            Status::Missing
+        );
     }
 
     #[test]
@@ -513,7 +490,7 @@ mod tests {
         target.create_dir_all().unwrap();
         let e = entry(target.path().to_path_buf(), git_config(false, None));
         assert_eq!(inspect(&e).unwrap(), Status::Broken);
-        assert_eq!(inspect_reporting(&e).unwrap(), Status::Broken);
+        assert_eq!(inspect_reporting_with_reason(&e).unwrap().0, Status::Broken);
     }
 
     #[test]
@@ -531,7 +508,10 @@ mod tests {
         fs::write(td.path().join("README.md"), "changed").unwrap();
         let e = entry(td.path().to_path_buf(), git_config(false, None));
         assert_eq!(inspect(&e).unwrap(), Status::Modified);
-        assert_eq!(inspect_reporting(&e).unwrap(), Status::Applied);
+        assert_eq!(
+            inspect_reporting_with_reason(&e).unwrap().0,
+            Status::Applied
+        );
     }
 
     #[test]
@@ -553,7 +533,10 @@ mod tests {
         fs::write(repo.path().join("MERGE_HEAD"), head_oid.to_string()).unwrap();
         let e = entry(td.path().to_path_buf(), git_config(false, None));
         assert_eq!(inspect(&e).unwrap(), Status::Conflict);
-        assert_eq!(inspect_reporting(&e).unwrap(), Status::Applied);
+        assert_eq!(
+            inspect_reporting_with_reason(&e).unwrap().0,
+            Status::Applied
+        );
     }
 
     #[test]
@@ -595,7 +578,10 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(inspect(&e).unwrap(), Status::Ahead(1));
-        assert_eq!(inspect_reporting(&e).unwrap(), Status::Applied);
+        assert_eq!(
+            inspect_reporting_with_reason(&e).unwrap().0,
+            Status::Applied
+        );
 
         // Behind: advance the remote, fetch it into `origin/main`, but
         // reset the local `main` back to the shared ancestor (undoing the
@@ -642,7 +628,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(inspect(&e).unwrap(), Status::Behind(1));
-        assert_eq!(inspect_reporting(&e).unwrap(), Status::Applied);
+        assert_eq!(
+            inspect_reporting_with_reason(&e).unwrap().0,
+            Status::Applied
+        );
 
         // Diverged: local gets its own commit again on top of the shared
         // ancestor, while remote is already one commit ahead.
@@ -921,7 +910,10 @@ mod tests {
             git_config(true, Some(worktrees)),
         );
         assert_eq!(inspect_runtime(&entry).unwrap(), Status::Broken);
-        assert_eq!(inspect_reporting(&entry).unwrap(), Status::Broken);
+        assert_eq!(
+            inspect_reporting_with_reason(&entry).unwrap().0,
+            Status::Broken
+        );
         // Destructive consumers must still see dirt in every remaining worktree.
         assert_eq!(inspect_content(&entry).unwrap(), Status::Modified);
     }
@@ -1030,7 +1022,10 @@ mod tests {
         let e = declared_entry(td.path().to_path_buf(), config.clone());
         assert_eq!(inspect(&e).unwrap(), Status::Conflict);
         let root = entry(td.path().to_path_buf(), config);
-        assert_eq!(inspect_reporting(&root).unwrap(), Status::Conflict);
+        assert_eq!(
+            inspect_reporting_with_reason(&root).unwrap().0,
+            Status::Conflict
+        );
     }
 
     #[test]

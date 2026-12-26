@@ -214,7 +214,6 @@ pub(crate) fn windows_acl(path: &Path, initialize: bool) -> Result<()> {
 /// Sentinel inode is never replaced, so atomic data writes cannot split locks.
 pub fn guard(repo: &git2::Repository, exclusive: bool) -> Result<File> {
     let file = lifecycle_guard(repo, exclusive)?;
-    crate::materialize::virtual_checkout::generated_migration::ensure_ready(repo)?;
     Ok(file)
 }
 
@@ -239,7 +238,6 @@ pub(crate) fn inspection_guard(repo: &git2::Repository) -> Result<File> {
             && !super::mutation::pending(repo)?,
         "interrupted crypt transaction; run over crypt recover before continuing"
     );
-    crate::materialize::virtual_checkout::generated_migration::ensure_ready(repo)?;
     Ok(file)
 }
 
@@ -502,11 +500,6 @@ pub(crate) fn install(repo: &git2::Repository, key: &RepositoryKey) -> Result<()
     super::atomic_write_named(&path, &key.encode(), KEY_WRITE_PREFIX)
 }
 
-pub fn forget(repo: &git2::Repository) -> Result<()> {
-    let _guard = guard(repo, true)?;
-    remove_key(repo)
-}
-
 /// Caller holds the exclusive operation guard, including during refresh rollback.
 pub(crate) fn remove_key(repo: &git2::Repository) -> Result<()> {
     fs::remove_file(private_dir(repo).join("key")).context("repository is already locked")?;
@@ -608,6 +601,11 @@ fn read_key_bytes(mut reader: impl Read) -> Result<Zeroizing<[u8; 96]>> {
     Ok(bytes)
 }
 
+/// Enroll a key without a commit, to set up repositories in tests.
+///
+/// Commands use [`add_keys_committed`]; this writer makes no attempt to roll
+/// back a partial failure.
+#[doc(hidden)]
 pub fn add_key(
     repo: &git2::Repository,
     user: &str,
@@ -616,55 +614,14 @@ pub fn add_key(
     passphrase: Option<SecretString>,
     new_user: bool,
 ) -> Result<()> {
-    add_keys(
-        repo,
-        user,
-        vec![(name.to_owned(), recipient.map(str::to_owned), passphrase)],
-        new_user,
-        age::NoCallbacks,
-    )
-}
-
-/// Publish a complete import at once, so a late plugin failure cannot grant partial access.
-pub fn add_keys<C: age::Callbacks>(
-    repo: &git2::Repository,
-    user: &str,
-    entries: Vec<(String, Option<String>, Option<SecretString>)>,
-    new_user: bool,
-    callbacks: C,
-) -> Result<()> {
     let _guard = guard(repo, true)?;
-    let (registry, key, existing) = prepare_keys(repo, user, entries, new_user, callbacks)?;
-    // This low-level writer remains available for compatibility and fixture setup;
-    // CLI operations use the isolated, journaled add_keys_committed entry point.
+    let entry = (name.to_owned(), recipient.map(str::to_owned), passphrase);
+    let (registry, key, existing) =
+        prepare_keys(repo, user, vec![entry], new_user, age::NoCallbacks)?;
     configure_filters(repo)?;
-    let path = metadata_path(repo)?;
-    let previous = match fs::read(&path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
     save(repo, &registry)?;
-    if existing {
-        return Ok(());
-    }
-    if let Err(error) = install(repo, &key) {
-        let installed = private_dir(repo).join("key");
-        if check_private(repo, &installed, false).is_ok()
-            && File::open(&installed)
-                .ok()
-                .and_then(|file| read_key_bytes(file).ok())
-                .is_some_and(|bytes| bytes[..] == key.encode()[..])
-        {
-            return Err(error);
-        }
-        match previous {
-            Some(bytes) => atomic_write(&path, &bytes)?,
-            None => fs::remove_file(&path).with_context(|| {
-                format!("cannot remove {}", std::path::Path::new(&path).display())
-            })?,
-        }
-        return Err(error);
+    if !existing {
+        install(repo, &key)?;
     }
     Ok(())
 }
@@ -840,37 +797,6 @@ pub(crate) fn migrate_committed(repo: &git2::Repository) -> Result<bool> {
     Ok(true)
 }
 
-pub fn unlock(
-    repo: &git2::Repository,
-    identity: Option<&Path>,
-    passphrase: Option<SecretString>,
-    user: Option<&str>,
-    name: Option<&str>,
-) -> Result<()> {
-    super::policy::unlock(repo, identity, passphrase, user, name)
-}
-
-/// Unwrap credentials only; the caller holds the operation guard and owns installation.
-pub(crate) fn unwrap_key(
-    repo: &git2::Repository,
-    identity: Option<&Path>,
-    passphrase: Option<SecretString>,
-    user: Option<&str>,
-    name: Option<&str>,
-) -> Result<RepositoryKey> {
-    unwrap_sources(
-        repo,
-        &identity
-            .map(Path::to_path_buf)
-            .into_iter()
-            .collect::<Vec<_>>(),
-        user,
-        name,
-        age::NoCallbacks,
-        |_| passphrase.clone().context("passphrase unavailable"),
-    )
-}
-
 /// Try independent credentials without installing a key or changing checkout state.
 pub fn unwrap_sources<C: age::Callbacks>(
     repo: &git2::Repository,
@@ -880,41 +806,8 @@ pub fn unwrap_sources<C: age::Callbacks>(
     callbacks: C,
     password: impl FnMut(&str) -> Result<SecretString>,
 ) -> Result<RepositoryKey> {
-    unwrap_sources_with(repo, sources, user, name, callbacks, password, |_, _| {})
-}
-
-pub fn unwrap_sources_with<C: age::Callbacks>(
-    repo: &git2::Repository,
-    sources: &[PathBuf],
-    user: Option<&str>,
-    name: Option<&str>,
-    callbacks: C,
-    password: impl FnMut(&str) -> Result<SecretString>,
-    used_identity: impl FnMut(&str, &Path),
-) -> Result<RepositoryKey> {
-    let registry = load(repo)?;
-    unwrap_registry_with(
-        &registry,
-        sources,
-        user,
-        name,
-        callbacks,
-        password,
-        used_identity,
-    )
-}
-
-pub(crate) fn unwrap_registry_with<C: age::Callbacks>(
-    registry: &Registry,
-    sources: &[PathBuf],
-    user: Option<&str>,
-    name: Option<&str>,
-    callbacks: C,
-    password: impl FnMut(&str) -> Result<SecretString>,
-    used_identity: impl FnMut(&str, &Path),
-) -> Result<RepositoryKey> {
     unwrap_registry_policy(
-        registry,
+        &load(repo)?,
         UnwrapOptions {
             sources,
             user,
@@ -923,7 +816,7 @@ pub(crate) fn unwrap_registry_with<C: age::Callbacks>(
         },
         callbacks,
         password,
-        used_identity,
+        |_, _| {},
     )
 }
 
@@ -1061,33 +954,6 @@ impl FailureSummary {
     fn iter(&self) -> std::slice::Iter<'_, String> {
         self.0.iter()
     }
-}
-
-pub fn detach(repo: &git2::Repository, user: &str, name: &str) -> Result<()> {
-    let _guard = guard(repo, true)?;
-    let mut registry = load(repo)?;
-    let count: usize = registry.users.values().map(BTreeMap::len).sum();
-    ensure!(count > 1, "cannot detach the only recovery key");
-    ensure!(
-        registry
-            .users
-            .get_mut(user)
-            .and_then(|keys| keys.remove(name))
-            .is_some(),
-        "unknown user/key"
-    );
-    save(repo, &registry)
-}
-
-pub fn delete_user(repo: &git2::Repository, user: &str) -> Result<()> {
-    let _guard = guard(repo, true)?;
-    let mut registry = load(repo)?;
-    ensure!(
-        registry.users.get(user).is_some_and(BTreeMap::is_empty),
-        "delete requires an existing user with no keys; detach or revoke explicitly"
-    );
-    registry.users.remove(user);
-    save(repo, &registry)
 }
 
 pub fn configure_filters(repo: &git2::Repository) -> Result<()> {
@@ -1384,12 +1250,37 @@ mod tests {
         );
     }
 
+    /// Set the identity before a test takes the lock that blocks config writes.
+    fn identify(repo: &git2::Repository) {
+        let mut config = repo.config().unwrap();
+        config.set_str("user.name", "Test").unwrap();
+        config
+            .set_str("user.email", "test@example.invalid")
+            .unwrap();
+    }
+
+    fn add_committed(repo: &git2::Repository, user: &str) -> Result<()> {
+        let identity = age::x25519::Identity::generate();
+        add_keys_committed(
+            repo,
+            user,
+            vec![(
+                "laptop".into(),
+                Some(identity.to_public().to_string()),
+                None,
+            )],
+            true,
+            age::NoCallbacks,
+        )
+    }
+
     #[test]
     fn a_config_lock_prevents_new_registry_and_key_publication() {
         let (_directory, repo) = repository();
+        identify(&repo);
         let before = fs::read(repo.commondir().join("config")).unwrap();
         fs::write(repo.commondir().join("config.lock"), b"other writer").unwrap();
-        assert!(add(&repo, "alice").is_err());
+        assert!(add_committed(&repo, "alice").is_err());
         assert!(!metadata_path(&repo).unwrap().exists());
         assert!(local_key_missing(&repo).unwrap());
         assert_eq!(fs::read(repo.commondir().join("config")).unwrap(), before);
@@ -1403,11 +1294,12 @@ mod tests {
     fn a_config_lock_preserves_an_existing_registry_and_key() {
         let (_directory, repo) = repository();
         add(&repo, "alice").unwrap();
+        identify(&repo);
         let metadata = fs::read(metadata_path(&repo).unwrap()).unwrap();
         let key = Zeroizing::new(fs::read(private_dir(&repo).join("key")).unwrap());
         let config = fs::read(repo.commondir().join("config")).unwrap();
         fs::write(repo.commondir().join("config.lock"), b"other writer").unwrap();
-        assert!(add(&repo, "bob").is_err());
+        assert!(add_committed(&repo, "bob").is_err());
         assert_eq!(fs::read(metadata_path(&repo).unwrap()).unwrap(), metadata);
         assert!(fs::read(private_dir(&repo).join("key")).unwrap() == *key);
         assert_eq!(fs::read(repo.commondir().join("config")).unwrap(), config);
@@ -1494,19 +1386,22 @@ mod tests {
         save(&repo, &registry).unwrap();
         let config = fs::read(repo.commondir().join("config")).unwrap();
         let _guard = guard(&repo, true).unwrap();
-        let unwrapped = unwrap_key(
-            &repo,
-            Some(&identity_path),
-            None,
-            Some("alice"),
-            Some("laptop"),
-        )
-        .unwrap();
+        let unwrap = |user, name| {
+            unwrap_sources(
+                &repo,
+                std::slice::from_ref(&identity_path),
+                user,
+                name,
+                age::NoCallbacks,
+                |_| unreachable!("an identity file needs no passphrase"),
+            )
+        };
+        let unwrapped = unwrap(Some("alice"), Some("laptop")).unwrap();
         assert!(unwrapped.encode() == key.encode());
         assert!(local_key_missing(&repo).unwrap());
         assert_eq!(fs::read(repo.commondir().join("config")).unwrap(), config);
-        assert!(unwrap_key(&repo, Some(&identity_path), None, Some("bob"), None).is_err());
-        assert!(unwrap_key(&repo, Some(&identity_path), None, None, Some("missing")).is_err());
+        assert!(unwrap(Some("bob"), None).is_err());
+        assert!(unwrap(None, Some("missing")).is_err());
     }
 
     #[rstest::rstest]

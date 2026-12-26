@@ -45,7 +45,7 @@ impl Fixture {
             .args(["ov", "--no-prompt"])
             .output()
             .unwrap();
-        checked(output);
+        common::checked(output);
         fixture
     }
 
@@ -63,7 +63,7 @@ impl Fixture {
         let mut command = Command::new("git");
         self.environment(&mut command);
         common::read_staged(&mut command, &self.source, args);
-        let output = checked(
+        let output = common::checked(
             command
                 .current_dir(&self.source)
                 .args(args)
@@ -100,15 +100,6 @@ impl Fixture {
     }
 }
 
-fn checked(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 fn failed(output: &Output) -> String {
     assert!(!output.status.success(), "the command should have failed");
     String::from_utf8_lossy(&output.stderr).into_owned()
@@ -117,7 +108,7 @@ fn failed(output: &Output) -> String {
 #[test]
 fn moving_a_file_renames_it_and_stages_the_rename_in_the_source_index() {
     let fixture = Fixture::new();
-    checked(fixture.mv(&[], &["file", "renamed"]));
+    common::checked(fixture.mv(&[], &["file", "renamed"]));
     assert!(!fixture.target.join("file").exists());
     assert_eq!(
         fs::read_to_string(fixture.target.join("renamed")).unwrap(),
@@ -129,7 +120,7 @@ fn moving_a_file_renames_it_and_stages_the_rename_in_the_source_index() {
 #[test]
 fn the_source_working_tree_is_left_for_the_commit_to_update() {
     let fixture = Fixture::new();
-    checked(fixture.mv(&[], &["file", "renamed"]));
+    common::checked(fixture.mv(&[], &["file", "renamed"]));
     // Like `over add`, only the index changes; `over commit` publishes the working tree.
     assert!(fixture.source.join("ov/file").exists());
     assert!(!fixture.source.join("ov/renamed").exists());
@@ -139,7 +130,7 @@ fn the_source_working_tree_is_left_for_the_commit_to_update() {
 fn unstaged_edits_to_the_target_stay_unstaged_at_the_new_path() {
     let fixture = Fixture::new();
     fs::write(fixture.target.join("file"), "edited\n").unwrap();
-    checked(fixture.mv(&[], &["file", "renamed"]));
+    common::checked(fixture.mv(&[], &["file", "renamed"]));
     assert_eq!(
         fs::read_to_string(fixture.target.join("renamed")).unwrap(),
         "edited\n"
@@ -151,7 +142,7 @@ fn unstaged_edits_to_the_target_stay_unstaged_at_the_new_path() {
 #[test]
 fn several_sources_are_moved_into_a_destination_directory() {
     let fixture = Fixture::new();
-    checked(fixture.mv(&[], &["file", "other", "dir"]));
+    common::checked(fixture.mv(&[], &["file", "other", "dir"]));
     assert!(fixture.target.join("dir/file").is_file());
     assert!(fixture.target.join("dir/other").is_file());
     assert!(!fixture.target.join("file").exists());
@@ -164,7 +155,7 @@ fn several_sources_are_moved_into_a_destination_directory() {
 #[test]
 fn moving_a_directory_moves_its_tracked_files_and_removes_the_emptied_directories() {
     let fixture = Fixture::new();
-    checked(fixture.mv(&[], &["dir", "moved"]));
+    common::checked(fixture.mv(&[], &["dir", "moved"]));
     assert!(!fixture.target.join("dir").exists());
     assert_eq!(
         fs::read_to_string(fixture.target.join("moved/nested/two")).unwrap(),
@@ -180,7 +171,7 @@ fn moving_a_directory_moves_its_tracked_files_and_removes_the_emptied_directorie
 fn untracked_files_in_a_moved_directory_stay_where_they_are() {
     let fixture = Fixture::new();
     fs::write(fixture.target.join("dir/untracked"), "mine\n").unwrap();
-    checked(fixture.mv(&[], &["dir", "moved"]));
+    common::checked(fixture.mv(&[], &["dir", "moved"]));
     // The overlay does not own the file, so the directory it sits in is not removed either.
     assert_eq!(
         fs::read_to_string(fixture.target.join("dir/untracked")).unwrap(),
@@ -210,7 +201,7 @@ fn an_existing_destination_needs_force() {
         "other\n"
     );
 
-    checked(fixture.mv(&["--force"], &["file", "other"]));
+    common::checked(fixture.mv(&["--force"], &["file", "other"]));
     assert!(!fixture.target.join("file").exists());
     assert_eq!(
         fs::read_to_string(fixture.target.join("other")).unwrap(),
@@ -245,7 +236,7 @@ fn a_destination_outside_the_checkout_is_refused() {
 #[test]
 fn a_dry_run_changes_neither_the_target_nor_the_index() {
     let fixture = Fixture::new();
-    let output = checked(fixture.mv(&["--dry-run"], &["file", "renamed"]));
+    let output = common::checked(fixture.mv(&["--dry-run"], &["file", "renamed"]));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Would move"));
     assert!(fixture.target.join("file").exists());
     assert!(!fixture.target.join("renamed").exists());
@@ -274,13 +265,13 @@ fn the_index_matches_the_one_git_mv_produces() {
     let git_in_clone = |args: &[&str]| {
         let mut command = Command::new("git");
         fixture.environment(&mut command);
-        let output = checked(command.current_dir(&clone).args(args).output().unwrap());
+        let output = common::checked(command.current_dir(&clone).args(args).output().unwrap());
         String::from_utf8(output.stdout).unwrap()
     };
     git_in_clone(&["mv", "ov/dir", "ov/moved"]);
     let expected = git_in_clone(&["ls-files", "--stage"]);
 
-    checked(fixture.mv(&[], &["dir", "moved"]));
+    common::checked(fixture.mv(&[], &["dir", "moved"]));
     // Mode, blob and path of every entry, exactly as `git mv` records them.
     assert_eq!(fixture.git(&["ls-files", "--stage"]), expected);
 }
@@ -297,7 +288,7 @@ impl Peer {
         let target = fixture.temp.path().join("peer-target");
         fixture.git(&["clone", "-q", ".", home.to_str().unwrap()]);
         let peer = Self { home, target };
-        checked(
+        common::checked(
             peer.command(fixture, &["apply", "ov", "--no-prompt"])
                 .output()
                 .unwrap(),
@@ -326,8 +317,8 @@ fn a_committed_move_reaches_another_checkout_as_a_move_when_it_syncs() {
     let peer = Peer::new(&fixture);
     assert!(peer.target.join("dir/one").is_file());
 
-    checked(fixture.mv(&[], &["dir", "moved"]));
-    checked(
+    common::checked(fixture.mv(&[], &["dir", "moved"]));
+    common::checked(
         fixture
             .command("commit")
             .args(["ov", "--message", "rename"])
@@ -338,13 +329,13 @@ fn a_committed_move_reaches_another_checkout_as_a_move_when_it_syncs() {
     // The peer receives the commit the way a user would, then syncs.
     let mut pull = Command::new("git");
     fixture.environment(&mut pull);
-    checked(
+    common::checked(
         pull.current_dir(&peer.home)
             .args(["pull", "-q", fixture.source.to_str().unwrap(), "HEAD"])
             .output()
             .unwrap(),
     );
-    checked(
+    common::checked(
         peer.command(&fixture, &["sync", "ov", "--no-prompt"])
             .output()
             .unwrap(),
@@ -367,16 +358,16 @@ fn a_committed_move_reaches_another_checkout_as_a_move_when_it_syncs() {
 #[test]
 fn syncing_the_checkout_that_made_the_move_keeps_the_file_at_its_new_path() {
     let fixture = Fixture::new();
-    checked(fixture.mv(&[], &["file", "renamed"]));
+    common::checked(fixture.mv(&[], &["file", "renamed"]));
     // `over sync` refuses to run over staged changes, so the rename is committed first.
-    checked(
+    common::checked(
         fixture
             .command("commit")
             .args(["ov", "--message", "rename"])
             .output()
             .unwrap(),
     );
-    checked(
+    common::checked(
         fixture
             .command("sync")
             .args(["ov", "--no-prompt"])
@@ -393,8 +384,8 @@ fn syncing_the_checkout_that_made_the_move_keeps_the_file_at_its_new_path() {
 #[test]
 fn a_move_can_be_committed() {
     let fixture = Fixture::new();
-    checked(fixture.mv(&[], &["file", "renamed"]));
-    checked(
+    common::checked(fixture.mv(&[], &["file", "renamed"]));
+    common::checked(
         fixture
             .command("commit")
             .args(["ov", "--message", "rename"])

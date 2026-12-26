@@ -22,15 +22,7 @@ pub(crate) struct PreparedCommit {
 pub(crate) fn command(repo: &Repository) -> Result<Command> {
     let mut command = Command::new("git");
     command.current_dir(repo.workdir().context("repository has no worktree")?);
-    for name in [
-        "GIT_DIR",
-        "GIT_COMMON_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_PREFIX",
-    ] {
+    for name in crate::utils::GIT_ROUTING_VARIABLES {
         command.env_remove(name);
     }
     command.arg("--git-dir").arg(repo.path());

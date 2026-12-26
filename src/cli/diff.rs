@@ -1,8 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use clap::Args;
-use dirs::home_dir;
 
 use crate::actions::git::diff::View;
 use crate::cli::CLI;
@@ -20,15 +19,8 @@ pub struct Params {
     )]
     name: Vec<String>,
 
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
@@ -65,44 +57,19 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
 
     let (names, paths) = crate::reporting::operands(&repo, &args.name)?;
     anyhow::ensure!(
         !args.all || names.is_empty(),
         "--all cannot be combined with overlay names"
     );
-    let overlays = match (args.name.is_empty(), args.all) {
-        (false, _) if !paths.is_empty() => {
-            let mut selected = paths.owners(&repo, &root, args.sudo)?;
-            for name in &names {
-                if !selected.iter().any(|overlay| &overlay.name == name) {
-                    selected.push(repo.get(name)?);
-                }
-            }
-            selected.into_iter().map(Ok).collect()
-        }
-        (false, _) => names.iter().map(|name| repo.get(name)).collect(),
-        (true, true) => repo.inspect_overlays()?,
-        (true, false) => {
-            let ctx = Context::builder()
-                .read_only(true)
-                .privileged_inspection(args.sudo)
-                .root(root.clone())
-                .repository(repo.clone())
-                .build();
-            match tokio::task::spawn_blocking(move || crate::selection::infer_or_host(&ctx))
-                .await??
-            {
-                Some(overlay) => vec![Ok(overlay)],
-                None => repo.inspect_overlays()?,
-            }
-        }
-    };
+    let (overlays, _) = tokio::task::spawn_blocking({
+        let (repo, root, names, paths) = (repo.clone(), root.clone(), names.clone(), paths.clone());
+        let (all, sudo) = (args.all, args.sudo);
+        move || crate::reporting::overlays(&repo, &root, &names, &paths, all, sudo, |error| error)
+    })
+    .await??;
 
     if overlays.is_empty() {
         paths.check()?;
@@ -131,7 +98,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 continue;
             }
         };
-        let root = match super::common::overlay_root(args.root.as_deref(), &overlay, &root) {
+        let root = match super::common::overlay_root(args.target.root.as_deref(), &overlay, &root) {
             Ok(root) => root,
             Err(error) => {
                 ui::warn(format!("Overlay {}: {error:#}", overlay.name));
@@ -264,9 +231,7 @@ async fn build_overlay_diff(
         .overlay(overlay.clone())
         .no_uses(no_uses)
         .build();
-    let ctx = ctx.resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+    let (ctx, _) = ctx.prepare(overlay)?;
 
     // Full `uses` graph (not `build_own`): diff reports on everything an
     // overlay pulls in, exactly like `status` and `Overlay::apply` do.
@@ -294,202 +259,4 @@ async fn build_overlay_diff(
         Report::build(&desired, &views)
     })
     .await?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use assert_fs::TempDir;
-    use assert_fs::prelude::*;
-    use clap::Parser;
-    use std::fs;
-    use std::path::PathBuf;
-
-    fn make_cli(home: PathBuf) -> CLI {
-        CLI::parse_from(vec!["over", "--home", home.to_str().unwrap()])
-    }
-
-    fn params(name: Option<&str>, root: PathBuf) -> Params {
-        Params {
-            name: name.into_iter().map(String::from).collect(),
-            root: Some(root),
-            no_uses: false,
-            all: false,
-            staged: false,
-            all_changes: false,
-            difftool: false,
-            sudo: false,
-        }
-    }
-
-    #[tokio::test]
-    async fn diff_empty_repository() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, tmp.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn diff_missing_overlay_target_reports_missing() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("myoverlay");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~/sub\"").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-        assert!(!root.path().join("sub").exists());
-    }
-
-    #[tokio::test]
-    async fn diff_named_overlay_only() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["first", "second"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(Some("first"), root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn diff_unknown_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(
-            &cli,
-            &params(Some("does-not-exist"), root.path().to_path_buf()),
-        )
-        .await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn diff_conflicting_file_shows_content_diff() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("conflicted");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        fs::write(ov.join("file.txt"), "overlay content").unwrap();
-        fs::write(root.path().join("file.txt"), "existing content").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn diff_multiple_overlays() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["alpha", "beta", "gamma"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    /// An omitted `NAME` narrows to just the configured `host_overlay`
-    /// instead of reporting on every overlay (#128).
-    #[tokio::test]
-    async fn diff_host_overlay_narrows_omitted_name() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(tmp.path().join("over.toml"), "host_overlay = \"alpha\"").unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["alpha", "beta"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    /// `--all` recovers today's "every overlay" behavior even when a
-    /// `host_overlay` is configured.
-    #[tokio::test]
-    async fn diff_all_flag_overrides_configured_default() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(tmp.path().join("over.toml"), "host_overlay = \"alpha\"").unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["alpha", "beta"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let mut p = params(None, root.path().to_path_buf());
-        p.all = true;
-        let result = execute(&cli, &p).await;
-        assert!(result.is_ok());
-    }
-
-    /// A `host_overlay` naming a nonexistent overlay is a hard error,
-    /// not a silent fallback to "all overlays" (#128).
-    #[tokio::test]
-    async fn diff_misconfigured_host_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(
-            tmp.path().join("over.toml"),
-            "host_overlay = \"does-not-exist\"",
-        )
-        .unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_err());
-    }
 }

@@ -216,7 +216,7 @@ impl Fixture {
             .unwrap()
             .set_str("user.email", "test@example.com")
             .unwrap();
-        commit_all(&repo, "initial");
+        common::commit_all(&repo, "initial");
         Self {
             temp,
             source,
@@ -275,32 +275,6 @@ impl Fixture {
     fn repo(&self) -> git2::Repository {
         git2::Repository::open(&self.source).unwrap()
     }
-}
-
-fn commit_all(repo: &git2::Repository, message: &str) {
-    let mut index = repo.index().unwrap();
-    index
-        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parents: Vec<_> = repo
-        .head()
-        .ok()
-        .map(|head| head.peel_to_commit().unwrap())
-        .into_iter()
-        .collect();
-    let parents: Vec<_> = parents.iter().collect();
-    let signature = repo.signature().unwrap();
-    repo.commit(
-        Some("HEAD"),
-        &signature,
-        &signature,
-        message,
-        &tree,
-        &parents,
-    )
-    .unwrap();
 }
 
 fn filesystem_snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
@@ -414,7 +388,7 @@ fn status_and_show_do_not_write_filtered_git_objects_targets_or_state(#[case] ap
             "source advance\n",
         )
         .unwrap();
-        commit_all(&fixture.repo(), "advance residual source after apply");
+        common::commit_all(&fixture.repo(), "advance residual source after apply");
     }
     let before = filesystem_snapshot(fixture.temp.path());
     for command in ["status", "show"] {
@@ -442,7 +416,7 @@ fn a_source_executable_bit_change_remains_behind_in_read_only_checkout_status() 
         fs::Permissions::from_mode(0o755),
     )
     .unwrap();
-    commit_all(&fixture.repo(), "make source executable");
+    common::commit_all(&fixture.repo(), "make source executable");
     let before = filesystem_snapshot(fixture.temp.path());
     fixture
         .command("status")
@@ -690,7 +664,7 @@ fn mapped_source_drift_syncs_only_its_own_checkout() {
         "source advance\n",
     )
     .unwrap();
-    commit_all(&fixture.repo(), "advance etc");
+    common::commit_all(&fixture.repo(), "advance etc");
     fixture
         .command("status")
         .args(["workspace/client", "--target"])
@@ -779,7 +753,7 @@ fn an_inherited_target_rule_routes_the_residual_checkout_and_nested_units() {
         "target: ~/unused\nmode: checkout\nrules:\n  - {path: config, target: '~/settings'}\n",
     )
     .unwrap();
-    commit_all(&fixture.repo(), "redirect root");
+    common::commit_all(&fixture.repo(), "redirect root");
     fixture.apply();
     assert_eq!(
         fs::read_to_string(fixture.home.join("redirected/main/file")).unwrap(),
@@ -819,7 +793,7 @@ fn inherited_root_redirection_never_provisions_the_fallback_git_repository() {
     fs::write(remote.join("remote-file"), "remote content\n").unwrap();
     // A clone must produce the same fixture bytes under Windows' global autocrlf setting.
     fs::write(remote.join(".gitattributes"), "* -text\n").unwrap();
-    commit_all(&remote_repo, "remote fixture");
+    common::commit_all(&remote_repo, "remote fixture");
     fs::write(
         fixture.source.join("over.yaml"),
         "rules: [{path: workspace/client, target: '~/redirected'}]\n",
@@ -955,7 +929,7 @@ fn nested_target_rules_partition_checkout_staging_and_commit() {
     )
     .unwrap();
     fs::write(fixture.source.join("workspace/client/over.yaml"), "target: ~/Workspace/Client\nmode: checkout\nrules:\n  - {path: config, target: '~/settings'}\n  - {path: config/editor, target: '~/editor'}\n").unwrap();
-    commit_all(&fixture.repo(), "nested targets");
+    common::commit_all(&fixture.repo(), "nested targets");
     fixture.apply();
     assert!(!fixture.home.join("settings/editor").exists());
     assert!(!fixture.base.join("config").exists());
@@ -1022,7 +996,7 @@ fn absent_mapped_checkout_directories_can_be_populated_and_staged() {
         .remove_path(Path::new("workspace/client/etc/file"))
         .unwrap();
     index.write().unwrap();
-    commit_all(&repo, "remove etc");
+    common::commit_all(&repo, "remove etc");
     fixture.apply();
     fs::write(fixture.etc.join("new"), "new configuration").unwrap();
     fixture.add(&[&fixture.etc], false);
@@ -1044,7 +1018,7 @@ fn mappings_partition_an_enclosing_subtree_checkout() {
     )
     .unwrap();
     fs::write(fixture.source.join("workspace/client/over.yaml"), "target: ~/Workspace/Client\nrules:\n  - path: main\n    mode: checkout\n  - path: main/external\n    mode: checkout\n    target: ~/external\n").unwrap();
-    commit_all(&fixture.repo(), "subtree mapping");
+    common::commit_all(&fixture.repo(), "subtree mapping");
     fixture.apply();
     assert_eq!(
         fs::read_to_string(fixture.home.join("external/new")).unwrap(),
@@ -1072,7 +1046,7 @@ fn source_collisions_with_protected_checkout_destinations_fail_before_writes() {
         "residual",
     )
     .unwrap();
-    commit_all(&fixture.repo(), "collision");
+    common::commit_all(&fixture.repo(), "collision");
     fixture
         .command("apply")
         .args(["workspace/client", "--target"])
@@ -1198,13 +1172,13 @@ fn log_infers_a_mapped_checkout_outside_the_base_target() {
         "etc history",
     )
     .unwrap();
-    commit_all(&fixture.repo(), "etc history");
+    common::commit_all(&fixture.repo(), "etc history");
     fs::write(
         fixture.source.join("workspace/client/main/file"),
         "main history",
     )
     .unwrap();
-    commit_all(&fixture.repo(), "main history");
+    common::commit_all(&fixture.repo(), "main history");
     fixture
         .command("log")
         .arg("--target")
@@ -1282,7 +1256,7 @@ fn mapped_sidecars_are_independent_of_their_enclosing_checkout() {
         format!("target = {:?}\n", external.to_string_lossy()),
     )
     .unwrap();
-    commit_all(&fixture.repo(), "sidecar");
+    common::commit_all(&fixture.repo(), "sidecar");
     fixture.apply();
     assert!(fixture.config.join("link").is_symlink());
     fixture
@@ -1350,7 +1324,7 @@ fn sync_advances_source_changes_but_reports_pending_local_edits_as_blocked() {
     let fixture = Fixture::new(true);
     let second = fixture.source.join("workspace/client/main/second");
     fs::write(&second, "original").unwrap();
-    commit_all(&fixture.repo(), "second file");
+    common::commit_all(&fixture.repo(), "second file");
     fixture.apply();
     let first_target = fixture.base.join("main/file");
     fs::write(&first_target, "staged snapshot").unwrap();
@@ -1474,7 +1448,7 @@ fn source_deletions_conflict_with_local_edits_instead_of_erasing_them() {
         .remove_path(Path::new("workspace/client/etc/file"))
         .unwrap();
     index.write().unwrap();
-    commit_all(&repo, "source deletion");
+    common::commit_all(&repo, "source deletion");
     fixture
         .command("sync")
         .args(["workspace/client", "--no-prompt", "--target"])

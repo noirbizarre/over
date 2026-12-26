@@ -80,11 +80,14 @@ materialize there right now:
   overlay's source. Anything else there (a real file, a symlink pointing
   elsewhere, a plain directory where a symlink was expected) is left
   untouched and reported.
-- A generated artifact link is removed only when both the link and artifact
-  match current desired content and permissions. A stale link after template or
-  environment changes, or a missing/damaged artifact, is retained and reported
-  as requiring attention. Its host Git exclusions remain. Reapply to reconcile
-  it before unapplying, or inspect and remove the retained link manually.
+- A generated artifact link is removed when it shows the current rendering, or
+  when Over recorded deploying it and the generated file has not been edited
+  since, including after a template or environment change. A link whose file was
+  edited, or that Over has no record of, is retained and reported as requiring
+  attention, and its host Git exclusions remain. Copy the edits you want to keep
+  into the template, or inspect and remove the retained link manually. A link
+  deployed by an earlier Over version has no record of its content, so reapply it
+  first if the template has changed since.
 - A directory is removed only if it's already empty (a non-recursive
   removal) — never `rm -rf`. A directory that still holds anything else
   (unrelated user files, another overlay's content) is retained and reported

@@ -23,8 +23,6 @@ use async_trait::async_trait;
 use futures::future::join_all;
 use git2::{Progress, Repository};
 use git2_credentials::CredentialHandler;
-#[cfg(test)]
-use indicatif::MultiProgress;
 use indicatif::{ProgressBar, ProgressStyle};
 use tokio::{
     spawn,
@@ -1485,17 +1483,8 @@ mod tests {
 
         // Checkout the tag
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
             tag: Some("v1.0.0".to_string()),
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
         checkout_ref(&repo, &config).unwrap();
 
@@ -1527,17 +1516,8 @@ mod tests {
 
         // Checkout the first commit by rev
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
             rev: Some(first_commit_id.to_string()),
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
         checkout_ref(&repo, &config).unwrap();
 
@@ -1609,17 +1589,9 @@ mod tests {
         let base_path = dest_td.path().join("worktree-base");
         fs::create_dir_all(&base_path).unwrap();
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         let wt_base = bare_path.parent().unwrap();
@@ -1659,17 +1631,10 @@ mod tests {
         );
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
             worktrees: Some(worktrees),
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         let wt_base = bare_path.parent().unwrap();
@@ -1694,17 +1659,9 @@ mod tests {
             .unwrap();
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         let wt_base = bare_path.parent().unwrap();
@@ -1728,16 +1685,7 @@ mod tests {
             PathBuf::from("test"),
             GitRepoConfig {
                 url: "https://github.com/user/my-repo.git".to_string(),
-                branch: None,
-                tag: None,
-                rev: None,
-                recurse_submodules: false,
-                worktree: false,
-                per_worktree_config: false,
-                worktrees: None,
-                remotes: None,
-                config: None,
-                worktree_config: None,
+                ..Default::default()
             },
             "test-overlay".to_string(),
         );
@@ -1750,16 +1698,7 @@ mod tests {
             PathBuf::from("test"),
             GitRepoConfig {
                 url: "https://github.com/user/my-repo".to_string(),
-                branch: None,
-                tag: None,
-                rev: None,
-                recurse_submodules: false,
-                worktree: false,
-                per_worktree_config: false,
-                worktrees: None,
-                remotes: None,
-                config: None,
-                worktree_config: None,
+                ..Default::default()
             },
             "test-overlay".to_string(),
         );
@@ -1779,17 +1718,9 @@ mod tests {
             .unwrap();
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         apply_per_worktree_config(&bare_repo, &config, false).unwrap();
@@ -1822,19 +1753,12 @@ mod tests {
         wt_entries.insert("core.sparseCheckout".to_string(), "true".into());
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
-            worktrees: None,
-            remotes: None,
-            config: None,
             worktree_config: Some(config::GitConfig {
                 entries: wt_entries,
             }),
+            ..Default::default()
         };
 
         apply_per_worktree_config(&bare_repo, &config, false).unwrap();
@@ -1851,17 +1775,7 @@ mod tests {
         let (_td, repo) = create_source_repo();
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         apply_per_worktree_config(&repo, &config, false).unwrap();
@@ -1898,17 +1812,10 @@ mod tests {
         );
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
             worktrees: Some(worktrees),
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         let wt_base = bare_path.parent().unwrap();
@@ -1933,16 +1840,7 @@ mod tests {
     fn ensure_git_repository_display_omits_transport_credentials() {
         let config = GitRepoConfig {
             url: "https://github.com/user/repo.git".to_string(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
         let action = EnsureGitRepository::new(
             PathBuf::from("/home/user/repos/repo"),
@@ -1967,26 +1865,16 @@ mod tests {
     fn git_config(url: &str) -> GitRepoConfig {
         GitRepoConfig {
             url: url.to_string(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         }
     }
 
-    fn multiprogress_ctx() -> crate::exec::Ctx {
+    fn temp_repository_ctx() -> crate::exec::Ctx {
         use crate::exec::Context;
         use crate::overlays::Repository;
         Context::builder()
             .repository(Repository::new(std::env::temp_dir()))
             .build()
-            .with_multiprogress(MultiProgress::new())
     }
 
     #[tokio::test]
@@ -2003,7 +1891,7 @@ mod tests {
             git_config(source_td.path().to_str().unwrap()),
             "ov".to_string(),
         );
-        assert!(action.execute(multiprogress_ctx()).await.is_err());
+        assert!(action.execute(temp_repository_ctx()).await.is_err());
         assert_eq!(fs::read_link(&target).unwrap(), stale_source);
         assert!(!target.join(".git").exists());
     }
@@ -2029,7 +1917,7 @@ mod tests {
             git_config(source_td.path().to_str().unwrap()),
             "ov".to_string(),
         );
-        assert!(action.execute(multiprogress_ctx()).await.is_err());
+        assert!(action.execute(temp_repository_ctx()).await.is_err());
         assert!(!target.join(".git").exists());
         assert_eq!(
             fs::read_link(target.join("a.txt")).unwrap(),
@@ -2049,7 +1937,7 @@ mod tests {
             git_config(source_td.path().to_str().unwrap()),
             "ov".to_string(),
         );
-        let result = action.execute(multiprogress_ctx()).await;
+        let result = action.execute(temp_repository_ctx()).await;
 
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "not from over");
@@ -2074,7 +1962,7 @@ mod tests {
             git_config(source_td.path().to_str().unwrap()),
             "ov".to_string(),
         );
-        let result = action.execute(multiprogress_ctx()).await;
+        let result = action.execute(temp_repository_ctx()).await;
 
         assert!(result.is_err());
         assert!(
@@ -2109,7 +1997,6 @@ mod tests {
                 .repository(Repository::new(std::env::temp_dir()))
                 .dry_run(true)
                 .build()
-                .with_multiprogress(MultiProgress::new())
         };
         action.execute(ctx).await.unwrap();
 
@@ -2218,17 +2105,8 @@ mod tests {
             .unwrap();
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
             tag: Some("v0.1.0".to_string()),
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         checkout_ref(&dest_repo, &config).unwrap();
@@ -2299,17 +2177,7 @@ mod tests {
     fn checkout_ref_without_tag_or_rev_leaves_head_untouched() {
         let (_td, repo) = create_source_repo();
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
         // Should succeed and do nothing
         checkout_ref(&repo, &config).unwrap();
@@ -2484,17 +2352,9 @@ mod tests {
             .unwrap();
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
         // Should not panic with verbose=true
         apply_per_worktree_config(&bare_repo, &config, true).unwrap();
@@ -2589,17 +2449,9 @@ mod tests {
             .unwrap();
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         let wt_base = bare_path.parent().unwrap();
@@ -2630,17 +2482,10 @@ mod tests {
         );
 
         let config = GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree: true,
             per_worktree_config: true,
             worktrees: Some(worktrees.clone()),
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         };
 
         let wt_base = bare_path.parent().unwrap();

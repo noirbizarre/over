@@ -8,8 +8,9 @@ use std::process::{Command, Output, Stdio};
 use anyhow::{Context as _, Result, ensure};
 use git2::{Oid, Repository};
 
-use crate::actions::git::diff::{ROUTING_VARIABLES, Scratch};
+use crate::actions::git::diff::Scratch;
 use crate::materialize::virtual_checkout::git::build_content_tree;
+use crate::utils::GIT_ROUTING_VARIABLES;
 
 pub(crate) type Snapshot = BTreeMap<PathBuf, (Oid, i32)>;
 
@@ -64,7 +65,7 @@ impl Git<'_> {
         let mut command = Command::new(program);
         command.current_dir(self.directory);
         // A parent Git command may have exported a different repository/index.
-        for variable in ROUTING_VARIABLES {
+        for variable in GIT_ROUTING_VARIABLES {
             command.env_remove(variable);
         }
         command.envs(self.scratch.environment());

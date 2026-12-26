@@ -297,7 +297,7 @@ pub fn is_control_file(path: &Path) -> bool {
         })
 }
 
-fn is_git_administration(path: &Path) -> bool {
+pub(crate) fn is_git_administration(path: &Path) -> bool {
     path.components().any(|component| {
         let name = component.as_os_str();
         name == ".git"

@@ -83,9 +83,12 @@ force/no_prompt/interactive gate every other conflict uses, with its own
 choice set (Skip/Overwrite/Diff — no "Absorb": there's no single overlay
 source file to adopt hand-edited content into, only a `content` string in
 the sidecar). A directory or symlink occupying the target is a *structural*
-conflict, resolved separately (Skip/Overwrite only), reusing
-`actions::fs::remove_target` (promoted to `pub(crate)`) rather than
-duplicating it.
+conflict, resolved separately (Skip/Overwrite only).
+
+**One write per target.** Apply does not write blocks while executing each
+overlay's plan. `materialize::partial::reconcile_partials` runs once after
+every selected overlay, so that blocks sharing a file get one edit and one
+final metadata policy. It is the only writer of partial files.
 
 **Unapply strips only the block.** `unapply::dematerialize`'s new
 `PartialFile` arm re-reads the target immediately before acting (same

@@ -113,7 +113,10 @@ impl Repository {
         Ok(directory.join(format!("{BASENAME}.{}", format.extension())))
     }
 
-    fn descriptor_in(directory: &std::path::Path, scope: &str) -> Result<Option<PathBuf>> {
+    pub(crate) fn descriptor_in(
+        directory: &std::path::Path,
+        scope: &str,
+    ) -> Result<Option<PathBuf>> {
         let mut descriptors = Vec::new();
         for ext in EXTENSIONS {
             let path = directory.join(format!("{BASENAME}.{ext}"));
@@ -252,15 +255,27 @@ impl Repository {
     /// Obtain the same identity as a loaded overlay without reading its descriptor.
     pub(crate) fn canonical_name(&self, name: &str) -> Result<String> {
         let root = super::mapping::lexical(&self.root.join(name));
-        anyhow::ensure!(
-            !root.starts_with(self.root.join(".over")),
-            ".over is reserved repository administration"
-        );
+        self.ensure_not_administration(&root)?;
         Ok(root
             .strip_prefix(&self.root)?
             .to_str()
             .context("overlay name is not valid UTF-8")?
             .replace('\\', "/"))
+    }
+
+    /// Neither Over's nor Git's own directories can be named as overlays.
+    fn ensure_not_administration(&self, directory: &std::path::Path) -> Result<()> {
+        anyhow::ensure!(
+            !directory.starts_with(self.root.join(".over")),
+            ".over is reserved repository administration"
+        );
+        anyhow::ensure!(
+            !directory
+                .strip_prefix(&self.root)
+                .is_ok_and(super::ignore::is_git_administration),
+            ".git is Git administration, not an overlay"
+        );
+        Ok(())
     }
 
     fn overlay_directory(&self, name: &str) -> Result<PathBuf> {
@@ -272,10 +287,7 @@ impl Repository {
             crate::ui::style::overlay(name).for_stderr(),
             crate::ui::style::repository(self.root.display()).for_stderr()
         );
-        anyhow::ensure!(
-            !root.starts_with(self.root.join(".over")),
-            ".over is reserved repository administration"
-        );
+        self.ensure_not_administration(&root)?;
         if !root.exists() {
             return Err(crate::ui::log::MissingOverlay {
                 name: name.to_owned(),

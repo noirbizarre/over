@@ -127,11 +127,7 @@ fn meaningful_extensions(bytes: &[u8]) -> Result<Vec<([u8; 4], Vec<u8>)>> {
 }
 
 pub(crate) fn read_index(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).context("failed to snapshot source index"),
-    }
+    crate::utils::found(fs::read(path)).context("failed to snapshot source index")
 }
 
 pub(crate) struct IndexLock {

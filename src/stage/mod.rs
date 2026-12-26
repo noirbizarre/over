@@ -655,18 +655,12 @@ fn stage_entries_with(
                     )?;
                     let blob = scratch.repo.find_blob(oid)?;
                     let index_entry = git2::IndexEntry {
-                        ctime: git2::IndexTime::new(0, 0),
-                        mtime: git2::IndexTime::new(0, 0),
-                        dev: 0,
-                        ino: 0,
-                        uid: 0,
-                        gid: 0,
-                        mode: mode as u32,
                         file_size: blob.size().try_into().context("file too large to stage")?,
-                        id: oid,
-                        flags: 0,
-                        flags_extended: 0,
-                        path: git::encode_index_path(&source_path)?,
+                        ..crate::utils::index_entry(
+                            git::encode_index_path(&source_path)?,
+                            oid,
+                            mode as u32,
+                        )
                     };
                     if !dry_run {
                         // The snapshot is already clean-filtered. Filtering it
@@ -764,6 +758,7 @@ fn checkout_entries(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::isolate_xdg_state;
     use std::fs;
 
     use assert_fs::TempDir;
@@ -771,19 +766,6 @@ mod tests {
 
     use crate::exec::Context;
     use crate::overlays::Repository;
-
-    /// Unapplied checkouts must be tested against an empty state directory.
-    ///
-    /// # Safety
-    /// `cargo nextest` runs each test in its own process, so changing the
-    /// environment cannot race another thread.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
 
     /// A checkout overlay that was never applied, plus a file in its target.
     fn unapplied() -> (TempDir, Repository, std::path::PathBuf) {

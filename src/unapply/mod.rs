@@ -242,9 +242,7 @@ impl Report {
                         Status::Broken if never_deployed(&step.entry)? => Outcome::AlreadyAbsent,
                         other => Outcome::CheckoutNotClean { status: other },
                     },
-                    (MaterializationIntent::RenderedFile(_), operation) => {
-                        rendered_outcome(&step.entry, operation)?
-                    }
+                    (MaterializationIntent::RenderedFile(_), _) => rendered_outcome(&step.entry)?,
                     (_, Operation::Create) => Outcome::AlreadyAbsent,
                     // A permission-only drift (#65) doesn't change ownership:
                     // the content is still exactly what this overlay put
@@ -389,14 +387,9 @@ impl Report {
                 entry_outcome.entry.intent,
                 MaterializationIntent::RenderedFile(_)
             ) {
-                use crate::materialize::Materializer;
                 let entry = entry_outcome.entry.clone();
-                entry_outcome.outcome = tokio::task::spawn_blocking(move || {
-                    let operation =
-                        crate::materialize::rendered::RenderedMaterializer.classify(&entry)?;
-                    rendered_outcome(&entry, &operation)
-                })
-                .await??;
+                entry_outcome.outcome =
+                    tokio::task::spawn_blocking(move || rendered_outcome(&entry)).await??;
             }
             if matches!(
                 entry_outcome.entry.intent,
@@ -523,15 +516,14 @@ fn never_deployed(entry: &DesiredEntry) -> Result<bool> {
     Ok(true)
 }
 
-fn rendered_outcome(entry: &DesiredEntry, operation: &Operation) -> Result<Outcome> {
-    if matches!(
-        operation,
-        Operation::Noop | Operation::RepairMetadata { .. }
-    ) {
+fn rendered_outcome(entry: &DesiredEntry) -> Result<Outcome> {
+    let MaterializationIntent::RenderedFile(file) = &entry.intent else {
+        anyhow::bail!("'{}' is not a rendered file", entry.target.display());
+    };
+    // Classification is not enough here: it reports an earlier rendering as to be created.
+    if crate::materialize::rendered::removable_link(entry, file)?.is_some() {
         return Ok(Outcome::Removed);
     }
-    // Create also means a stale or damaged artifact link. Without historical
-    // provenance we cannot prove ownership merely from its cache directory.
     Ok(
         match actual::inspect_with(&entry.target, &entry.access.fs)? {
             ActualState::Missing => Outcome::AlreadyAbsent,
@@ -550,13 +542,16 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
     if entry.access.fs.is_privileged() && !entry.intent.is_virtual_checkout() {
         let entry = entry.clone();
         return tokio::task::spawn_blocking(move || -> Result<()> {
-            use crate::materialize::MaterializerRegistry;
-            let registry = MaterializerRegistry::default();
-            let operation = registry
-                .find(&entry.intent)
-                .context("missing removal materializer")?
-                .classify(&entry)?;
-            if !matches!(operation, Operation::Noop | Operation::Repair { .. }) {
+            let owned = match &entry.intent {
+                MaterializationIntent::RenderedFile(file) => {
+                    crate::materialize::rendered::removable_link(&entry, file)?.is_some()
+                }
+                intent => matches!(
+                    crate::materialize::materializer(intent).classify(&entry)?,
+                    Operation::Noop | Operation::Repair { .. }
+                ),
+            };
+            if !owned {
                 return Ok(());
             }
             match &entry.intent {
@@ -603,11 +598,10 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
             "ephemeral files have no deployment association; remove disposable targets directly"
         ),
         MaterializationIntent::RenderedFile(file) => {
-            remove_symlink_if_unchanged(
-                entry.target.clone(),
-                crate::materialize::rendered::artifact(file)?,
-            )
-            .await
+            match crate::materialize::rendered::removable_link(entry, file)? {
+                Some(link) => remove_symlink_if_unchanged(entry.target.clone(), link).await,
+                None => Ok(()),
+            }
         }
         MaterializationIntent::EncryptedFile(_) => {
             let entry = entry.clone();
@@ -827,7 +821,7 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
         );
         for path in tracked.keys() {
             let file = target.join(path);
-            scope.access.child(path, false).fs.remove_file(&file)?;
+            scope.access.child(path).fs.remove_file(&file)?;
             let mut parent = file.parent();
             while let Some(dir) = parent {
                 if dir == target || !dir.starts_with(&target) {
@@ -835,7 +829,7 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
                 }
                 match scope
                     .access
-                    .child(dir.strip_prefix(&target)?, true)
+                    .child(dir.strip_prefix(&target)?)
                     .fs
                     .remove_dir(dir)
                 {
@@ -879,7 +873,6 @@ mod tests {
     use crate::overlays::Repository;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use git2::Signature;
     use rstest::rstest;
     use std::fs;
     use std::path::PathBuf;
@@ -1323,22 +1316,8 @@ mod tests {
     }
 
     fn init_committed_repo(path: &std::path::Path) {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        crate::test_support::init_committed_repo(path);
     }
 
     fn checkout_entry(target: PathBuf) -> DesiredEntry {
@@ -1358,16 +1337,7 @@ mod tests {
                 repo_key: ".".to_string(),
                 config: Box::new(crate::actions::git::config::GitRepoConfig {
                     url,
-                    branch: None,
-                    tag: None,
-                    rev: None,
-                    recurse_submodules: false,
-                    worktree: false,
-                    per_worktree_config: false,
-                    worktrees: None,
-                    remotes: None,
-                    config: None,
-                    worktree_config: None,
+                    ..Default::default()
                 }),
             },
             intent: MaterializationIntent::Checkout,
@@ -1834,16 +1804,7 @@ mod tests {
                 repo_key: ".config/nvim".to_string(),
                 config: Box::new(crate::actions::git::config::GitRepoConfig {
                     url: url.to_string(),
-                    branch: None,
-                    tag: None,
-                    rev: None,
-                    recurse_submodules: false,
-                    worktree: false,
-                    per_worktree_config: false,
-                    worktrees: None,
-                    remotes: None,
-                    config: None,
-                    worktree_config: None,
+                    ..Default::default()
                 }),
             },
             intent: MaterializationIntent::Checkout,

@@ -7,12 +7,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use config::ConfigError;
-use globset::GlobBuilder;
 use serde::Serialize;
-use walkdir::WalkDir;
 
 use crate::exec::Context;
-use crate::overlays::{BASENAME, EXTENSIONS, GLOB_PATTERN, Overlay, Repository};
+use crate::overlays::{BASENAME, EXTENSIONS, Overlay, Repository};
 use crate::ui::rich::{Rich, config_key, rich};
 use crate::ui::style;
 
@@ -270,47 +268,18 @@ impl LintResult {
 ///
 /// Returns `(dir, overlay_name)` pairs.
 fn discover_overlay_dirs(repo: &Repository) -> Vec<(PathBuf, String)> {
-    let Ok(glob) = GlobBuilder::new(&GLOB_PATTERN)
-        .literal_separator(true)
-        .build()
-    else {
-        return Vec::new();
-    };
-    let matcher = glob.compile_matcher();
-
-    let mut dirs: Vec<PathBuf> = WalkDir::new(&repo.root)
+    repo.overlay_dirs(false)
+        .unwrap_or_default()
         .into_iter()
-        .filter_map(Result::ok)
-        .filter(|e| {
-            e.path()
+        .filter_map(|dir| {
+            let name = dir
                 .strip_prefix(&repo.root)
-                .ok()
-                .is_some_and(|rel| matcher.is_match(rel))
-        })
-        .filter_map(|e| e.path().parent().map(|p| p.to_path_buf()))
-        .collect();
-
-    // Union with root-declared `overlays:` directories (#113/#127), same
-    // as `Repository::overlays()` — otherwise `over lint` would be blind
-    // to overlays declared only via the root config.
-    dirs.extend(repo.declared_overlay_dirs());
-    dirs.sort();
-    dirs.dedup();
-
-    dirs.iter()
-        .enumerate()
-        .filter(|(idx, dir)| !matches!(dirs.get(idx + 1), Some(next) if next.starts_with(dir)))
-        .filter_map(|(_, dir)| {
-            dir.strip_prefix(&repo.root)
-                .ok()
-                // Normalize to `/` so this name matches the one
-                // `Overlay::new` computes for the same directory
-                // (src/overlays/overlay.rs) — otherwise a nested overlay's
-                // key here (`\`-separated on Windows) would never equal
-                // the `/`-separated name another overlay's `uses` entry
-                // references, breaking cross-overlay checks on Windows.
-                .and_then(|rel| rel.to_str().map(|s| s.replace('\\', "/")))
-                .map(|name| (dir.clone(), name))
+                .ok()?
+                .to_str()?
+                // Match the name `Overlay::new` computes, or a nested overlay's key
+                // would never equal another's `uses` entry on Windows.
+                .replace('\\', "/");
+            Some((dir, name))
         })
         .collect()
 }
@@ -2157,5 +2126,22 @@ mod tests {
             .unwrap();
         let result = lint_overlay(&Repository::new(td.path().into()), ".", false).unwrap();
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    }
+
+    #[test]
+    fn descriptors_inside_administration_directories_are_not_linted() {
+        let td = TempDir::new().unwrap();
+        for directory in [".git/modules/copy", ".over/scratch", "real"] {
+            let descriptor = td.child(format!("{directory}/over.toml"));
+            descriptor.write_str("target = \"~\"").unwrap();
+        }
+        let repo = Repository::new(td.path().to_path_buf());
+
+        let names: Vec<_> = discover_overlay_dirs(&repo)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+
+        assert_eq!(names, ["real"]);
     }
 }

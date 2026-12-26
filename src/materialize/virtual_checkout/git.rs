@@ -80,17 +80,6 @@ pub(crate) fn discover_source(source: &Path) -> Result<(Repository, PathBuf)> {
     Ok((repo, managed_path))
 }
 
-/// Filter both historical and current source trees through identical ownership
-/// boundaries, so a sibling mapping cannot appear as drift in this checkout.
-pub(crate) fn scoped_subtree<'repo>(
-    repo: &'repo Repository,
-    tree: &Tree<'repo>,
-    managed_path: &Path,
-    scope: &CheckoutScope,
-) -> Result<Tree<'repo>> {
-    build_content_tree(repo, &scoped_entries(repo, tree, managed_path, scope)?)
-}
-
 /// Raw index paths with their modes.
 pub(crate) type IndexEntries = Vec<(Vec<u8>, u32)>;
 
@@ -424,7 +413,7 @@ pub(crate) fn preflight_tree_changes(
                 current.push(component);
             }
             let metadata = match access
-                .child(current.strip_prefix(target)?, false)
+                .child(current.strip_prefix(target)?)
                 .fs
                 .metadata(&current, false)
             {
@@ -496,7 +485,7 @@ pub(crate) fn preflight_tree_changes(
                 for (path, metadata) in walk_target(
                     &current,
                     &CheckoutScope {
-                        access: Box::new(access.child(current.strip_prefix(target)?, true)),
+                        access: Box::new(access.child(current.strip_prefix(target)?)),
                         ..Default::default()
                     },
                     true,
@@ -577,7 +566,7 @@ impl TreeChanges {
                 &on_disk,
                 &self.access,
             )?;
-            match self.access.child(&path, false).fs.remove_file(&on_disk) {
+            match self.access.child(&path).fs.remove_file(&on_disk) {
                 Ok(()) => {}
                 Err(error) if crate::target_fs::is_not_found(&error) => {}
                 Err(error) => {
@@ -594,7 +583,7 @@ impl TreeChanges {
                 &directory,
                 &self.access,
             )?;
-            self.access.child(&path, true).fs.remove_dir(&directory)?;
+            self.access.child(&path).fs.remove_dir(&directory)?;
         }
         for (path, content, mode) in self.writes {
             let on_disk = target.join(&path);
@@ -608,7 +597,7 @@ impl TreeChanges {
                 "refusing to write through symlink '{}'",
                 on_disk.display()
             );
-            let access = self.access.child(&path, false);
+            let access = self.access.child(&path);
             if let Some(parent) = on_disk.parent() {
                 access
                     .fs
@@ -777,48 +766,6 @@ pub(crate) enum FileChangeKind {
     Deleted,
 }
 
-/// Compare `target`'s current on-disk content against `tracked` (a tree's
-/// blob paths/oids, see [`tracked_blobs`]): the core primitive behind
-/// `over status`/`over diff`/`over commit`'s per-file reporting for a
-/// virtual checkout, computed entirely from blob hashes since there's no
-/// real git index at `target` to diff against.
-#[cfg(test)]
-pub(crate) fn diff_target_against_tree(
-    target: &Path,
-    tracked: &BTreeMap<PathBuf, Oid>,
-) -> Result<Vec<FileChange>> {
-    let mut changes = Vec::new();
-
-    for (rel_path, expected_oid) in tracked {
-        let on_disk = target.join(rel_path);
-        match on_disk.symlink_metadata() {
-            Ok(meta) if meta.is_file() => {
-                let local_oid = hash_file(&on_disk)?;
-                if local_oid != *expected_oid {
-                    changes.push(FileChange {
-                        path: rel_path.clone(),
-                        kind: FileChangeKind::Modified,
-                        local_oid: Some(local_oid),
-                        local_mode: Some(i32::from(on_disk_filemode(&on_disk)?)),
-                    });
-                }
-            }
-            _ => changes.push(FileChange {
-                path: rel_path.clone(),
-                kind: FileChangeKind::Deleted,
-                local_oid: None,
-                local_mode: None,
-            }),
-        }
-    }
-
-    // Only tracked paths are compared: a target file Git does not track is not
-    // this overlay's content until `over add` stages it, and listing the target
-    // to find such files reads (and filters) unrelated working trees nested in it.
-    changes.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(changes)
-}
-
 /// Shared status/commit/sync view: both content and executable changes use the
 /// source repository's attributes and configuration, never the host repository's.
 ///
@@ -985,7 +932,7 @@ fn is_nested_repository(root: &Path, relative: &Path, scope: &CheckoutScope) -> 
     }
     match scope
         .access
-        .child(relative, true)
+        .child(relative)
         .fs
         .metadata(&root.join(relative).join(".git"), false)
     {
@@ -1028,7 +975,7 @@ pub(crate) fn untracked_files_below(
         {
             match scope
                 .access
-                .child(path, false)
+                .child(path)
                 .fs
                 .metadata(&root.join(path), false)
             {
@@ -1047,7 +994,7 @@ pub(crate) fn untracked_files_below(
         ancestor.push(component);
         let is_directory = scope
             .access
-            .child(&ancestor, false)
+            .child(&ancestor)
             .fs
             .metadata(&root.join(&ancestor), false)
             .map(|metadata| metadata.is_dir());
@@ -1065,12 +1012,7 @@ pub(crate) fn untracked_files_below(
     let mut pending = vec![start.to_path_buf()];
     while let Some(relative) = pending.pop() {
         let path = root.join(&relative);
-        let metadata = match scope
-            .access
-            .child(&relative, false)
-            .fs
-            .metadata(&path, false)
-        {
+        let metadata = match scope.access.child(&relative).fs.metadata(&path, false) {
             Ok(metadata) => metadata,
             Err(error) if crate::target_fs::is_not_found(&error) => continue,
             Err(error) => return Err(error),
@@ -1085,11 +1027,11 @@ pub(crate) fn untracked_files_below(
         if !metadata.is_dir() {
             continue;
         }
-        for child in scope.access.child(&relative, true).fs.read_dir(&path)? {
+        for child in scope.access.child(&relative).fs.read_dir(&path)? {
             let child = child.strip_prefix(root)?.to_owned();
             let child_metadata = match scope
                 .access
-                .child(&child, false)
+                .child(&child)
                 .fs
                 .metadata(&root.join(&child), false)
             {
@@ -1161,7 +1103,7 @@ fn walk_target(
         } else {
             root.join(&relative)
         };
-        let access = scope.access.child(&relative, false);
+        let access = scope.access.child(&relative);
         let metadata = match access.fs.metadata(&path, false) {
             Ok(metadata) => metadata,
             Err(error)
@@ -1237,8 +1179,7 @@ fn tracked_entries_uncached(tree: &Tree) -> Result<BTreeMap<PathBuf, (Oid, i32)>
 /// virtual checkout's target from [`tracked_entries`]'s already-filtered
 /// view (excluding `over`'s own metadata) rather than checking out
 /// `managed_subtree` directly, which would include it. Built from an
-/// empty baseline via [`git2::build::TreeUpdateBuilder`] (the same
-/// mechanism [`commit_changes`] uses to patch an existing tree) so nested
+/// empty baseline via [`git2::build::TreeUpdateBuilder`] so nested
 /// directories are created automatically from slash-containing paths.
 pub(crate) fn build_content_tree<'repo>(
     repo: &'repo Repository,
@@ -1275,16 +1216,6 @@ pub(crate) fn filemode_from_raw(raw: i32) -> Option<git2::FileMode> {
     ]
     .into_iter()
     .find(|mode| i32::from(*mode) == raw)
-}
-
-/// Just the blob `Oid`s from [`tracked_entries`] — what
-/// [`diff_target_against_tree`]/`status::virtual_checkout` need for
-/// content comparison, which never cares about filemode.
-pub(crate) fn tracked_blobs(tree: &Tree) -> Result<BTreeMap<PathBuf, Oid>> {
-    Ok(tracked_entries(tree)?
-        .into_iter()
-        .map(|(path, (oid, _mode))| (path, oid))
-        .collect())
 }
 
 /// Snapshot staged content independently of target bytes: edits after `add`
@@ -1494,18 +1425,8 @@ pub(crate) fn commit_selected_prepared(
         if let Some((bytes, mode)) = &update.content {
             // Preparation already ran clean filters; filtering again can corrupt canonical bytes.
             let entry = git2::IndexEntry {
-                ctime: git2::IndexTime::new(0, 0),
-                mtime: git2::IndexTime::new(0, 0),
-                dev: 0,
-                ino: 0,
-                mode: *mode,
-                uid: 0,
-                gid: 0,
                 file_size: bytes.len().try_into().context("file too large to commit")?,
-                id: repo.blob(bytes)?,
-                flags: 0,
-                flags_extended: 0,
-                path: encode_index_path(path)?,
+                ..crate::utils::index_entry(encode_index_path(path)?, repo.blob(bytes)?, *mode)
             };
             index.add(&entry)?;
         } else if index.get_path(path, 0).is_some() {
@@ -1600,15 +1521,7 @@ pub(crate) fn source_worktree_blob_in(
     let mut command = std::process::Command::new("git");
     command.current_dir(repo.workdir().context("source has no working directory")?);
     // Hooks and parent Git commands may export routing for another repository.
-    for name in [
-        "GIT_DIR",
-        "GIT_COMMON_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_PREFIX",
-    ] {
+    for name in crate::utils::GIT_ROUTING_VARIABLES {
         command.env_remove(name);
     }
     if let Some(scratch) = scratch {
@@ -2051,85 +1964,17 @@ pub(crate) fn on_disk_filemode(_path: &Path) -> Result<git2::FileMode> {
     Ok(git2::FileMode::Blob)
 }
 
-/// Create a new commit in `repo` recording `changes` (from
-/// [`diff_target_against_tree`]) at `managed_path`, on top of `repo`'s
-/// current `HEAD` — everything outside `managed_path` (sibling overlays,
-/// other files in the same repository) is carried over unchanged via
-/// [`git2::build::TreeUpdateBuilder`], which shares every untouched tree
-/// object rather than rebuilding the whole tree by hand. This is an
-/// ordinary, single-parent commit: fully inspectable and revertable with
-/// plain `git log`/`git show`/`git revert` in the source repository.
-#[cfg(test)]
-pub(crate) fn commit_changes(
-    repo: &Repository,
-    managed_path: &Path,
-    target: &Path,
-    changes: &[FileChange],
-    message: &str,
-) -> Result<Oid> {
-    let head_commit = repo
-        .head()
-        .context("source repository has no HEAD yet (no commits)")?
-        .peel_to_commit()?;
-    let head_tree = head_commit.tree()?;
-
-    let mut builder = git2::build::TreeUpdateBuilder::new();
-    for change in changes {
-        let full_path = if managed_path.as_os_str().is_empty() {
-            change.path.clone()
-        } else {
-            managed_path.join(&change.path)
-        };
-        match change.kind {
-            FileChangeKind::Deleted => {
-                builder.remove(full_path);
-            }
-            FileChangeKind::Added | FileChangeKind::Modified => {
-                let on_disk = target.join(&change.path);
-                let bytes = fs::read(&on_disk)
-                    .with_context(|| format!("failed to read '{}'", on_disk.display()))?;
-                let oid = repo.blob(&bytes)?;
-                let mode = on_disk_filemode(&on_disk)?;
-                builder.upsert(full_path, oid, mode);
-            }
-        }
-    }
-
-    let tree_id = builder
-        .create_updated(repo, &head_tree)
-        .with_context(|| format!("failed to build updated tree for '{}'", target.display()))?;
-    let tree = repo.find_tree(tree_id)?;
-    let sig = repo.signature()?;
-    repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&head_commit])
-        .with_context(|| "failed to create commit".to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::commit_all;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use git2::Signature;
 
-    fn init_committed_repo(path: &Path) -> Repository {
-        let repo = Repository::init(path).unwrap();
+    fn init_committed_repo(path: &std::path::Path) -> git2::Repository {
+        let repo = crate::test_support::init_committed_repo(path);
         crate::materialize::virtual_checkout::host::testing::integrate_on_commit(path);
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        {
-            let tree = repo.find_tree(tree_id).unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-                .unwrap();
-        }
         repo
     }
 
@@ -2631,7 +2476,7 @@ mod tests {
     }
 
     #[test]
-    fn tracked_blobs_lists_every_nested_file_relative_to_the_subtree() {
+    fn tracked_entries_lists_every_nested_file_relative_to_the_subtree() {
         let src_td = TempDir::new().unwrap();
         src_td.child("sub/a.txt").write_str("a").unwrap();
         src_td.child("sub/nested/b.txt").write_str("b").unwrap();
@@ -2640,7 +2485,7 @@ mod tests {
 
         let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
         let subtree = managed_subtree(&repo, &head_tree, Path::new("sub")).unwrap();
-        let blobs = tracked_blobs(&subtree).unwrap();
+        let blobs = tracked_entries(&subtree).unwrap();
 
         assert_eq!(blobs.len(), 2);
         assert!(blobs.contains_key(&PathBuf::from("a.txt")));
@@ -2765,86 +2610,6 @@ mod tests {
     }
 
     #[test]
-    fn diff_target_against_tree_reports_everything_deleted_when_target_is_entirely_missing() {
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        let repo = init_committed_repo(src_td.path());
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        let tracked = tracked_blobs(&head_tree).unwrap();
-
-        let dst_td = TempDir::new().unwrap();
-        let missing_target = dst_td.path().join("does-not-exist");
-
-        let changes = diff_target_against_tree(&missing_target, &tracked).unwrap();
-        assert_eq!(changes.len(), 1);
-        assert_eq!(changes[0].kind, FileChangeKind::Deleted);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn commit_changes_preserves_an_executable_bit_for_a_newly_added_file() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        let repo = init_committed_repo(src_td.path());
-
-        let target_td = TempDir::new().unwrap();
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        checkout_subtree(&repo, &head_tree, target_td.path()).unwrap();
-        let script = target_td.path().join("run.sh");
-        fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let changes = vec![FileChange {
-            path: PathBuf::from("run.sh"),
-            kind: FileChangeKind::Added,
-            local_oid: Some(hash_file(&script).unwrap()),
-            local_mode: Some(0o100755),
-        }];
-        let commit_oid = commit_changes(
-            &repo,
-            Path::new(""),
-            target_td.path(),
-            &changes,
-            "add script",
-        )
-        .unwrap();
-
-        let commit = repo.find_commit(commit_oid).unwrap();
-        let tree = commit.tree().unwrap();
-        let entry = tree.get_path(Path::new("run.sh")).unwrap();
-        assert_eq!(entry.filemode(), i32::from(git2::FileMode::BlobExecutable));
-    }
-
-    #[test]
-    fn commit_changes_removes_a_locally_deleted_file() {
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        src_td.child("b.txt").write_str("b").unwrap();
-        let repo = init_committed_repo(src_td.path());
-
-        let target_td = TempDir::new().unwrap();
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        checkout_subtree(&repo, &head_tree, target_td.path()).unwrap();
-        fs::remove_file(target_td.path().join("b.txt")).unwrap();
-
-        let changes = vec![FileChange {
-            path: PathBuf::from("b.txt"),
-            kind: FileChangeKind::Deleted,
-            local_oid: None,
-            local_mode: None,
-        }];
-        let commit_oid =
-            commit_changes(&repo, Path::new(""), target_td.path(), &changes, "remove b").unwrap();
-
-        let commit = repo.find_commit(commit_oid).unwrap();
-        let tree = commit.tree().unwrap();
-        assert!(tree.get_path(Path::new("b.txt")).is_err());
-        assert!(tree.get_path(Path::new("a.txt")).is_ok());
-    }
-
-    #[test]
     fn checkout_subtree_resolves_a_relative_target_correctly() {
         // Regression test: libgit2's `target_dir` checkout silently failed
         // to create nested directories when given a relative path (only
@@ -2888,60 +2653,6 @@ mod tests {
     }
 
     #[test]
-    fn diff_target_against_tree_detects_modified_and_deleted_and_never_lists_untracked_files() {
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        src_td.child("b.txt").write_str("b").unwrap();
-        src_td.child("c.txt").write_str("c").unwrap();
-        let repo = init_committed_repo(src_td.path());
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        let tracked = tracked_blobs(&head_tree).unwrap();
-
-        let dst_td = TempDir::new().unwrap();
-        dst_td.child("a.txt").write_str("a").unwrap(); // unchanged
-        dst_td.child("b.txt").write_str("changed").unwrap(); // modified
-        // c.txt deliberately absent -> deleted
-        // An untracked file is not the overlay's content, so it is never listed.
-        dst_td.child("new.txt").write_str("new").unwrap();
-
-        let changes = diff_target_against_tree(dst_td.path(), &tracked).unwrap();
-        let summary: Vec<_> = changes.iter().map(|c| (c.path.clone(), c.kind)).collect();
-        assert_eq!(
-            summary,
-            vec![
-                (PathBuf::from("b.txt"), FileChangeKind::Modified),
-                (PathBuf::from("c.txt"), FileChangeKind::Deleted),
-            ]
-        );
-        // Every non-`Deleted` change carries the on-disk file's current
-        // blob oid, computed once, reusable without re-hashing.
-        for change in &changes {
-            match change.kind {
-                FileChangeKind::Deleted => assert!(change.local_oid.is_none()),
-                _ => assert!(change.local_oid.is_some()),
-            }
-        }
-    }
-
-    #[test]
-    fn diff_target_against_tree_is_empty_when_nothing_changed() {
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        let repo = init_committed_repo(src_td.path());
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        let tracked = tracked_blobs(&head_tree).unwrap();
-
-        let dst_td = TempDir::new().unwrap();
-        dst_td.child("a.txt").write_str("a").unwrap();
-
-        assert!(
-            diff_target_against_tree(dst_td.path(), &tracked)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
     fn base_tree_resolves_an_explicit_recorded_oid() {
         let src_td = TempDir::new().unwrap();
         src_td.child("file.txt").write_str("hello").unwrap();
@@ -2950,20 +2661,6 @@ mod tests {
 
         let tree = base_tree(&repo, Some(&head_oid.to_string())).unwrap();
         assert_eq!(tree.id(), repo.head().unwrap().peel_to_tree().unwrap().id());
-    }
-
-    fn commit_all(repo: &Repository, message: &str) {
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        let parent = repo.head().unwrap().peel_to_commit().unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&parent])
-            .unwrap();
     }
 
     #[test]

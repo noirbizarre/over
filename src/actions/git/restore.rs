@@ -206,23 +206,13 @@ pub(crate) fn restore_paths(
                     path.display()
                 );
                 let entry = git2::IndexEntry {
-                    ctime: git2::IndexTime::new(0, 0),
-                    mtime: git2::IndexTime::new(0, 0),
-                    dev: 0,
-                    ino: 0,
-                    uid: 0,
-                    gid: 0,
-                    mode,
                     file_size: prepared
                         .repo
                         .find_blob(oid)?
                         .size()
                         .try_into()
                         .context("restore file too large")?,
-                    id: oid,
-                    flags: 0,
-                    flags_extended: 0,
-                    path: serialized.into_bytes(),
+                    ..crate::utils::index_entry(serialized.into_bytes(), oid, mode)
                 };
                 prepared.index.add(&entry)?;
             } else {
@@ -316,7 +306,7 @@ pub(crate) fn restore_paths(
     let mut privileged = Vec::new();
     let result = (|| -> Result<()> {
         for target in &targets {
-            let access = target.request.access.child(&target.request.relative, false);
+            let access = target.request.access.child(&target.request.relative);
             if access.fs.is_privileged() {
                 privileged.push(
                     access.fs.prepare_file(
@@ -406,7 +396,7 @@ fn target_content(
             path.push(component);
         }
         let metadata = match access
-            .child(path.strip_prefix(root)?, false)
+            .child(path.strip_prefix(root)?)
             .fs
             .metadata(&path, false)
         {
@@ -429,7 +419,7 @@ fn target_content(
         );
         if !leaf && path != root {
             match access
-                .child(path.strip_prefix(root)?, true)
+                .child(path.strip_prefix(root)?)
                 .fs
                 .metadata(&path.join(".git"), false)
             {
@@ -456,7 +446,7 @@ fn target_content(
             #[cfg(not(unix))]
             let mode = 0o100644;
             return Ok(Some((
-                zeroize::Zeroizing::new(access.child(relative, false).fs.read(&path)?),
+                zeroize::Zeroizing::new(access.child(relative).fs.read(&path)?),
                 mode,
             )));
         }

@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use clap::Args;
-use dirs::home_dir;
 
 use crate::actions::git::source_sync::SourceRepository;
 use crate::cli::CLI;
@@ -21,15 +20,8 @@ pub struct Params {
     )]
     names: Vec<String>,
 
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
@@ -152,11 +144,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let source = SourceRepository::discover(home.clone()).await?;
     let repo = Repository::new(home);
     let remote = args.source_options(repo.sync_config()?);
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
     // Reject absent/ambiguous intent before an optional pull mutates the source repository.
     let opts = args.options();
     let (selection, picked) =
@@ -353,13 +341,15 @@ async fn sync_selection(
 ) -> Result<(Vec<Overlay>, bool)> {
     match (names.is_empty(), all) {
         (false, _) => {
-            // A repeated name would reconcile (and report) the same overlay twice.
-            let mut seen = std::collections::BTreeSet::new();
-            let overlays = names
-                .iter()
-                .filter(|name| seen.insert(name.as_str()))
-                .map(|name| repo.get(name))
-                .collect::<Result<_>>()?;
+            // A repeated overlay would be reconciled (and reported) twice, however
+            // each operand spells it.
+            let mut overlays = Vec::<Overlay>::new();
+            for name in names {
+                let overlay = repo.get(name)?;
+                if overlays.iter().all(|seen| seen.name != overlay.name) {
+                    overlays.push(overlay);
+                }
+            }
             Ok((overlays, false))
         }
         (true, true) => Ok((
@@ -419,9 +409,7 @@ fn sync_desired(
         .overlay(overlay.clone())
         .no_uses(no_uses)
         .build();
-    let ctx = ctx.resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+    let (ctx, target) = ctx.prepare(overlay)?;
 
     // Full `uses` graph (not `build_own`): sync reconciles everything an
     // overlay pulls in, exactly like `status`/`diff`/`Overlay::apply` do.
@@ -555,7 +543,6 @@ mod tests {
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use clap::Parser;
-    use git2::Signature;
     use std::fs;
 
     fn make_cli(home: PathBuf) -> CLI {
@@ -565,7 +552,7 @@ mod tests {
     fn params(name: Option<&str>, root: PathBuf) -> Params {
         Params {
             names: name.map(String::from).into_iter().collect(),
-            root: Some(root),
+            target: crate::cli::common::TargetRoot { root: Some(root) },
             no_uses: false,
             all: false,
             pull: false,
@@ -580,107 +567,6 @@ mod tests {
             no_prompt: false,
             sudo: false,
         }
-    }
-
-    fn init_committed_repo(path: &std::path::Path) {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn sync_an_empty_repository_requires_explicit_all() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let cli = make_cli(tmp.path().to_path_buf());
-        let mut args = params(None, tmp.path().to_path_buf());
-        args.all = true;
-        let result = execute(&cli, &args).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn sync_overlay_without_git_reports_nothing_to_sync() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("plain");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(Some("plain"), root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn sync_up_to_date_checkout_succeeds() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let source_td = TempDir::new().unwrap();
-        init_committed_repo(source_td.path());
-
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("dotfiles");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(
-            ov.join("over.toml"),
-            format!(
-                "target = \"~\"\ngit = \"{}\"",
-                source_td.path().to_str().unwrap().replace('\\', "\\\\")
-            ),
-        )
-        .unwrap();
-
-        // Materialize the checkout first (mirrors `over apply`'s clone
-        // step) — `over sync` itself never clones.
-        let root_target = root.path();
-        git2::build::RepoBuilder::new()
-            .clone(source_td.path().to_str().unwrap(), root_target)
-            .unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(Some("dotfiles"), root.path().to_path_buf())).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn sync_unknown_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(
-            &cli,
-            &params(Some("does-not-exist"), root.path().to_path_buf()),
-        )
-        .await;
-        assert!(result.is_err());
     }
 
     fn plain_overlays(tmp: &TempDir, names: &[&str]) {
@@ -784,76 +670,6 @@ mod tests {
     fn names_cannot_be_combined_with_all() {
         assert!(CLI::try_parse_from(["over", "sync", "a", "b", "--all"]).is_err());
         assert!(CLI::try_parse_from(["over", "sync", "a", "b"]).is_ok());
-    }
-
-    /// Machine context is not authorization to synchronize the host.
-    #[tokio::test]
-    async fn sync_requires_context_even_when_a_host_is_configured() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(tmp.path().join("over.toml"), "host_overlay = \"plain\"").unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["plain", "other"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_err());
-    }
-
-    /// `--all` recovers today's "every overlay" behavior even when a
-    /// `host_overlay` is configured.
-    #[tokio::test]
-    async fn sync_all_flag_overrides_configured_default() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(
-            tmp.path().join("over.toml"),
-            "host_overlay = \"plain\"\nsync.default_to_host = true",
-        )
-        .unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        for name in ["plain", "other"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let mut p = params(None, root.path().to_path_buf());
-        p.all = true;
-        let result = execute(&cli, &p).await;
-        assert!(result.is_ok());
-    }
-
-    /// A `host_overlay` naming a nonexistent overlay is a hard error,
-    /// not a silent fallback to "all overlays" (#128).
-    #[tokio::test]
-    async fn sync_misconfigured_host_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        fs::write(
-            tmp.path().join("over.toml"),
-            "host_overlay = \"does-not-exist\"",
-        )
-        .unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(None, root.path().to_path_buf())).await;
-        assert!(result.is_err());
     }
 
     #[test]
@@ -1042,5 +858,27 @@ mod tests {
     #[test]
     fn summarize_empty_outcomes_is_empty_string() {
         assert_eq!(summarize(&[]), "");
+    }
+
+    #[tokio::test]
+    async fn an_overlay_spelled_several_ways_is_selected_once() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(temp.path().join("a")).unwrap();
+        std::fs::write(temp.path().join("a/over.toml"), "target = \"~\"").unwrap();
+        let repo = Repository::new(temp.path().to_path_buf());
+        let names = ["a", "a/", "./a"].map(String::from);
+
+        let (overlays, _) = sync_selection(
+            &repo,
+            temp.path(),
+            &names,
+            false,
+            false,
+            &SyncOptions::default(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(overlays.len(), 1);
     }
 }

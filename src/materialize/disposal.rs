@@ -44,7 +44,7 @@ pub(crate) fn validate_relative_ancestors_with(
         .take_while(|ancestor| ancestor.starts_with(root))
     {
         match access
-            .child(ancestor.strip_prefix(root)?, true)
+            .child(ancestor.strip_prefix(root)?)
             .fs
             .metadata(ancestor, false)
         {

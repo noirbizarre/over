@@ -57,7 +57,7 @@ impl Fixture {
             .unwrap()
             .set_str("user.email", "test@example.com")
             .unwrap();
-        commit_all(&repo);
+        common::commit_all(&repo, "source");
         Self { temp, source, home }
     }
 
@@ -97,26 +97,6 @@ impl Fixture {
     }
 }
 
-fn commit_all(repo: &git2::Repository) {
-    let mut index = repo.index().unwrap();
-    index
-        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = repo.signature().unwrap();
-    repo.commit(
-        Some("HEAD"),
-        &signature,
-        &signature,
-        "source",
-        &tree,
-        &parent.iter().collect::<Vec<_>>(),
-    )
-    .unwrap();
-}
-
 // A fresh install clones the declared repository before the overlay's own files
 // are first applied, so those files must be accepted at the clone's root.
 #[rstest::rstest]
@@ -134,7 +114,7 @@ fn a_fresh_apply_places_overlay_files_at_the_root_of_a_declared_repository(
         .set_str("user.email", "test@example.com")
         .unwrap();
     fs::write(upstream.join("upstream.txt"), "upstream").unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "source");
 
     let overlay = fixture.source.join("apps/git");
     fs::write(
@@ -147,7 +127,7 @@ fn a_fresh_apply_places_overlay_files_at_the_root_of_a_declared_repository(
     .unwrap();
     fs::create_dir_all(overlay.join("project/.config")).unwrap();
     fs::write(overlay.join("project/.config/tool.toml"), "owned").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
 
     fixture
         .command("apply")
@@ -176,7 +156,7 @@ fn virtual_checkout_composes_with_a_declared_root_repository(
         .set_str("user.email", "test@example.com")
         .unwrap();
     fs::write(upstream.join("upstream.txt"), "upstream").unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "source");
 
     let overlay = fixture.source.join("apps/git");
     fs::write(
@@ -190,7 +170,7 @@ fn virtual_checkout_composes_with_a_declared_root_repository(
     let relative = if worktree { "main" } else { "nested" };
     fs::create_dir_all(overlay.join(relative)).unwrap();
     fs::write(overlay.join(relative).join("owned.txt"), "owned").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
 
     fixture
         .command("apply")
@@ -236,7 +216,7 @@ fn virtual_checkout_composes_with_a_declared_root_repository(
         "local"
     );
     fs::write(overlay.join(relative).join("owned.txt"), "updated").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("sync")
         .args(["apps/git", "--no-prompt", "--target"])
@@ -299,7 +279,7 @@ fn declared_worktree_leaf_collision_preserves_the_git_checkout() {
         .set_str("user.email", "test@example.com")
         .unwrap();
     fs::write(upstream.join("owned.txt"), "upstream content").unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "source");
     let overlay = fixture.source.join("apps/git");
     fs::write(
         overlay.join("over.yaml"),
@@ -308,7 +288,7 @@ fn declared_worktree_leaf_collision_preserves_the_git_checkout() {
     .unwrap();
     fs::create_dir_all(overlay.join("main")).unwrap();
     fs::write(overlay.join("main/owned.txt"), "overlay content").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("apply")
         .args(["apps/git", "--no-prompt", "--target"])
@@ -370,7 +350,7 @@ fn sync_finalizes_shared_directories_after_every_participant_publishes(
         )
         .unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let directory = fixture.home.join(".config/systemd/user");
     assert_ne!(
@@ -395,7 +375,7 @@ fn sync_finalizes_shared_directories_after_every_participant_publishes(
         )
         .unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
     let state = fs::read(&state_path).unwrap();
     let index = fs::read(fixture.repo().path().join("index")).unwrap();
@@ -471,7 +451,7 @@ fn failed_sync_still_finalizes_directories_of_published_participants(
         "source update",
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let directory = fixture.home.join(".config/systemd/user");
     let readonly = directory.join("ssh");
     // The later participant fails preflight after the first has already published.
@@ -517,7 +497,7 @@ fn sync_all_preflights_directory_policies_across_independent_roots() {
         )
         .unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
     let state = fs::read(&state_path).unwrap();
     let index = fs::read(fixture.repo().path().join("index")).unwrap();
@@ -563,7 +543,7 @@ fn sync_all_preserves_independent_root_rendering_contexts() {
         .unwrap();
         fs::remove_file(fixture.source.join(format!("apps/{app}/.env.d/{app}"))).unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     for app in ["git", "ssh"] {
         fixture
             .command("apply")
@@ -580,7 +560,7 @@ fn sync_all_preserves_independent_root_rendering_contexts() {
         )
         .unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("sync")
         .args(["--all", "--no-prompt", "--target"])
@@ -652,7 +632,7 @@ fn disjoint_projections_reject_conflicting_directory_metadata_before_any_publica
         fs::create_dir_all(fixture.home.join("real")).unwrap();
         std::os::unix::fs::symlink(fixture.home.join("real"), fixture.home.join("alias")).unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let index = fs::read(fixture.repo().path().join("index")).unwrap();
     fixture
         .command("apply")
@@ -731,7 +711,7 @@ fn complementary_directory_requirements_merge_independently_of_participant_order
         fs::create_dir_all(fixture.home.join("real")).unwrap();
         std::os::unix::fs::symlink(fixture.home.join("real"), fixture.home.join("alias")).unwrap();
     }
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     let root = if alias {
         fixture.home.join("real/nested")
@@ -769,7 +749,7 @@ fn nested_sources_are_protected_before_any_checkout_is_published(#[case] destina
     // The final case deliberately matches an existing file: adoption must not
     // grant ownership inside the source any more than overwriting would.
     fs::write(malicious, "git\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let repo = fixture.repo();
     let head = repo.head().unwrap().target();
     let index = fs::read(repo.path().join("index")).unwrap();
@@ -845,7 +825,7 @@ fn excluded_source_paths_do_not_block_disjoint_home_checkouts() {
         "exclude: [.dotfiles]\n",
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture.apply();
     assert!(!fixture.source.join("private").exists());
     assert_eq!(fs::read(fixture.home.join(".gitrc")).unwrap(), b"git\n");
@@ -867,7 +847,7 @@ fn a_separate_git_directory_is_protected_from_checkout_outputs() {
         "overwrite config",
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let config = fs::read(admin.join("config")).unwrap();
     fixture
         .command("apply")
@@ -898,7 +878,7 @@ fn linked_worktrees_protect_both_private_and_common_git_storage(#[case] private:
     std::os::unix::fs::symlink(storage, fixture.home.join("admin")).unwrap();
     fs::create_dir_all(fixture.source.join("apps/git/admin")).unwrap();
     fs::write(fixture.source.join("apps/git/admin/new"), "unsafe output").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let repo = fixture.repo();
     let config = fs::read(repo.commondir().join("config")).unwrap();
     let index = fs::read(repo.path().join("index")).unwrap();
@@ -925,7 +905,7 @@ fn source_updates_cannot_acquire_the_source_repository_as_a_destination() {
         "safe sibling update",
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     let index = fs::read(fixture.repo().path().join("index")).unwrap();
     let state_path = fixture.temp.path().join("state/over/virtual_checkout.toml");
     let state = fs::read(&state_path).unwrap();
@@ -975,7 +955,7 @@ fn an_explicit_checkout_target_can_be_a_source_containing_home() {
         format!("target: {:?}\n", fixture.home.to_string_lossy()),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("apply")
         .args(["apps/git", "--no-prompt"])
@@ -999,7 +979,7 @@ fn ordinary_siblings_of_generated_files_cannot_write_inside_the_source() {
         "unsafe sibling",
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("apply")
         .args(["apps/git", "--force", "--no-prompt", "--target"])
@@ -1029,7 +1009,7 @@ fn generated_checkout_destinations_cannot_enter_the_source(#[case] unsafe_destin
         .join("new.jinja");
     fs::create_dir_all(template.parent().unwrap()).unwrap();
     fs::write(template, "rendered content\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     if unsafe_destination {
         fixture
             .command("apply")
@@ -1360,7 +1340,7 @@ fn source_sync_and_unapply_preserve_sibling_fragments_and_associations(#[case] n
     )
     .unwrap();
     fs::remove_file(fixture.source.join("apps/git/.alias.d/git")).unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("sync")
         .args(["apps/git", "--no-prompt", "--target"])
@@ -1590,7 +1570,7 @@ fn status_reports_missing_checkout_setup_for_a_deployed_symlink() {
     let source = dep.join("tool.conf");
     fs::write(&source, "dependency\n").unwrap();
     let repo = fixture.repo();
-    commit_all(&repo);
+    common::commit_all(&repo, "source");
 
     fs::create_dir_all(&fixture.home).unwrap();
     let target = fixture.home.join("tool.conf");
@@ -1668,7 +1648,7 @@ fn status_preserves_changes_from_siblings_of_an_uninitialized_checkout(
     }
     fs::write(&host, "uses: [apps/git, apps/native, apps/blocked]\n").unwrap();
     let repo = fixture.repo();
-    commit_all(&repo);
+    common::commit_all(&repo, "source");
     fixture
         .command("apply")
         .args(["apps/git", "--no-prompt", "--target"])
@@ -1757,7 +1737,7 @@ fn legacy_deployment() -> Fixture {
         fs::Permissions::from_mode(0o755),
     )
     .unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
         .command("apply")
         .args(["apps/git", "apps/ssh", "--no-prompt", "--target"])
@@ -1765,7 +1745,7 @@ fn legacy_deployment() -> Fixture {
         .assert()
         .success();
     fs::write(config, "mode: checkout\noverlays: [apps/*, hosts/*]\n").unwrap();
-    commit_all(&fixture.repo());
+    common::commit_all(&fixture.repo(), "source");
     fixture
 }
 
@@ -1972,7 +1952,7 @@ fn interactive_apply_refuses_structural_and_ownership_conflicts_before_prompting
             "conflicting claim",
         )
         .unwrap();
-        commit_all(&fixture.repo());
+        common::commit_all(&fixture.repo(), "source");
     }
     let (ok, transcript) = interactive_apply(
         &fixture,
@@ -2122,7 +2102,7 @@ fn migration_blockers_leave_earlier_overlay_links_intact(
             // This claimant has no exact link at the destination, so remove
             // the link and let ownership validation detect the overlap.
             fs::remove_file(&git_target).unwrap();
-            commit_all(&fixture.repo());
+            common::commit_all(&fixture.repo(), "source");
         }
         "uncommitted" => {
             let source = fixture.source.join("apps/ssh/.env.d/uncommitted");

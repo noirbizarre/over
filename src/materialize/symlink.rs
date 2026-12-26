@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 
-use crate::actions::fs::{EnsureDirLink, remove_target};
+use crate::actions::fs::remove_target;
 use crate::actions::symlink::LinkType;
 use crate::actions::{EnsureDir, EnsureLink, EnsureSymlink};
 use crate::desired::{DesiredEntry, MaterializationIntent, Provenance};
@@ -27,19 +27,6 @@ pub struct SymlinkMaterializer;
 
 #[async_trait(?Send)]
 impl Materializer for SymlinkMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        !matches!(
-            intent,
-            MaterializationIntent::Checkout
-                | MaterializationIntent::EphemeralFile(_)
-                | MaterializationIntent::RenderedFile(_)
-                | MaterializationIntent::EncryptedFile(_)
-                | MaterializationIntent::VirtualCheckout
-                | MaterializationIntent::ScopedVirtualCheckout(_)
-                | MaterializationIntent::PartialFile { .. }
-        )
-    }
-
     /// Classify a single entry against current filesystem state. Read-only.
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         match &entry.intent {
@@ -147,7 +134,7 @@ impl Materializer for SymlinkMaterializer {
             | MaterializationIntent::VirtualCheckout
             | MaterializationIntent::ScopedVirtualCheckout(_)
             | MaterializationIntent::PartialFile { .. } => {
-                unreachable!("MaterializerRegistry only calls classify() after handles() passed")
+                unreachable!("materializer() routes only this intent here")
             }
         }
     }
@@ -441,7 +428,7 @@ pub(crate) fn directory_is_symlink_mirror_with(
     }
     for path in access.fs.read_dir(target)? {
         let relative = path.strip_prefix(target)?;
-        let child_access = access.child(relative, false);
+        let child_access = access.child(relative);
         let file_type = child_access.fs.metadata(&path, false)?.file_type();
         let expected = source.join(relative);
         if file_type.is_symlink() {
@@ -569,7 +556,7 @@ fn same_link_transition_intent(
 ///
 /// Dispatches on `provenance`, not just `intent`, because two different
 /// existing actions handle symlinks with different link capabilities:
-/// regular per-file overlay entries go through `EnsureLink`/`EnsureDirLink`
+/// regular per-file overlay entries go through `EnsureLink`
 /// (interactive skip/overwrite/absorb/diff resolution, ADR-006), while
 /// `.link.*` sidecar entries go through `EnsureSymlink` (which also supports
 /// hard links). Both honor the same conflict authorization policy.
@@ -599,7 +586,7 @@ fn build_action(ctx: Ctx, entry: &DesiredEntry) -> Box<dyn Action> {
                     true,
                 ))
             } else {
-                Box::new(EnsureDirLink::new(
+                Box::new(EnsureLink::directory(
                     ctx,
                     source.clone(),
                     entry.target.clone(),
@@ -625,9 +612,9 @@ mod tests {
     use super::*;
     use crate::actions::symlink::LinkType;
     use crate::exec::Context;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use git2::Signature;
     use std::path::PathBuf;
 
     #[test]
@@ -669,77 +656,13 @@ mod tests {
         }
     }
 
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime — the virtual-checkout
-    /// migration tests below read/write `VirtualCheckoutState` via the
-    /// real, non-injectable `XdgDirs::new()` (`classify`/`materialize` are
-    /// fixed `Materializer` trait methods, leaving no room to inject a
-    /// `StateFile`), so every test reaching that code path must isolate
-    /// this or it silently pollutes the real
-    /// `$XDG_STATE_HOME/over/virtual_checkout.toml`.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
-
     /// `git2::Repository::init` + one commit, mirroring
     /// `materialize::checkout::tests::init_committed_repo` — a clean
     /// checkout by default (no upstream configured, so `ahead_behind`
     /// reports `None` -> `Status::Applied`).
     fn init_committed_repo(path: &std::path::Path) {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
-    }
-
-    #[test]
-    fn handles_returns_false_for_checkout() {
-        let m = SymlinkMaterializer;
-        assert!(!m.handles(&MaterializationIntent::Checkout));
-    }
-
-    #[test]
-    fn handles_returns_false_for_partial_file() {
-        let m = SymlinkMaterializer;
-        assert!(!m.handles(&MaterializationIntent::PartialFile {
-            content: "x".to_string(),
-            marker: "m".to_string(),
-        }));
-    }
-
-    #[test]
-    fn handles_returns_true_for_directory_and_symlinks() {
-        let m = SymlinkMaterializer;
-        assert!(m.handles(&MaterializationIntent::Directory));
-        assert!(m.handles(&MaterializationIntent::SymlinkFile {
-            source: PathBuf::from("/src"),
-            link_type: LinkType::Soft,
-        }));
-        assert!(m.handles(&MaterializationIntent::SymlinkDirectory {
-            source: PathBuf::from("/src"),
-            link_type: LinkType::Soft,
-        }));
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        crate::test_support::init_committed_repo(path);
     }
 
     #[test]

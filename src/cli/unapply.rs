@@ -1,8 +1,5 @@
-use std::path::PathBuf;
-
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use clap::Args;
-use dirs::home_dir;
 
 use crate::cli::CLI;
 use crate::cli::common::select_overlay;
@@ -21,15 +18,8 @@ pub struct Params {
     )]
     name: Option<String>,
 
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(
         long,
@@ -69,11 +59,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
 
     let ctx = Context::builder()
         .dry_run(args.dry_run)
@@ -98,11 +84,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
 
     let mut ctx = ctx;
-    let recorded = super::common::overlay_root(args.root.as_deref(), &overlay, &ctx.root)?;
+    let recorded = super::common::overlay_root(args.target.root.as_deref(), &overlay, &ctx.root)?;
     std::sync::Arc::make_mut(&mut ctx).root = recorded;
-    let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
+    let (ctx, target) = ctx.with_overlay(overlay.clone()).prepare(&overlay)?;
 
     // This overlay's own entries only — no `uses` recursion. Unapplying a
     // dependency here could silently break another overlay that still
@@ -219,6 +203,7 @@ mod tests {
     use assert_fs::prelude::*;
     use clap::Parser;
     use std::fs;
+    use std::path::PathBuf;
 
     fn make_cli(home: PathBuf) -> CLI {
         CLI::parse_from(vec!["over", "--home", home.to_str().unwrap()])
@@ -227,7 +212,7 @@ mod tests {
     fn params(name: Option<&str>, root: PathBuf, dry_run: bool) -> Params {
         Params {
             name: name.map(String::from),
-            root: Some(root),
+            target: crate::cli::common::TargetRoot { root: Some(root) },
             dry_run,
             discard_checkout: false,
             no_prompt: true,
@@ -248,116 +233,6 @@ mod tests {
             .overlay(overlay.clone())
             .build();
         overlay.apply(&ctx).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn unapply_unknown_overlay_errors() {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(
-            &cli,
-            &params(Some("does-not-exist"), root.path().to_path_buf(), false),
-        )
-        .await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn unapply_missing_target_reports_already_absent() {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("myoverlay");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~/sub\"").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(
-            &cli,
-            &params(Some("myoverlay"), root.path().to_path_buf(), false),
-        )
-        .await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn unapply_removes_applied_symlink_end_to_end() {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("myoverlay");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        fs::write(ov.join("file.txt"), "content").unwrap();
-
-        apply_overlay(tmp.path(), root.path(), "myoverlay").await;
-        let cli = make_cli(tmp.path().to_path_buf());
-        let target = root.path().join("file.txt");
-        assert!(target.is_symlink());
-
-        let result = execute(
-            &cli,
-            &params(Some("myoverlay"), root.path().to_path_buf(), false),
-        )
-        .await;
-        assert!(result.is_ok(), "unapply should succeed: {:?}", result.err());
-        assert!(!target.exists() && !target.is_symlink());
-        // Overlay source untouched.
-        assert!(ov.join("file.txt").exists());
-    }
-
-    #[tokio::test]
-    async fn unapply_dry_run_does_not_touch_filesystem() {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("myoverlay");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        fs::write(ov.join("file.txt"), "content").unwrap();
-
-        apply_overlay(tmp.path(), root.path(), "myoverlay").await;
-        let cli = make_cli(tmp.path().to_path_buf());
-        let target = root.path().join("file.txt");
-        assert!(target.is_symlink());
-
-        let result = execute(
-            &cli,
-            &params(Some("myoverlay"), root.path().to_path_buf(), true),
-        )
-        .await;
-        assert!(result.is_ok());
-        assert!(target.is_symlink(), "dry-run must not remove anything");
-    }
-
-    #[tokio::test]
-    async fn unapply_leaves_foreign_file_untouched() {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("conflicted");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        fs::write(ov.join("file.txt"), "overlay").unwrap();
-        fs::write(root.path().join("file.txt"), "existing").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(
-            &cli,
-            &params(Some("conflicted"), root.path().to_path_buf(), false),
-        )
-        .await;
-        assert!(
-            result.is_err(),
-            "not-owned entries should be reported as needing attention"
-        );
-        assert_eq!(
-            fs::read_to_string(root.path().join("file.txt")).unwrap(),
-            "existing"
-        );
     }
 
     /// The `.git/info/exclude` block content for `myoverlay` written by

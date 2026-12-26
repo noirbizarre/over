@@ -970,11 +970,6 @@ fn infer_with_host_for(
     }
 }
 
-/// Select a mutation target without turning machine identity into deployment intent.
-pub fn select_context(ctx: &Context, name: Option<&str>, paths: &[PathBuf]) -> Result<Overlay> {
-    select(ctx, name, paths, HostFallback::Never)
-}
-
 fn apply_host_policy(ctx: &Context) -> Result<HostFallback> {
     Ok(if ctx.repository.apply_config()?.default_to_host {
         HostFallback::WhenAbsent

@@ -4,15 +4,11 @@
 //! line `similar` produces, restricted to changed hunks with a little
 //! surrounding context (mirrors `git diff`'s default of 3 context lines)
 //! rather than the whole file. It carries no terminal formatting: only
-//! its [`fmt::Display`] impl (used by the CLI) knows about colors, so a
-//! future machine-readable representation (e.g. JSON output) can reuse
-//! [`ContentDiff`] directly instead of re-deriving the diff.
+//! its [`fmt::Display`] impl knows about colors.
 
 use std::fmt;
 
 use similar::{ChangeTag, TextDiff};
-
-use crate::ui::style;
 
 /// What kind of line-level change a [`DiffLine`] represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,12 +28,10 @@ pub struct DiffLine {
     pub content: String,
 }
 
-/// A structured diff between two texts — `None` when either side isn't
-/// valid UTF-8, mirroring git's own "binary files differ" fallback rather
-/// than diffing raw bytes as if they were text.
+/// A structured diff between two texts.
 #[derive(Debug, Clone)]
 pub struct ContentDiff {
-    pub lines: Option<Vec<DiffLine>>,
+    pub lines: Vec<DiffLine>,
 }
 
 impl ContentDiff {
@@ -65,31 +59,18 @@ impl ContentDiff {
                 }
             }
         }
-        Self { lines: Some(lines) }
+        Self { lines }
     }
 
-    /// A diff that can't be expressed as text — either side isn't valid
-    /// UTF-8.
-    pub(crate) fn binary() -> Self {
-        Self { lines: None }
-    }
-
-    /// Whether this diff actually has anything to show (a binary
-    /// fallback, or at least one non-`Equal` line).
+    /// Whether this diff has at least one changed line.
     pub fn has_diff(&self) -> bool {
-        match &self.lines {
-            None => true,
-            Some(lines) => lines.iter().any(|l| l.tag != LineTag::Equal),
-        }
+        self.lines.iter().any(|line| line.tag != LineTag::Equal)
     }
 }
 
 impl fmt::Display for ContentDiff {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(lines) = &self.lines else {
-            return writeln!(f, "  {}", style::white("binary files differ"));
-        };
-        for line in lines {
+        for line in &self.lines {
             match line.tag {
                 LineTag::Equal => writeln!(f, "  {}", line.content)?,
                 LineTag::Delete => writeln!(f, "- {}", line.content)?,
@@ -108,7 +89,7 @@ mod tests {
     fn identical_texts_produce_no_changes() {
         let diff = ContentDiff::from_texts("a\nb\nc\n", "a\nb\nc\n");
         assert!(!diff.has_diff());
-        let lines = diff.lines.unwrap();
+        let lines = diff.lines;
         assert!(lines.iter().all(|l| l.tag == LineTag::Equal));
     }
 
@@ -116,7 +97,7 @@ mod tests {
     fn changed_line_produces_delete_and_insert() {
         let diff = ContentDiff::from_texts("old content\n", "new content\n");
         assert!(diff.has_diff());
-        let lines = diff.lines.unwrap();
+        let lines = diff.lines;
         assert!(
             lines
                 .iter()
@@ -135,23 +116,9 @@ mod tests {
         // bare one-line-each diff still works and doesn't leak a stray
         // newline into `content`.
         let diff = ContentDiff::from_texts("/old/target", "/new/target");
-        let lines = diff.lines.unwrap();
+        let lines = diff.lines;
         assert!(lines.iter().any(|l| l.content == "/old/target"));
         assert!(lines.iter().any(|l| l.content == "/new/target"));
-    }
-
-    #[test]
-    fn binary_diff_has_no_lines_but_reports_a_diff() {
-        let diff = ContentDiff::binary();
-        assert!(diff.lines.is_none());
-        assert!(diff.has_diff());
-    }
-
-    #[test]
-    fn display_prints_binary_marker() {
-        let diff = ContentDiff::binary();
-        let s = format!("{diff}");
-        assert!(s.contains("binary files differ"));
     }
 
     #[test]

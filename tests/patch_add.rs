@@ -20,7 +20,7 @@ fn patch_previews_preserve_literal_home_paths_in_changed_content() {
         dirs::home_dir().unwrap().join("literal/content").display()
     );
     fs::write(fixture.target.join("file"), &content).unwrap();
-    let output = checked(
+    let output = common::checked(
         fixture
             .command()
             .args(["add", "--overlay", "ov", "--patch", "--dry-run", "--target"])
@@ -82,7 +82,7 @@ impl Fixture {
             fixture.source = worktree;
         }
         let mut apply = fixture.command();
-        checked(
+        common::checked(
             apply
                 .args(["apply", "ov", "--no-prompt", "--target"])
                 .arg(&fixture.target)
@@ -119,7 +119,7 @@ impl Fixture {
         let mut command = Command::new("git");
         self.environment(&mut command);
         common::read_staged(&mut command, &self.source, args);
-        checked(
+        common::checked(
             command
                 .current_dir(&self.source)
                 .args(args)
@@ -179,7 +179,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
 "#;
         let mut command = Command::new("python3");
         self.environment(&mut command);
-        checked(
+        common::checked(
             command
                 .args(["-c", driver, keys])
                 .arg(assert_cmd::cargo::cargo_bin!("over"))
@@ -192,16 +192,6 @@ sys.exit(os.waitstatus_to_exitcode(status))
                 .unwrap(),
         );
     }
-}
-
-fn checked(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
 }
 
 #[cfg(unix)]
@@ -227,7 +217,7 @@ fn staging_keeps_literal_backslashes_independent_of_nested_paths(
         #[cfg(target_os = "linux")]
         fixture.interact_path("a", selected);
     } else {
-        checked(
+        common::checked(
             fixture
                 .command()
                 .args(["add", "--overlay", "ov", "--target"])
@@ -256,7 +246,7 @@ fn dry_run_displays_hunks_without_a_terminal_or_index_writes() {
     let fixture = Fixture::new();
     let changed = fixture.changed();
     let original = fs::read(fixture.source.join(".git/index")).unwrap();
-    let output = checked(
+    let output = common::checked(
         fixture
             .command()
             .args(["add", "-p", "--dry-run", "--overlay", "ov", "--target"])
@@ -288,7 +278,7 @@ fn previews_follow_the_git_settings_of_git_add_patch() {
     // Neither belongs to `git add -p`: using them would show something else.
     fixture.git(&["config", "diff.external", "false"]);
     fixture.git(&["config", "core.pager", "false"]);
-    let output = checked(
+    let output = common::checked(
         fixture
             .command()
             .args(["add", "-p", "--dry-run", "--overlay", "ov", "--target"])
@@ -352,7 +342,7 @@ fn terminal_choices_stage_one_hunk_and_keep_the_other_unstaged(#[case] keys: &st
         fs::read_to_string(fixture.target.join("file")).unwrap(),
         changed
     );
-    let diff = checked(
+    let diff = common::checked(
         fixture
             .command()
             .args(["diff", "ov", "--target"])
@@ -466,7 +456,7 @@ fn patch_mode_without_files_offers_every_tracked_change_and_no_untracked_file() 
     fs::remove_file(fixture.target.join("removed")).unwrap();
     fs::write(fixture.target.join("untracked"), "never offered\n").unwrap();
     // Run from a subdirectory: the whole overlay is offered, not only what lies below it.
-    let output = checked(
+    let output = common::checked(
         fixture
             .command()
             .current_dir(fixture.target.join("nested"))
@@ -486,7 +476,7 @@ fn patch_mode_without_files_offers_every_tracked_change_and_no_untracked_file() 
 #[test]
 fn patch_mode_without_files_says_when_nothing_changed() {
     let fixture = Fixture::new();
-    let output = checked(
+    let output = common::checked(
         fixture
             .command()
             .args(["add", "-p", "--overlay", "ov", "--target"])

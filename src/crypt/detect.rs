@@ -62,11 +62,6 @@ impl Detection {
             || !self.ciphertext_paths.is_empty()
     }
 
-    /// Structural eligibility only; credentials and authentication are checked at unlock.
-    pub fn can_offer_unlock(&self) -> bool {
-        self.metadata == Metadata::Supported && self.usable_access_methods > 0
-    }
-
     /// Reject incomplete bootstrap state before a caller materializes any files.
     pub fn validate_checkout(&self) -> Result<()> {
         let blocking: Vec<_> = self

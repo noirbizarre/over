@@ -323,47 +323,6 @@ fn inspect_with_details(
     })
 }
 
-/// Paths that changed both locally and in the source repository since
-/// `base_oid`, to different content. Detection is per-file, but `over commit`
-/// blocks the whole command when any selected checkout has conflicting paths,
-/// preventing a partial commit across the selection. Empty whenever [`inspect`]
-/// wouldn't report [`Status::Conflict`].
-#[cfg(test)]
-fn conflicts(entry: &DesiredEntry) -> Result<Vec<PathBuf>> {
-    let Some(record) = state::record_for_entry(entry)? else {
-        return Ok(Vec::new());
-    };
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!(
-            "VirtualCheckout entries only ever carry Provenance::Overlay \
-             (see desired::tree::{{collect_own_entries,walk_overlay_tree}})"
-        );
-    };
-    state::verify(entry, &record)?;
-    let scope = entry.intent.checkout_scope();
-    let (repo, managed_path) = git::discover_source(source)?;
-
-    let base_tree = git::base_tree(&repo, Some(&record.base_oid))?;
-    let base_entries = git::scoped_entries(&repo, &base_tree, &managed_path, &scope)?;
-    let local_changes = git::diff_canonical_target(
-        &repo,
-        &managed_path,
-        &entry.target,
-        &base_entries,
-        &Default::default(),
-        &scope,
-    )?;
-
-    let head_tree = git::base_tree(&repo, None)?;
-    let head_entries = git::scoped_entries(&repo, &head_tree, &managed_path, &scope)?;
-
-    Ok(conflicting_paths(
-        &base_entries,
-        &head_entries,
-        &local_changes,
-    ))
-}
-
 /// Commit only needs known selected paths; reconciliation's untracked walk is unnecessary.
 pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let Some(record) = state::record_for_entry(entry)? else {
@@ -411,39 +370,6 @@ pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Resul
     conflicts.sort();
     conflicts.dedup();
     Ok(conflicts)
-}
-
-/// Per-file changes between a virtual checkout's `base_oid` and the
-/// target's current on-disk content, retained as a test helper for base-relative
-/// comparisons. Command reports distinguish staged and unstaged changes instead;
-/// `over add` stages selected snapshots. Reusable staged-only commit entry points
-/// record those snapshots; the CLI can also select explicit paths' current contents
-/// or interactively select current-content changes. Empty for a checkout with no
-/// recorded association (mirrors [`inspect`]'s own `Missing`/`Broken` fallback).
-#[cfg(test)]
-pub(crate) fn file_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> {
-    let Some(record) = state::record_for_entry(entry)? else {
-        return Ok(Vec::new());
-    };
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
-        unreachable!(
-            "VirtualCheckout entries only ever carry Provenance::Overlay \
-             (see desired::tree::{{collect_own_entries,walk_overlay_tree}})"
-        );
-    };
-    state::verify(entry, &record)?;
-    let scope = entry.intent.checkout_scope();
-    let (repo, managed_path) = git::discover_source(source)?;
-    let base_tree = git::base_tree(&repo, Some(&record.base_oid))?;
-    let base_entries = git::scoped_entries(&repo, &base_tree, &managed_path, &scope)?;
-    git::diff_canonical_target(
-        &repo,
-        &managed_path,
-        &entry.target,
-        &base_entries,
-        &Default::default(),
-        &scope,
-    )
 }
 
 pub(crate) fn staged_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> {
@@ -576,64 +502,12 @@ mod tests {
     use super::*;
     use crate::desired::MaterializationIntent;
     use crate::materialize::virtual_checkout::state::VirtualCheckoutRecord;
+    use crate::test_support::commit_all;
+    use crate::test_support::init_committed_repo;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use git2::Signature;
     use std::fs;
-
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime — `inspect` reads (and
-    /// `materialize_and_record` below writes) `VirtualCheckoutState` via
-    /// the real, non-injectable `XdgDirs::new()`, so every test here must
-    /// isolate this or it silently pollutes the real
-    /// `$XDG_STATE_HOME/over/virtual_checkout.toml`.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
-
-    fn init_committed_repo(path: &std::path::Path) -> git2::Repository {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        {
-            let tree = repo.find_tree(tree_id).unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-                .unwrap();
-        }
-        repo
-    }
-
-    fn commit_all(repo: &git2::Repository, message: &str) {
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        let parent = repo.head().unwrap().peel_to_commit().unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&parent])
-            .unwrap();
-    }
 
     fn entry(target: PathBuf, source: PathBuf) -> DesiredEntry {
         DesiredEntry {
@@ -695,7 +569,7 @@ mod tests {
 
         let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
         assert_eq!(inspect(&e).unwrap(), Status::Applied);
-        assert!(file_changes(&e).unwrap().is_empty());
+        assert!(unstaged_changes(&e).unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -711,7 +585,7 @@ mod tests {
 
         let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
         assert_eq!(inspect(&e).unwrap(), Status::Modified);
-        let changes = file_changes(&e).unwrap();
+        let changes = unstaged_changes(&e).unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].kind, FileChangeKind::Modified);
     }
@@ -810,7 +684,7 @@ mod tests {
         commit_all(&repo, "advance to the same content");
 
         let e = entry(target.path().to_path_buf(), td.path().to_path_buf());
-        assert!(conflicts(&e).unwrap().is_empty());
+        assert!(inspect_details(&e).unwrap().unmerged.is_empty());
         assert!(matches!(inspect(&e).unwrap(), Status::Diverged { .. }));
     }
 

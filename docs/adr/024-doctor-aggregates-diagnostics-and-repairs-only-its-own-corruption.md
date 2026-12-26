@@ -48,8 +48,8 @@ its own diagnostic shape and severity:
 
 - **Overlay configuration** — delegates entirely to
   `lint::lint_repository`; doctor never re-derives overlay validation.
-- **Git-exclude drift** — delegates to `git_exclude::diagnose` per overlay,
-  reusing `ExcludeDiagnosis`'s own `Display`.
+- **Git-exclude drift** — delegates to `over status`, which calls
+  `git_exclude::diagnose_protection` per overlay.
 - **Environment** and **XDG state** are the two checks doctor actually
   owns: `git` on `PATH` and the XDG state directory's writability (nothing
   else currently checked this), and stale `sync.toml`/`virtual_checkout.toml`
@@ -58,18 +58,17 @@ its own diagnostic shape and severity:
   so a stale record is only ever a `Warning`.
 
 `doctor::Finding` stores each source's *already rendered* display line
-rather than a new structured format — `lint::Diagnostic` and
-`ExcludeDiagnosis` each already have an established, tested human-facing
-shape; doctor's job is aggregation, severity-based exit-code counting, and
+rather than a new structured format — each source already has an
+established, tested human-facing shape; doctor's job is aggregation, severity-based exit-code counting, and
 `--verbose` gating, not reformatting.
 
 Repair stays exactly as narrow as #149 asked: `--fix` calls
-`git_exclude::repair`, which touches a (repository, overlay) group's
+`git_exclude::repair_existing_batch`, which touches a (repository, overlay) group's
 `.git/info/exclude` block **only** when it is currently
 `BlockState::Malformed` for that overlay's own marker. Every other status
-(`Ok`/`Missing`/`Modified`/`Orphaned`) is left completely untouched — repair
+(up to date, missing, edited or no longer needed) is left completely untouched — repair
 fixes corruption of `over`'s own marker lines, it never reconciles drift or
-fills in a missing block (that stays `reconcile`'s job, run by `over
+fills in a missing block (that stays `reconcile_desired`'s job, run by `over
 apply`). This is how #142's "must not silently rewrite user-owned Git
 configuration" constraint is honored: the only bytes `--fix` ever writes
 are `over`'s own stray marker lines and a freshly generated block using the
@@ -78,7 +77,7 @@ user-authored line, and only on explicit `--fix`, never by default.
 
 A malformed exclude block is promoted to `Error` severity (every other
 exclude finding is a `Warning`): `Missing`/`Modified`/`Orphaned` all
-self-heal on the very next `over apply` (`reconcile` recomputes the block
+self-heal on the very next `over apply` (`reconcile_desired` recomputes the block
 from scratch every run), but `Malformed` never does — it stays stuck until
 someone runs `over doctor --fix`. That asymmetry is why plain `over doctor`
 (no `--fix`) is the one case where exclude drift alone can fail the
@@ -116,9 +115,9 @@ Configuration loading collects warnings throughout the diagnostic pass, so
 configuration diagnostics appear once in their section rather than also being
 logged before the report.
 
-The **Git exclusions** section uses `git_exclude::diagnose_existing`, and
-`--fix` uses `git_exclude::repair_existing`. Both reuse the existing group-level
-diagnosis, expectation, and repair logic, but require exclusions only for desired
+The **Git exclusions** section uses `git_exclude::diagnose_protection`, and
+`--fix` uses `git_exclude::repair_existing_batch`. Both reuse the group-level
+expectation logic, but require exclusions only for desired
 artifact paths currently on disk, including dangling symlinks. This existence
 check does not establish ownership. Repository discovery anchors remain even
 when no artifacts exist, allowing stale or malformed blocks to be diagnosed.

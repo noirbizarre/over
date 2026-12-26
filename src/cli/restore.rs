@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use clap::Args;
 
 use crate::cli::CLI;
@@ -24,15 +24,8 @@ pub struct Params {
         help = "Select an overlay (otherwise infer from paths or choose interactively)"
     )]
     overlay: Option<String>,
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
     #[arg(
         long,
         value_name = "REV",
@@ -64,11 +57,7 @@ pub struct Params {
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let repository = Repository::new(cli.resolve_home()?);
-    let root = args
-        .root
-        .clone()
-        .or_else(dirs::home_dir)
-        .context("could not determine home directory")?;
+    let root = args.target.resolve()?;
     // Selection and validation only inspect; a privileged session must wait for approval.
     let build = |read_only: bool| {
         Context::builder()
@@ -104,7 +93,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
     let selection_paths = paths.clone();
-    let explicit_root = args.root.clone();
+    let explicit_root = args.target.root.clone();
     let mut selection_ctx = inspect_ctx.clone();
     // Set on the selection copy only: `--sudo` concerns inference, not the later work.
     std::sync::Arc::make_mut(&mut selection_ctx).privileged_inspection = args.sudo;
@@ -181,7 +170,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let (ctx, overlay) = {
         let ctx = build(false);
         let overlay = overlay.clone();
-        let explicit_root = args.root.clone();
+        let explicit_root = args.target.root.clone();
         tokio::task::spawn_blocking(move || {
             resolved(&ctx, &overlay, explicit_root.as_deref()).map(|ctx| (ctx, overlay))
         })
@@ -194,9 +183,8 @@ fn resolved(ctx: &Ctx, overlay: &Overlay, explicit: Option<&std::path::Path>) ->
     let mut ctx = ctx.clone();
     let root = super::common::overlay_root(explicit, overlay, &ctx.root)?;
     std::sync::Arc::make_mut(&mut ctx).root = root;
-    let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;
-    let target = overlay.resolve_target(&ctx)?;
-    Ok(ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string()))
+    let (ctx, _) = ctx.with_overlay(overlay.clone()).prepare(overlay)?;
+    Ok(ctx)
 }
 
 fn select(

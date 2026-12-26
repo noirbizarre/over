@@ -245,14 +245,6 @@ mod tests {
             render_content("{{ env.OVER_RENDER_FROZEN }}", &ctx).unwrap(),
             "snapshot"
         );
-        assert_eq!(
-            render_content(
-                "{{ env.OVER_RENDER_FROZEN }}",
-                &ctx.with_progress(indicatif::ProgressBar::hidden())
-            )
-            .unwrap(),
-            "snapshot"
-        );
     }
 
     #[test]

@@ -103,7 +103,7 @@ impl Fixture {
             #[cfg(not(target_os = "linux"))]
             panic!("passphrase fixtures require the Linux terminal driver");
         } else {
-            checked(run(fixture.over(&fixture.source).args([
+            common::checked(run(fixture.over(&fixture.source).args([
                 "user",
                 "add",
                 "alice",
@@ -113,12 +113,12 @@ impl Fixture {
             ])));
         }
         fs::write(fixture.source.join("token"), PLAINTEXT).unwrap();
-        checked(run(fixture
+        common::checked(run(fixture
             .over(&fixture.source)
             .args(["crypt", "add", "token"])));
         let mut secret = fixture.over(&fixture.source);
         secret.args(["secret", "add", "TOKEN"]);
-        checked(
+        common::checked(
             assert_cmd::Command::from_std(secret)
                 .timeout(Duration::from_secs(45))
                 .write_stdin(SECRET)
@@ -199,7 +199,7 @@ impl Fixture {
     fn git(&self, root: &Path, args: &[&str]) -> Output {
         let mut command = common::git_command();
         self.environment(&mut command);
-        checked(run(command.current_dir(root).args(args)))
+        common::checked(run(command.current_dir(root).args(args)))
     }
 
     fn init(&self) -> Command {
@@ -250,7 +250,7 @@ impl Fixture {
     fn assert_persistent_unlock(&self) {
         assert_eq!(fs::read(self.clone.join("token")).unwrap(), PLAINTEXT);
         assert_eq!(
-            checked(run(self.over(&self.clone).args(["secret", "get", "TOKEN"]))).stdout,
+            common::checked(run(self.over(&self.clone).args(["secret", "get", "TOKEN"]))).stdout,
             SECRET
         );
         // Force an independent Git smudge, then clean, rather than trusting cached stat data.
@@ -362,20 +362,10 @@ fn run(command: &mut Command) -> Output {
         .unwrap()
 }
 
-fn checked(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 #[test]
 fn explicit_identity_unlocks_a_fresh_noninteractive_init_before_both_bootstrap_hooks() {
     let fixture = Fixture::new(false, true);
-    checked(run(fixture
+    common::checked(run(fixture
         .init()
         .env(
             "OVER_CRYPT_INIT_CONTEXT",
@@ -391,12 +381,12 @@ fn explicit_identity_unlocks_a_fresh_noninteractive_init_before_both_bootstrap_h
 fn initial_unlocked_smudge_can_visit_ciphertext_before_access_metadata_is_checked_out() {
     let fixture = Fixture::new(false, false);
     fs::write(fixture.source.join("!token"), PLAINTEXT).unwrap();
-    checked(run(fixture
+    common::checked(run(fixture
         .over(&fixture.source)
         .args(["crypt", "add", "!token"])));
     fixture.git(&fixture.source, &["add", "."]);
     fixture.git(&fixture.source, &["commit", "-qm", "early ciphertext"]);
-    checked(run(fixture
+    common::checked(run(fixture
         .init()
         .args(["--unlock", "--identity"])
         .arg(&fixture.identity)));
@@ -410,7 +400,7 @@ fn no_unlock_completes_locked_and_conflicts_with_explicit_unlock() {
     let conflict = run(fixture.init().args(["--unlock", "--no-unlock"]));
     assert!(!conflict.status.success());
     assert!(!fixture.clone.exists());
-    let output = checked(run(fixture.init().arg("--no-unlock")));
+    let output = common::checked(run(fixture.init().arg("--no-unlock")));
     assert!(!String::from_utf8_lossy(&output.stdout).contains("Unlock repository encryption"));
     fixture.assert_locked();
 }
@@ -423,7 +413,7 @@ fn metadata_only_repositories_install_drivers_without_attempting_explicit_unlock
         &fixture.source,
         &["commit", "-qm", "metadata without ciphertext"],
     );
-    let output = checked(run(fixture.init().arg("--unlock")));
+    let output = common::checked(run(fixture.init().arg("--unlock")));
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("no encrypted content to unlock"), "{text}");
     assert!(!text.contains("credentials unavailable"), "{text}");
@@ -446,7 +436,7 @@ fn native_secret_ciphertext_alone_triggers_the_default_unlock_confirmation() {
         &fixture.source,
         &["commit", "-qm", "native ciphertext only"],
     );
-    checked(fixture.interact(
+    common::checked(fixture.interact(
         &mut fixture.init(),
         &[("Unlock repository encryption", "n")],
     ));
@@ -458,7 +448,7 @@ fn native_secret_ciphertext_alone_triggers_the_default_unlock_confirmation() {
 #[test]
 fn noninteractive_init_keeps_ciphertext_until_explicit_identity_unlock_before_post_init() {
     let fixture = Fixture::new(false, false);
-    checked(run(&mut fixture.init()));
+    common::checked(run(&mut fixture.init()));
     fixture.assert_locked();
     // Install hooks only after proving the default clone remains locked, so the
     // retry can demonstrate unlock ordering independently of the fresh-clone path.
@@ -476,7 +466,7 @@ fn noninteractive_init_keeps_ciphertext_until_explicit_identity_unlock_before_po
             "enable retry hook",
         ],
     );
-    checked(run(fixture
+    common::checked(run(fixture
         .over(&fixture.clone)
         .args(["init", "--unlock", "--identity"])
         .arg(&fixture.identity)));
@@ -488,7 +478,7 @@ fn noninteractive_init_keeps_ciphertext_until_explicit_identity_unlock_before_po
 fn noninteractive_init_without_available_credentials_completes_locked_without_installing_a_key() {
     let fixture = Fixture::new(false, true);
     let output = run(fixture.init().arg("--unlock"));
-    checked(output.clone());
+    common::checked(output.clone());
     assert!(String::from_utf8_lossy(&output.stdout).contains("identity"));
     fixture.assert_locked();
 }
@@ -496,7 +486,7 @@ fn noninteractive_init_without_available_credentials_completes_locked_without_in
 #[test]
 fn no_argument_unlock_repairs_broken_filters_even_with_an_existing_local_key() {
     let fixture = Fixture::new(false, false);
-    checked(run(fixture
+    common::checked(run(fixture
         .init()
         .args(["--unlock", "--identity"])
         .arg(&fixture.identity)));
@@ -518,7 +508,7 @@ fn no_argument_unlock_repairs_broken_filters_even_with_an_existing_local_key() {
         fixture.git(&fixture.clone, &["show", "HEAD:token"]).stdout,
     )
     .unwrap();
-    checked(run(fixture.over(&fixture.clone).arg("unlock")));
+    common::checked(run(fixture.over(&fixture.clone).arg("unlock")));
     assert_eq!(
         fixture
             .git(&fixture.clone, &["config", "--get", "filter.over.required"])
@@ -532,7 +522,7 @@ fn no_argument_unlock_repairs_broken_filters_even_with_an_existing_local_key() {
 #[test]
 fn forced_unlock_starts_credential_acquisition_without_confirmation_before_checkout() {
     let fixture = Fixture::new(true, true);
-    let output = checked(fixture.interact(
+    let output = common::checked(fixture.interact(
         fixture.init().arg("--unlock"),
         &[("Age key passphrase for ", &format!("{PASSPHRASE}\n"))],
     ));
@@ -557,7 +547,7 @@ fn initialization_selects_one_key_before_checkout_and_never_falls_back(#[case] v
     )
     .unwrap();
     // The API configures filters for this test executable; restore real CLI drivers before staging.
-    checked(run(fixture.over(&fixture.source).arg("unlock")));
+    common::checked(run(fixture.over(&fixture.source).arg("unlock")));
     fixture.git(&fixture.source, &["add", "."]);
     fixture.git(
         &fixture.source,
@@ -568,7 +558,7 @@ fn initialization_selects_one_key_before_checkout_and_never_falls_back(#[case] v
     } else {
         "incorrect-password-sentinel\n".to_owned()
     };
-    let output = checked(fixture.interact(
+    let output = common::checked(fixture.interact(
         fixture.init().arg("--unlock"),
         &[
             ("bob/recovery (Age passphrase)", "\n"),
@@ -590,7 +580,7 @@ fn initialization_selects_one_key_before_checkout_and_never_falls_back(#[case] v
 #[test]
 fn no_unlock_suppresses_confirmation_and_credentials_even_with_a_terminal() {
     let fixture = Fixture::new(true, true);
-    let output = checked(fixture.interact(fixture.init().arg("--no-unlock"), &[]));
+    let output = common::checked(fixture.interact(fixture.init().arg("--no-unlock"), &[]));
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(!text.contains("Unlock repository encryption"));
     assert!(!text.contains("Age key passphrase"));
@@ -601,7 +591,7 @@ fn no_unlock_suppresses_confirmation_and_credentials_even_with_a_terminal() {
 #[test]
 fn interactive_fresh_init_offers_unlock_and_accepts_one_hidden_passphrase_before_hooks() {
     let fixture = Fixture::new(true, true);
-    checked(fixture.interact(
+    common::checked(fixture.interact(
         &mut fixture.init(),
         &[
             ("Unlock repository encryption", "y"),
@@ -642,7 +632,7 @@ fn failed_credentials_continue_locked_while_process_termination_preserves_the_un
 #[test]
 fn interrupted_state_refuses_unlock_before_asking_for_another_credential() {
     let fixture = Fixture::new(true, false);
-    checked(run(&mut fixture.init()));
+    common::checked(run(&mut fixture.init()));
     fs::write(
         fixture.clone.join(".git/over-crypt/transaction.json"),
         b"pending recovery",
@@ -660,7 +650,7 @@ fn interrupted_state_refuses_unlock_before_asking_for_another_credential() {
 fn a_locked_noninteractive_init_does_not_start_bootstrap_commands() {
     let fixture = Fixture::new(false, true);
     let output = run(&mut fixture.init());
-    checked(output);
+    common::checked(output);
     fixture.assert_locked();
     assert!(
         !fixture.clone.join(".git/post-clone.token").exists(),
@@ -676,7 +666,7 @@ fn declining_init_unlock_leaves_bootstrap_commands_unexecuted() {
         &mut fixture.init(),
         &[("Unlock repository encryption", "n")],
     );
-    checked(output);
+    common::checked(output);
     fixture.assert_locked();
     assert!(!fixture.clone.join(".git/post-clone.token").exists());
 }
@@ -684,7 +674,7 @@ fn declining_init_unlock_leaves_bootstrap_commands_unexecuted() {
 #[test]
 fn init_repairs_a_persisted_unlock_before_running_hooks_again() {
     let fixture = Fixture::new(false, true);
-    checked(run(fixture
+    common::checked(run(fixture
         .init()
         .args(["--unlock", "--identity"])
         .arg(&fixture.identity)));
@@ -696,7 +686,7 @@ fn init_repairs_a_persisted_unlock_before_running_hooks_again() {
     for file in ["post-init.token", "post-init.secret", "bootstrap-events"] {
         fs::remove_file(fixture.clone.join(".git").join(file)).unwrap();
     }
-    checked(run(fixture.over(&fixture.clone).arg("init")));
+    common::checked(run(fixture.over(&fixture.clone).arg("init")));
     fixture.assert_hooks(&["post-init"]);
     fixture.assert_persistent_unlock();
 }
@@ -708,7 +698,7 @@ fn an_existing_invalid_key_never_authorizes_bootstrap_hooks_when_unlock_is_skipp
     #[case] invalid_key: &[u8],
 ) {
     let fixture = Fixture::new(false, true);
-    checked(run(fixture
+    common::checked(run(fixture
         .init()
         .args(["--unlock", "--identity"])
         .arg(&fixture.identity)));
@@ -733,12 +723,12 @@ fn an_existing_invalid_key_never_authorizes_bootstrap_hooks_when_unlock_is_skipp
 #[test]
 fn repairing_an_existing_unlock_preserves_plaintext_working_edits() {
     let fixture = Fixture::new(false, false);
-    checked(run(fixture
+    common::checked(run(fixture
         .init()
         .args(["--unlock", "--identity"])
         .arg(&fixture.identity)));
     fs::write(fixture.clone.join("token"), b"independent working edit").unwrap();
-    checked(run(fixture
+    common::checked(run(fixture
         .over(&fixture.clone)
         .args(["init", "--no-unlock"])));
     assert_eq!(
@@ -755,14 +745,14 @@ fn crlf_attribute_checkouts_are_not_mistaken_for_unstaged_policy_edits() {
         "[core]\n autocrlf = true\n",
     )
     .unwrap();
-    checked(run(fixture
+    common::checked(run(fixture
         .init()
         .args(["--unlock", "--identity"])
         .arg(&fixture.identity)));
     let attributes = fs::read(fixture.clone.join(".gitattributes")).unwrap();
     assert!(attributes.windows(2).any(|bytes| bytes == b"\r\n"));
     fixture.assert_persistent_unlock();
-    checked(run(fixture
+    common::checked(run(fixture
         .over(&fixture.clone)
         .current_dir(&fixture.clone)
         .args(["crypt", "add", "token"])));

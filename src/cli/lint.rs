@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use anyhow::Result;
 use clap::Args;
 use serde::Serialize;
@@ -15,15 +13,8 @@ use crate::ui::style;
 
 #[derive(Args, Debug)]
 pub struct Params {
-    /// Set the target directory (defaults to ~)
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-    )]
-    pub root: Option<PathBuf>,
+    #[command(flatten)]
+    pub target: crate::cli::common::TargetRoot,
 
     /// Check only this overlay and its uses dependencies
     #[arg(value_name = "OVERLAY")]
@@ -41,11 +32,7 @@ pub struct Params {
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
-    let root = args
-        .root
-        .clone()
-        .or_else(dirs::home_dir)
-        .ok_or_else(|| anyhow::anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
     let ctx = Context::builder()
         .read_only(true)
         .repository(repo)

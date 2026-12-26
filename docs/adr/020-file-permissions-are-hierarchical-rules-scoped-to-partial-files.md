@@ -24,7 +24,7 @@ symlink-first architecture:
   visible through the link. Managing it would mean `over` chmod'ing its own
   tracked source file as a side effect of `apply`/`status`/`diff`, which are
   otherwise all read-only-until-`execute` (`Plan::build`, `status::Report`,
-  `diff::Report` never mutate anything) — a much bigger, more surprising
+  `diff::git::Report` never mutate anything) — a much bigger, more surprising
   commitment than this issue asks for.
 - Git only tracks a single executable bit (`100644` vs `100755`), not
   arbitrary mode bits — a `0600` SSH key or credential file committed to an
@@ -65,11 +65,9 @@ never compared or enforced this way — see the regression test
   `chmod` is needed. `status` reports it as `Modified`; `diff` reuses the
   existing line-diff renderer for a trivial `644 -> 600` text diff, exactly
   like the symlink-target-path case already does — no new `Change` variant.
-- Materialization is a plain `fs::set_permissions` (`actions::fs::
-  SetPermissions`, `#[cfg(unix)]`-gated; a no-op on non-unix, where
-  permission bits aren't a meaningful concept to enforce), applied either
-  right after `EnsurePartialBlock` writes new/updated content, or on its
-  own for a pure `Repair` step.
+- `materialize::partial::reconcile_partials` sets the mode after it writes new
+  or updated blocks, or alone when only the mode drifted. The mode is not
+  applied on non-unix platforms, where permission bits have no equivalent.
 
 ## Consequences
 

@@ -1,8 +1,5 @@
-use std::path::PathBuf;
-
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use clap::Args;
-use dirs::home_dir;
 
 use crate::cli::CLI;
 use crate::doctor::{self, Finding, OverlayHealth, Report};
@@ -12,15 +9,8 @@ use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
@@ -53,11 +43,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
 
     let opts = doctor::Options {
         root,
@@ -253,10 +239,12 @@ fn print_summary(report: &Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use clap::Parser;
     use std::fs;
+    use std::path::PathBuf;
 
     #[test]
     fn overlay_health_uses_semantic_colors_and_only_nonzero_severities() {
@@ -322,54 +310,12 @@ mod tests {
 
     fn params(root: PathBuf, fix: bool) -> Params {
         Params {
-            root: Some(root),
+            target: crate::cli::common::TargetRoot { root: Some(root) },
             no_uses: false,
             fix,
             rebase_base: None,
             refresh: false,
         }
-    }
-
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime, so these in-process unit
-    /// tests never depend on (or write to) the real environment's XDG
-    /// state — mirrors `xdg::tests`' own `set_env` justification: safe
-    /// because `cargo nextest` runs each test in its own process.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; each `nextest` test owns its own
-    /// process.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
-
-    #[tokio::test]
-    async fn doctor_empty_repository() {
-        let _xdg = isolate_xdg_state();
-        let tmp = TempDir::new().unwrap();
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(tmp.path().to_path_buf(), false)).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn doctor_clean_overlay_has_no_errors() {
-        let _xdg = isolate_xdg_state();
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.child("root");
-        root.create_dir_all().unwrap();
-        let ov = tmp.path().join("clean");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let result = execute(&cli, &params(root.path().to_path_buf(), false)).await;
-        assert!(result.is_ok());
     }
 
     #[tokio::test]

@@ -105,7 +105,7 @@ impl Rule {
         Ok(())
     }
 
-    pub fn matches(&self, relative: &Path, _is_directory: bool) -> bool {
+    pub fn matches(&self, relative: &Path) -> bool {
         if self.is_glob() {
             GlobBuilder::new(&self.path)
                 .literal_separator(true)
@@ -130,14 +130,14 @@ pub struct PolicyScope {
 }
 
 impl PolicyScope {
-    pub fn matches(&self, rule: &Rule, source: &Path, is_directory: bool) -> bool {
+    pub fn matches(&self, rule: &Rule, source: &Path) -> bool {
         if rule.is_glob() {
             let relative = if Path::new(&rule.path).is_absolute() {
                 Some(source)
             } else {
                 source.strip_prefix(&self.root).ok()
             };
-            relative.is_some_and(|path| rule.matches(path, is_directory))
+            relative.is_some_and(|path| rule.matches(path))
         } else {
             source.starts_with(super::mapping::lexical(&self.root.join(&rule.path)))
         }
@@ -168,7 +168,6 @@ pub(crate) struct ResolvedProperties<'a> {
 pub(crate) fn resolve_with_origins<'a>(
     overlay: &'a Overlay,
     relative: &Path,
-    is_directory: bool,
 ) -> ResolvedProperties<'a> {
     let mut resolved = ResolvedProperties {
         template: false,
@@ -215,7 +214,7 @@ pub(crate) fn resolve_with_origins<'a>(
             resolved.sudo_origin = Some((scope, None));
         }
         for (index, rule) in scope.rules.iter().enumerate() {
-            if scope.matches(rule, &source, is_directory) {
+            if scope.matches(rule, &source) {
                 if let Some(value) = rule.template {
                     resolved.template = value;
                     resolved.template_origin = Some((scope, Some(index)));
@@ -257,14 +256,13 @@ pub(crate) fn resolve_with_origins<'a>(
 pub(super) fn resolve_properties(
     overlay: &Overlay,
     relative: &Path,
-    is_directory: bool,
 ) -> (MaterializationKind, Option<FileMode>) {
-    let resolved = resolve_with_origins(overlay, relative, is_directory);
+    let resolved = resolve_with_origins(overlay, relative);
     (resolved.mode, resolved.permissions)
 }
 
 pub(super) fn resolve(overlay: &Overlay, relative: &Path) -> MaterializationKind {
-    resolve_properties(overlay, relative, true).0
+    resolve_properties(overlay, relative).0
 }
 
 /// Return the final assignment so lint can name the boundary runtime actually uses.
@@ -272,7 +270,7 @@ pub(crate) fn mode_origin<'a>(
     overlay: &'a Overlay,
     relative: &Path,
 ) -> Option<(&'a PolicyScope, Option<usize>)> {
-    resolve_with_origins(overlay, relative, true).mode_origin
+    resolve_with_origins(overlay, relative).mode_origin
 }
 
 #[cfg(test)]
@@ -291,7 +289,7 @@ mod tests {
         temp.child("child/over.yaml").write_str("rules:\n  - { path: config, sudo: false, permissions: { group: 123 } }\n  - { path: config/private, permissions: '0600' }\n").unwrap();
         let repository = Repository::new(temp.path().to_owned());
         let overlay = repository.get("child").unwrap();
-        let resolved = resolve_with_origins(&overlay, Path::new("config/private"), false);
+        let resolved = resolve_with_origins(&overlay, Path::new("config/private"));
         assert!(!resolved.sudo);
         assert_eq!(resolved.metadata.mode, Some(FileMode::from_bits(0o600)));
         assert_eq!(
@@ -340,7 +338,7 @@ mod tests {
             .unwrap();
         let overlay = Repository::new(root.path().to_owned()).get("ov").unwrap();
         assert_eq!(
-            resolve_properties(&overlay, Path::new("config/editor"), false),
+            resolve_properties(&overlay, Path::new("config/editor")),
             (
                 MaterializationKind::Symlink,
                 Some(FileMode::parse("644").unwrap())
@@ -363,8 +361,8 @@ mod tests {
             permissions: None,
             target: None,
         };
-        assert!(rule.matches(Path::new("foo/bar"), true));
-        assert!(!rule.matches(Path::new("foobar"), true));
+        assert!(rule.matches(Path::new("foo/bar")));
+        assert!(!rule.matches(Path::new("foobar")));
     }
 
     #[test]
@@ -379,9 +377,8 @@ mod tests {
             target: None,
         };
         assert!(rule.validate().is_ok());
-        assert!(rule.matches(Path::new("config/editor"), true));
-        assert!(rule.matches(Path::new("config/editor"), false));
-        assert!(!rule.matches(Path::new("config/editor/nested"), true));
+        assert!(rule.matches(Path::new("config/editor")));
+        assert!(!rule.matches(Path::new("config/editor/nested")));
         rule.mode = Some(MaterializationKind::Checkout);
         assert!(rule.validate().is_ok());
         rule.target = Some("~/editor".into());

@@ -1,8 +1,11 @@
 # ADR-013: `diff` has its own taxonomy and uses `similar` for content diffs, amending ADR-011
 
 **Status:** command presentation superseded by
-[ADR-026](026-git-aware-diff-delegates-presentation-to-git.md). The legacy
-reconciliation model and partial-block renderer remain available.
+[ADR-026](026-git-aware-diff-delegates-presentation-to-git.md). The
+reconciliation report has been removed, because no command used it and the
+crate is not published for library consumers. `Change` remains as the
+taxonomy of `over diff` diagnostics, and `ContentDiff` renders partial-block
+and interactive conflict diffs. The text below records the original decision.
 
 ## Context
 

@@ -48,7 +48,7 @@ impl fmt::Display for ActualState {
 ///
 /// Uses `symlink_metadata` (not `metadata`) so a symlink is reported as
 /// `Symlink`, never silently followed to whatever it points at — the same
-/// distinction `EnsureLink`/`EnsureDirLink::execute` and
+/// distinction `EnsureLink::execute` and
 /// `actions::symlink::resolve_conflict` already make inline, made reusable
 /// and testable here instead.
 pub fn inspect(path: &Path) -> Result<ActualState> {

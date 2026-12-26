@@ -15,10 +15,6 @@ pub struct EncryptedFileMaterializer;
 
 #[async_trait(?Send)]
 impl Materializer for EncryptedFileMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        matches!(intent, MaterializationIntent::EncryptedFile(_))
-    }
-
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         let MaterializationIntent::EncryptedFile(recipe) = &entry.intent else {
             unreachable!("this materializer is only selected for EncryptedFile entries")

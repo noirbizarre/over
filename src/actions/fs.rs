@@ -14,7 +14,7 @@ use tokio::fs::rename;
 use walkdir::WalkDir;
 
 use crate::exec::{Action, Ctx};
-use crate::overlays::{FileMode, Overlay};
+use crate::overlays::Overlay;
 use crate::ui;
 use crate::ui::prompt::Prompts;
 use crate::ui::{emojis, style};
@@ -479,6 +479,13 @@ fn apply_linux_acl_mode(acl: &mut [u8], mode: u32) -> Result<()> {
 /// Prepare before replacing so a failed copy cannot truncate the source.
 fn absorb_file(source: &Path, target: &Path) -> Result<()> {
     validate_absorb(source, target)?;
+    // Renaming over the source must not bypass its read-only permission.
+    anyhow::ensure!(
+        !crate::utils::found(fs::symlink_metadata(source))?
+            .is_some_and(|metadata| metadata.permissions().readonly()),
+        "file '{}' is read-only",
+        source.display()
+    );
     // Preparing beside the source avoids truncating it on copy failure.
     let parent = source
         .parent()
@@ -576,11 +583,6 @@ fn copy_dir_recursive(source: &Path, target: &Path) -> Result<()> {
 }
 
 /// Remove a target path (file, symlink, or directory).
-///
-/// `pub(crate)`: reused by `actions::partial::EnsurePartialBlock` (#66) for
-/// its own structural-conflict resolution (a directory/symlink sitting
-/// where a partial-managed file should be), rather than duplicating this
-/// logic.
 pub(crate) fn remove_target(target: &Path) -> Result<()> {
     if target.is_symlink() {
         // Determine if it's a file or dir symlink
@@ -823,7 +825,7 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
         }
 
         let move_action = MoveFile::new(ctx.clone(), source_path.clone(), target.clone());
-        let link_action = EnsureDirLink::new(ctx.clone(), target, source_path);
+        let link_action = EnsureLink::directory(ctx.clone(), target, source_path);
 
         if ctx.verbose || ctx.dry_run {
             ui::info(format!("{}", move_action));
@@ -1012,10 +1014,13 @@ pub async fn add_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
     }
 }
 
+/// Link an overlay file, or a whole overlay directory, at its target.
 pub struct EnsureLink {
     pub ctx: Ctx,
     pub source: PathBuf,
     pub target: PathBuf,
+    /// Windows creates file and directory links differently, and conflicts name which one it is.
+    pub is_dir: bool,
 }
 
 impl EnsureLink {
@@ -1024,7 +1029,19 @@ impl EnsureLink {
             ctx,
             source,
             target,
+            is_dir: false,
         }
+    }
+
+    pub fn directory(ctx: Ctx, source: PathBuf, target: PathBuf) -> Self {
+        Self {
+            is_dir: true,
+            ..Self::new(ctx, source, target)
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        if self.is_dir { "link dir:" } else { "link:" }
     }
 }
 
@@ -1045,7 +1062,7 @@ impl fmt::Display for EnsureLink {
                 f,
                 "{} {} {}{} {} {}{}{}",
                 emojis::LINK,
-                style::white("link:"),
+                style::white(self.label()),
                 style::white("{"),
                 short_path(&overlay.root.to_string_lossy()),
                 style::white("->"),
@@ -1058,7 +1075,7 @@ impl fmt::Display for EnsureLink {
             f,
             "{} {} {} -> {}",
             emojis::LINK,
-            style::white("link:"),
+            style::white(self.label()),
             self.source.display(),
             self.target.display(),
         )
@@ -1074,6 +1091,7 @@ impl Action for EnsureLink {
         let source = self.source.clone();
         let target = self.target.clone();
         let ctx2 = ctx.clone();
+        let is_dir = self.is_dir;
         tokio::task::spawn_blocking(move || {
             if target.exists() || target.is_symlink() {
                 if target.is_symlink() {
@@ -1084,14 +1102,23 @@ impl Action for EnsureLink {
                     }
                 }
                 // Conflict: target exists and is not the correct symlink
-                if !resolve_file_conflict(&ctx2, &source, &target)? {
+                let replace = if is_dir {
+                    resolve_dir_conflict(&ctx2, &source, &target)?
+                } else {
+                    resolve_file_conflict(&ctx2, &source, &target)?
+                };
+                if !replace {
                     return Ok(()); // Skipped
                 }
             }
             if let Some(parent) = target.parent() {
                 create_dir_all(parent)?;
             }
-            symlink_file(source.as_path(), target.as_path())?;
+            if is_dir {
+                symlink_dir(source.as_path(), target.as_path())?;
+            } else {
+                symlink_file(source.as_path(), target.as_path())?;
+            }
             Ok(())
         })
         .await?
@@ -1156,169 +1183,6 @@ impl Action for EnsureDir {
             .await??;
         }
         Ok(())
-    }
-}
-
-/// Enforce a declared permission mode on an existing target (#65) — the
-/// materialization for `Operation::Repair`, when an entry's content/kind
-/// already matches but its mode doesn't. Never creates or removes
-/// anything; the target must already exist.
-pub struct SetPermissions {
-    pub path: PathBuf,
-    pub mode: FileMode,
-}
-
-impl SetPermissions {
-    pub fn new(path: PathBuf, mode: FileMode) -> Self {
-        Self { path, mode }
-    }
-}
-
-impl fmt::Display for SetPermissions {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} {} {} ({})",
-            emojis::LOCK,
-            style::white("set permissions:"),
-            style::path(self.path.display()),
-            self.mode,
-        )
-    }
-}
-
-#[async_trait]
-impl Action for SetPermissions {
-    async fn execute(&self, ctx: Ctx) -> Result<()> {
-        if ctx.dry_run {
-            return Ok(());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let path = self.path.clone();
-            let mode = self.mode.bits();
-            tokio::task::spawn_blocking(move || -> Result<()> {
-                // A chmod of a shared inode would affect paths outside ownership.
-                let metadata = fs::symlink_metadata(&path)?;
-                anyhow::ensure!(metadata.is_file(), "permission target changed type");
-                use std::os::unix::fs::MetadataExt;
-                if metadata.nlink() > 1 {
-                    replace_file_with_policy(
-                        &path,
-                        fs::read(&path).with_context(|| {
-                            format!("cannot read {}", std::path::Path::new(&path).display())
-                        })?,
-                        |_| fs::Permissions::from_mode(mode),
-                        PreparationPolicy::PermissionRepair,
-                    )?;
-                } else {
-                    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).with_context(
-                        || {
-                            format!(
-                                "cannot set permissions on {}",
-                                std::path::Path::new(&path).display()
-                            )
-                        },
-                    )?;
-                }
-                Ok(())
-            })
-            .await??;
-        }
-        // Permission bits aren't a meaningful concept to enforce here on
-        // non-unix platforms — nothing to do (see ADR-020).
-        #[cfg(not(unix))]
-        {
-            tracing::debug!(path = %self.path.display(), "permission metadata is not enforced on non-unix platforms");
-        }
-        Ok(())
-    }
-}
-
-pub struct EnsureDirLink {
-    pub ctx: Ctx,
-    pub source: PathBuf,
-    pub target: PathBuf,
-}
-
-impl EnsureDirLink {
-    pub fn new(ctx: Ctx, source: PathBuf, target: PathBuf) -> Self {
-        Self {
-            ctx,
-            source,
-            target,
-        }
-    }
-}
-
-impl fmt::Display for EnsureDirLink {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(overlay) = self.ctx.overlay.as_ref()
-            && !overlay.has_target_rules()
-            && let Ok(rel_path) = self.source.strip_prefix(&overlay.root)
-        {
-            let rel_str = rel_path.to_string_lossy();
-            let target_root = self
-                .target
-                .to_string_lossy()
-                .strip_suffix(rel_str.as_ref())
-                .unwrap_or(&self.target.to_string_lossy())
-                .to_string();
-            return write!(
-                f,
-                "{} {} {}{} {} {}{}{}",
-                emojis::LINK,
-                style::white("link dir:"),
-                style::white("{"),
-                short_path(&overlay.root.to_string_lossy()),
-                style::white("->"),
-                short_path(&target_root),
-                style::white("}"),
-                rel_str,
-            );
-        }
-        write!(
-            f,
-            "{} {} {} -> {}",
-            emojis::LINK,
-            style::white("link dir:"),
-            self.source.display(),
-            self.target.display(),
-        )
-    }
-}
-
-#[async_trait]
-impl Action for EnsureDirLink {
-    async fn execute(&self, ctx: Ctx) -> Result<()> {
-        if ctx.dry_run {
-            return Ok(());
-        }
-        let source = self.source.clone();
-        let target = self.target.clone();
-        let ctx2 = ctx.clone();
-        tokio::task::spawn_blocking(move || {
-            if target.exists() || target.is_symlink() {
-                if target.is_symlink() {
-                    let linked_source = fs::read_link(target.as_path())?;
-                    if linked_source == source {
-                        // Already correctly linked, no conflict
-                        return Ok(());
-                    }
-                }
-                // Conflict: target exists and is not the correct symlink
-                if !resolve_dir_conflict(&ctx2, &source, &target)? {
-                    return Ok(()); // Skipped
-                }
-            }
-            if let Some(parent) = target.parent() {
-                create_dir_all(parent)?;
-            }
-            symlink_dir(source.as_path(), target.as_path())?;
-            Ok(())
-        })
-        .await?
     }
 }
 
@@ -1462,8 +1326,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn permission_repair_detaches_a_readonly_hardlink_without_changing_its_alias() {
+    #[test]
+    fn permission_repair_detaches_a_readonly_hardlink_without_changing_its_alias() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
         let td = TempDir::new().unwrap();
@@ -1473,10 +1337,8 @@ mod tests {
         fs::set_permissions(&alias, fs::Permissions::from_mode(0o444)).unwrap();
         fs::hard_link(&alias, &target).unwrap();
         let original = fs::metadata(&alias).unwrap();
-        SetPermissions::new(target.clone(), FileMode::parse("644").unwrap())
-            .execute(Context::builder().build())
-            .await
-            .unwrap();
+        detach_for_metadata(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
         let repaired = fs::metadata(&target).unwrap();
         let untouched = fs::metadata(&alias).unwrap();
         assert_eq!(repaired.permissions().mode() & 0o7777, 0o644);
@@ -1823,55 +1685,6 @@ mod tests {
         let action = EnsureDir::new(dir_path.clone());
         action.execute(c.clone()).await.unwrap();
         assert!(dir_path.exists(), "directory should be created");
-    }
-
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn set_permissions_changes_mode() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let td = TempDir::new().unwrap();
-        let file = td.child("file.txt");
-        file.write_str("content").unwrap();
-        fs::set_permissions(file.path(), fs::Permissions::from_mode(0o644)).unwrap();
-
-        let action =
-            SetPermissions::new(file.path().to_path_buf(), FileMode::parse("600").unwrap());
-        let ctx = Context::builder().build();
-        action.execute(ctx).await.unwrap();
-
-        let mode = fs::metadata(file.path()).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(mode, 0o600);
-    }
-
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn set_permissions_dry_run_does_not_touch_filesystem() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let td = TempDir::new().unwrap();
-        let file = td.child("file.txt");
-        file.write_str("content").unwrap();
-        fs::set_permissions(file.path(), fs::Permissions::from_mode(0o644)).unwrap();
-
-        let action =
-            SetPermissions::new(file.path().to_path_buf(), FileMode::parse("600").unwrap());
-        let ctx = Context::builder().dry_run(true).build();
-        action.execute(ctx).await.unwrap();
-
-        let mode = fs::metadata(file.path()).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(mode, 0o644, "dry_run must never touch the filesystem");
-    }
-
-    #[test]
-    fn set_permissions_display() {
-        let action = SetPermissions::new(
-            PathBuf::from("/tmp/file.txt"),
-            FileMode::parse("600").unwrap(),
-        );
-        let s = format!("{action}");
-        assert!(s.contains("set permissions:"));
-        assert!(s.contains("600"));
     }
 
     #[tokio::test]
@@ -2344,6 +2157,27 @@ mod tests {
         assert_eq!(fs::read_to_string(&source).unwrap(), "new content");
     }
 
+    /// Privileged absorption writes through `replace_file`, which refuses this already.
+    #[test]
+    fn absorb_file_refuses_to_replace_a_read_only_source() {
+        let td = TempDir::new().unwrap();
+        let source = td.path().join("overlay_file.txt");
+        fs::write(&source, "old content").unwrap();
+        let writable = fs::metadata(&source).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&source, read_only).unwrap();
+        let target = td.path().join("target_file.txt");
+        fs::write(&target, "new content").unwrap();
+
+        let error = absorb_file(&source, &target).unwrap_err();
+
+        // Windows cannot remove read-only test files during TempDir cleanup.
+        fs::set_permissions(&source, writable).unwrap();
+        assert!(error.to_string().contains("is read-only"), "{error:#}");
+        assert_eq!(fs::read_to_string(&source).unwrap(), "old content");
+    }
+
     #[test]
     fn absorb_dir_replaces_source_with_target() {
         let td = TempDir::new().unwrap();
@@ -2475,7 +2309,7 @@ mod tests {
             .root(PathBuf::from("/tmp"))
             .repository(repo)
             .build();
-        let action = EnsureDirLink::new(
+        let action = EnsureLink::directory(
             c,
             PathBuf::from("/overlay/mydir"),
             PathBuf::from("/target/mydir"),
@@ -2540,7 +2374,7 @@ mod tests {
 
         let source = overlay.root.join("mydir");
         let target = td.path().join("mydir");
-        let action = EnsureDirLink::new(c, source, target);
+        let action = EnsureLink::directory(c, source, target);
         let display = format!("{}", action);
         assert!(display.contains("link dir:"));
         assert!(display.contains("mydir"));
@@ -2637,7 +2471,7 @@ mod tests {
         assert!(!target.exists(), "dry_run should not create symlink");
     }
 
-    // ── EnsureDirLink dry_run doesn't create symlink ───────────────────
+    // ── Directory link: dry_run doesn't create symlink ───────────────────
 
     #[tokio::test]
     async fn ensure_dir_link_dry_run_no_op() {
@@ -2660,7 +2494,7 @@ mod tests {
         fs::create_dir_all(&src_dir).unwrap();
         let target = td.path().join("dry_dir");
 
-        let action = EnsureDirLink::new(c.clone(), src_dir, target.clone());
+        let action = EnsureLink::directory(c.clone(), src_dir, target.clone());
         action.execute(c.clone()).await.unwrap();
         assert!(!target.exists(), "dry_run should not create dir symlink");
     }
@@ -2714,7 +2548,7 @@ mod tests {
         assert_eq!(fs::read_link(&target).unwrap(), src_file);
     }
 
-    // ── EnsureDirLink conflict with force ───────────────────────────────
+    // ── Directory link: conflict with force ───────────────────────────────
 
     #[tokio::test]
     async fn ensure_dir_link_conflict_with_force_replaces() {
@@ -2734,13 +2568,13 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("existing.txt"), "data").unwrap();
 
-        let action = EnsureDirLink::new(c.clone(), src_dir.clone(), target.clone());
+        let action = EnsureLink::directory(c.clone(), src_dir.clone(), target.clone());
         action.execute(c.clone()).await.unwrap();
         assert!(target.is_symlink());
         assert_eq!(fs::read_link(&target).unwrap(), src_dir);
     }
 
-    // ── EnsureDirLink idempotent ────────────────────────────────────────
+    // ── Directory link: idempotent ────────────────────────────────────────
 
     #[tokio::test]
     async fn ensure_dir_link_idempotent_same_target() {
@@ -2758,12 +2592,12 @@ mod tests {
         fs::create_dir_all(&src_dir).unwrap();
         let target = td.path().join("idem_dir");
 
-        let action = EnsureDirLink::new(c.clone(), src_dir.clone(), target.clone());
+        let action = EnsureLink::directory(c.clone(), src_dir.clone(), target.clone());
         action.execute(c.clone()).await.unwrap();
         assert!(target.is_symlink());
 
         // Second call should be idempotent
-        let action2 = EnsureDirLink::new(c.clone(), src_dir.clone(), target.clone());
+        let action2 = EnsureLink::directory(c.clone(), src_dir.clone(), target.clone());
         action2.execute(c.clone()).await.unwrap();
         assert!(target.is_symlink());
         assert_eq!(fs::read_link(&target).unwrap(), src_dir);
@@ -2787,7 +2621,7 @@ mod tests {
         fs::write(src_dir.join("file.txt"), "hello").unwrap();
 
         let target = td.path().join("linked_dir");
-        let action = EnsureDirLink::new(c.clone(), src_dir.clone(), target.clone());
+        let action = EnsureLink::directory(c.clone(), src_dir.clone(), target.clone());
         action.execute(c.clone()).await.unwrap();
 
         assert!(target.is_symlink(), "target should be a symlink");

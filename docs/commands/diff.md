@@ -165,6 +165,8 @@ given decrypted files. See [encrypted diff usage](../usage/crypt.md#readable-enc
 
 Repository/scope headers and deployment diagnostics go to stderr; Git patches
 go to stdout. Finding changes is successful; Git/tool failures are errors.
+Ownership and permission drift on a managed destination, which `over status`
+reports as modified, is shown with the current and the declared values.
 Partial-file blocks retain their existing block-level diagnostics. Declared
 non-root Git repositories retain their provisioning-only boundary from
 [ADR-021](../adr/021-declared-git-repositories-report-provisioning-not-content-status.md).

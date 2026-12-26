@@ -104,3 +104,38 @@ pub fn integrate_on_commit(source: &Path) {
          [ -z \"$branch\" ] || git merge --quiet --ff-only --no-autostash \"$branch\"\n",
     );
 }
+
+/// Stage every file and commit on top of `HEAD`, if it exists yet.
+#[allow(dead_code)]
+pub fn commit_all(repo: &git2::Repository, message: &str) {
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    let mut index = repo.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
+    let parents: Vec<_> = parent.iter().collect();
+    repo.commit(
+        Some("HEAD"),
+        &signature,
+        &signature,
+        message,
+        &tree,
+        &parents,
+    )
+    .unwrap();
+}
+
+/// Fail with everything the command printed unless it succeeded.
+#[allow(dead_code)]
+pub fn checked(output: std::process::Output) -> std::process::Output {
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}

@@ -26,6 +26,12 @@ fn registry(key: &RepositoryKey) -> Registry {
     }
 }
 
+/// A supported declaration with at least one access method this build can try.
+fn can_offer_unlock(detection: &over::crypt::detect::Detection) -> bool {
+    detection.metadata == over::crypt::detect::Metadata::Supported
+        && detection.usable_access_methods > 0
+}
+
 #[rstest]
 #[case(".gitattributes")]
 #[case(".over/crypt/access.json")]
@@ -129,7 +135,7 @@ fn registry_version_one_enforces_its_documented_compatibility_contract(
     );
     let result = detect::inspect(&repo).unwrap();
     assert_eq!(result.metadata, expected);
-    assert_eq!(result.can_offer_unlock(), change == "additive fields");
+    assert_eq!(can_offer_unlock(&result), change == "additive fields");
 }
 
 #[test]
@@ -260,7 +266,7 @@ fn a_no_checkout_clone_is_detected_without_keys_filters_or_source_mutation() {
     let before = snapshot(&clone);
     let detected = detect::inspect(&repo).unwrap();
     assert!(detected.is_crypt());
-    assert!(detected.can_offer_unlock());
+    assert!(can_offer_unlock(&detected));
     assert_eq!(detected.protected_paths, vec![PathBuf::from("token")]);
     assert_eq!(detected.ciphertext_paths, vec![PathBuf::from("token")]);
     assert!(
@@ -446,7 +452,7 @@ fn invalid_metadata_has_stable_diagnostics_without_checkout(
     let result = detect::inspect(&repo).unwrap();
     assert_eq!(result.metadata, expected);
     assert!(result.is_crypt());
-    assert!(!result.can_offer_unlock());
+    assert!(!can_offer_unlock(&result));
     assert!(result.validate_checkout().is_err());
     assert_eq!(result, detect::inspect(&repo).unwrap());
     assert_eq!(snapshot(directory.path()), before);
@@ -482,7 +488,7 @@ fn configured_encryption_is_detected_even_without_protected_files() {
     commit(&repo, &[(ACCESS, &metadata, 0o100644)]);
     let result = detect::inspect(&repo).unwrap();
     assert!(result.is_crypt());
-    assert!(result.can_offer_unlock());
+    assert!(can_offer_unlock(&result));
     assert!(result.protected_paths.is_empty());
     assert!(result.diagnostics.is_empty());
 }
@@ -589,7 +595,7 @@ fn missing_access_metadata_does_not_hide_policy_or_ciphertext(#[case] policy: bo
     commit(&repo, &files);
     let result = detect::inspect(&repo).unwrap();
     assert!(result.is_crypt());
-    assert!(!result.can_offer_unlock());
+    assert!(!can_offer_unlock(&result));
     assert!(
         result
             .diagnostics
@@ -616,7 +622,7 @@ fn a_damaged_alternative_envelope_does_not_disable_a_usable_method() {
     commit(&repo, &[(ACCESS, &metadata, 0o100644)]);
     let result = detect::inspect(&repo).unwrap();
     assert_eq!(result.usable_access_methods, 1);
-    assert!(result.can_offer_unlock());
+    assert!(can_offer_unlock(&result));
     assert_eq!(
         result.diagnostics[0].code,
         DiagnosticCode::InvalidAccessMethod
@@ -671,7 +677,7 @@ fn incomplete_access_cannot_offer_unlock(#[case] missing: &str) {
         &[(ACCESS, &serde_json::to_vec(&registry).unwrap(), 0o100644)],
     );
     let result = detect::inspect(&repo).unwrap();
-    assert!(!result.can_offer_unlock());
+    assert!(!can_offer_unlock(&result));
     assert!(
         result
             .diagnostics
@@ -710,7 +716,7 @@ fn passphrase_access_and_native_secret_ciphertext_need_no_credential(#[case] fil
         ],
     );
     let result = detect::inspect(&repo).unwrap();
-    assert!(result.can_offer_unlock());
+    assert!(can_offer_unlock(&result));
     assert!(result.diagnostics.is_empty());
     assert_eq!(
         result.ciphertext_paths,

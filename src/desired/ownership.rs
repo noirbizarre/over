@@ -488,7 +488,7 @@ fn projection_leaves(
             .map(|path| Leaf {
                 // Do not clone the whole projection inventory for every leaf comparison.
                 entry: DesiredEntry {
-                    access: projection.access.child(path, false),
+                    access: projection.access.child(path),
                     target: projection.target.join(path),
                     provenance: projection.provenance.clone(),
                     intent: MaterializationIntent::SymlinkFile {

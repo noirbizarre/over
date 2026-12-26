@@ -137,11 +137,8 @@ fn head_state(repo: &Repository) -> Result<(Option<String>, Option<git2::Oid>)> 
 }
 
 fn index_state(repo: &Repository) -> Result<Option<Vec<u8>>> {
-    match fs::read(repo.path().join("index")) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).context("failed to inspect pending initial index"),
-    }
+    crate::utils::found(fs::read(repo.path().join("index")))
+        .context("failed to inspect pending initial index")
 }
 
 fn configure_checkout(repo: &Repository) -> Result<crate::crypt::detect::Detection> {
@@ -158,14 +155,11 @@ fn configure_checkout(repo: &Repository) -> Result<crate::crypt::detect::Detecti
     Ok(crypt)
 }
 
-/// Clone into an empty destination, or inspect an existing checkout without fetching.
-pub fn initialize(destination: PathBuf, source: Option<&str>) -> Result<Initialization> {
-    initialize_checkout(destination, source, false)
-}
-
-/// Prepare initialization while allowing the caller to offer missing root configuration.
+/// Clone into an empty destination, or inspect an existing checkout without
+/// fetching. A checkout without a root descriptor is accepted, so the caller can
+/// offer to create one.
 pub fn prepare(destination: PathBuf, source: Option<&str>) -> Result<Initialization> {
-    initialize_checkout(destination, source, true)
+    initialize_with(destination, source, |_, _| Ok(()))
 }
 
 /// Offer credential acquisition only after committed validation and local driver setup.
@@ -174,21 +168,12 @@ pub(crate) fn prepare_with(
     source: Option<&str>,
     before_checkout: impl FnOnce(&Repository, &crate::crypt::detect::Detection) -> Result<()>,
 ) -> Result<Initialization> {
-    initialize_with(destination, source, true, before_checkout)
-}
-
-fn initialize_checkout(
-    destination: PathBuf,
-    source: Option<&str>,
-    allow_missing: bool,
-) -> Result<Initialization> {
-    initialize_with(destination, source, allow_missing, |_, _| Ok(()))
+    initialize_with(destination, source, before_checkout)
 }
 
 fn initialize_with(
     destination: PathBuf,
     source: Option<&str>,
-    allow_missing: bool,
     before_checkout: impl FnOnce(&Repository, &crate::crypt::detect::Detection) -> Result<()>,
 ) -> Result<Initialization> {
     let empty = match fs::symlink_metadata(&destination) {
@@ -258,18 +243,14 @@ fn initialize_with(
             crate::ui::style::repository(destination.display()).for_stderr()
         );
     }
-    finish_initialization(destination, cloned, allow_missing)
+    finish_initialization(destination, cloned)
 }
 
-fn finish_initialization(
-    destination: PathBuf,
-    cloned: bool,
-    allow_missing: bool,
-) -> Result<Initialization> {
+fn finish_initialization(destination: PathBuf, cloned: bool) -> Result<Initialization> {
     let repo = open_checkout(&destination)?;
     let repository = overlays::Repository::new(destination.clone());
     let validate = || {
-        if allow_missing && repository.root_descriptor()?.is_none() {
+        if repository.root_descriptor()?.is_none() {
             return Ok(None);
         }
         repository.validate_initialization()
@@ -437,7 +418,7 @@ mod tests {
         )
         .unwrap();
         // Exercise post-clone finalization without requiring a public HTTPS server.
-        let result = finish_initialization(tmp.path().to_path_buf(), true, false).unwrap();
+        let result = finish_initialization(tmp.path().to_path_buf(), true).unwrap();
         assert_eq!(
             result.origin.as_deref(),
             Some("git@example.invalid:user/dotfiles.git")

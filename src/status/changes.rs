@@ -357,11 +357,8 @@ pub(crate) fn collect_native_changes_scoped(
                         if crate::secrets::is_encrypted(logical) {
                             return None;
                         }
-                        let properties = crate::overlays::rules::resolve_with_origins(
-                            &source.overlay,
-                            logical,
-                            false,
-                        );
+                        let properties =
+                            crate::overlays::rules::resolve_with_origins(&source.overlay, logical);
                         if properties.template || properties.strip_extension {
                             return None;
                         }
@@ -561,7 +558,9 @@ mod tests {
             ]
         );
         assert_eq!(
-            super::super::git::inspect_reporting(&checkout(temp.path())).unwrap(),
+            super::super::git::inspect_reporting_with_reason(&checkout(temp.path()))
+                .unwrap()
+                .0,
             super::super::Status::Applied
         );
         // Reporting must not make a staged checkout safe for destructive removal.

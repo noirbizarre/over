@@ -452,9 +452,8 @@ impl Access {
         ctx: &crate::exec::Context,
         overlay: Arc<crate::overlays::Overlay>,
         logical: &Path,
-        directory: bool,
     ) -> Self {
-        let properties = crate::overlays::rules::resolve_with_origins(&overlay, logical, directory);
+        let properties = crate::overlays::rules::resolve_with_origins(&overlay, logical);
         let fs = ctx.target_fs.for_context(properties.sudo, ctx);
         Self {
             fs,
@@ -464,12 +463,12 @@ impl Access {
         }
     }
 
-    pub fn child(&self, relative: &Path, directory: bool) -> Self {
+    pub fn child(&self, relative: &Path) -> Self {
         let Some(overlay) = &self.overlay else {
             return self.clone();
         };
         let logical = self.logical.join(relative);
-        let properties = crate::overlays::rules::resolve_with_origins(overlay, &logical, directory);
+        let properties = crate::overlays::rules::resolve_with_origins(overlay, &logical);
         let mut fs = self.fs.clone();
         fs.sudo = properties.sudo;
         Self {
@@ -555,7 +554,7 @@ impl Access {
             );
             // Reconcile children individually so an explicit child sudo:false remains authoritative.
             for child in self.fs.read_dir(path)? {
-                self.child(child.strip_prefix(path)?, false)
+                self.child(child.strip_prefix(path)?)
                     .remove_target(&child)?;
             }
             self.fs.remove_dir(path)
@@ -579,7 +578,7 @@ impl Access {
                 "refusing to replace protected virtual checkout"
             );
             for child in self.fs.read_dir(path)? {
-                self.child(child.strip_prefix(path)?, false)
+                self.child(child.strip_prefix(path)?)
                     .validate_removal(&child)?;
             }
         }

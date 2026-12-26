@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,7 +54,7 @@ impl Fixture {
 
     fn initialize_source(&self) -> Repository {
         let repo = Repository::init(&self.source).unwrap();
-        commit_all(&repo);
+        common::commit_all(&repo, "fixture");
         repo
     }
 
@@ -60,7 +62,7 @@ impl Fixture {
         let origin = self.temp.path().join("origin");
         let repo = Repository::init(&origin).unwrap();
         fs::write(origin.join("file"), "base\n").unwrap();
-        commit_all(&repo);
+        common::commit_all(&repo, "fixture");
         fs::write(
             self.source.join("ov/over.toml"),
             format!("target='~/target'\ngit='{}'\n", origin.display()),
@@ -69,26 +71,6 @@ impl Fixture {
         self.command("apply").arg("--no-prompt").assert().success();
         Repository::open(self.target()).unwrap()
     }
-}
-
-fn commit_all(repo: &Repository) {
-    let signature = Signature::now("Test", "test@example.com").unwrap();
-    let mut index = repo.index().unwrap();
-    index
-        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
-    repo.commit(
-        Some("HEAD"),
-        &signature,
-        &signature,
-        "fixture",
-        &tree,
-        &parent.iter().collect::<Vec<_>>(),
-    )
-    .unwrap();
 }
 
 #[rstest]
@@ -522,7 +504,7 @@ fn virtual_refresh_preserves_private_access_permissions() {
     let target = fixture.target().join("file");
     fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
     fs::write(fixture.source.join("ov/file"), "advanced").unwrap();
-    commit_all(&source);
+    common::commit_all(&source, "fixture");
     fixture
         .command("sync")
         .arg("--no-prompt")
@@ -547,7 +529,7 @@ fn virtual_sync_preview_preserves_filtered_objects_indexes_targets_and_state() {
         .assert()
         .success();
     fs::write(fixture.source.join("ov/file"), "advanced").unwrap();
-    commit_all(&source);
+    common::commit_all(&source, "fixture");
     let before = snapshot(fixture.temp.path());
     fixture
         .command("sync")
@@ -565,10 +547,10 @@ fn sync_preserves_merge_state_and_user_edits_in_declared_repositories(
     let fixture = Fixture::new("");
     let repo = fixture.real_checkout();
     fs::write(fixture.target().join("file"), "local\n").unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     let origin = Repository::open(fixture.temp.path().join("origin")).unwrap();
     fs::write(origin.workdir().unwrap().join("file"), "upstream\n").unwrap();
-    commit_all(&origin);
+    common::commit_all(&origin, "fixture");
     repo.find_remote("origin")
         .unwrap()
         .fetch(&[] as &[&str], None, None)

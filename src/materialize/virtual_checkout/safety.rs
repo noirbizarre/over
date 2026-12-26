@@ -137,7 +137,7 @@ impl SourceProtection {
             if let Some(link) = link {
                 link.verify(target, path)?;
             }
-            let path_access = access.child(path, false);
+            let path_access = access.child(path);
             // Initial checkout replaces a leaf link rather than writing through it.
             let leaf_link = replacing_links
                 && path_access

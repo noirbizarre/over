@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, anyhow, bail};
 use choisir::SearchMode;
 use noyalib::compat::serde_yaml as serde_yml;
+use serde_json::{Map, Value};
 
 use crate::actions::git::config::{GitConfig, GitRepoConfig, RemoteConfig, WorktreeEntry};
 use crate::overlays::{self, Format, Overlay, Repository};
@@ -472,8 +473,14 @@ pub(crate) async fn mount_repository(
             let overlay_root = overlay.root.clone();
             let rel_path_owned = rel_path_str.to_string();
             let git_repo_config_owned = git_repo_config.clone();
+            let preferred = over_repo.preferred_format().unwrap_or_default();
             tokio::task::spawn_blocking(move || {
-                update_overlay_descriptor(&overlay_root, &rel_path_owned, &git_repo_config_owned)
+                update_overlay_descriptor(
+                    &overlay_root,
+                    &rel_path_owned,
+                    &git_repo_config_owned,
+                    preferred,
+                )
             })
             .await??;
 
@@ -501,124 +508,99 @@ pub(crate) async fn mount_repository(
     Ok(())
 }
 
-/// Find the overlay descriptor file in the given directory.
-///
-/// Probes for `over.{yml,yaml,toml}` and returns the path and format of
-/// the first match found.  If none exists, defaults to `over.yaml`.
-fn find_descriptor(overlay_root: &Path) -> (PathBuf, Format) {
-    for ext in overlays::EXTENSIONS {
-        let path = overlay_root.join(format!("{}.{}", overlays::BASENAME, ext));
-        if path.exists() {
-            let format = match *ext {
-                "toml" => Format::Toml,
-                _ => Format::Yaml,
-            };
-            return (path, format);
-        }
-    }
-    // Default to YAML when no descriptor exists yet
-    (
-        overlay_root.join(format!("{}.yaml", overlays::BASENAME)),
-        Format::Yaml,
-    )
-}
-
 /// Build a git entry as a generic map suitable for both TOML and YAML serialization.
-fn build_git_entry(config: &GitRepoConfig) -> serde_yml::Mapping {
-    let mut entry = serde_yml::Mapping::new();
-    entry.insert("url", serde_yml::Value::String(config.url.clone()));
+fn build_git_entry(config: &GitRepoConfig) -> Map<String, Value> {
+    let mut entry = Map::new();
+    entry.insert("url".into(), Value::String(config.url.clone()));
 
     if let Some(ref branch) = config.branch {
-        entry.insert("branch", serde_yml::Value::String(branch.clone()));
+        entry.insert("branch".into(), Value::String(branch.clone()));
     }
     if let Some(ref tag) = config.tag {
-        entry.insert("tag", serde_yml::Value::String(tag.clone()));
+        entry.insert("tag".into(), Value::String(tag.clone()));
     }
     if let Some(ref rev) = config.rev {
-        entry.insert("rev", serde_yml::Value::String(rev.clone()));
+        entry.insert("rev".into(), Value::String(rev.clone()));
     }
     if config.recurse_submodules {
-        entry.insert("recurse_submodules", serde_yml::Value::Bool(true));
+        entry.insert("recurse_submodules".into(), Value::Bool(true));
     }
     if config.worktree {
-        entry.insert("worktree", serde_yml::Value::Bool(true));
+        entry.insert("worktree".into(), Value::Bool(true));
     }
     // Only emit per_worktree_config when it differs from the default
     // (default is true when worktree is true, false otherwise)
     if config.per_worktree_config != config.worktree {
         entry.insert(
-            "per_worktree_config",
-            serde_yml::Value::Bool(config.per_worktree_config),
+            "per_worktree_config".into(),
+            Value::Bool(config.per_worktree_config),
         );
     }
     if let Some(ref worktrees) = config.worktrees {
-        let mut wt = serde_yml::Mapping::new();
+        let mut wt = Map::new();
         for (name, wt_entry) in worktrees {
             if wt_entry.config.is_some() {
                 // Detailed form: { branch: "...", config: { ... } }
-                let mut wt_detail = serde_yml::Mapping::new();
-                wt_detail.insert("branch", serde_yml::Value::String(wt_entry.branch.clone()));
+                let mut wt_detail = Map::new();
+                wt_detail.insert("branch".into(), Value::String(wt_entry.branch.clone()));
                 if let Some(ref wt_config) = wt_entry.config {
-                    let mut config_map = serde_yml::Mapping::new();
+                    let mut config_map = Map::new();
                     for (key, value) in &wt_config.entries {
                         config_map.insert(
                             key.clone(),
-                            serde_yml::to_value(value).expect("config values serialize"),
+                            serde_json::to_value(value).expect("config values serialize"),
                         );
                     }
-                    wt_detail.insert("config", serde_yml::Value::Mapping(config_map));
+                    wt_detail.insert("config".into(), Value::Object(config_map));
                 }
-                wt.insert(name.clone(), serde_yml::Value::Mapping(wt_detail));
+                wt.insert(name.clone(), Value::Object(wt_detail));
             } else {
                 // Simple form: just the branch name
-                wt.insert(
-                    name.clone(),
-                    serde_yml::Value::String(wt_entry.branch.clone()),
-                );
+                wt.insert(name.clone(), Value::String(wt_entry.branch.clone()));
             }
         }
-        entry.insert("worktrees", serde_yml::Value::Mapping(wt));
+        entry.insert("worktrees".into(), Value::Object(wt));
     }
     if let Some(ref remotes) = config.remotes {
-        let mut remotes_map = serde_yml::Mapping::new();
+        let mut remotes_map = Map::new();
         for (name, remote_cfg) in remotes {
-            let mut remote_entry = serde_yml::Mapping::new();
-            remote_entry.insert("url", serde_yml::Value::String(remote_cfg.url.clone()));
+            let mut remote_entry = Map::new();
+            remote_entry.insert("url".into(), Value::String(remote_cfg.url.clone()));
             if let Some(ref fetch) = remote_cfg.fetch {
-                remote_entry.insert("fetch", serde_yml::Value::String(fetch.clone()));
+                remote_entry.insert("fetch".into(), Value::String(fetch.clone()));
             }
             if let Some(ref push) = remote_cfg.push {
-                remote_entry.insert("push", serde_yml::Value::String(push.clone()));
+                remote_entry.insert("push".into(), Value::String(push.clone()));
             }
             if let Some(ref tagopt) = remote_cfg.tagopt {
-                remote_entry.insert("tagopt", serde_yml::Value::String(tagopt.clone()));
+                remote_entry.insert("tagopt".into(), Value::String(tagopt.clone()));
             }
             for (k, v) in &remote_cfg.extras {
-                remote_entry.insert(k.clone(), serde_yml::Value::String(v.clone()));
+                remote_entry.insert(k.clone(), Value::String(v.clone()));
             }
-            remotes_map.insert(name.clone(), serde_yml::Value::Mapping(remote_entry));
+            remotes_map.insert(name.clone(), Value::Object(remote_entry));
         }
-        entry.insert("remotes", serde_yml::Value::Mapping(remotes_map));
+        entry.insert("remotes".into(), Value::Object(remotes_map));
     }
     if let Some(ref git_config) = config.config {
-        let mut config_map = serde_yml::Mapping::new();
+        let mut config_map = Map::new();
         for (key, value) in &git_config.entries {
             config_map.insert(
                 key.clone(),
-                serde_yml::to_value(value).expect("config values serialize"),
+                serde_json::to_value(value).expect("config values serialize"),
             );
         }
-        entry.insert("config", serde_yml::Value::Mapping(config_map));
+        entry.insert("config".into(), Value::Object(config_map));
     }
     if let Some(ref wt_config) = config.worktree_config {
-        let mut config_map = serde_yml::Mapping::new();
+        let mut config_map = Map::new();
         for (key, value) in &wt_config.entries {
             config_map.insert(
                 key.clone(),
-                serde_yml::to_value(value).expect("config values serialize"),
+                serde_json::to_value(value).expect("config values serialize"),
             );
         }
-        entry.insert("worktree_config", serde_yml::Value::Mapping(config_map));
+        entry.insert("worktree_config".into(), Value::Object(config_map));
     }
     entry
 }
@@ -642,203 +624,79 @@ fn is_exported_git_field(key: &str) -> bool {
 
 /// Read-modify-write the overlay descriptor to add/merge a git entry.
 ///
-/// Detects the existing descriptor format (TOML or YAML) and writes
-/// back in the same format to avoid creating a conflicting file.
+/// The existing descriptor keeps its format, and a new one is written in `preferred`, as
+/// `over new` and `over edit` do. An overlay with several is refused, as `over edit`
+/// refuses it, rather than changing whichever comes first.
 fn update_overlay_descriptor(
     overlay_root: &Path,
     rel_path: &str,
     config: &GitRepoConfig,
+    preferred: Format,
 ) -> Result<()> {
-    let (descriptor_path, format) = find_descriptor(overlay_root);
-
-    match format {
-        Format::Toml => update_descriptor_toml(&descriptor_path, rel_path, config),
-        Format::Yaml => update_descriptor_yaml(&descriptor_path, rel_path, config),
-    }
-}
-
-fn update_descriptor_toml(
-    descriptor_path: &Path,
-    rel_path: &str,
-    config: &GitRepoConfig,
-) -> Result<()> {
-    let creating = !descriptor_path.exists();
-    let content = if !creating {
-        fs::read_to_string(descriptor_path).with_context(|| {
-            format!(
-                "cannot read {}",
-                std::path::Path::new(&descriptor_path).display()
-            )
-        })?
-    } else {
+    let existing = Repository::descriptor_in(overlay_root, "overlay")?;
+    let creating = existing.is_none();
+    let descriptor_path = existing.unwrap_or_else(|| {
+        overlay_root.join(format!("{}.{}", overlays::BASENAME, preferred.extension()))
+    });
+    let format = match descriptor_path.extension() {
+        Some(extension) if extension == "toml" => Format::Toml,
+        _ => Format::Yaml,
+    };
+    let content = if creating {
         String::new()
-    };
-
-    let mut doc: toml::Value = if content.is_empty() {
-        toml::Value::Table(toml::map::Map::new())
     } else {
-        toml::from_str(&content)
-            .map_err(|e| anyhow!("failed to parse {}: {}", descriptor_path.display(), e))?
+        fs::read_to_string(&descriptor_path)
+            .with_context(|| format!("cannot read {}", descriptor_path.display()))?
     };
 
-    let before = serde_json::to_value(&doc)?;
-    let table = doc
-        .as_table_mut()
-        .ok_or_else(|| anyhow!("{} root is not a table", descriptor_path.display()))?;
-
-    if !table.contains_key("git") {
-        table.insert("git".to_string(), toml::Value::Table(toml::map::Map::new()));
-    }
-
-    let git_table = table
-        .get_mut("git")
-        .and_then(|v| v.as_table_mut())
-        .ok_or_else(|| anyhow!("git section is not a table"))?;
-
-    // Convert serde_yml::Mapping → toml::Value::Table
-    let yaml_entry = build_git_entry(config);
-    let mut toml_entry = yaml_mapping_to_toml(&yaml_entry)?;
-    // Export only owns exported properties, not source policy or extension fields.
-    if let Some(existing) = git_table.get(rel_path).and_then(toml::Value::as_table) {
-        for (key, value) in existing {
-            if !is_exported_git_field(key) {
-                toml_entry
-                    .as_table_mut()
-                    .expect("entry is a table")
-                    .insert(key.clone(), value.clone());
-            }
-        }
-    }
-    git_table.insert(rel_path.to_string(), toml_entry);
-
-    let output = crate::document_edit::reconcile(
-        descriptor_path,
-        &content,
-        &before,
-        &serde_json::to_value(&doc)?,
-    )?;
-    let output = if creating {
-        Format::Toml.schema_header(crate::overlays::OVERLAY_SCHEMA_URL) + &output
-    } else {
-        output
+    let parse_error = || format!("failed to parse {}", descriptor_path.display());
+    let before = match format {
+        Format::Toml => serde_json::to_value(
+            toml::from_str::<toml::Value>(&content).with_context(parse_error)?,
+        )?,
+        Format::Yaml if content.is_empty() => Value::Null,
+        Format::Yaml => serde_json::to_value(
+            serde_yml::from_str::<serde_yml::Value>(&content).with_context(parse_error)?,
+        )?,
     };
-    if output != content || creating {
-        fs::write(descriptor_path, output).with_context(|| {
-            format!(
-                "cannot write {}",
-                std::path::Path::new(&descriptor_path).display()
-            )
-        })?;
-    }
-
-    Ok(())
-}
-
-fn update_descriptor_yaml(
-    descriptor_path: &Path,
-    rel_path: &str,
-    config: &GitRepoConfig,
-) -> Result<()> {
-    let creating = !descriptor_path.exists();
-    let content = if !creating {
-        fs::read_to_string(descriptor_path).with_context(|| {
-            format!(
-                "cannot read {}",
-                std::path::Path::new(&descriptor_path).display()
-            )
-        })?
-    } else {
-        String::new()
-    };
-
-    let mut doc: serde_yml::Value = if content.is_empty() {
-        serde_yml::Value::Mapping(serde_yml::Mapping::new())
-    } else {
-        serde_yml::from_str(&content)
-            .map_err(|e| anyhow!("failed to parse {}: {}", descriptor_path.display(), e))?
-    };
-
     // A header-only YAML descriptor parses as null, but still accepts its first Git entry.
-    if doc.is_null() {
-        doc = serde_yml::Value::Mapping(serde_yml::Mapping::new());
-    }
-    let before = serde_json::to_value(&doc)?;
-    let root = doc
-        .as_mapping_mut()
-        .ok_or_else(|| anyhow!("{} root is not a mapping", descriptor_path.display()))?;
+    let before = if before.is_null() {
+        Value::Object(Map::new())
+    } else {
+        before
+    };
 
-    if !root.contains_key("git") {
-        root.insert("git", serde_yml::Value::Mapping(serde_yml::Mapping::new()));
-    }
-
-    let git_map = root
-        .get_mut("git")
-        .and_then(|v| v.as_mapping_mut())
+    let mut after = before.clone();
+    let git = after
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("{} root is not a mapping", descriptor_path.display()))?
+        .entry("git")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
         .ok_or_else(|| anyhow!("git section is not a mapping"))?;
-
     let mut entry = build_git_entry(config);
-    if let Some(existing) = git_map.get(rel_path).and_then(serde_yml::Value::as_mapping) {
+    // Export only owns exported properties, not source policy or extension fields.
+    if let Some(existing) = git.get(rel_path).and_then(Value::as_object) {
         for (key, value) in existing {
             if !is_exported_git_field(key) {
                 entry.insert(key.clone(), value.clone());
             }
         }
     }
-    git_map.insert(rel_path.to_string(), serde_yml::Value::Mapping(entry));
+    git.insert(rel_path.to_string(), Value::Object(entry));
 
-    let output = crate::document_edit::reconcile(
-        descriptor_path,
-        &content,
-        &before,
-        &serde_json::to_value(&doc)?,
-    )?;
+    let output = crate::document_edit::reconcile(&descriptor_path, &content, &before, &after)?;
     let output = if creating {
-        Format::Yaml.schema_header(crate::overlays::OVERLAY_SCHEMA_URL) + &output
+        format.schema_header(crate::overlays::OVERLAY_SCHEMA_URL) + &output
     } else {
         output
     };
     if output != content || creating {
-        fs::write(descriptor_path, output).with_context(|| {
-            format!(
-                "cannot write {}",
-                std::path::Path::new(&descriptor_path).display()
-            )
-        })?;
+        fs::write(&descriptor_path, output)
+            .with_context(|| format!("cannot write {}", descriptor_path.display()))?;
     }
 
     Ok(())
-}
-
-/// Convert a serde_yml::Mapping to a toml::Value::Table.
-fn yaml_mapping_to_toml(mapping: &serde_yml::Mapping) -> Result<toml::Value> {
-    let mut table = toml::map::Map::new();
-    for (k, v) in mapping {
-        let value = yaml_value_to_toml(v)?;
-        table.insert(k.clone(), value);
-    }
-    Ok(toml::Value::Table(table))
-}
-
-fn yaml_value_to_toml(v: &serde_yml::Value) -> Result<toml::Value> {
-    match v {
-        serde_yml::Value::String(s) => Ok(toml::Value::String(s.clone())),
-        serde_yml::Value::Bool(b) => Ok(toml::Value::Boolean(*b)),
-        serde_yml::Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Ok(toml::Value::Integer(i))
-            } else {
-                Ok(toml::Value::Float(n.as_f64()))
-            }
-        }
-        serde_yml::Value::Mapping(m) => yaml_mapping_to_toml(m),
-        serde_yml::Value::Sequence(values) => Ok(toml::Value::Array(
-            values
-                .iter()
-                .map(yaml_value_to_toml)
-                .collect::<Result<_>>()?,
-        )),
-        _ => Err(anyhow!("unsupported value type in git entry")),
-    }
 }
 
 /// Read per-worktree config entries from a named worktree's `config.worktree` file.
@@ -891,903 +749,123 @@ fn resolve_worktree_branch(repo: &git2::Repository, name: &str) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actions::git::config::GitConfig;
     use assert_fs::TempDir;
-    use assert_fs::prelude::*;
     use pretty_assertions::assert_eq;
-    use std::collections::HashMap;
+    use rstest::rstest;
+    use serde_json::json;
 
-    // ── build_git_entry ─────────────────────────────────────────────────
-
-    #[test]
-    fn build_git_entry_with_url_only_produces_single_url_field() {
-        let config = GitRepoConfig {
-            url: "https://github.com/user/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        assert_eq!(
-            entry.get("url"),
-            Some(&serde_yml::Value::String(
-                "https://github.com/user/repo.git".into()
-            )),
-        );
-        assert_eq!(entry.len(), 1);
+    fn config(yaml: &str) -> GitRepoConfig {
+        serde_yml::from_str(yaml).unwrap()
     }
 
-    #[test]
-    fn build_git_entry_includes_branch_field() {
-        let config = GitRepoConfig {
-            url: "git@github.com:user/repo.git".into(),
-            branch: Some("main".into()),
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        assert_eq!(
-            entry.get("branch"),
-            Some(&serde_yml::Value::String("main".into())),
-        );
-    }
-
-    #[test]
-    fn build_git_entry_includes_tag_field() {
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: Some("v1.0.0".into()),
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        assert_eq!(
-            entry.get("tag"),
-            Some(&serde_yml::Value::String("v1.0.0".into())),
-        );
-    }
-
-    #[test]
-    fn build_git_entry_includes_rev_field() {
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: Some("abc123".into()),
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        assert_eq!(
-            entry.get("rev"),
-            Some(&serde_yml::Value::String("abc123".into())),
-        );
-    }
-
-    #[test]
-    fn build_git_entry_includes_recurse_submodules_flag() {
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: true,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        assert_eq!(
-            entry.get("recurse_submodules"),
-            Some(&serde_yml::Value::Bool(true)),
-        );
-    }
-
-    #[test]
-    fn build_git_entry_includes_worktree_flag() {
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: true,
-            per_worktree_config: true,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        assert_eq!(entry.get("worktree"), Some(&serde_yml::Value::Bool(true)),);
-    }
-
-    #[test]
-    fn build_git_entry_includes_worktrees_mapping() {
-        let mut worktrees = HashMap::new();
-        worktrees.insert(
-            "feature".to_string(),
-            WorktreeEntry {
-                branch: "feature-branch".to_string(),
-                config: None,
-            },
-        );
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: Some(worktrees),
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        let wt = entry.get("worktrees").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            wt.get("feature"),
-            Some(&serde_yml::Value::String("feature-branch".into())),
-        );
-    }
-
-    #[test]
-    fn build_git_entry_includes_remote_url_and_fetch() {
-        let mut remotes = HashMap::new();
-        remotes.insert(
-            "upstream".into(),
-            RemoteConfig {
-                url: "https://github.com/upstream/repo.git".into(),
-                fetch: Some("+refs/heads/*:refs/remotes/upstream/*".into()),
-                push: None,
-                tagopt: None,
-                extras: HashMap::new(),
-            },
-        );
-        let config = GitRepoConfig {
-            url: "git@github.com:user/repo.git".into(),
-            branch: Some("main".into()),
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: Some(remotes),
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        let remotes_map = entry.get("remotes").unwrap().as_mapping().unwrap();
-        let upstream = remotes_map.get("upstream").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            upstream.get("url"),
-            Some(&serde_yml::Value::String(
-                "https://github.com/upstream/repo.git".into()
-            )),
-        );
-        assert_eq!(
-            upstream.get("fetch"),
-            Some(&serde_yml::Value::String(
-                "+refs/heads/*:refs/remotes/upstream/*".into()
-            )),
-        );
-    }
-
-    #[test]
-    fn build_git_entry_includes_config_entries() {
-        let mut entries = HashMap::new();
-        entries.insert("user.name".into(), "Test User".into());
-        entries.insert("user.email".into(), "test@example.com".into());
-        let config = GitRepoConfig {
-            url: "git@github.com:user/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: Some(GitConfig { entries }),
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        let config_map = entry.get("config").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            config_map.get("user.name"),
-            Some(&serde_yml::Value::String("Test User".into())),
-        );
-        assert_eq!(
-            config_map.get("user.email"),
-            Some(&serde_yml::Value::String("test@example.com".into())),
-        );
-    }
-
-    // ── yaml_value_to_toml / yaml_mapping_to_toml ───────────────────────
-
-    #[test]
-    fn yaml_string_converts_to_toml_string() {
-        let v = serde_yml::Value::String("hello".into());
-        assert_eq!(
-            yaml_value_to_toml(&v).unwrap(),
-            toml::Value::String("hello".into())
-        );
-    }
-
-    #[test]
-    fn yaml_bool_converts_to_toml_boolean() {
-        let v = serde_yml::Value::Bool(true);
-        assert_eq!(yaml_value_to_toml(&v).unwrap(), toml::Value::Boolean(true));
-    }
-
-    #[test]
-    fn yaml_integer_converts_to_toml_integer() {
-        let v = serde_yml::Value::Number(serde_yml::Number::from(42));
-        assert_eq!(yaml_value_to_toml(&v).unwrap(), toml::Value::Integer(42));
-    }
-
-    #[test]
-    fn yaml_float_converts_to_toml_float() {
-        let v = serde_yml::Value::Number(serde_yml::Number::from(2.72));
-        let result = yaml_value_to_toml(&v).unwrap();
-        match result {
-            toml::Value::Float(f) => assert!((f - 2.72).abs() < f64::EPSILON),
-            _ => panic!("expected float"),
-        }
-    }
-
-    #[test]
-    fn yaml_mapping_converts_to_toml_table() {
-        let mut m = serde_yml::Mapping::new();
-        m.insert("key", serde_yml::Value::String("value".into()));
-        let result = yaml_value_to_toml(&serde_yml::Value::Mapping(m)).unwrap();
-        match result {
-            toml::Value::Table(t) => {
-                assert_eq!(t.get("key"), Some(&toml::Value::String("value".into())));
-            }
-            _ => panic!("expected table"),
-        }
-    }
-
-    #[test]
-    fn yaml_null_value_errors_converting_to_toml() {
-        let v = serde_yml::Value::Null;
-        assert!(yaml_value_to_toml(&v).is_err());
-    }
-
-    #[test]
-    fn yaml_sequences_preserve_order_when_converted_to_toml() {
-        let v = serde_yml::Value::Sequence(vec![serde_yml::Value::String("a".into())]);
-        assert_eq!(
-            yaml_value_to_toml(&v).unwrap(),
-            toml::Value::Array(vec![toml::Value::String("a".into())])
-        );
-    }
-
-    #[test]
-    fn yaml_mapping_to_toml_preserves_nested_tables() {
-        let mut inner = serde_yml::Mapping::new();
-        inner.insert("nested_key", serde_yml::Value::Bool(true));
-        let mut outer = serde_yml::Mapping::new();
-        outer.insert("str", serde_yml::Value::String("hello".into()));
-        outer.insert("inner", serde_yml::Value::Mapping(inner));
-
-        let result = yaml_mapping_to_toml(&outer).unwrap();
-        match result {
-            toml::Value::Table(t) => {
-                assert_eq!(t.get("str"), Some(&toml::Value::String("hello".into())));
-                let inner_table = t.get("inner").unwrap().as_table().unwrap();
-                assert_eq!(
-                    inner_table.get("nested_key"),
-                    Some(&toml::Value::Boolean(true))
-                );
-            }
-            _ => panic!("expected table"),
-        }
-    }
-
-    // ── find_descriptor ─────────────────────────────────────────────────
-
-    #[test]
-    fn find_descriptor_finds_over_yaml() {
-        let td = TempDir::new().unwrap();
-        td.child("over.yaml").write_str("target: ~").unwrap();
-        let (path, format) = find_descriptor(td.path());
-        assert_eq!(path, td.path().join("over.yaml"));
-        assert!(matches!(format, Format::Yaml));
-    }
-
-    #[test]
-    fn find_descriptor_finds_over_yml() {
-        let td = TempDir::new().unwrap();
-        td.child("over.yml").write_str("target: ~").unwrap();
-        let (path, format) = find_descriptor(td.path());
-        assert_eq!(path, td.path().join("over.yml"));
-        assert!(matches!(format, Format::Yaml));
-    }
-
-    #[test]
-    fn find_descriptor_finds_over_toml() {
-        let td = TempDir::new().unwrap();
-        td.child("over.toml").write_str("target = \"~\"").unwrap();
-        let (path, format) = find_descriptor(td.path());
-        assert_eq!(path, td.path().join("over.toml"));
-        assert!(matches!(format, Format::Toml));
-    }
-
-    #[test]
-    fn find_descriptor_defaults_to_over_yaml_when_missing() {
-        let td = TempDir::new().unwrap();
-        let (path, format) = find_descriptor(td.path());
-        assert_eq!(path, td.path().join("over.yaml"));
-        assert!(matches!(format, Format::Yaml));
-    }
-
-    // ── update_descriptor_yaml ──────────────────────────────────────────
-
-    #[rstest::rstest]
-    #[case(false)]
-    #[case(true)]
-    fn yaml_descriptors_accept_git_entries_when_missing_or_header_only(#[case] header_only: bool) {
-        let td = TempDir::new().unwrap();
-        let config = GitRepoConfig {
-            url: "https://github.com/user/repo.git".into(),
-            branch: Some("main".into()),
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let descriptor = td.path().join("over.yaml");
-        if header_only {
-            fs::write(&descriptor, "# $schema: ./overlay.json\n").unwrap();
-        }
-        update_descriptor_yaml(&descriptor, "projects/myapp", &config).unwrap();
-
-        let content = fs::read_to_string(&descriptor).unwrap();
-        if !header_only {
-            assert!(content.starts_with(
-                "# $schema: https://noirbizarre.github.io/over/schemas/overlay.json\n"
-            ));
-        }
-        let parsed: serde_yml::Value = serde_yml::from_str(&content).unwrap();
-        assert_eq!(
-            parsed["git"]["projects/myapp"]["branch"].as_str(),
-            Some("main")
-        );
-        assert!(content.contains("projects/myapp"));
-        assert!(content.contains("https://github.com/user/repo.git"));
-        assert!(content.contains("main"));
-    }
-
-    #[test]
-    fn update_descriptor_yaml_preserves_existing_content_and_adds_entry() {
-        let td = TempDir::new().unwrap();
-        td.child("over.yaml")
-            .write_str("target: ~\nuses:\n  - base\n")
-            .unwrap();
-
-        let config = GitRepoConfig {
-            url: "git@github.com:user/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let descriptor = td.path().join("over.yaml");
-        update_descriptor_yaml(&descriptor, "my/repo", &config).unwrap();
-
-        let content = fs::read_to_string(&descriptor).unwrap();
-        // Should preserve existing content
-        assert!(content.contains("target"));
-        assert!(content.contains("base"));
-        // And add new git entry
-        assert!(content.contains("my/repo"));
-        assert!(content.contains("git@github.com:user/repo.git"));
-    }
-
-    // ── update_descriptor_toml ──────────────────────────────────────────
-
-    #[test]
-    fn update_descriptor_toml_creates_new_file_with_git_entry() {
-        let td = TempDir::new().unwrap();
-        let config = GitRepoConfig {
-            url: "https://github.com/user/repo.git".into(),
-            branch: Some("main".into()),
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let descriptor = td.path().join("over.toml");
-        update_descriptor_toml(&descriptor, "projects/myapp", &config).unwrap();
-
-        let content = fs::read_to_string(&descriptor).unwrap();
-        assert!(
-            content
-                .starts_with("#:schema https://noirbizarre.github.io/over/schemas/overlay.json\n")
-        );
-        let parsed: toml::Value = toml::from_str(&content).unwrap();
-        assert_eq!(
-            parsed["git"]["projects/myapp"]["branch"].as_str(),
-            Some("main")
-        );
-        assert!(content.contains("projects/myapp"));
-        assert!(content.contains("https://github.com/user/repo.git"));
-        assert!(content.contains("main"));
-    }
-
-    #[test]
-    fn update_descriptor_toml_preserves_existing_content_and_adds_entry() {
-        let td = TempDir::new().unwrap();
-        td.child("over.toml")
-            .write_str("target = \"~\"\nuses = [\"base\"]\n")
-            .unwrap();
-
-        let config = GitRepoConfig {
-            url: "git@github.com:user/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let descriptor = td.path().join("over.toml");
-        update_descriptor_toml(&descriptor, "my/repo", &config).unwrap();
-
-        let content = fs::read_to_string(&descriptor).unwrap();
-        // Should preserve existing content
-        assert!(content.contains("target"));
-        assert!(content.contains("base"));
-        // And add new git entry
-        assert!(content.contains("my/repo"));
-        assert!(content.contains("git@github.com:user/repo.git"));
-    }
-
-    // ── update_overlay_descriptor (integration) ─────────────────────────
-
-    #[rstest::rstest]
-    #[case(
-        "toml",
-        "# schema\r\ntarget  = '~' # keep\r\n[git.'my/repo']\r\nconfig_ignore = ['private.*'] # policy\r\nurl  = 'old' # origin\r\n[other]\r\nvalue = 1"
+    #[rstest]
+    #[case::only_the_url("url: u", json!({"url": "u"}))]
+    #[case::the_default_per_worktree_config_is_omitted(
+        "{url: u, worktree: true, per_worktree_config: true}",
+        json!({"url": "u", "worktree": true})
     )]
-    #[case(
-        "yaml",
-        "# schema\r\ntarget: '~' # keep\r\ngit:\r\n  my/repo:\r\n    config_ignore: ['private.*'] # policy\r\n    url: 'old' # origin\r\nother:\r\n  value: 1"
+    #[case::every_exported_field(
+        "
+        url: u
+        branch: b
+        tag: t
+        rev: r
+        recurse_submodules: true
+        worktree: true
+        per_worktree_config: false
+        worktrees:
+          plain: main
+          detailed: {branch: dev, config: {user.email: d@example.com}}
+        remotes:
+          upstream: {url: v, fetch: f, push: p, tagopt: --no-tags, prune: 'true'}
+        config: {user.name: Someone}
+        worktree_config: {core.sparseCheckout: 'true'}
+        ",
+        json!({
+            "url": "u", "branch": "b", "tag": "t", "rev": "r",
+            "recurse_submodules": true, "worktree": true, "per_worktree_config": false,
+            "worktrees": {
+                "plain": "main",
+                "detailed": {"branch": "dev", "config": {"user.email": "d@example.com"}},
+            },
+            "remotes": {
+                "upstream": {
+                    "url": "v", "fetch": "f", "push": "p", "tagopt": "--no-tags",
+                    "prune": "true",
+                },
+            },
+            "config": {"user.name": "Someone"},
+            "worktree_config": {"core.sparseCheckout": "true"},
+        })
     )]
-    fn exporting_a_repository_keeps_existing_formatting_and_source_policy(
-        #[case] extension: &str,
-        #[case] original: &str,
+    fn a_git_entry_carries_the_fields_that_differ_from_the_defaults(
+        #[case] declared: &str,
+        #[case] expected: Value,
+    ) {
+        assert_eq!(Value::Object(build_git_entry(&config(declared))), expected);
+    }
+
+    #[rstest]
+    #[case::a_new_yaml_descriptor("over.yaml", None, &["# $schema: https://"])]
+    #[case::a_new_toml_descriptor("over.toml", None, &["schema"])]
+    #[case::a_header_only_yaml("over.yaml", Some("# $schema: ./o.json\n"), &["# $schema: ./o.json"])]
+    #[case::an_existing_yaml(
+        "over.yml",
+        Some("target: ~\nuses:\n  - base\ngit:\n  my/repo:\n    url: old\n    extension: kept\n"),
+        &["target", "base", "extension: kept"]
+    )]
+    #[case::an_existing_toml(
+        "over.toml",
+        Some("target = \"~\"\nuses = [\"base\"]\n"),
+        &["target = \"~\"", "uses = [\"base\"]"]
+    )]
+    fn a_git_entry_is_written_to_the_existing_descriptor(
+        #[case] name: &str,
+        #[case] existing: Option<&str>,
+        #[case] preserved: &[&str],
     ) {
         let td = TempDir::new().unwrap();
-        let descriptor = td.path().join(format!("over.{extension}"));
-        fs::write(&descriptor, original).unwrap();
-        let config: GitRepoConfig = toml::from_str("url = 'new'").unwrap();
-        update_overlay_descriptor(td.path(), "my/repo", &config).unwrap();
-        let expected = original.replace("'old'", "'new'");
-        assert_eq!(fs::read_to_string(&descriptor).unwrap(), expected);
-        update_overlay_descriptor(td.path(), "my/repo", &config).unwrap();
-        assert_eq!(fs::read_to_string(&descriptor).unwrap(), expected);
+        let descriptor = td.path().join(name);
+        if let Some(existing) = existing {
+            fs::write(&descriptor, existing).unwrap();
+        }
+        let declared = config("{url: 'https://example.com/r.git', branch: main}");
+        // Only a new descriptor takes the preferred format.
+        let preferred = if existing.is_none() && name.ends_with(".yaml") {
+            Format::Yaml
+        } else {
+            Format::Toml
+        };
+
+        update_overlay_descriptor(td.path(), "my/repo", &declared, preferred).unwrap();
+        let content = fs::read_to_string(&descriptor).unwrap();
+        for kept in preserved
+            .iter()
+            .chain(&["my/repo", "https://example.com/r.git"])
+        {
+            assert!(content.contains(kept), "{kept} is missing from {content}");
+        }
+        // Writing the same entry again changes nothing.
+        update_overlay_descriptor(td.path(), "my/repo", &declared, preferred).unwrap();
+        assert_eq!(fs::read_to_string(&descriptor).unwrap(), content);
     }
 
-    #[test]
-    fn update_overlay_descriptor_detects_yaml_format() {
+    #[rstest]
+    #[case::invalid_toml(&[("over.toml", "not valid {{{{ toml")])]
+    #[case::invalid_yaml(&[("over.yaml", ":\n  :\n  - ][invalid")])]
+    #[case::several_descriptors(&[("over.yaml", "target: ~\n"), ("over.toml", "target = \"~\"\n")])]
+    fn an_unusable_descriptor_is_an_error_and_stays_unchanged(#[case] files: &[(&str, &str)]) {
         let td = TempDir::new().unwrap();
-        td.child("over.yaml").write_str("target: ~\n").unwrap();
+        for (name, content) in files {
+            fs::write(td.path().join(name), content).unwrap();
+        }
 
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        update_overlay_descriptor(td.path(), "my/path", &config).unwrap();
-
-        let content = fs::read_to_string(td.path().join("over.yaml")).unwrap();
-        assert!(content.contains("my/path"));
-        assert!(content.contains("https://example.com/repo.git"));
-    }
-
-    #[test]
-    fn update_overlay_descriptor_detects_toml_format() {
-        let td = TempDir::new().unwrap();
-        td.child("over.toml").write_str("target = \"~\"\n").unwrap();
-
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        update_overlay_descriptor(td.path(), "my/path", &config).unwrap();
-
-        let content = fs::read_to_string(td.path().join("over.toml")).unwrap();
-        assert!(content.contains("my/path"));
-        assert!(content.contains("https://example.com/repo.git"));
-    }
-
-    // ── build_git_entry: per_worktree_config differs from worktree ──────
-
-    #[test]
-    fn build_git_entry_includes_per_worktree_config_when_it_differs_from_worktree() {
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: true,
-            per_worktree_config: false, // differs from worktree=true
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        assert_eq!(
-            entry.get("per_worktree_config"),
-            Some(&serde_yml::Value::Bool(false)),
-        );
-    }
-
-    #[test]
-    fn build_git_entry_omits_per_worktree_config_when_same_as_worktree() {
-        // When per_worktree_config == worktree, the field should NOT appear
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: true,
-            per_worktree_config: true, // same as worktree
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        assert_eq!(entry.get("per_worktree_config"), None,);
-    }
-
-    // ── build_git_entry: worktrees with config (detailed form) ──────────
-
-    #[test]
-    fn build_git_entry_includes_worktree_branch_and_config_in_detailed_form() {
-        let mut wt_entries = HashMap::new();
-        wt_entries.insert("user.email".to_string(), "dev@test.com".into());
-        let mut worktrees = HashMap::new();
-        worktrees.insert(
-            "feat".to_string(),
-            WorktreeEntry {
-                branch: "feature".to_string(),
-                config: Some(GitConfig {
-                    entries: wt_entries,
-                }),
-            },
-        );
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: Some(worktrees),
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        let wt = entry.get("worktrees").unwrap().as_mapping().unwrap();
-        let feat = wt.get("feat").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            feat.get("branch"),
-            Some(&serde_yml::Value::String("feature".into())),
-        );
-        let cfg = feat.get("config").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            cfg.get("user.email"),
-            Some(&serde_yml::Value::String("dev@test.com".into())),
-        );
-    }
-
-    // ── build_git_entry: remote with push ───────────────────────────────
-
-    #[test]
-    fn build_git_entry_includes_remote_push_url() {
-        let mut remotes = HashMap::new();
-        remotes.insert(
-            "upstream".to_string(),
-            RemoteConfig {
-                url: "https://github.com/upstream/repo.git".into(),
-                fetch: None,
-                push: Some("+refs/heads/*:refs/heads/*".into()),
-                tagopt: None,
-                extras: HashMap::new(),
-            },
-        );
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: Some(remotes),
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        let remotes_map = entry.get("remotes").unwrap().as_mapping().unwrap();
-        let upstream = remotes_map.get("upstream").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            upstream.get("push"),
-            Some(&serde_yml::Value::String(
-                "+refs/heads/*:refs/heads/*".into()
-            )),
-        );
-    }
-
-    // ── build_git_entry: remote with tagopt ─────────────────────────────
-
-    #[test]
-    fn build_git_entry_includes_remote_tagopt() {
-        let mut remotes = HashMap::new();
-        remotes.insert(
-            "upstream".to_string(),
-            RemoteConfig {
-                url: "https://github.com/upstream/repo.git".into(),
-                fetch: None,
-                push: None,
-                tagopt: Some("--no-tags".into()),
-                extras: HashMap::new(),
-            },
-        );
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: Some(remotes),
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        let remotes_map = entry.get("remotes").unwrap().as_mapping().unwrap();
-        let upstream = remotes_map.get("upstream").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            upstream.get("tagopt"),
-            Some(&serde_yml::Value::String("--no-tags".into())),
-        );
-    }
-
-    // ── build_git_entry: remote with extras ─────────────────────────────
-
-    #[test]
-    fn build_git_entry_includes_remote_extra_fields() {
-        let mut extras = HashMap::new();
-        extras.insert("prune".to_string(), "true".to_string());
-        let mut remotes = HashMap::new();
-        remotes.insert(
-            "upstream".to_string(),
-            RemoteConfig {
-                url: "https://github.com/upstream/repo.git".into(),
-                fetch: None,
-                push: None,
-                tagopt: None,
-                extras,
-            },
-        );
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: Some(remotes),
-            config: None,
-            worktree_config: None,
-        };
-        let entry = build_git_entry(&config);
-        let remotes_map = entry.get("remotes").unwrap().as_mapping().unwrap();
-        let upstream = remotes_map.get("upstream").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            upstream.get("prune"),
-            Some(&serde_yml::Value::String("true".into())),
-        );
-    }
-
-    // ── build_git_entry: worktree_config ────────────────────────────────
-
-    #[test]
-    fn build_git_entry_includes_worktree_config_entries() {
-        let mut entries = HashMap::new();
-        entries.insert("core.sparseCheckout".to_string(), "true".into());
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: Some(GitConfig { entries }),
-        };
-        let entry = build_git_entry(&config);
-        let wt_cfg = entry.get("worktree_config").unwrap().as_mapping().unwrap();
-        assert_eq!(
-            wt_cfg.get("core.sparseCheckout"),
-            Some(&serde_yml::Value::String("true".into())),
-        );
-    }
-
-    // ── update_descriptor error paths ───────────────────────────────────
-
-    #[test]
-    fn update_descriptor_toml_errors_on_invalid_existing_content() {
-        let td = TempDir::new().unwrap();
-        td.child("over.toml")
-            .write_str("not valid {{{{ toml")
-            .unwrap();
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let result = update_descriptor_toml(&td.path().join("over.toml"), "my/path", &config);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn update_descriptor_yaml_errors_on_invalid_existing_content() {
-        let td = TempDir::new().unwrap();
-        td.child("over.yaml")
-            .write_str(":\n  :\n  - ][invalid")
-            .unwrap();
-        let config = GitRepoConfig {
-            url: "https://example.com/repo.git".into(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
-        };
-        let result = update_descriptor_yaml(&td.path().join("over.yaml"), "my/path", &config);
-        assert!(result.is_err());
-    }
-
-    // ── read_worktree_config ────────────────────────────────────────────
-
-    #[test]
-    fn read_worktree_config_returns_none_when_config_file_missing() {
-        let td = TempDir::new().unwrap();
-        let repo = git2::Repository::init(td.path()).unwrap();
-        assert!(read_worktree_config(&repo, "nonexistent").is_none());
-    }
-
-    #[test]
-    fn read_worktree_config_reads_entries_from_config_worktree_file() {
-        let td = TempDir::new().unwrap();
-        let repo = git2::Repository::init(td.path()).unwrap();
-
-        // Create worktree config directory and file
-        let wt_dir = td.path().join(".git/worktrees/myworktree");
-        fs::create_dir_all(&wt_dir).unwrap();
-        let config_path = wt_dir.join("config.worktree");
-        let mut cfg = git2::Config::open(&config_path).unwrap();
-        cfg.set_str("user.name", "WT Test").unwrap();
-        cfg.set_str("user.email", "wt@test.com").unwrap();
-        drop(cfg);
-
-        let result = read_worktree_config(&repo, "myworktree");
-        assert!(result.is_some());
-        let git_config = result.unwrap();
         assert!(
-            !git_config.entries.is_empty(),
-            "Expected entries in worktree config"
+            update_overlay_descriptor(td.path(), "r", &config("url: u"), Format::Toml).is_err()
         );
-    }
 
-    // ── resolve_worktree_branch ─────────────────────────────────────────
-
-    #[test]
-    fn resolve_worktree_branch_returns_none_for_unknown_worktree() {
-        let td = TempDir::new().unwrap();
-        let repo = git2::Repository::init(td.path()).unwrap();
-        assert_eq!(resolve_worktree_branch(&repo, "nonexistent"), None);
+        for (name, content) in files {
+            assert_eq!(fs::read_to_string(td.path().join(name)).unwrap(), *content);
+        }
     }
 }

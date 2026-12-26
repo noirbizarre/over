@@ -114,10 +114,6 @@ impl CheckoutMaterializer {
 
 #[async_trait(?Send)]
 impl Materializer for CheckoutMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        matches!(intent, MaterializationIntent::Checkout)
-    }
-
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         if let Some(operation) = Self::classify_layout(entry)? {
             return Ok(operation);
@@ -200,23 +196,13 @@ mod tests {
     use crate::actions::git::config::GitRepoConfig;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use git2::Signature;
     use std::fs;
     use std::path::PathBuf;
 
     fn git_config(url: &str) -> GitRepoConfig {
         GitRepoConfig {
             url: url.to_string(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
-            worktree: false,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         }
     }
 
@@ -235,33 +221,8 @@ mod tests {
     }
 
     fn init_committed_repo(path: &std::path::Path) {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
-    }
-
-    #[test]
-    fn handles_only_checkout_intent() {
-        let m = CheckoutMaterializer;
-        assert!(m.handles(&MaterializationIntent::Checkout));
-        assert!(!m.handles(&MaterializationIntent::Directory));
-        assert!(!m.handles(&MaterializationIntent::SymlinkFile {
-            source: PathBuf::from("/src"),
-            link_type: crate::actions::symlink::LinkType::Soft,
-        }));
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        crate::test_support::init_committed_repo(path);
     }
 
     #[test]
@@ -499,8 +460,7 @@ mod tests {
         let ctx = Context::builder()
             .root(dest_td.path().to_path_buf())
             .repository(repo)
-            .build()
-            .with_multiprogress(indicatif::MultiProgress::new());
+            .build();
 
         assert!(m.materialize(ctx, &step).await.is_err());
 
@@ -533,8 +493,7 @@ mod tests {
         let ctx = Context::builder()
             .root(dest_td.path().to_path_buf())
             .repository(repo)
-            .build()
-            .with_multiprogress(indicatif::MultiProgress::new());
+            .build();
 
         m.materialize(ctx, &step).await.unwrap();
 

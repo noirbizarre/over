@@ -66,13 +66,13 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        success(self.command(args).output().unwrap())
+        common::checked(self.command(args).output().unwrap())
     }
 
     fn git(&self, args: &[&str]) {
         let mut command = common::git_command();
         self.environment(&mut command);
-        success(command.args(args).output().unwrap());
+        common::checked(command.args(args).output().unwrap());
     }
 
     fn enroll(&self) {
@@ -138,15 +138,6 @@ impl Fixture {
     }
 }
 
-fn success(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 #[rstest]
 #[case(&["user", "revoke", "alice"])]
 #[case(&["user", "delete", "alice"])]
@@ -175,7 +166,7 @@ fn unattended_removal_preserves_all_repository_and_local_state(#[case] args: &[&
         .unwrap()
         .write_all(b"private value")
         .unwrap();
-    success(child.wait_with_output().unwrap());
+    common::checked(child.wait_with_output().unwrap());
     let before = fixture.snapshot();
     let output = fixture.command(args).output().unwrap();
     assert!(!output.status.success());

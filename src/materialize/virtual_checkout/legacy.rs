@@ -53,7 +53,7 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
     let mut links = Links::new();
     'paths: for path in paths.iter().filter(|path| scope.owns_target(path)) {
         let destination = entry.target.join(path);
-        let access = scope.access.child(path, false);
+        let access = scope.access.child(path);
         // Leave structural conflicts to checkout classification. Never treat a link
         // below an obstructed parent as an independently replaceable leaf.
         let mut current = entry.target.clone();
@@ -63,12 +63,7 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
             }
             let relative = current.strip_prefix(&entry.target)?;
             let leaf = current == destination;
-            match scope
-                .access
-                .child(relative, !leaf)
-                .fs
-                .metadata(&current, false)
-            {
+            match scope.access.child(relative).fs.metadata(&current, false) {
                 Ok(metadata) if leaf && metadata.is_symlink() => break,
                 Ok(metadata) if !leaf && metadata.is_dir() => continue,
                 Ok(_) => continue 'paths,

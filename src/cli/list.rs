@@ -105,43 +105,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_empty_repository() {
-        let tmp = TempDir::new().unwrap();
-        let cli = make_cli(tmp.path().to_path_buf());
-        let params = Params { tree: false };
-        let result = execute(&cli, &params).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn list_single_overlay() {
-        let tmp = TempDir::new().unwrap();
-        let ov = tmp.path().join("myoverlay");
-        fs::create_dir_all(&ov).unwrap();
-        fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let params = Params { tree: false };
-        let result = execute(&cli, &params).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn list_multiple_overlays() {
-        let tmp = TempDir::new().unwrap();
-        for name in ["alpha", "beta", "gamma"] {
-            let ov = tmp.path().join(name);
-            fs::create_dir_all(&ov).unwrap();
-            fs::write(ov.join("over.toml"), "target = \"~\"").unwrap();
-        }
-
-        let cli = make_cli(tmp.path().to_path_buf());
-        let params = Params { tree: false };
-        let result = execute(&cli, &params).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
     async fn list_with_tree_flag() {
         let tmp = TempDir::new().unwrap();
         let ov = tmp.path().join("treeov");

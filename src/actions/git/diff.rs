@@ -5,6 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use crate::utils::GIT_ROUTING_VARIABLES;
 use anyhow::{Context as _, Result, ensure};
 use git2::{Oid, Repository};
 use tempfile::TempDir;
@@ -138,7 +139,7 @@ impl Scratch {
         for (name, value) in self.environment() {
             command.env(name, value);
         }
-        for name in ROUTING_VARIABLES {
+        for name in GIT_ROUTING_VARIABLES {
             if !matches!(
                 name,
                 "GIT_INDEX_FILE" | "GIT_OBJECT_DIRECTORY" | "GIT_ALTERNATE_OBJECT_DIRECTORIES"
@@ -192,16 +193,6 @@ impl Scratch {
     }
 }
 
-pub(super) const ROUTING_VARIABLES: [&str; 7] = [
-    "GIT_DIR",
-    "GIT_COMMON_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_PREFIX",
-];
-
 fn quoted_alternate(path: &Path) -> std::ffi::OsString {
     // Git accepts C-quoted entries, unlike the shell's platform path-list syntax.
     // Quote backslashes too so a Windows drive path is not parsed as an escape.
@@ -250,7 +241,7 @@ impl Comparison {
         let mut command = Command::new("git");
         command.current_dir(&self.repository);
         // A parent Git command may have exported a different repository/index.
-        for variable in ROUTING_VARIABLES {
+        for variable in GIT_ROUTING_VARIABLES {
             command.env_remove(variable);
         }
         // Textconv output is still used, but Git must not persist its cache in

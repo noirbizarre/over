@@ -96,7 +96,7 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        success(self.command(args).output().unwrap())
+        common::checked(self.command(args).output().unwrap())
     }
 
     fn enroll(&self) {
@@ -123,7 +123,7 @@ impl Fixture {
             .unwrap()
             .write_all(b"value\0\xff\n")
             .unwrap();
-        success(child.wait_with_output().unwrap());
+        common::checked(child.wait_with_output().unwrap());
     }
 
     fn software(&self) -> PathBuf {
@@ -194,22 +194,13 @@ impl Fixture {
     }
 }
 
-fn success(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 #[rstest]
 #[case(false)]
 #[case(true)]
 fn one_shot_plugin_and_passphrase_reads_leave_the_repository_locked(#[case] verbose: bool) {
     let fixture = Fixture::new();
     fixture.enroll();
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &[
             "user",
             "key",
@@ -244,7 +235,7 @@ fn one_shot_plugin_and_passphrase_reads_leave_the_repository_locked(#[case] verb
         .unwrap()
         .write_all(b"value\0\xff\n")
         .unwrap();
-    success(child.wait_with_output().unwrap());
+    common::checked(child.wait_with_output().unwrap());
     fixture.run(&["lock"]);
     fs::remove_dir_all(fixture.repo.join(".git/over-crypt")).unwrap();
     let config = fs::read(fixture.repo.join(".git/config")).unwrap();
@@ -272,7 +263,7 @@ fn one_shot_plugin_and_passphrase_reads_leave_the_repository_locked(#[case] verb
     if verbose {
         args.push("--verbose");
     }
-    let recovery = success(fixture.terminal_output(
+    let recovery = common::checked(fixture.terminal_output(
         &args,
         &[(
             "Age key passphrase for alice/recovery",
@@ -347,7 +338,7 @@ fn one_shot_work_limit_and_unavailable_input_failures_are_sanitized() {
         .unwrap()
         .write_all(b"plaintext-sentinel")
         .unwrap();
-    success(child.wait_with_output().unwrap());
+    common::checked(child.wait_with_output().unwrap());
     fixture.run(&["lock"]);
     fs::remove_dir_all(fixture.repo.join(".git/over-crypt")).unwrap();
 
@@ -442,7 +433,7 @@ fn plugin_envelopes_unlock_once_and_filters_do_not_invoke_the_plugin() {
         .unwrap()
         .write_all(b"secret payload")
         .unwrap();
-    let encrypted = success(child.wait_with_output().unwrap()).stdout;
+    let encrypted = common::checked(child.wait_with_output().unwrap()).stdout;
     over::crypt::format::inspect(&encrypted).unwrap();
     let mut child = fixture
         .command(&["crypt", "filter", "smudge"])
@@ -452,7 +443,7 @@ fn plugin_envelopes_unlock_once_and_filters_do_not_invoke_the_plugin() {
         .unwrap();
     child.stdin.take().unwrap().write_all(&encrypted).unwrap();
     assert_eq!(
-        success(child.wait_with_output().unwrap()).stdout,
+        common::checked(child.wait_with_output().unwrap()).stdout,
         b"secret payload"
     );
     fs::write(fixture.repo.join("protected"), b"filtered content").unwrap();
@@ -460,7 +451,7 @@ fn plugin_envelopes_unlock_once_and_filters_do_not_invoke_the_plugin() {
     for _ in 0..3 {
         let mut git = common::git_command();
         fixture.environment(&mut git);
-        success(
+        common::checked(
             git.current_dir(&fixture.repo)
                 .args(["add", "protected"])
                 .output()
@@ -480,7 +471,7 @@ fn plugin_envelopes_unlock_once_and_filters_do_not_invoke_the_plugin() {
         .unwrap()
         .write_all(b"native content")
         .unwrap();
-    success(child.wait_with_output().unwrap());
+    common::checked(child.wait_with_output().unwrap());
     assert_eq!(
         fixture
             .run(&["--home", home, "secret", "get", "native"])
@@ -531,7 +522,7 @@ fn a_failed_plugin_does_not_block_an_independent_software_identity(#[case] mode:
         .unwrap();
         fixture.run(&["lock"]);
         let before = fs::read_to_string(&fixture.log).unwrap().len();
-        success(
+        common::checked(
             fixture
                 .command(&["unlock", "--identity", fixture.identity.to_str().unwrap()])
                 .env("OVER_TEST_PLUGIN_MODE", mode)
@@ -713,7 +704,7 @@ fn standard_plugin_callbacks_and_passphrase_recovery_are_independent() {
         let fixture = Fixture::new();
         let mut child = Command::new(std::env::current_exe().unwrap());
         fixture.environment(&mut child);
-        success(
+        common::checked(
             child
                 .args([
                     "--exact",
@@ -953,7 +944,7 @@ fn standard_age_clients_can_rewrap_software_and_native_pq_envelopes(#[case] pq: 
     let registry = access::load(&repo).unwrap();
     let envelope = fixture.directory.path().join("envelope.age");
     fs::write(&envelope, &registry.users["alice"]["default"].envelope).unwrap();
-    let key = success(
+    let key = common::checked(
         Command::new(&client)
             .args(["-d", "-i"])
             .arg(&identity)
@@ -978,7 +969,7 @@ fn standard_age_clients_can_rewrap_software_and_native_pq_envelopes(#[case] pq: 
         .spawn()
         .unwrap();
     encrypt.stdin.take().unwrap().write_all(&key).unwrap();
-    let new_envelope = success(encrypt.wait_with_output().unwrap()).stdout;
+    let new_envelope = common::checked(encrypt.wait_with_output().unwrap()).stdout;
     fixture.run(&["lock"]);
     let record_path = fixture.repo.join(".over/users/alice/default");
     let mut record: serde_json::Value =
@@ -1011,7 +1002,7 @@ fn migrating_a_classical_key_preserves_secrets_and_passphrase_recovery() {
         old.to_str().unwrap(),
     ]);
     fixture.add_secret();
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &["user", "key", "add", "alice", "recovery", "--passphrase"],
         &[
             ("New Age key passphrase", "recovery-sentinel\n"),
@@ -1039,7 +1030,7 @@ fn migrating_a_classical_key_preserves_secrets_and_passphrase_recovery() {
         pq.to_str().unwrap(),
     ]);
     let before = fs::read(fixture.repo.join(".over/secrets/token")).unwrap();
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &["user", "key", "revoke", "alice", "default", "--yes"],
         &[(
             "Passphrase for retained key alice/recovery",
@@ -1074,7 +1065,7 @@ fn migrating_a_classical_key_preserves_secrets_and_passphrase_recovery() {
         b"value\0\xff\n"
     );
     fixture.run(&["lock"]);
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &["unlock", "--user", "alice", "--key", "recovery"],
         &[(
             "Age key passphrase for alice/recovery",
@@ -1109,7 +1100,7 @@ fn an_unused_encrypted_identity_file_does_not_prompt_before_software_unlock() {
     )
     .unwrap();
     fixture.run(&["lock"]);
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &[
             "unlock",
             "--identity",
@@ -1168,7 +1159,7 @@ fn encrypted_passage_identity_files_unlock_or_allow_an_independent_source_to_rec
     if wrong_password {
         args.extend(["--identity", software.to_str().unwrap()]);
     }
-    let output = success(fixture.terminal_output(
+    let output = common::checked(fixture.terminal_output(
         &args,
         &[(
             "Age identity file passphrase",
@@ -1200,7 +1191,7 @@ fn encrypted_passage_identity_files_unlock_or_allow_an_independent_source_to_rec
 fn standard_ssh_identities_can_unlock_imported_ssh_recipients(#[case] password: &str) {
     let fixture = Fixture::new();
     let identity = fixture.directory.path().join("ssh-identity");
-    success(
+    common::checked(
         Command::new("ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", password, "-f"])
             .arg(&identity)
@@ -1274,7 +1265,7 @@ fn plugin_pin_and_confirmation_requests_reach_the_terminal_without_echoing_secre
         vec!["unlock"]
     };
     args.extend(["--identity", fixture.identity.to_str().unwrap()]);
-    let output = success(fixture.terminal_output(
+    let output = common::checked(fixture.terminal_output(
         &args,
         &[
             ("Allow decryption?", "\x1b[A\n"),
@@ -1320,7 +1311,7 @@ fn wrong_pin_and_denied_confirmation_allow_software_recovery(
     let software = fixture.software_named("z-backup");
     fixture.run(&["lock"]);
     let before = fs::read_to_string(&fixture.log).unwrap().len();
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &[
             "unlock",
             "--identity",
@@ -1343,7 +1334,7 @@ fn wrong_pin_and_denied_confirmation_allow_software_recovery(
 fn a_passphrase_key_remains_usable_after_a_missing_or_failed_plugin(#[case] missing: bool) {
     let fixture = Fixture::new();
     fixture.enroll();
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &[
             "user",
             "key",
@@ -1363,7 +1354,7 @@ fn a_passphrase_key_remains_usable_after_a_missing_or_failed_plugin(#[case] miss
     if missing {
         fs::remove_file(fixture.bin.join("age-plugin-overfixture")).unwrap();
     }
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &["unlock", "--identity", fixture.identity.to_str().unwrap()],
         &[(
             "Age key passphrase for alice/recovery",
@@ -1380,7 +1371,7 @@ fn a_passphrase_key_remains_usable_after_a_missing_or_failed_plugin(#[case] miss
 fn interactive_unlock_scopes_device_interaction_to_the_chosen_key(#[case] device: bool) {
     let fixture = Fixture::new();
     fixture.enroll();
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &["user", "key", "add", "alice", "recovery", "--passphrase"],
         &[
             ("New Age key passphrase", "recovery-sentinel\n"),
@@ -1420,7 +1411,7 @@ fn interactive_unlock_scopes_device_interaction_to_the_chosen_key(#[case] device
         assert!(!fixture.repo.join(".git/over-crypt/key").exists());
     } else {
         assert!(diagnostics.contains("Age key passphrase for alice/recovery (unlock)"));
-        success(output);
+        common::checked(output);
         assert_eq!(fs::read(&fixture.log).unwrap(), log);
         assert!(fixture.repo.join(".git/over-crypt/key").exists());
     }
@@ -1460,12 +1451,12 @@ fn a_new_passphrase_key_requires_matching_hidden_confirmation(
         ("New Age key passphrase", "recovery-sentinel\n"),
         ("Confirm new Age key passphrase", "recovery-sentinel\n"),
     ]);
-    let output = success(fixture.terminal(&args, &steps, "success"));
+    let output = common::checked(fixture.terminal(&args, &steps, "success"));
     if mismatch {
         assert!(String::from_utf8_lossy(&output.stdout).contains("Passphrases do not match"));
     }
     fixture.run(&["lock"]);
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &["unlock", "--user", "alice", "--key", "recovery"],
         &[(
             "Age key passphrase for alice/recovery",
@@ -1533,7 +1524,7 @@ fn interactive_user_creation_publishes_its_first_generated_key_together() {
     )
     .unwrap();
     let identity = fixture.directory.path().join("generated");
-    success(fixture.terminal(
+    common::checked(fixture.terminal(
         &["user", "add", "alice"],
         &[
             ("First key type", "\n"),

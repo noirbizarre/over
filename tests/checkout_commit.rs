@@ -157,6 +157,27 @@ fn install_hook(fixture: &Fixture, name: &str, body: &str) {
 }
 
 #[test]
+fn a_new_executable_file_is_committed_as_executable() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    let script = fixture.target.join("run.sh");
+    fs::write(&script, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    fixture
+        .command("add")
+        .args(["--overlay", "ov", "--target"])
+        .arg(&fixture.home)
+        .arg(&script)
+        .assert()
+        .success();
+    fixture.commit_overlay_command().assert().success();
+    let repo = git2::Repository::open(&fixture.source).unwrap();
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    let entry = tree.get_path(Path::new("ov/run.sh")).unwrap();
+    assert_eq!(entry.filemode(), i32::from(git2::FileMode::BlobExecutable));
+}
+
+#[test]
 fn naming_an_overlay_commits_all_current_owned_changes() {
     let fixture = Fixture::with_paths(&["other", "deleted"]);
     fixture.apply();

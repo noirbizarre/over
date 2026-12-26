@@ -8,33 +8,27 @@
 //! used verbatim, never rendered. #65 does resolve a hierarchical
 //! permission baseline or shared rule for the target's declared mode (see
 //! `crate::overlays::permissions` and ADR-020) — the one hierarchical-rule
-//! concern this module honors, applied via [`EnsurePartialBlock::with_permissions`].
+//! concern this module honors, applied by
+//! `crate::materialize::partial::reconcile_partials`.
 //!
 //! v1 assumes a `#`-comment target file (shell rc files, ini-style
 //! configs, gitconfig, ssh config...) — the marker line format is fixed,
 //! not configurable. A target file that can't contain `#` comments (JSON,
 //! for instance) simply isn't a good fit for this feature yet.
 
-use std::collections::HashMap;
 use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context as _, Result};
-use async_trait::async_trait;
 
-use noyalib::compat::serde_yaml as serde_yml;
 use serde::{Deserialize, Serialize};
 
+use crate::actions::sidecar::{self, Sidecar};
 use crate::diff::ContentDiff;
-use crate::exec::{Action, Ctx};
-use crate::overlays::FileMode;
-use crate::plan::actual::{self, ActualState};
+use crate::exec::Ctx;
 use crate::ui;
 use crate::ui::prompt::Prompts;
-use crate::ui::{emojis, style};
-
-use super::fs::remove_target;
+use crate::ui::style;
 
 /// A `*.partial.{toml,yaml,yml}` sidecar's contents.
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -56,134 +50,31 @@ pub struct PartialConfig {
 /// `content` values are skipped with a warning because an empty managed
 /// block has no useful effect.
 pub fn discover_partials(overlay_root: &Path) -> Result<Vec<(String, PartialConfig)>> {
-    discover_partials_selected(overlay_root, None)
+    Ok(discover_partials_selected(overlay_root, None)?
+        .into_iter()
+        .map(|sidecar| (sidecar.name, sidecar.config))
+        .collect())
 }
 
-pub fn discover_partials_selected(
+pub(crate) fn discover_partials_selected(
     overlay_root: &Path,
     policy: Option<&crate::overlays::ignore::SourcePolicy>,
-) -> Result<Vec<(String, PartialConfig)>> {
-    use globset::GlobBuilder;
-    use walkdir::WalkDir;
-
-    let glob = GlobBuilder::new("**/*.partial.{toml,yaml,yml}")
-        .literal_separator(true)
-        .build()?
-        .compile_matcher();
-
-    let mut results: Vec<(String, PartialConfig)> = Vec::new();
-    let mut seen_names: HashMap<String, PathBuf> = HashMap::new();
-
-    let paths = if let Some(policy) = policy {
-        policy.files().to_vec()
-    } else {
-        WalkDir::new(overlay_root)
-            .into_iter()
-            .map(|entry| entry.map(walkdir::DirEntry::into_path))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .with_context(|| format!("failed to read overlay {}", overlay_root.display()))?
-    };
-    for path in &paths {
-        let rel = path.strip_prefix(overlay_root)?;
-
-        if !glob.is_match(rel) {
-            continue;
-        }
-
-        // Normalize to `/` so partial names are portable identifiers that
-        // don't leak the platform's native path separator (`\` on Windows).
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let stem = rel_str
-            .strip_suffix(".partial.toml")
-            .or_else(|| rel_str.strip_suffix(".partial.yaml"))
-            .or_else(|| rel_str.strip_suffix(".partial.yml"))
-            .map(String::from)
-            .ok_or_else(|| anyhow::anyhow!("unexpected partial config file: {}", rel.display()))?;
-
-        let raw = fs::read_to_string(path)
-            .with_context(|| format!("failed to read partial config: {}", rel.display()))?;
-
-        // Keep unknown attributes permissive, but make typos and their source actionable.
-        let warn_unknown = |field: String| {
-            tracing::warn!(
-                "{}: unknown key `{field}` ignored; check spelling and supported attributes",
-                path.display()
-            );
-        };
-        let config: PartialConfig = if rel_str.ends_with(".toml") {
-            let deserializer = toml::de::Deserializer::parse(&raw)
-                .with_context(|| format!("failed to parse {}", rel.display()))?;
-            serde_ignored::deserialize(deserializer, |field| warn_unknown(field.to_string()))
-                .map_err(anyhow::Error::from)
-        } else {
-            // Deserialize through the compatibility parser so scalar typing and duplicate-field
-            // handling stay identical to ordinary typed YAML parsing, including source locations.
-            struct WithUnknownFields(PartialConfig, Vec<String>);
-            impl<'de> Deserialize<'de> for WithUnknownFields {
-                fn deserialize<D: serde::Deserializer<'de>>(
-                    deserializer: D,
-                ) -> Result<Self, D::Error> {
-                    let mut unknown = Vec::new();
-                    let config = serde_ignored::deserialize(deserializer, |field| {
-                        unknown.push(field.to_string());
-                    })?;
-                    Ok(Self(config, unknown))
-                }
-            }
-            let WithUnknownFields(config, unknown) = serde_yml::from_str(&raw)
-                .with_context(|| format!("failed to parse {}", rel.display()))?;
-            for field in unknown {
-                warn_unknown(field);
-            }
-            Ok(config)
-        }
-        .with_context(|| format!("failed to parse {}", rel.display()))?;
-
+) -> Result<Vec<Sidecar<PartialConfig>>> {
+    let results = sidecar::discover(overlay_root, policy, "partial", |config: &PartialConfig| {
         if config.target.is_empty() {
-            tracing::warn!(
-                name = %stem,
-                path = %rel.display(),
-                "empty target in partial config, skipping",
-            );
-            continue;
+            Some("empty target")
+        } else {
+            // An empty managed block has no useful effect.
+            config.content.is_empty().then_some("empty content")
         }
-        if config.content.is_empty() {
-            tracing::warn!(
-                name = %stem,
-                path = %rel.display(),
-                "empty content in partial config, skipping",
-            );
-            continue;
-        }
-
-        if let Some(existing_path) = seen_names.get(&stem) {
-            let (toml_path, yaml_path) = if rel.to_string_lossy().ends_with(".toml") {
-                (rel.to_path_buf(), existing_path.clone())
-            } else {
-                (existing_path.clone(), rel.to_path_buf())
-            };
-            tracing::warn!(
-                name = %stem,
-                toml = %toml_path.display(),
-                yaml = %yaml_path.display(),
-                "both TOML and YAML partial configs exist; TOML takes precedence",
-            );
-            if rel.to_string_lossy().ends_with(".toml") {
-                results.retain(|(name, _)| name != &stem);
-                seen_names.insert(stem.clone(), rel.to_path_buf());
-                results.push((stem, config));
-            }
-            continue;
-        }
-
-        seen_names.insert(stem.clone(), rel.to_path_buf());
-        results.push((stem, config));
-    }
-
-    results.sort_by(|a, b| a.0.cmp(&b.0));
-    for (stem, config) in &results {
-        validate_block(config.marker.as_deref().unwrap_or(stem), &config.content)
-            .with_context(|| format!("invalid partial config: {}", seen_names[stem].display()))?;
+    })?;
+    for Sidecar { name, path, config } in &results {
+        validate_block(config.marker.as_deref().unwrap_or(name), &config.content).with_context(
+            || {
+                let rel = path.strip_prefix(overlay_root).unwrap_or(path);
+                format!("invalid partial config: {}", rel.display())
+            },
+        )?;
     }
     Ok(results)
 }
@@ -315,12 +206,6 @@ pub fn find_block<'a>(text: &'a str, marker: &str) -> BlockState<'a> {
     }
 }
 
-/// Render a standalone block (marker lines plus `content`), with no
-/// surrounding file content — used to create a brand-new target file.
-fn block_only(marker: &str, content: &str) -> String {
-    append_block("", marker, content)
-}
-
 /// Append a fresh block for `marker` to the end of `text` (additive —
 /// only ever called when [`find_block`] reported [`BlockState::Absent`]).
 /// Adds a separating newline only if `text` is non-empty and doesn't
@@ -438,15 +323,6 @@ impl fmt::Display for StructuralChoice {
     }
 }
 
-fn resolve_structural_conflict(ctx: &Ctx, target: &Path) -> Result<bool> {
-    super::fs::ensure_unprotected_target(target)?;
-    if !authorize_structural_conflict(ctx, target)? {
-        return Ok(false);
-    }
-    remove_target(target)?;
-    Ok(true)
-}
-
 pub(crate) fn authorize_structural_conflict(ctx: &Ctx, target: &Path) -> Result<bool> {
     if ctx.force {
         return Ok(true);
@@ -558,151 +434,6 @@ pub(crate) fn resolve_block_conflict(
     }
 }
 
-// ── the Action itself ────────────────────────────────────────────────────
-
-pub struct EnsurePartialBlock {
-    pub target: PathBuf,
-    pub marker: String,
-    pub content: String,
-    /// Desired permission mode (#65), applied to `target` right after any
-    /// write this action performs. `None` (the default via `new`) leaves
-    /// permissions entirely unmanaged, matching pre-#65 behavior.
-    pub permissions: Option<FileMode>,
-}
-
-impl EnsurePartialBlock {
-    pub fn new(target: PathBuf, marker: String, content: String) -> Self {
-        Self {
-            target,
-            marker,
-            content,
-            permissions: None,
-        }
-    }
-
-    /// Declare the permission mode to enforce on `target` after writing
-    /// (#65) — a builder rather than a `new()` parameter so the ~15
-    /// existing 3-arg call sites (this action predates #65) stay untouched.
-    pub fn with_permissions(mut self, permissions: Option<FileMode>) -> Self {
-        self.permissions = permissions;
-        self
-    }
-}
-
-impl fmt::Display for EnsurePartialBlock {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} {} {} ({})",
-            emojis::BLOCK,
-            style::white("partial block:"),
-            style::path(self.target.display()),
-            self.marker,
-        )
-    }
-}
-
-/// Write `data` to `target`, then apply `permissions` (#65) if declared —
-/// factored out since `EnsurePartialBlock::execute` writes the target from
-/// several distinct branches, all of which must apply the same declared
-/// mode.
-fn write_target(
-    target: &Path,
-    data: impl AsRef<[u8]>,
-    permissions: Option<FileMode>,
-) -> Result<()> {
-    super::fs::replace_file(target, data, |current| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            permissions.map_or(current, |mode| fs::Permissions::from_mode(mode.bits()))
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = permissions;
-            current
-        }
-    })
-    .with_context(|| format!("failed to write {}", target.display()))
-}
-
-#[async_trait]
-impl Action for EnsurePartialBlock {
-    async fn execute(&self, ctx: Ctx) -> Result<()> {
-        validate_block(&self.marker, &self.content)?;
-        if ctx.dry_run {
-            return Ok(());
-        }
-        let target = self.target.clone();
-        let marker = self.marker.clone();
-        let content = self.content.clone();
-        let permissions = self.permissions;
-        let ctx2 = ctx.clone();
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            match actual::inspect(&target)? {
-                ActualState::Missing => {
-                    if let Some(parent) = target.parent() {
-                        fs::create_dir_all(parent).with_context(|| {
-                            format!(
-                                "failed to create parent directories for {}",
-                                target.display()
-                            )
-                        })?;
-                    }
-                    write_target(&target, block_only(&marker, &content), permissions)?;
-                    Ok(())
-                }
-                ActualState::Directory | ActualState::Symlink { .. } => {
-                    if !resolve_structural_conflict(&ctx2, &target)? {
-                        return Ok(()); // Skipped.
-                    }
-                    write_target(&target, block_only(&marker, &content), permissions)?;
-                    Ok(())
-                }
-                ActualState::File => {
-                    let current = fs::read_to_string(&target)
-                        .with_context(|| format!("failed to read {}", target.display()))?;
-                    match find_block(&current, &marker) {
-                        BlockState::Absent => {
-                            write_target(
-                                &target,
-                                append_block(&current, &marker, &content),
-                                permissions,
-                            )?;
-                        }
-                        BlockState::Found(existing) if existing == canonical_content(&content) => {
-                            // Already correct — `materialize` is only ever
-                            // invoked for `Create`/`Conflict` steps, so this
-                            // is a defensive no-op against a classify→
-                            // execute race, not the expected path. A
-                            // permission-only drift is never routed through
-                            // here either (`Operation::Repair` bypasses
-                            // `EnsurePartialBlock` entirely — see
-                            // `materialize::partial`).
-                        }
-                        BlockState::Found(_) | BlockState::Malformed => {
-                            if !resolve_block_conflict(&ctx2, &target, &marker, &current, &content)?
-                            {
-                                return Ok(()); // Skipped.
-                            }
-                            let updated = match find_block(&current, &marker) {
-                                BlockState::Found(_) => replace_block(&current, &marker, &content),
-                                // Malformed: never delete the stray marker
-                                // line(s) automatically — append a fresh,
-                                // well-formed block after them instead.
-                                _ => append_block(&current, &marker, &content),
-                            };
-                            write_target(&target, updated, permissions)?;
-                        }
-                    }
-                    Ok(())
-                }
-            }
-        })
-        .await?
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,29 +481,6 @@ mod tests {
         assert_eq!(remove_block(&text, "m"), "# user\r\n# after\n");
         assert!(!strip_block_markers(&text, "m").contains("over: m"));
         assert!(validate_block("m", "text\r\n# <<< over: m <<<\r\n").is_err());
-    }
-
-    #[rstest]
-    #[case("m\nnext", "text")]
-    #[case("m\rnext", "text")]
-    #[case("m\0next", "text")]
-    #[case("m", "# <<< over: m <<<")]
-    #[case("m", "text\n# <<< over: m <<<\nmore")]
-    #[tokio::test]
-    async fn invalid_partial_actions_fail_before_creating_the_destination(
-        #[case] marker: &str,
-        #[case] content: &str,
-    ) {
-        let temp = TempDir::new().unwrap();
-        let target = temp.path().join("missing/target");
-        let action = EnsurePartialBlock::new(target, marker.into(), content.into());
-        assert!(
-            action
-                .execute(crate::exec::Context::builder().force(true).build())
-                .await
-                .is_err()
-        );
-        assert!(!temp.path().join("missing").exists());
     }
 
     fn init_test_tracing() {
@@ -836,34 +544,25 @@ mod tests {
 
     // ── append_block ─────────────────────────────────────────────────────
 
-    #[test]
-    fn append_block_to_empty_text() {
-        let out = append_block("", "m", "alias x=y");
-        assert_eq!(out, "# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n");
-    }
-
-    #[test]
-    fn append_block_adds_separating_newline() {
-        let out = append_block("existing content", "m", "alias x=y");
+    #[rstest]
+    #[case::to_empty_text("", "alias x=y", "")]
+    #[case::after_an_unterminated_line("existing content", "alias x=y", "existing content\n")]
+    #[case::after_a_terminated_line("existing content\n", "alias x=y", "existing content\n")]
+    #[case::without_content("", "", "")]
+    fn an_appended_block_starts_on_its_own_line(
+        #[case] text: &str,
+        #[case] content: &str,
+        #[case] preamble: &str,
+    ) {
+        let body = if content.is_empty() {
+            String::new()
+        } else {
+            format!("{content}\n")
+        };
         assert_eq!(
-            out,
-            "existing content\n# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
+            append_block(text, "m", content),
+            format!("{preamble}# >>> over: m >>>\n{body}# <<< over: m <<<\n")
         );
-    }
-
-    #[test]
-    fn append_block_does_not_duplicate_trailing_newline() {
-        let out = append_block("existing content\n", "m", "alias x=y");
-        assert_eq!(
-            out,
-            "existing content\n# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
-        );
-    }
-
-    #[test]
-    fn append_block_with_empty_content() {
-        let out = append_block("", "m", "");
-        assert_eq!(out, "# >>> over: m >>>\n# <<< over: m <<<\n");
     }
 
     // ── replace_block ────────────────────────────────────────────────────
@@ -925,38 +624,28 @@ mod tests {
 
     // ── strip_block_markers ──────────────────────────────────────────────
 
-    #[test]
-    fn strip_block_markers_removes_a_stray_begin_without_end() {
-        let text = "before\n# >>> over: m >>>\nstray content\nafter\n";
-        assert_eq!(
-            strip_block_markers(text, "m"),
-            "before\nstray content\nafter\n"
-        );
-    }
-
-    #[test]
-    fn strip_block_markers_removes_a_stray_end_without_begin() {
-        let text = "before\nstray content\n# <<< over: m <<<\nafter\n";
-        assert_eq!(
-            strip_block_markers(text, "m"),
-            "before\nstray content\nafter\n"
-        );
-    }
-
-    #[test]
-    fn strip_block_markers_removes_multiple_stray_occurrences() {
-        let text = "# >>> over: m >>>\na\n# >>> over: m >>>\nb\n# <<< over: m <<<\n";
-        assert_eq!(strip_block_markers(text, "m"), "a\nb\n");
-    }
-
-    #[test]
-    fn strip_block_markers_leaves_unrelated_markers_and_content_untouched() {
-        let text = "before\n# >>> over: other >>>\nkeep\n# <<< over: other <<<\n\
-                     # >>> over: m >>>\nstray\nafter\n";
-        assert_eq!(
-            strip_block_markers(text, "m"),
-            "before\n# >>> over: other >>>\nkeep\n# <<< over: other <<<\nstray\nafter\n"
-        );
+    #[rstest]
+    #[case::begin_without_end(
+        "before\n# >>> over: m >>>\nstray content\nafter\n",
+        "before\nstray content\nafter\n"
+    )]
+    #[case::end_without_begin(
+        "before\nstray content\n# <<< over: m <<<\nafter\n",
+        "before\nstray content\nafter\n"
+    )]
+    #[case::repeated(
+        "# >>> over: m >>>\na\n# >>> over: m >>>\nb\n# <<< over: m <<<\n",
+        "a\nb\n"
+    )]
+    #[case::beside_another_block(
+        "# >>> over: other >>>\nkeep\n# <<< over: other <<<\n# >>> over: m >>>\nstray\n",
+        "# >>> over: other >>>\nkeep\n# <<< over: other <<<\nstray\n"
+    )]
+    fn stripping_removes_only_the_stray_markers_of_one_block(
+        #[case] text: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(strip_block_markers(text, "m"), expected);
     }
 
     #[test]
@@ -1073,346 +762,6 @@ mod tests {
         assert!(results.is_empty());
     }
 
-    // ── EnsurePartialBlock ───────────────────────────────────────────────
-
-    fn ctx_force(force: bool, no_prompt: bool, dry_run: bool) -> Ctx {
-        crate::exec::Context::builder()
-            .force(force)
-            .no_prompt(no_prompt)
-            .dry_run(dry_run)
-            .build()
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn partial_apply_and_block_removal_preserve_surviving_file_metadata() {
-        use std::os::unix::fs::MetadataExt;
-
-        let td = TempDir::new().unwrap();
-        let target = td.path().join("shellrc");
-        let original = "export PRIVATE=keep\n";
-        fs::write(&target, original).unwrap();
-        xattr::set(&target, "user.over-regression", b"keep metadata").unwrap();
-        let before = fs::metadata(&target).unwrap();
-        EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string())
-            .execute(ctx_force(false, true, false))
-            .await
-            .unwrap();
-        assert_eq!(
-            xattr::get(&target, "user.over-regression").unwrap(),
-            Some(b"keep metadata".to_vec())
-        );
-        // Unapply uses this same writer; exercise the surviving-file removal
-        // path without changing the independently maintained unapply module.
-        let applied = fs::read_to_string(&target).unwrap();
-        super::super::fs::replace_file(&target, remove_block(&applied, "m"), |p| p).unwrap();
-        let after = fs::metadata(&target).unwrap();
-        assert_eq!(fs::read_to_string(&target).unwrap(), original);
-        assert_eq!(
-            (after.uid(), after.gid(), after.mode()),
-            (before.uid(), before.gid(), before.mode())
-        );
-        assert_eq!(
-            xattr::get(&target, "user.over-regression").unwrap(),
-            Some(b"keep metadata".to_vec())
-        );
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_creates_missing_file() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join("nested/dir/.zshrc");
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        action
-            .execute(ctx_force(false, false, false))
-            .await
-            .unwrap();
-
-        assert_eq!(
-            fs::read_to_string(&target).unwrap(),
-            "# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
-        );
-    }
-
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn ensure_partial_block_reports_context_when_parent_cannot_be_created() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let td = TempDir::new().unwrap();
-        // `target` itself is missing (so `actual::inspect` reports
-        // `Missing` rather than erroring), but its read-only parent
-        // rejects creating the still-missing `nested/` component —
-        // exercises the `.with_context` wrapping added to name the
-        // offending path.
-        let readonly = td.path().join("readonly");
-        fs::create_dir_all(&readonly).unwrap();
-        let target = readonly.join("nested/.zshrc");
-        fs::set_permissions(&readonly, fs::Permissions::from_mode(0o555)).unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        let result = action.execute(ctx_force(false, false, false)).await;
-
-        fs::set_permissions(&readonly, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let err = result.unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("failed to create parent directories")
-        );
-    }
-
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn ensure_partial_block_reports_context_when_write_fails() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let td = TempDir::new().unwrap();
-        let dir = td.path().join("readonly");
-        fs::create_dir_all(&dir).unwrap();
-        let target = dir.join(".zshrc");
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        let result = action.execute(ctx_force(false, false, false)).await;
-
-        // Restore permissions so the `TempDir` can clean up regardless of
-        // the assertion outcome.
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let err = result.unwrap_err();
-        assert!(err.to_string().contains("failed to write"));
-    }
-
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn ensure_partial_block_reports_context_when_read_fails() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        fs::write(&target, "export FOO=bar\n").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        let result = action.execute(ctx_force(false, false, false)).await;
-
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
-
-        let err = result.unwrap_err();
-        assert!(err.to_string().contains("failed to read"));
-    }
-
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn ensure_partial_block_reports_context_when_append_write_fails() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        // Readable (so the block-detection read succeeds and finds no
-        // existing block) but not writable, so appending the new block
-        // fails.
-        fs::write(&target, "export FOO=bar\n").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o444)).unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        let result = action.execute(ctx_force(false, false, false)).await;
-
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
-
-        let err = result.unwrap_err();
-        assert!(err.to_string().contains("failed to write"));
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_appends_to_existing_file() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        fs::write(&target, "export FOO=bar\n").unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        action
-            .execute(ctx_force(false, false, false))
-            .await
-            .unwrap();
-
-        assert_eq!(
-            fs::read_to_string(&target).unwrap(),
-            "export FOO=bar\n# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
-        );
-    }
-
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn ensure_partial_block_applies_permissions_to_a_new_file() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string())
-                .with_permissions(Some(FileMode::parse("600").unwrap()));
-        action
-            .execute(ctx_force(false, false, false))
-            .await
-            .unwrap();
-
-        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(mode, 0o600);
-    }
-
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn ensure_partial_block_applies_permissions_when_appending_to_an_existing_file() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        fs::write(&target, "export FOO=bar\n").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string())
-                .with_permissions(Some(FileMode::parse("600").unwrap()));
-        action
-            .execute(ctx_force(false, false, false))
-            .await
-            .unwrap();
-
-        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(mode, 0o600);
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_without_declared_permissions_leaves_default_mode() {
-        // No `.with_permissions(...)` call at all — must behave exactly
-        // like before #65 (no permission management whatsoever).
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        action
-            .execute(ctx_force(false, false, false))
-            .await
-            .unwrap();
-        assert!(target.exists());
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_dry_run_does_not_touch_filesystem() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        action.execute(ctx_force(false, false, true)).await.unwrap();
-        assert!(!target.exists());
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_force_overwrites_drifted_block() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        fs::write(
-            &target,
-            "before\n# >>> over: m >>>\nhand-edited\n# <<< over: m <<<\nafter\n",
-        )
-        .unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        action.execute(ctx_force(true, false, false)).await.unwrap();
-
-        assert_eq!(
-            fs::read_to_string(&target).unwrap(),
-            "before\n# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\nafter\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_no_prompt_errors_on_drift() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        fs::write(
-            &target,
-            "# >>> over: m >>>\nhand-edited\n# <<< over: m <<<\n",
-        )
-        .unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        let result = action.execute(ctx_force(false, true, false)).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_force_replaces_directory_in_the_way() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join("blocked");
-        fs::create_dir_all(&target).unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        action.execute(ctx_force(true, false, false)).await.unwrap();
-
-        assert!(target.is_file());
-        assert_eq!(
-            fs::read_to_string(&target).unwrap(),
-            "# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_no_prompt_errors_on_structural_conflict() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join("blocked");
-        fs::create_dir_all(&target).unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        let result = action.execute(ctx_force(false, true, false)).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_already_correct_is_a_no_op() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        let original = "# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n";
-        fs::write(&target, original).unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        action
-            .execute(ctx_force(false, false, false))
-            .await
-            .unwrap();
-
-        assert_eq!(fs::read_to_string(&target).unwrap(), original);
-    }
-
-    #[tokio::test]
-    async fn ensure_partial_block_force_appends_after_malformed_markers() {
-        let td = TempDir::new().unwrap();
-        let target = td.path().join(".zshrc");
-        fs::write(&target, "# >>> over: m >>>\nstray\n").unwrap();
-
-        let action =
-            EnsurePartialBlock::new(target.clone(), "m".to_string(), "alias x=y".to_string());
-        action.execute(ctx_force(true, false, false)).await.unwrap();
-
-        assert_eq!(
-            fs::read_to_string(&target).unwrap(),
-            "# >>> over: m >>>\nstray\n# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
-        );
-    }
-
     // ── Display ──────────────────────────────────────────────────────────
 
     #[test]
@@ -1426,18 +775,5 @@ mod tests {
         assert_eq!(format!("{}", BlockChoice::Skip), "Skip");
         assert!(format!("{}", BlockChoice::Overwrite).contains("Overwrite"));
         assert!(format!("{}", BlockChoice::Diff).contains("Diff"));
-    }
-
-    #[rstest]
-    fn ensure_partial_block_display() {
-        let action = EnsurePartialBlock::new(
-            PathBuf::from("/home/user/.zshrc"),
-            "aliases".to_string(),
-            "alias x=y".to_string(),
-        );
-        let display = format!("{}", action);
-        assert!(display.contains("partial block:"));
-        assert!(display.contains(".zshrc"));
-        assert!(display.contains("aliases"));
     }
 }

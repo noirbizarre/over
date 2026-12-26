@@ -96,6 +96,14 @@ pub struct GitRepoConfig {
     pub worktree_config: Option<GitConfig>,
 }
 
+/// Lets test fixtures name only the fields they are about.
+#[cfg(test)]
+impl Default for GitRepoConfig {
+    fn default() -> Self {
+        Self::from(AllGitRepoForms::Simple(String::new()))
+    }
+}
+
 impl<'de> Deserialize<'de> for GitRepoConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
