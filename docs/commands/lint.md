@@ -143,7 +143,8 @@ output is compact JSON with a trailing newline and no ANSI colors, even when
 color is forced through the environment.
 
 Exit status is unchanged: warnings succeed, errors fail after emitting the
-report. Error summaries and operational failures are reported on stderr;
+report. The human-readable report and its summary go to stdout; with `--json`,
+the counts are part of the report. Only operational failures go to stderr, and
 operational failures before lint results are available do not emit a JSON report.
 
 ## Composed target ownership
