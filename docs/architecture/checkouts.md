@@ -52,7 +52,7 @@ sequenceDiagram
     CLI->>Branch: rebase local commits on the fetched commits
     CLI->>Host: rebase on the checked-out branch
     CLI->>Target: refresh files that changed only in the source
-    opt you edited files and accept to commit them
+    opt you staged edits and accept to commit them
         Target->>Host: commit the edits
     end
     CLI->>Branch: fast-forward to the host branch
@@ -72,7 +72,8 @@ See [`over sync`](../commands/sync.md) for every option.
 | Situation | What `over sync` does |
 | --- | --- |
 | Changed only in the source | Updates the target file |
-| Changed only at the target | Asks whether to commit it; with `--no-prompt`, reports the overlay as blocked |
+| Staged at the target, no unstaged edits | Asks whether to commit them; with `--no-prompt`, reports the overlay as blocked |
+| Unstaged edits at the target | Reports the overlay as blocked until you `over add` and `over commit` them |
 | Changed on both sides, incompatibly | Reports a conflict and keeps your file |
 | Same, with `--merge` or `--mergetool` | Merges the file, and records the files you still have to settle ([ADR-037](../adr/037-a-merge-records-the-files-the-user-still-has-to-settle.md)) |
 
