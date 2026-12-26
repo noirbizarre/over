@@ -1334,7 +1334,9 @@ impl Refresh {
                 {
                     use std::os::unix::fs::PermissionsExt;
                     ensure!(
-                        (metadata.permissions().mode() & 0o111 != 0) == (entry.mode == 0o100755),
+                        !crate::materialize::virtual_checkout::snapshot::honors_filemode(repo)?
+                            || (metadata.permissions().mode() & 0o111 != 0)
+                                == (entry.mode == 0o100755),
                         "protected file {} has an unstaged executable-mode edit",
                         path.display()
                     );
@@ -2123,7 +2125,7 @@ pub fn rotate_committed_with<C: age::Callbacks>(
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
-                if worktree.config()?.get_bool("core.filemode").unwrap_or(true) {
+                if crate::materialize::virtual_checkout::snapshot::honors_filemode(worktree)? {
                     ensure!(
                         (metadata.permissions().mode() & 0o111 != 0) == (entry.mode == 0o100755),
                         "commit protected executable-bit edits before rotation"

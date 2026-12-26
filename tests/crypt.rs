@@ -1699,3 +1699,30 @@ fn protecting_an_existing_plaintext_commit_replaces_its_index_blob() {
         "known exposure"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn lock_and_unlock_ignore_executable_bits_when_git_does() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (root, identities) = repository();
+    fs::write(root.path().join("token"), b"filemode sentinel").unwrap();
+    over(root.path(), &["crypt", "add", "token"]);
+    git(root.path(), &["commit", "-qm", "protected"]);
+    git(root.path(), &["config", "core.filemode", "false"]);
+    let token = root.path().join("token");
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o700)).unwrap();
+
+    over(root.path(), &["lock"]);
+    over::crypt::format::inspect(&fs::read(&token).unwrap()).unwrap();
+    over(
+        root.path(),
+        &[
+            "unlock",
+            "--identity",
+            identities.path().join("alice.age").to_str().unwrap(),
+        ],
+    );
+
+    assert_eq!(fs::read(&token).unwrap(), b"filemode sentinel");
+}
