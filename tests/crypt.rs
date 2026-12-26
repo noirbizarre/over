@@ -1128,12 +1128,7 @@ fn rejected_ref_publication_restores_the_legacy_directory_and_index() {
     );
     assert_eq!(fs::read(root.path().join(".git/index")).unwrap(), index);
     assert_eq!(git(root.path(), &["rev-parse", "HEAD"]).stdout, head);
-    assert!(
-        !root
-            .path()
-            .join(".git/over-crypt/transaction.json")
-            .exists()
-    );
+    assert!(!root.path().join(".git/over-crypt/mutation.json").exists());
 }
 
 #[test]

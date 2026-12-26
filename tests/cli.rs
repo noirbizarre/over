@@ -2833,9 +2833,12 @@ fn add_symlink_to_overlay_dry_run() -> TestResult {
         repo.path().to_str().unwrap(),
         "--dry-run",
     ]);
-    // add with symlinks prompts for target input which will fail in non-interactive test
-    // so we just verify the command starts and then fails on input
-    let _ = cmd.assert();
+    cmd.assert().success();
+
+    // A dry run moves nothing into the overlay and leaves the link alone.
+    assert_eq!(fs::read_link(&link_path)?, target_file);
+    assert_eq!(fs::read(&target_file)?, b"hello");
+    assert!(!repo.path().join("dev/link_to_sample.txt").exists());
     Ok(())
 }
 
