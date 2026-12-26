@@ -4544,3 +4544,44 @@ fn the_git_directory_is_not_an_overlay(#[case] command: &str) -> TestResult {
         .stderr(contains("not an overlay"));
     Ok(())
 }
+
+/// The expected overlay is reported as not applied; what stands in the way of applying it
+/// can belong to an overlay it uses.
+#[rstest]
+#[case::nothing_in_the_way(false)]
+#[case::conflict_in_a_dependency(true)]
+fn doctor_reports_a_conflict_below_an_overlay_that_is_not_applied_yet(
+    #[case] conflict: bool,
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    let home = temp.path().join("home");
+    fs::create_dir_all(repository.join("h"))?;
+    fs::create_dir_all(repository.join("x"))?;
+    fs::create_dir(&home)?;
+    fs::write(repository.join("over.toml"), "host_overlay = 'h'\n")?;
+    fs::write(
+        repository.join("h/over.toml"),
+        "target = '~'\nuses = ['x']\n",
+    )?;
+    fs::write(repository.join("x/over.toml"), "target = '~'\n")?;
+    fs::write(repository.join("x/file"), "content")?;
+    git2::Repository::init(&repository)?;
+    if conflict {
+        fs::write(home.join("file"), "foreign")?;
+    }
+
+    let assert = Command::cargo_bin("over")?
+        .current_dir(temp.path())
+        .arg("--home")
+        .arg(&repository)
+        .args(["doctor", "--target"])
+        .arg(&home)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .assert()
+        .failure()
+        .stdout(contains("h:"));
+    let output = String::from_utf8(assert.get_output().stdout.clone())?;
+    assert_eq!(output.contains("x:"), conflict, "{output}");
+    Ok(())
+}

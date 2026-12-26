@@ -119,8 +119,11 @@ inspects an overlay when:
 - it is on the list and one target it deployed still exists,
 - it is expected to be applied (the table above),
 - it is not on the list but shows a sign of a deployment: a virtual checkout record,
-  an existing target that is not a plain directory, or a malformed exclude block, or
-- an applied overlay uses it.
+  an existing target that is not a plain directory, or a malformed exclude block,
+- an applied overlay uses it, or
+- an overlay that is expected to be applied uses it. Its errors and conflicts are
+  reported, and its missing files are not, because they are part of the expected
+  overlay not being applied.
 
 Other overlays are not inspected and are omitted as the table says. A missing,
 unreadable or outdated list therefore makes doctor slower but never changes what it

@@ -10,7 +10,7 @@
 //! user-owned git configuration or content (see ADR-024).
 //!
 //! Overlays that are not listed as applied, not expected to be applied and show no
-//! sign of a deployment are not inspected unless an applied overlay uses them
+//! sign of a deployment are not inspected unless an applied or expected overlay uses them
 //! (ADR-034); `--refresh` inspects all of them and rewrites that list.
 //!
 //! Each finding is reported on the overlay that owns it. An overlay that uses a
@@ -301,13 +301,19 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
             inspect_candidate(repo, opts, overlay, &report.config, &mut cache),
         ));
     }
-    let needed: BTreeSet<_> = candidates
-        .iter()
-        .filter(|(_, candidate)| candidate.deployed)
-        .flat_map(|(_, candidate)| candidate.dependencies.iter().cloned())
-        .collect();
+    let dependencies_of = |wanted: &dyn Fn(&Candidate) -> bool| -> BTreeSet<String> {
+        candidates
+            .iter()
+            .filter(|(_, candidate)| wanted(candidate))
+            .flat_map(|(_, candidate)| candidate.dependencies.iter().cloned())
+            .collect()
+    };
+    let needed = dependencies_of(&|candidate| candidate.deployed);
+    // What an expected overlay uses is not required while that overlay is not applied, but
+    // a conflict or an error in it would still stop the apply.
+    let awaited = dependencies_of(&|candidate| expected.contains(&candidate.name));
     for (index, overlay) in deferred {
-        if needed.contains(&overlay.name) {
+        if needed.contains(&overlay.name) || awaited.contains(&overlay.name) {
             candidates.push((
                 index,
                 inspect_candidate(repo, opts, overlay, &report.config, &mut cache),
@@ -343,7 +349,9 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
     for candidate in candidates {
         let required = candidate.deployed || needed.contains(&candidate.name);
         let missing = !required && expected.contains(&candidate.name);
-        if !required && !missing {
+        // Only used by an expected overlay: its missing files are part of that one's error.
+        let waiting = !required && !missing && awaited.contains(&candidate.name);
+        if !required && !missing && !waiting {
             continue;
         }
         let mut errors = candidate.static_errors;
@@ -351,7 +359,7 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
         for (key, severity) in candidate.issues {
             // An overlay that should be applied is reported once as such; its
             // per-file missing warnings would only repeat that. Conflicts stay.
-            if missing && severity == Severity::Warning {
+            if (missing || waiting) && severity == Severity::Warning {
                 continue;
             }
             match severity {
@@ -365,6 +373,9 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
             report
                 .runtime_issues
                 .insert(format!("not-applied:{}", candidate.name), Severity::Error);
+        }
+        if waiting && errors == 0 && warnings == 0 {
+            continue;
         }
         report.overlay_health.push(OverlayHealth {
             name: candidate.name,
