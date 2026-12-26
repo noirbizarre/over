@@ -63,3 +63,8 @@ within each file. Overlay-wide findings appear before the file sections.
 This presentation grouping does not change canonical diagnostic ordering,
 including the flat list exposed by `over lint --json`.
 The summary and exit status still count original errors and dependency warnings.
+
+## Amendment (2026-12-26): descriptor schemas are generated
+
+`src/overlays/json_schema.rs` now generates JSON schemas from the descriptor
+models, and tests compare its keys with the lists in `overlays::schema`.

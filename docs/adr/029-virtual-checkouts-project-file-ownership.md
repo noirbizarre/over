@@ -60,3 +60,9 @@ source working trees and keys, not already deployed plaintext destinations.
 - Legacy exclusive deployments retain their behavior and require explicit teardown
   to adopt projections. A lint-only overlap exception or symlink workaround would
   conceal the state/discovery hazards instead of resolving them.
+
+## Amendment (2026-12-26): applying over symlink deployments
+
+On Unix, applying a checkout over existing file symlinks settles each conflict,
+and `--force` overwrites them. Explicit teardown is still required on other
+platforms.

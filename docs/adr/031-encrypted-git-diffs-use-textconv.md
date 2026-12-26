@@ -85,3 +85,8 @@ The external protocol does not forward all parent rendering flags; the helper
 uses uncolored unified output, and callers use `--no-relative` for stable paths.
 Raw bypass requires `--no-ext-diff --no-textconv`. See the
 [helper contract](../commands/crypt-filters.md#native-secret-diffs).
+
+## Amendment (2026-12-26): the helper command is not an absolute path
+
+Setup records the command `over`, resolved through `PATH`, because an absolute
+path goes stale when the installation moves.

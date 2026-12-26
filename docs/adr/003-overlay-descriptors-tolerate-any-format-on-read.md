@@ -29,3 +29,9 @@ conflict — which is exactly the footgun `over lint`'s
 `check_multiple_descriptors` check exists to catch, because the read path
 itself does not. The `format` preference is also easy to misread as
 governing what gets loaded; it only governs what gets written.
+
+## Amendment (2026-12-26): only one descriptor file is read
+
+When several descriptor extensions coexist in one directory, their settings are
+not merged: one file is read and the others are ignored. `over lint` warns about
+it. This replaces the statement above that `config` merges them.

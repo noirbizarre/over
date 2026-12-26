@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for #245.
+Accepted for #245. Native-entry format amended by ADR-031.
 
 ## Context
 
@@ -102,3 +102,9 @@ The published library lacks native software-PQ identities; a narrow standard Age
 CLI adapter handles only those envelopes. This is a library-capability exception,
 not a second payload format or a proprietary hardware protocol. Device support
 and lifecycle caveats are documented in the [encryption guide](../usage/crypt.md).
+
+## Amendment (2026-12-26): native entries authenticate their name
+
+[ADR-031](031-encrypted-git-diffs-use-textconv.md#amendment-filename-bound-binary-native-entries-334)
+adds payload domain `02` for native entries, which authenticates the exact secret
+name. "Paths are not associated data" no longer applies to those entries.

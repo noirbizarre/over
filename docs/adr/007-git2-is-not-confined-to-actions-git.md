@@ -36,3 +36,7 @@ upgrading the git backend would touch `cli/git/*` and `cli/new.rs` in
 addition to `actions/git`. There is also duplicated worktree/config-reading
 logic between `actions::git` and `cli/git/mount.rs`'s own
 `read_worktree_config`, which can drift if one changes without the other.
+
+## Amendment (2026-12-26): the worktree configuration reader moved
+
+`read_worktree_config` now lives in `src/mount.rs`, outside the CLI layer.

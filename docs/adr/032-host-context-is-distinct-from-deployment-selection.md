@@ -3,6 +3,7 @@
 ## Status
 
 Accepted. Supersedes ADR-019's configuration naming and command selection policy.
+Status scope amended by ADR-034.
 
 ## Context
 
@@ -46,3 +47,8 @@ Scripts relying on implicit mutation targets must opt in, name an overlay, run i
 active context, or use explicit sync `--all`. Sync validates intent before source pulls and loads
 fresh descriptors afterward, rejecting changed inferred identity. A deliberate
 interactive choice is retained and reloaded without prompting again after a pull.
+
+## Amendment (2026-12-26): status without a context
+
+[ADR-034](034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md)
+limits `status` without an active or host context to applied overlays.
