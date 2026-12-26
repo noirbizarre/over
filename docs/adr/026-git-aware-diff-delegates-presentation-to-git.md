@@ -47,5 +47,5 @@ recorded associations without creating XDG state or adopting deployments.
   inputs live until the selected Git command exits.
 - Headers and path diagnostics use stderr; Git patches use stdout.
 - Partial-block diagnostics keep `ContentDiff`/`similar`; declared Git entries
-  retain ADR-021's provisioning boundary. The legacy reconciliation report
-  remains available to library consumers, but no longer drives `over diff`.
+  retain ADR-021's provisioning boundary. The earlier reconciliation report
+  has been removed: no command used it.

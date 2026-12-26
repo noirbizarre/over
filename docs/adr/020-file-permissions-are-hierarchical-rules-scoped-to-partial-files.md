@@ -24,7 +24,7 @@ symlink-first architecture:
   visible through the link. Managing it would mean `over` chmod'ing its own
   tracked source file as a side effect of `apply`/`status`/`diff`, which are
   otherwise all read-only-until-`execute` (`Plan::build`, `status::Report`,
-  `diff::Report` never mutate anything) — a much bigger, more surprising
+  `diff::git::Report` never mutate anything) — a much bigger, more surprising
   commitment than this issue asks for.
 - Git only tracks a single executable bit (`100644` vs `100755`), not
   arbitrary mode bits — a `0600` SSH key or credential file committed to an

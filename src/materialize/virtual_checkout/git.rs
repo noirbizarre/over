@@ -80,17 +80,6 @@ pub(crate) fn discover_source(source: &Path) -> Result<(Repository, PathBuf)> {
     Ok((repo, managed_path))
 }
 
-/// Filter both historical and current source trees through identical ownership
-/// boundaries, so a sibling mapping cannot appear as drift in this checkout.
-pub(crate) fn scoped_subtree<'repo>(
-    repo: &'repo Repository,
-    tree: &Tree<'repo>,
-    managed_path: &Path,
-    scope: &CheckoutScope,
-) -> Result<Tree<'repo>> {
-    build_content_tree(repo, &scoped_entries(repo, tree, managed_path, scope)?)
-}
-
 /// Raw index paths with their modes.
 pub(crate) type IndexEntries = Vec<(Vec<u8>, u32)>;
 
@@ -1280,6 +1269,7 @@ pub(crate) fn filemode_from_raw(raw: i32) -> Option<git2::FileMode> {
 /// Just the blob `Oid`s from [`tracked_entries`] — what
 /// [`diff_target_against_tree`]/`status::virtual_checkout` need for
 /// content comparison, which never cares about filemode.
+#[cfg(test)]
 pub(crate) fn tracked_blobs(tree: &Tree) -> Result<BTreeMap<PathBuf, Oid>> {
     Ok(tracked_entries(tree)?
         .into_iter()

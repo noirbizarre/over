@@ -643,9 +643,7 @@ impl Report {
 /// same inode), and `Directory` has no such concept, so both stay
 /// `Applied`.
 ///
-/// `pub(crate)`: `crate::diff` reuses this exact check for the same
-/// `Noop` case instead of re-deriving it (#109).
-pub(crate) fn classify_noop(intent: &MaterializationIntent) -> Status {
+fn classify_noop(intent: &MaterializationIntent) -> Status {
     match intent {
         MaterializationIntent::SymlinkFile { source, link_type }
         | MaterializationIntent::SymlinkDirectory { source, link_type }
@@ -863,8 +861,6 @@ mod tests {
                 .iter()
                 .all(|issue| !issue.repository.starts_with(td.path().join("foreign")))
         );
-        let error = crate::diff::Report::build(&desired).unwrap_err();
-        assert!(error.to_string().contains("scaffold"));
     }
 
     #[tokio::test]

@@ -472,9 +472,10 @@ mod tests {
         ));
         let desired = crate::desired::DesiredTree::from_entries(vec![e]);
         assert!(
-            !crate::diff::Report::build(&desired)
+            crate::diff::git::Report::build(&desired, &[])
                 .unwrap()
-                .needs_attention()
+                .diagnostics
+                .is_empty()
         );
         action.execute(ctx.clone()).await.unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), applied);

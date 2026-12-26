@@ -9,7 +9,7 @@ pub mod cli;
 pub mod commit;
 pub mod crypt;
 pub mod desired;
-pub mod diff;
+pub(crate) mod diff;
 pub mod doctor;
 mod document_edit;
 pub mod editor;
