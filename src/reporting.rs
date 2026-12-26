@@ -260,7 +260,20 @@ pub(crate) fn overlays(
             return Ok((vec![Ok(overlay)], false));
         }
     }
-    Ok((repo.inspect_overlays().map_err(sanitize)?, true))
+    let mut overlays = repo.inspect_overlays().map_err(sanitize)?;
+    // Discovery lists only the innermost directories, so a parent directory or the repository
+    // root that was applied by name has to be added back, or it would never be reported.
+    for name in crate::applied::listed(repo, root) {
+        if overlays
+            .iter()
+            .flatten()
+            .all(|overlay| overlay.name != name)
+            && let Ok(overlay) = repo.get(&name)
+        {
+            overlays.push(Ok(overlay));
+        }
+    }
+    Ok((overlays, true))
 }
 
 pub(crate) fn operands(

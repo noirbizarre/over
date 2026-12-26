@@ -4487,3 +4487,38 @@ fn diff_reports_the_ownership_drift_that_status_reports(#[case] mode: &str) -> T
         .stderr(contains(format!("group={other}")).and(contains(format!("group={group}"))));
     Ok(())
 }
+
+/// Discovery lists only innermost directories; applying a parent by name is still valid.
+#[rstest]
+#[case::parent("a")]
+#[case::repository_root(".")]
+fn status_without_operands_reports_an_applied_overlay_that_discovery_omits(
+    #[case] name: &str,
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    let home = temp.path().join("home");
+    fs::create_dir_all(repository.join("a/b"))?;
+    fs::create_dir(&home)?;
+    fs::write(repository.join("a/over.toml"), "target = '~'")?;
+    fs::write(repository.join("a/file"), "content")?;
+    fs::write(repository.join("a/b/over.toml"), "target = '~/other'")?;
+    let over = |args: &[&str]| {
+        let mut over = Command::cargo_bin("over").unwrap();
+        over.current_dir(temp.path())
+            .arg("--home")
+            .arg(&repository)
+            .args(args)
+            .arg("--target")
+            .arg(&home)
+            .env("XDG_STATE_HOME", temp.path().join("state"));
+        over
+    };
+    over(&["apply", name]).assert().success();
+
+    over(&["status"])
+        .assert()
+        .success()
+        .stdout(contains(format!("─→ {name}\n")));
+    Ok(())
+}
