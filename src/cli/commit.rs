@@ -402,6 +402,7 @@ fn resolve_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use clap::Parser;
@@ -552,26 +553,6 @@ mod tests {
         assert_eq!(fs::read(target.join("config")).unwrap(), target_before);
     }
 
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime — `execute` runs the real
-    /// `over commit` command end to end, which persists
-    /// `VirtualCheckoutState` via the real, non-injectable
-    /// `XdgDirs::new()`, so every test here must isolate this or it
-    /// silently pollutes the real
-    /// `$XDG_STATE_HOME/over/virtual_checkout.toml`.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
-
     fn params(name: Option<&str>, root: PathBuf, message: Option<&str>) -> Params {
         // The command takes its target root from the home directory, so the test home is the root.
         // Safety: nextest runs each test in its own process, as `isolate_xdg_state` relies on.
@@ -586,25 +567,10 @@ mod tests {
         }
     }
 
-    fn init_committed_repo(path: &std::path::Path) {
-        let repo = git2::Repository::init(path).unwrap();
+    fn init_committed_repo(path: &std::path::Path) -> git2::Repository {
+        let repo = crate::test_support::init_committed_repo(path);
         crate::materialize::virtual_checkout::host::testing::integrate_on_commit(path);
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        {
-            let tree = repo.find_tree(tree_id).unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-                .unwrap();
-        }
+        repo
     }
 
     #[tokio::test]

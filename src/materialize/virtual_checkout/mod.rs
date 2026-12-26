@@ -308,49 +308,16 @@ pub(crate) fn now() -> i64 {
 mod tests {
     use super::*;
     use crate::exec::Context;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use git2::Signature;
     use std::fs;
     use std::path::PathBuf;
 
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime — `classify`/`materialize`
-    /// read/write `VirtualCheckoutState` via the real, non-injectable
-    /// `XdgDirs::new()` (the `Materializer` trait's fixed signature leaves
-    /// no room to inject a `StateFile` here), so any test reaching that
-    /// code path must isolate this or it silently pollutes the real
-    /// `$XDG_STATE_HOME/over/virtual_checkout.toml`.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
-
     fn init_committed_repo(path: &Path) {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        crate::test_support::init_committed_repo(path);
     }
 
     fn entry(target: PathBuf, source: PathBuf) -> DesiredEntry {

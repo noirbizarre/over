@@ -1977,29 +1977,14 @@ pub(crate) fn on_disk_filemode(_path: &Path) -> Result<git2::FileMode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::commit_all;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use git2::Signature;
 
-    fn init_committed_repo(path: &Path) -> Repository {
-        let repo = Repository::init(path).unwrap();
+    fn init_committed_repo(path: &std::path::Path) -> git2::Repository {
+        let repo = crate::test_support::init_committed_repo(path);
         crate::materialize::virtual_checkout::host::testing::integrate_on_commit(path);
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        {
-            let tree = repo.find_tree(tree_id).unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-                .unwrap();
-        }
         repo
     }
 
@@ -2686,20 +2671,6 @@ mod tests {
 
         let tree = base_tree(&repo, Some(&head_oid.to_string())).unwrap();
         assert_eq!(tree.id(), repo.head().unwrap().peel_to_tree().unwrap().id());
-    }
-
-    fn commit_all(repo: &Repository, message: &str) {
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        let parent = repo.head().unwrap().peel_to_commit().unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&parent])
-            .unwrap();
     }
 
     #[test]

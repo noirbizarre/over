@@ -706,6 +706,7 @@ mod tests {
     use super::*;
     use crate::exec::Context;
     use crate::overlays::Repository;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use rstest::rstest;
@@ -740,24 +741,6 @@ mod tests {
         let td = TempDir::new().unwrap();
         let repo = Repository::new(td.path().to_path_buf());
         (td, repo)
-    }
-
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime — needed only by the one
-    /// test here that persists a `VirtualCheckoutState` record via the
-    /// real, non-injectable `XdgDirs::new()`, so it never pollutes the
-    /// real `$XDG_STATE_HOME/over/virtual_checkout.toml`.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
     }
 
     #[rstest]

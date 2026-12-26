@@ -625,9 +625,9 @@ mod tests {
     use super::*;
     use crate::actions::symlink::LinkType;
     use crate::exec::Context;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use git2::Signature;
     use std::path::PathBuf;
 
     #[test]
@@ -669,48 +669,13 @@ mod tests {
         }
     }
 
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime — the virtual-checkout
-    /// migration tests below read/write `VirtualCheckoutState` via the
-    /// real, non-injectable `XdgDirs::new()` (`classify`/`materialize` are
-    /// fixed `Materializer` trait methods, leaving no room to inject a
-    /// `StateFile`), so every test reaching that code path must isolate
-    /// this or it silently pollutes the real
-    /// `$XDG_STATE_HOME/over/virtual_checkout.toml`.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
-
     /// `git2::Repository::init` + one commit, mirroring
     /// `materialize::checkout::tests::init_committed_repo` — a clean
     /// checkout by default (no upstream configured, so `ahead_behind`
     /// reports `None` -> `Status::Applied`).
     fn init_committed_repo(path: &std::path::Path) {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        crate::test_support::init_committed_repo(path);
     }
 
     #[test]

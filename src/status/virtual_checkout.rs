@@ -502,64 +502,12 @@ mod tests {
     use super::*;
     use crate::desired::MaterializationIntent;
     use crate::materialize::virtual_checkout::state::VirtualCheckoutRecord;
+    use crate::test_support::commit_all;
+    use crate::test_support::init_committed_repo;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use git2::Signature;
     use std::fs;
-
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime — `inspect` reads (and
-    /// `materialize_and_record` below writes) `VirtualCheckoutState` via
-    /// the real, non-injectable `XdgDirs::new()`, so every test here must
-    /// isolate this or it silently pollutes the real
-    /// `$XDG_STATE_HOME/over/virtual_checkout.toml`.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
-
-    fn init_committed_repo(path: &std::path::Path) -> git2::Repository {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        {
-            let tree = repo.find_tree(tree_id).unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-                .unwrap();
-        }
-        repo
-    }
-
-    fn commit_all(repo: &git2::Repository, message: &str) {
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        let parent = repo.head().unwrap().peel_to_commit().unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&parent])
-            .unwrap();
-    }
 
     fn entry(target: PathBuf, source: PathBuf) -> DesiredEntry {
         DesiredEntry {

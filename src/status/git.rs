@@ -470,25 +470,12 @@ mod tests {
     /// Init a repo with a committer identity and one commit, so `head()`
     /// resolves and `graph_ahead_behind` has something to compare.
     fn init_committed_repo(path: &std::path::Path) -> Repository {
-        let repo = Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        cfg.set_str("over.overlay", "ov").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        let repo = crate::test_support::init_committed_repo(path);
+        repo.config()
+            .unwrap()
+            .set_str("over.overlay", "ov")
             .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        {
-            let tree = repo.find_tree(tree_id).unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-                .unwrap();
-        }
         repo
     }
 

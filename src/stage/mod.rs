@@ -764,6 +764,7 @@ fn checkout_entries(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::isolate_xdg_state;
     use std::fs;
 
     use assert_fs::TempDir;
@@ -771,19 +772,6 @@ mod tests {
 
     use crate::exec::Context;
     use crate::overlays::Repository;
-
-    /// Unapplied checkouts must be tested against an empty state directory.
-    ///
-    /// # Safety
-    /// `cargo nextest` runs each test in its own process, so changing the
-    /// environment cannot race another thread.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
 
     /// A checkout overlay that was never applied, plus a file in its target.
     fn unapplied() -> (TempDir, Repository, std::path::PathBuf) {

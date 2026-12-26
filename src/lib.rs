@@ -31,6 +31,8 @@ pub mod stage;
 pub mod status;
 pub mod sync;
 pub mod target_fs;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod ui;
 pub mod unapply;
 pub mod xdg;

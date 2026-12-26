@@ -1156,27 +1156,12 @@ async fn reconcile_virtual_checkout_with(
 mod tests {
     use super::*;
     use crate::actions::git::config::GitRepoConfig;
+    use crate::test_support::commit_all;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use git2::{Repository, Signature};
     use std::fs;
-
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime. Virtual-checkout reconciliation
-    /// reads/writes associations via `XdgDirs::new()`; isolation prevents
-    /// throwaway records from polluting the user's real state directory.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; `cargo nextest` runs each test in
-    /// its own process, matching `xdg::tests`' own `set_env` justification.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
-    }
 
     fn git_config(worktree: bool) -> GitRepoConfig {
         GitRepoConfig {
@@ -1208,24 +1193,11 @@ mod tests {
         }
     }
 
-    fn init_committed_repo(path: &std::path::Path) {
-        let repo = Repository::init(path).unwrap();
+    fn init_committed_repo(path: &std::path::Path) -> git2::Repository {
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        let repo = crate::test_support::init_committed_repo(path);
         crate::materialize::virtual_checkout::host::testing::integrate_on_commit(path);
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
+        repo
     }
 
     fn checkout_snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
@@ -1560,7 +1532,7 @@ mod tests {
             fs::Permissions::from_mode(0o644),
         )
         .unwrap();
-        let repo = init_committed_repo_ret(source.path());
+        let repo = init_committed_repo(source.path());
         let target = TempDir::new().unwrap();
         materialize_virtual_checkout(source.path(), target.path()).await;
         source.child("a.txt").write_str(source_content).unwrap();
@@ -1618,7 +1590,7 @@ mod tests {
     ) {
         let xdg = isolate_xdg_state();
         let source = TempDir::new().unwrap();
-        let repo = init_committed_repo_ret(source.path());
+        let repo = init_committed_repo(source.path());
         let old = if directory_to_file {
             "shape/nested/leaf"
         } else {
@@ -1735,7 +1707,7 @@ mod tests {
     /// A checkout whose `a.txt` was edited in the target and, differently, committed in
     /// the source. The returned directories and state keep the fixture alive.
     struct Diverged {
-        _xdg: TempDir,
+        _xdg: tempfile::TempDir,
         source: TempDir,
         target: TempDir,
         entry: DesiredEntry,
@@ -1746,7 +1718,7 @@ mod tests {
         let source = TempDir::new().unwrap();
         fs::write(source.path().join("a.txt"), base).unwrap();
         fs::write(source.path().join("b.txt"), "untouched").unwrap();
-        let repo = init_committed_repo_ret(source.path());
+        let repo = init_committed_repo(source.path());
         let target = TempDir::new().unwrap();
         materialize_virtual_checkout(source.path(), target.path()).await;
         fs::write(target.path().join("a.txt"), local).unwrap();
@@ -1966,7 +1938,7 @@ mod tests {
         let _xdg = isolate_xdg_state();
         let source_td = TempDir::new().unwrap();
         source_td.child("a.txt").write_str("a").unwrap();
-        let source_repo = init_committed_repo_ret(source_td.path());
+        let source_repo = init_committed_repo(source_td.path());
         let target_td = TempDir::new().unwrap();
         materialize_virtual_checkout(source_td.path(), target_td.path()).await;
 
@@ -1997,7 +1969,7 @@ mod tests {
         let _xdg = isolate_xdg_state();
         let source_td = TempDir::new().unwrap();
         source_td.child("a.txt").write_str("a").unwrap();
-        let source_repo = init_committed_repo_ret(source_td.path());
+        let source_repo = init_committed_repo(source_td.path());
         let target_td = TempDir::new().unwrap();
         materialize_virtual_checkout(source_td.path(), target_td.path()).await;
 
@@ -2098,7 +2070,7 @@ mod tests {
         let _xdg = isolate_xdg_state();
         let source_td = TempDir::new().unwrap();
         source_td.child("a.txt").write_str("a").unwrap();
-        let source_repo = init_committed_repo_ret(source_td.path());
+        let source_repo = init_committed_repo(source_td.path());
         let target_td = TempDir::new().unwrap();
         materialize_virtual_checkout(source_td.path(), target_td.path()).await;
 
@@ -2199,7 +2171,7 @@ mod tests {
         let _xdg = isolate_xdg_state();
         let source_td = TempDir::new().unwrap();
         source_td.child("a.txt").write_str("a").unwrap();
-        let source_repo = init_committed_repo_ret(source_td.path());
+        let source_repo = init_committed_repo(source_td.path());
         let target_td = TempDir::new().unwrap();
         materialize_virtual_checkout(source_td.path(), target_td.path()).await;
 
@@ -2268,7 +2240,7 @@ mod tests {
         let source_td = TempDir::new().unwrap();
         source_td.child("a.txt").write_str("a").unwrap();
         source_td.child("b.txt").write_str("b").unwrap();
-        let source_repo = init_committed_repo_ret(source_td.path());
+        let source_repo = init_committed_repo(source_td.path());
         let target_td = TempDir::new().unwrap();
         materialize_virtual_checkout(source_td.path(), target_td.path()).await;
 
@@ -2304,7 +2276,7 @@ mod tests {
         let source = TempDir::new().unwrap();
         source.child("a.txt").write_str("a").unwrap();
         source.child("b.txt").write_str("b").unwrap();
-        let repo = init_committed_repo_ret(source.path());
+        let repo = init_committed_repo(source.path());
         let target = TempDir::new().unwrap();
         materialize_virtual_checkout(source.path(), target.path()).await;
         source.child("b.txt").write_str("incoming").unwrap();
@@ -2374,7 +2346,7 @@ mod tests {
         let _xdg = isolate_xdg_state();
         let source_td = TempDir::new().unwrap();
         source_td.child("a.txt").write_str("a").unwrap();
-        let source_repo = init_committed_repo_ret(source_td.path());
+        let source_repo = init_committed_repo(source_td.path());
         let target_td = TempDir::new().unwrap();
         // Materialized on disk, but never recorded in the XDG state file —
         // a corrupted/lost-state scenario `fast_forward_virtual_checkout`
@@ -2391,24 +2363,5 @@ mod tests {
         );
         let result = reconcile_virtual_checkout(&entry, false).await;
         assert!(result.is_err());
-    }
-
-    fn init_committed_repo_ret(path: &std::path::Path) -> Repository {
-        init_committed_repo(path);
-        Repository::open(path).unwrap()
-    }
-
-    fn commit_all(repo: &Repository, message: &str) {
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        let parent = repo.head().unwrap().peel_to_commit().unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&parent])
-            .unwrap();
     }
 }

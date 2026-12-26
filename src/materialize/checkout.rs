@@ -200,7 +200,6 @@ mod tests {
     use crate::actions::git::config::GitRepoConfig;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use git2::Signature;
     use std::fs;
     use std::path::PathBuf;
 
@@ -235,22 +234,8 @@ mod tests {
     }
 
     fn init_committed_repo(path: &std::path::Path) {
-        let repo = git2::Repository::init(path).unwrap();
-        let mut cfg = repo.config().unwrap();
-        cfg.set_str("user.name", "Test").unwrap();
-        cfg.set_str("user.email", "test@test.com").unwrap();
-        drop(cfg);
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        fs::write(path.join("README.md"), "# Test").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-            .unwrap();
+        std::fs::write(path.join("README.md"), "# Test").unwrap();
+        crate::test_support::init_committed_repo(path);
     }
 
     #[test]

@@ -69,26 +69,6 @@ fn write(root: &Path, path: &str, content: &str) {
     fs::write(path, content).unwrap();
 }
 
-fn commit_all(repo: &git2::Repository) {
-    let mut index = repo.index().unwrap();
-    index
-        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
-    repo.commit(
-        Some("HEAD"),
-        &signature,
-        &signature,
-        "fixture",
-        &tree,
-        &parent.iter().collect::<Vec<_>>(),
-    )
-    .unwrap();
-}
-
 #[test]
 fn root_and_nested_ignores_filter_before_parsing_without_leaking_to_siblings() {
     let fixture = Fixture::new("");
@@ -193,7 +173,7 @@ fn independently_versioned_overlays_never_deploy_git_administration(#[case] conf
     let fixture = Fixture::new(config);
     write(&fixture.source, "ov/file", "managed content\n");
     let repo = git2::Repository::init(fixture.source.join("ov")).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     // Git administration is not configuration input, even when it contains
     // apparent Over declarations or broken ignore syntax.
     write(&fixture.source, "ov/.git/.overignore", "[\n");
@@ -336,7 +316,7 @@ fn checkout_workflows_preserve_newly_ignored_files_and_staged_changes(
         .unwrap()
         .set_str("user.email", "test@example.com")
         .unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     fixture.apply("ov");
     let target = fixture.home.join("target").join(destination);
     write(&target, "secret", "dirty ignored target");
@@ -435,7 +415,7 @@ fn checkout_initial_projection_never_materializes_ignored_tracked_files_or_metad
     write(&fixture.source, "ov/deep/keep.pem", "selected");
     write(&fixture.source, "ov/deep/drop.pem", "secret");
     let repo = git2::Repository::init(&fixture.source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     fixture.apply("ov");
     let target = fixture.home.join("target");
     assert_eq!(
@@ -452,7 +432,7 @@ fn changing_to_an_atomic_symlink_cannot_discard_ignored_target_only_content() {
     let fixture = Fixture::new("[[rules]]\npath = 'app'\nmode = 'checkout'\n");
     write(&fixture.source, "ov/app/file", "selected");
     let repo = git2::Repository::init(&fixture.source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     fixture.apply("ov");
     write(&fixture.home, "target/app/secret.pem", "preserve");
     write(&fixture.source, ".overignore", "*.pem\n");
@@ -481,7 +461,7 @@ fn migrating_a_legacy_symlink_directory_to_checkout_preserves_newly_ignored_link
     write(&fixture.source, "ov/app/file", "selected");
     write(&fixture.source, "ov/app/secret.pem", "preserve");
     let repo = git2::Repository::init(&fixture.source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     fixture.apply("ov");
     write(&fixture.source, ".overignore", "*.pem\n");
     write(
@@ -528,7 +508,7 @@ fn removing_an_ignore_rule_reports_preserved_content_without_weakening_sync_safe
     write(&fixture.source, ".overignore", "secret\n");
     write(&fixture.source, "ov/secret", "source secret");
     let repo = git2::Repository::init(&fixture.source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     fixture.apply("ov");
     write(&fixture.home, "target/secret", "preserved target content");
     write(&fixture.source, ".overignore", "");
@@ -603,7 +583,7 @@ fn a_mapped_start_cannot_bypass_an_ignored_parent_directory(#[case] materializat
     write(&fixture.source, "ov/parent/app/.overignore", "!file\n");
     write(&fixture.source, "ov/parent/app/file", "ignored");
     let repo = git2::Repository::init(&fixture.source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     fixture.apply("ov");
     assert!(!fixture.home.join("target/routed").exists());
     assert!(!fixture.home.join("target/parent").exists());
@@ -630,11 +610,11 @@ fn source_only_commits_to_ignored_paths_do_not_make_a_checkout_behind() {
     write(&fixture.source, "ov/file", "selected");
     write(&fixture.source, "ov/secret", "original");
     let repo = git2::Repository::init(&fixture.source).unwrap();
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     fixture.apply("ov");
     write(&fixture.source, ".overignore", "secret\n");
     write(&fixture.source, "ov/secret", "new source secret");
-    commit_all(&repo);
+    common::commit_all(&repo, "fixture");
     fixture
         .command("status")
         .args(["ov", "--verbose", "--target"])
@@ -690,7 +670,7 @@ fn newly_ignored_files_at_the_host_repository_root_lose_their_exclusions(
     write(&fixture.source, ".overignore", ".git/\n");
     write(&fixture.source, "ov/secret", "preserve");
     let source = git2::Repository::init(&fixture.source).unwrap();
-    commit_all(&source);
+    common::commit_all(&source, "fixture");
     let target = fixture.home.join("target");
     fs::create_dir_all(&target).unwrap();
     let host = git2::Repository::init(&target).unwrap();
@@ -722,7 +702,7 @@ fn git_add_excludes_newly_staged_checkout_files_from_the_host_repository(
         write(&fixture.source, ".overignore", "*.pem\n");
     }
     let source = git2::Repository::init(&fixture.source).unwrap();
-    commit_all(&source);
+    common::commit_all(&source, "fixture");
     let target = fixture.home.join("target");
     fs::create_dir_all(&target).unwrap();
     let host = git2::Repository::init(&target).unwrap();

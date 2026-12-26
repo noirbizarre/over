@@ -710,6 +710,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::commit_all;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use clap::Parser;
@@ -751,26 +752,6 @@ mod tests {
         assert_eq!(args.overlay.as_deref(), Some("dotfiles"));
         assert_eq!(args.name.as_deref(), Some("main..HEAD"));
         assert_eq!(args.limit, 3);
-    }
-
-    fn commit_all(repo: &GitRepository, message: &str) {
-        let sig = Signature::now("Test", "test@test.com").unwrap();
-        let mut index = repo.index().unwrap();
-        index
-            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
-            .unwrap();
-        index.write().unwrap();
-        let tree_id = index.write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-        let parents: Vec<_> = repo
-            .head()
-            .ok()
-            .and_then(|h| h.peel_to_commit().ok())
-            .into_iter()
-            .collect();
-        let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
-        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)
-            .unwrap();
     }
 
     fn init_repo(path: &std::path::Path) -> GitRepository {

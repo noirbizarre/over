@@ -253,6 +253,7 @@ fn print_summary(report: &Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::isolate_xdg_state;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use clap::Parser;
@@ -328,24 +329,6 @@ mod tests {
             rebase_base: None,
             refresh: false,
         }
-    }
-
-    /// Points `$XDG_STATE_HOME` at a fresh, writable temp dir for the
-    /// duration of the returned guard's lifetime, so these in-process unit
-    /// tests never depend on (or write to) the real environment's XDG
-    /// state — mirrors `xdg::tests`' own `set_env` justification: safe
-    /// because `cargo nextest` runs each test in its own process.
-    ///
-    /// # Safety
-    /// `env::set_var` is only unsound when other threads read/write the
-    /// process environment concurrently; each `nextest` test owns its own
-    /// process.
-    fn isolate_xdg_state() -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        unsafe {
-            std::env::set_var("XDG_STATE_HOME", tmp.path());
-        }
-        tmp
     }
 
     #[tokio::test]
