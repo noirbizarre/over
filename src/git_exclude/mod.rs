@@ -12,16 +12,14 @@
 //!
 //! Reconciliation recomputes each worktree's block from the live `DesiredTree`.
 //! Legacy shared blocks remain intact because their ownership is unknown.
-//! [`unreconcile`] removes only the current worktree's contribution.
+//! [`unreconcile_desired`] removes only the current worktree's contribution.
 //! Unapply retains that protection when decrypted destinations remain, so
 //! retained plaintext does not become visible to host Git discovery.
-//! [`diagnose`] (#148) covers `over status`'s
-//! read-only counterpart: it shares [`compute_expectation`] with the write
-//! path so the two can never drift apart, but never opens the exclude file
-//! for writing.
+//! [`diagnose_protection`] is `over status`'s read-only counterpart: it shares
+//! the write path's expectations so the two cannot drift apart, but never opens
+//! the exclude file for writing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -34,11 +32,9 @@ use crate::actions::partial::{self, BlockState};
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent, Provenance};
 use crate::materialize::virtual_checkout::{git, state};
 use crate::ui;
-use crate::ui::{emojis, style};
 
-/// One managed target discovered from a [`DesiredTree`] (or supplied
-/// directly, e.g. by `over git add`), paired with the name of the overlay
-/// that manages it — used to key its own, independent exclude block.
+/// One managed target discovered from a [`DesiredTree`], paired with the name
+/// of the overlay that manages it — used to key its own, independent exclude block.
 #[derive(Debug, Clone)]
 pub struct ManagedTarget {
     /// Absolute path the entry should exist at (a symlink, or a whole
@@ -64,8 +60,8 @@ pub struct TrackedConflict {
     pub overlay: String,
 }
 
-/// Outcome of a [`reconcile`] pass, across however many (repository,
-/// overlay) groups `targets` landed in.
+/// Outcome of a [`reconcile_desired`] pass, across however many (repository,
+/// overlay) groups its targets landed in.
 #[derive(Debug, Clone, Default)]
 pub struct ExcludeReport {
     /// `.git/info/exclude` files that were created, updated, or shrunk.
@@ -75,114 +71,6 @@ pub struct ExcludeReport {
     /// Exclude files with a malformed block (stray begin/end marker) for
     /// the overlay's own marker — left untouched, never auto-repaired.
     pub malformed: Vec<PathBuf>,
-}
-
-/// The state of a single (repository, overlay) exclude block, compared
-/// against what [`reconcile`] would write there — `over status`'s exclude
-/// diagnostics (#148).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExcludeStatus {
-    /// Expected a non-empty block, but `.git/info/exclude` has none yet.
-    Missing,
-    /// The existing block already matches what `over` would write (or
-    /// nothing is expected and nothing is there) — nothing to do.
-    Ok,
-    /// A block exists, but nothing is expected there anymore (every
-    /// target that used to land in it is now tracked, or the group
-    /// otherwise resolved to an empty expected set) — stale, safe to drop
-    /// on the next `reconcile`, never auto-removed by `status` itself.
-    Orphaned,
-    /// A block exists but its content differs from what `over` would
-    /// write — manually edited, or drifted from a stale `reconcile` run.
-    Modified,
-    /// A begin marker without a matching end marker (or vice versa) for
-    /// this overlay's marker — left untouched, never auto-repaired.
-    Malformed,
-}
-
-/// One (repository, overlay) group's exclude-block diagnosis, plus any
-/// tracked-path conflicts found while computing it — reported
-/// independently of `status`, since a group can be otherwise `Ok` and
-/// still have paths it had to skip.
-#[derive(Debug, Clone)]
-pub struct ExcludeDiagnosis {
-    /// The repository's working directory.
-    pub repo_root: PathBuf,
-    pub overlay: String,
-    /// The `.git/info/exclude` path this diagnosis is about.
-    pub exclude_path: PathBuf,
-    pub status: ExcludeStatus,
-    pub tracked_conflicts: Vec<TrackedConflict>,
-}
-
-impl ExcludeDiagnosis {
-    /// Whether this diagnosis needs attention — used by `over status` to
-    /// decide what to show without `--verbose`, mirroring
-    /// `status::Status::needs_attention`.
-    pub fn needs_attention(&self) -> bool {
-        !matches!(self.status, ExcludeStatus::Ok) || !self.tracked_conflicts.is_empty()
-    }
-}
-
-impl fmt::Display for ExcludeDiagnosis {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let repo = style::repository(self.repo_root.display());
-        let overlay = style::overlay(&self.overlay);
-        match self.status {
-            ExcludeStatus::Ok => write!(
-                f,
-                "{} {} {} (overlay {})",
-                emojis::checkmark(),
-                style::white("exclude ok:"),
-                repo,
-                overlay,
-            )?,
-            ExcludeStatus::Missing => write!(
-                f,
-                "{} {} {} (overlay {})",
-                emojis::crossmark(),
-                style::white("exclude missing:"),
-                repo,
-                overlay,
-            )?,
-            ExcludeStatus::Modified => write!(
-                f,
-                "{} {} {} (overlay {})",
-                emojis::warning(),
-                style::yellow("exclude modified:"),
-                repo,
-                overlay,
-            )?,
-            ExcludeStatus::Orphaned => write!(
-                f,
-                "{} {} {} (overlay {})",
-                emojis::TRASH,
-                style::yellow("exclude orphaned:"),
-                repo,
-                overlay,
-            )?,
-            ExcludeStatus::Malformed => write!(
-                f,
-                "{} {} {} (overlay {})",
-                emojis::warning(),
-                style::yellow("exclude malformed:"),
-                repo,
-                overlay,
-            )?,
-        }
-
-        for conflict in &self.tracked_conflicts {
-            write!(
-                f,
-                "\n    {} {} {}",
-                emojis::LOCK,
-                style::yellow("tracked:"),
-                style::path(conflict.path.display()),
-            )?;
-        }
-
-        Ok(())
-    }
 }
 
 /// The name of the overlay that produced `provenance`.
@@ -318,20 +206,6 @@ fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Discover the git repository enclosing `target`, if any.
-///
-/// Starts from `target.parent()`, **never** `target` itself: for
-/// `Checkout`/`VirtualCheckout` entries `target` is a directory that may
-/// itself contain a nested `.git` (a declared repository) — discovering
-/// from `target` would find that nested repo instead of the *parent* one
-/// this module needs to exclude the whole checkout from.
-fn discover_enclosing_repo(target: &Path) -> Result<Option<Repository>> {
-    let Some(start) = target.parent() else {
-        return Ok(None);
-    };
-    discover_repo_at(start)
-}
-
 /// Excludes cannot protect an already tracked plaintext destination.
 pub(crate) fn ensure_sensitive_target_untracked_with(
     target: &Path,
@@ -355,6 +229,13 @@ pub(crate) fn ensure_sensitive_target_untracked_with(
     Ok(())
 }
 
+/// Discover the git repository enclosing `target`, if any.
+///
+/// Starts from `target.parent()`, **never** `target` itself: for
+/// `Checkout`/`VirtualCheckout` entries `target` is a directory that may
+/// itself contain a nested `.git` (a declared repository) — discovering
+/// from `target` would find that nested repo instead of the *parent* one
+/// this module needs to exclude the whole checkout from.
 fn discover_enclosing_repo_with(
     target: &Path,
     access: &crate::target_fs::TargetFs,
@@ -586,7 +467,7 @@ pub(crate) fn protect_sensitive_target(entry: &crate::desired::DesiredEntry) -> 
 
 /// Discovered repository handles, cached by `.git` dir identity, alongside
 /// the (repo identity, overlay) -> targets groups derived from them. See
-/// [`discover_groups`].
+/// [`discover_desired_groups`].
 type DiscoveredGroups = (
     HashMap<PathBuf, Repository>,
     BTreeMap<(PathBuf, String), BTreeSet<PathBuf>>,
@@ -655,47 +536,10 @@ fn expectations(
     Ok(expectations)
 }
 
-/// Discover the enclosing repository for each target and group targets by
-/// `(repo identity, overlay)` — shared by [`reconcile`] and [`unreconcile`]
-/// so both use identical discovery/grouping semantics; only what happens
-/// per group differs.
+/// Write one block per (enclosing repository, overlay) pair, so overlays that
+/// target the same repository never touch each other's block.
 ///
-/// git2::Repository isn't Clone — discovered handles are cached by their
-/// `.git` dir identity so a repo shared by multiple targets/overlays is
-/// only ever discovered once.
-fn discover_groups(targets: &[ManagedTarget]) -> Result<DiscoveredGroups> {
-    let mut repos: HashMap<PathBuf, Repository> = HashMap::new();
-    let mut groups: BTreeMap<(PathBuf, String), BTreeSet<PathBuf>> = BTreeMap::new();
-
-    for t in targets {
-        let Some(repo) = discover_enclosing_repo(&t.target)? else {
-            continue;
-        };
-        let key = repo.path().to_path_buf();
-        groups
-            .entry((key.clone(), t.overlay.clone()))
-            .or_default()
-            .insert(t.target.clone());
-        repos.entry(key).or_insert(repo);
-    }
-
-    Ok((repos, groups, BTreeMap::new()))
-}
-
-/// Reconcile `.git/info/exclude` blocks for `targets`, one block per
-/// (enclosing repository, overlay) pair — so multiple overlays targeting
-/// the same repository each own an independent block, and reconciling one
-/// never touches another's.
-pub fn reconcile(targets: &[ManagedTarget]) -> Result<ExcludeReport> {
-    let mut report = ExcludeReport::default();
-    for expectation in expectations(discover_groups(targets)?)?.into_values() {
-        reconcile_expectation(expectation, &mut report)?;
-    }
-
-    Ok(report)
-}
-
-/// Include scaffolding as discovery anchors, so an entirely ignored overlay
+/// Scaffolding entries are discovery anchors, so an entirely ignored overlay
 /// can remove its old block without excluding the scaffolding itself.
 pub fn reconcile_desired(desired: &DesiredTree) -> Result<ExcludeReport> {
     reconcile_applied(desired, false)
@@ -868,14 +712,6 @@ fn discover_existing_groups(desired: &DesiredTree) -> Result<DiscoveredGroups> {
     Ok((repos, groups, locations))
 }
 
-/// Diagnose exclusions for desired artifacts currently on disk, including dangling symlinks.
-pub fn diagnose_existing(desired: &DesiredTree) -> Result<Vec<ExcludeDiagnosis>> {
-    expectations(discover_existing_groups(desired)?)?
-        .into_iter()
-        .map(|((_, overlay), expectation)| diagnose_expectation(expectation, &overlay))
-        .collect()
-}
-
 /// Effective protection is distinct from ownership of an exact managed block.
 /// Keeping this separate prevents an existing block from suppressing its own
 /// reconciliation expectation and oscillating between removal and recreation.
@@ -938,12 +774,10 @@ pub fn diagnose_protection(desired: &DesiredTree) -> Result<Vec<ProtectionDiagno
     Ok(diagnoses)
 }
 
-/// Repair only malformed blocks, using the same existing-artifact expectations as diagnosis.
-pub fn repair_existing(desired: &DesiredTree) -> Result<RepairReport> {
-    repair_existing_batch(&[desired])
-}
-
-/// Repair each discovered worktree's marker independently.
+/// Repair only malformed blocks (`over doctor --fix`, #149): the marker lines of
+/// `over`'s own block are rewritten, while drifted or missing blocks are left to
+/// `over apply`. Expectations cover the artifacts currently on disk, and each
+/// worktree's marker is repaired independently.
 pub fn repair_existing_batch(desired: &[&DesiredTree]) -> Result<RepairReport> {
     let mut repos = HashMap::new();
     let mut groups = BTreeMap::<(PathBuf, String), BTreeSet<PathBuf>>::new();
@@ -962,29 +796,7 @@ pub fn repair_existing_batch(desired: &[&DesiredTree]) -> Result<RepairReport> {
 /// Newly ignored deployments still need their old host exclude block removed,
 /// even when no selected file remains to identify the enclosing repository.
 pub fn unreconcile_desired(desired: &DesiredTree) -> Result<ExcludeReport> {
-    remove_discovered_blocks(discover_desired_groups(desired)?)
-}
-
-/// Remove this overlay's exclude block from every repository its (now
-/// unapplied) targets used to belong to — `over unapply` (#147).
-///
-/// Unlike [`reconcile`], this never computes expected content: unapply
-/// drops the worktree's block regardless of whether individual files remain.
-/// Unattributed legacy blocks are retained when worktrees share the file.
-/// `partial::remove_block` is already a no-op if the marker is absent, so
-/// calling this twice, or on an overlay that was never excluded, is
-/// harmless.
-///
-/// `targets` should be the same [`ManagedTarget`]s the overlay used to
-/// manage (built from its `DesiredTree` *before* unapply removed the
-/// files) — repo discovery tolerates a target that no longer exists on
-/// disk by walking up to the nearest existing ancestor, so this works
-/// whether it's called before or after the files are actually gone.
-pub fn unreconcile(targets: &[ManagedTarget]) -> Result<ExcludeReport> {
-    remove_discovered_blocks(discover_groups(targets)?)
-}
-
-fn remove_discovered_blocks((repos, groups, _): DiscoveredGroups) -> Result<ExcludeReport> {
+    let (repos, groups, _) = discover_desired_groups(desired)?;
     let mut report = ExcludeReport::default();
     for (repo_key, overlay) in groups.keys() {
         let repo = &repos[repo_key];
@@ -996,8 +808,7 @@ fn remove_discovered_blocks((repos, groups, _): DiscoveredGroups) -> Result<Excl
 
 /// What a (repository, overlay) group's exclude block *should* contain —
 /// computed once, shared by the write path ([`reconcile_expectation`]) and the
-/// read-only diagnostic path ([`diagnose_expectation`], #148) so the two can
-/// never drift apart.
+/// read-only [`diagnose_protection`] so the two can never drift apart.
 struct GroupExpectation {
     /// The repository's working directory, for reporting.
     repo_root: PathBuf,
@@ -1159,56 +970,6 @@ fn reconcile_expectation_with(
     Ok(())
 }
 
-/// Diagnose (read-only) the `.git/info/exclude` block state for each
-/// (repository, overlay) group `targets` would reconcile — `over
-/// status`'s exclude diagnostics (#148).
-///
-/// Shares [`compute_expectation`]/[`discover_groups`] with [`reconcile`],
-/// so it only ever reads `.git/info/exclude` (never creates its parent
-/// directory or writes to it) and can only surface problems for groups
-/// reachable from `targets`, exactly like `reconcile`/`unreconcile` — a
-/// repository an overlay no longer manages *any* target in at all is
-/// undiscoverable here too.
-pub fn diagnose(targets: &[ManagedTarget]) -> Result<Vec<ExcludeDiagnosis>> {
-    expectations(discover_groups(targets)?)?
-        .into_iter()
-        .map(|((_, overlay), expectation)| diagnose_expectation(expectation, &overlay))
-        .collect()
-}
-
-/// Diagnose a single (repository, overlay) group — see [`diagnose`].
-fn diagnose_expectation(expectation: GroupExpectation, overlay: &str) -> Result<ExcludeDiagnosis> {
-    // Read-only: unlike `reconcile_expectation`, never creates the parent
-    // directory just to find it empty — a missing file simply means an
-    // empty current block.
-    let current = if expectation.exclude_path.exists() {
-        fs::read_to_string(&expectation.exclude_path)
-            .with_context(|| format!("failed to read '{}'", expectation.exclude_path.display()))?
-    } else {
-        String::new()
-    };
-
-    let status = match partial::find_block(&current, &expectation.marker) {
-        _ if malformed_marker(&current, &expectation.marker, overlay) => ExcludeStatus::Malformed,
-        BlockState::Malformed => ExcludeStatus::Malformed,
-        BlockState::Absent if expectation.expected_content.is_empty() => ExcludeStatus::Ok,
-        BlockState::Absent => ExcludeStatus::Missing,
-        BlockState::Found(existing) if existing == expectation.expected_content => {
-            ExcludeStatus::Ok
-        }
-        BlockState::Found(_) if expectation.expected_content.is_empty() => ExcludeStatus::Orphaned,
-        BlockState::Found(_) => ExcludeStatus::Modified,
-    };
-
-    Ok(ExcludeDiagnosis {
-        repo_root: expectation.repo_root,
-        overlay: overlay.to_string(),
-        exclude_path: expectation.exclude_path,
-        status,
-        tracked_conflicts: expectation.tracked_conflicts,
-    })
-}
-
 fn malformed_marker(current: &str, marker: &str, overlay: &str) -> bool {
     matches!(partial::find_block(current, marker), BlockState::Malformed)
         || (marker.starts_with("exclude-worktree:")
@@ -1218,28 +979,12 @@ fn malformed_marker(current: &str, marker: &str, overlay: &str) -> bool {
             ))
 }
 
-/// Outcome of a [`repair`] pass — `over doctor --fix` (#149).
+/// Outcome of a [`repair_existing_batch`] pass — `over doctor --fix` (#149).
 #[derive(Debug, Clone, Default)]
 pub struct RepairReport {
     /// `(exclude_path, overlay)` pairs whose malformed block was stripped
     /// and rewritten as a fresh, well-formed one.
     pub repaired: Vec<(PathBuf, String)>,
-}
-
-/// Repair malformed `.git/info/exclude` blocks for `targets` — `over
-/// doctor --fix` (#149), the only place a malformed block is ever touched
-/// automatically (everywhere else — [`reconcile`]/[`diagnose`] — leaves it
-/// strictly alone, per #146/#148's acceptance criteria).
-///
-/// Deliberately narrower than [`reconcile`]: a group is only ever rewritten
-/// here if [`partial::find_block`] currently reports
-/// [`BlockState::Malformed`] for its own `exclude:<overlay>` marker. Every
-/// other status (`Ok`/`Missing`/`Modified`/`Orphaned`) is left completely
-/// untouched — repair fixes corruption of `over`'s own marker lines, it
-/// never reconciles drift or fills in a missing block (that's `reconcile`'s
-/// job, run by `over apply`).
-pub fn repair(targets: &[ManagedTarget]) -> Result<RepairReport> {
-    repair_expectations(expectations(discover_groups(targets)?)?)
 }
 
 fn repair_expectations(
@@ -1344,7 +1089,7 @@ fn repair_expectation(
 /// Unconditionally remove `overlay`'s exclude block from `repo`'s
 /// `.git/info/exclude` — a no-op if the marker is already absent. Never
 /// computes or compares expected content (unlike [`reconcile_expectation`]):
-/// [`unreconcile`] calls this once per (repo, overlay) group without
+/// [`unreconcile_desired`] calls this once per (repo, overlay) group without
 /// caring which individual targets survived unapply.
 fn remove_group_block(repo: &Repository, overlay: &str, report: &mut ExcludeReport) -> Result<()> {
     let marker = exclude_marker(repo, overlay)?;
@@ -1471,6 +1216,33 @@ mod tests {
         )
     }
 
+    fn tree(targets: &[(&PathBuf, &str)]) -> DesiredTree {
+        DesiredTree::from_entries(
+            targets
+                .iter()
+                .map(|(target, overlay)| symlink_file(target.to_path_buf(), overlay))
+                .collect(),
+        )
+    }
+
+    fn apply(targets: &[(&PathBuf, &str)]) -> ExcludeReport {
+        reconcile_desired(&tree(targets)).unwrap()
+    }
+
+    fn unapply(targets: &[(&PathBuf, &str)]) -> ExcludeReport {
+        unreconcile_desired(&tree(targets)).unwrap()
+    }
+
+    fn repair(targets: &[(&PathBuf, &str)]) -> RepairReport {
+        repair_existing_batch(&[&tree(targets)]).unwrap()
+    }
+
+    fn diagnose(desired: &DesiredTree) -> ProtectionDiagnosis {
+        let mut diagnoses = diagnose_protection(desired).unwrap();
+        assert_eq!(diagnoses.len(), 1);
+        diagnoses.remove(0)
+    }
+
     #[rstest::rstest]
     #[case::scaffold_only(false)]
     #[case::absent_artifact(true)]
@@ -1489,21 +1261,19 @@ mod tests {
         let desired = DesiredTree::from_entries(entries);
         let exclude = repo.commondir().join("info/exclude");
         fs::remove_file(&exclude).unwrap();
-        assert_eq!(
-            diagnose_existing(&desired).unwrap()[0].status,
-            ExcludeStatus::Ok
-        );
+        assert!(diagnose(&desired).missing.is_empty());
         assert!(
             !exclude.exists(),
             "diagnosis must not create the exclude file"
         );
         let stale = partial::append_block("# handwritten\n", "exclude:demo", "/old");
         fs::write(&exclude, &stale).unwrap();
-        assert_eq!(
-            diagnose_existing(&desired).unwrap()[0].status,
-            ExcludeStatus::Orphaned
+        assert!(
+            repair_existing_batch(&[&desired])
+                .unwrap()
+                .repaired
+                .is_empty()
         );
-        assert!(repair_existing(&desired).unwrap().repaired.is_empty());
         assert_eq!(fs::read_to_string(&exclude).unwrap(), stale);
     }
 
@@ -1516,10 +1286,7 @@ mod tests {
             symlink_file(td.path().join("future"), "demo"),
         ]);
         let before = exclude_content(&repo);
-        assert_eq!(
-            diagnose_existing(&desired).unwrap()[0].status,
-            ExcludeStatus::Missing
-        );
+        assert_eq!(diagnose(&desired).missing, [PathBuf::from("present")]);
         assert_eq!(exclude_content(&repo), before);
         let exclude = repo.commondir().join("info/exclude");
         fs::write(
@@ -1527,15 +1294,7 @@ mod tests {
             partial::append_block(&before, "exclude:demo", "/present"),
         )
         .unwrap();
-        assert_eq!(
-            diagnose_existing(&desired).unwrap()[0].status,
-            ExcludeStatus::Ok
-        );
-        // Status/apply still expect the future artifact's exclusion as well.
-        assert_eq!(
-            diagnose(&managed_targets(&desired).unwrap()).unwrap()[0].status,
-            ExcludeStatus::Modified
-        );
+        assert!(diagnose(&desired).missing.is_empty());
     }
 
     #[cfg(unix)]
@@ -1545,10 +1304,7 @@ mod tests {
         let target = td.path().join("dangling");
         std::os::unix::fs::symlink(td.path().join("missing"), &target).unwrap();
         let desired = DesiredTree::from_entries(vec![symlink_file(target, "demo")]);
-        assert_eq!(
-            diagnose_existing(&desired).unwrap()[0].status,
-            ExcludeStatus::Missing
-        );
+        assert_eq!(diagnose(&desired).missing, [PathBuf::from("dangling")]);
     }
 
     #[test]
@@ -1558,10 +1314,12 @@ mod tests {
         let child = Repository::init(&nested).unwrap();
         let desired =
             DesiredTree::from_entries(vec![entry(nested, "demo", MaterializationIntent::Checkout)]);
-        let diagnoses = diagnose_existing(&desired).unwrap();
-        assert_eq!(diagnoses.len(), 1);
-        assert_eq!(diagnoses[0].repo_root, parent.workdir().unwrap());
-        assert_eq!(diagnoses[0].status, ExcludeStatus::Missing);
+        let diagnosis = diagnose(&desired);
+        assert_eq!(
+            diagnosis.workdir,
+            parent.workdir().unwrap().canonicalize().unwrap()
+        );
+        assert_eq!(diagnosis.missing, [PathBuf::from("nested")]);
         assert!(!exclude_content(&child).contains("exclude:demo"));
     }
 
@@ -1606,7 +1364,7 @@ mod tests {
         );
     }
 
-    // ── reconcile: core block lifecycle ───────────────────────────────────
+    // ── writing blocks: core block lifecycle ───────────────────────────────────
 
     #[test]
     fn a_symlinked_file_is_excluded_as_a_single_line() {
@@ -1614,11 +1372,8 @@ mod tests {
         let target = td.path().join("dotfile");
         fs::write(&target, "content").unwrap();
 
-        let targets = vec![ManagedTarget {
-            target,
-            overlay: "demo".into(),
-        }];
-        let report = reconcile(&targets).unwrap();
+        let targets = [(&target, "demo")];
+        let report = apply(&targets);
         assert_eq!(report.updated.len(), 1);
 
         let content = exclude_content(&repo);
@@ -1633,11 +1388,8 @@ mod tests {
         let dir = td.path().join("checkout");
         fs::create_dir_all(dir.join("nested")).unwrap();
 
-        let targets = vec![ManagedTarget {
-            target: dir,
-            overlay: "demo".into(),
-        }];
-        reconcile(&targets).unwrap();
+        let targets = [(&dir, "demo")];
+        apply(&targets);
 
         let content = exclude_content(&repo);
         assert_eq!(
@@ -1656,11 +1408,7 @@ mod tests {
         fs::write(&managed, "x").unwrap();
         fs::write(td.path().join("unmanaged"), "y").unwrap();
 
-        reconcile(&[ManagedTarget {
-            target: managed,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        apply(&[(&managed, "demo")]);
 
         let content = exclude_content(&repo);
         assert!(!content.contains("unmanaged"));
@@ -1677,11 +1425,7 @@ mod tests {
             index.write().unwrap();
         }
 
-        let report = reconcile(&[ManagedTarget {
-            target: target.clone(),
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        let report = apply(&[(&target, "demo")]);
 
         assert_eq!(report.tracked_conflicts.len(), 1);
         assert_eq!(report.tracked_conflicts[0].path, PathBuf::from("tracked"));
@@ -1700,16 +1444,8 @@ mod tests {
         fs::write(&a, "a").unwrap();
         fs::write(&b, "b").unwrap();
 
-        reconcile(&[ManagedTarget {
-            target: a,
-            overlay: "one".into(),
-        }])
-        .unwrap();
-        reconcile(&[ManagedTarget {
-            target: b,
-            overlay: "two".into(),
-        }])
-        .unwrap();
+        apply(&[(&a, "one")]);
+        apply(&[(&b, "two")]);
 
         let content = exclude_content(&repo);
         assert!(content.contains("# >>> over: exclude:one >>>"));
@@ -1730,24 +1466,12 @@ mod tests {
         fs::write(&a, "a").unwrap();
         fs::write(&b, "b").unwrap();
 
-        reconcile(&[ManagedTarget {
-            target: a.clone(),
-            overlay: "one".into(),
-        }])
-        .unwrap();
-        reconcile(&[ManagedTarget {
-            target: b,
-            overlay: "two".into(),
-        }])
-        .unwrap();
+        apply(&[(&a, "one")]);
+        apply(&[(&b, "two")]);
 
         // Reconciling "one" again with the same single target is a no-op —
         // "two"'s block and the hand-written line must survive untouched.
-        reconcile(&[ManagedTarget {
-            target: a,
-            overlay: "one".into(),
-        }])
-        .unwrap();
+        apply(&[(&a, "one")]);
 
         let content = exclude_content(&repo);
         assert!(content.contains("*.bak"));
@@ -1778,11 +1502,7 @@ mod tests {
         let target = worktree_dir.join("dotfile");
         fs::write(&target, "content").unwrap();
 
-        reconcile(&[ManagedTarget {
-            target,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        apply(&[(&target, "demo")]);
 
         // Must land in the main repo's info/exclude, not the worktree's
         // private admin dir.
@@ -1797,58 +1517,41 @@ mod tests {
     fn separate_worktree_deployments_preserve_legacy_and_each_others_exclusions() {
         let (td, repo) = temp_git_repo();
         let sig = git2::Signature::now("test", "test@example.com").unwrap();
-        let tree = repo
+        let empty = repo
             .find_tree(repo.index().unwrap().write_tree().unwrap())
             .unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &empty, &[])
             .unwrap();
-        let main = ManagedTarget {
-            target: td.path().join("a"),
-            overlay: "demo".into(),
-        };
-        fs::write(&main.target, "a").unwrap();
+        let main = td.path().join("a");
+        fs::write(&main, "a").unwrap();
         // The pre-upgrade block has no worktree ownership and must survive migration.
-        reconcile(std::slice::from_ref(&main)).unwrap();
+        apply(&[(&main, "demo")]);
         let linked = td.path().join("linked");
         repo.worktree("linked", &linked, None).unwrap();
-        let other = ManagedTarget {
-            target: linked.join("b"),
-            overlay: "demo".into(),
-        };
-        fs::write(&other.target, "b").unwrap();
-        reconcile(std::slice::from_ref(&other)).unwrap();
-        reconcile(std::slice::from_ref(&main)).unwrap();
-        assert!(
-            diagnose(std::slice::from_ref(&main))
-                .unwrap()
-                .iter()
-                .all(|d| d.status == ExcludeStatus::Ok)
-        );
-        assert!(
-            diagnose(std::slice::from_ref(&other))
-                .unwrap()
-                .iter()
-                .all(|d| d.status == ExcludeStatus::Ok)
-        );
-        unreconcile(std::slice::from_ref(&main)).unwrap();
+        let other = linked.join("b");
+        fs::write(&other, "b").unwrap();
+        apply(&[(&other, "demo")]);
+        apply(&[(&main, "demo")]);
+        for target in [&main, &other] {
+            assert!(diagnose(&tree(&[(target, "demo")])).missing.is_empty());
+        }
+        unapply(&[(&main, "demo")]);
         let content = exclude_content(&repo);
         assert!(content.contains("/a\n") && content.contains("/b\n"));
-        unreconcile(std::slice::from_ref(&other)).unwrap();
+        unapply(&[(&other, "demo")]);
         let content = exclude_content(&repo);
         assert!(content.contains("/a\n"));
         assert!(!content.contains("/b\n"));
     }
 
-    #[rstest::rstest]
-    #[case(false)]
-    #[case(true)]
-    fn linked_worktrees_keep_independent_contributions_across_lifecycle(#[case] desired_api: bool) {
+    #[test]
+    fn linked_worktrees_keep_independent_contributions_across_lifecycle() {
         let (td, repo) = temp_git_repo();
         let sig = git2::Signature::now("test", "test@example.com").unwrap();
-        let tree = repo
+        let empty = repo
             .find_tree(repo.index().unwrap().write_tree().unwrap())
             .unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &empty, &[])
             .unwrap();
         let linked = td.path().join("linked");
         repo.worktree("linked", &linked, None).unwrap();
@@ -1856,33 +1559,8 @@ mod tests {
         let b = linked.join("b");
         fs::write(&a, "a").unwrap();
         fs::write(&b, "b").unwrap();
-        let desired = DesiredTree::from_entries(vec![
-            symlink_file(a.clone(), "demo"),
-            symlink_file(b.clone(), "demo"),
-        ]);
-        let targets = managed_targets(&desired).unwrap();
-        let apply = || {
-            if desired_api {
-                reconcile_desired(&desired)
-            } else {
-                reconcile(&targets)
-            }
-        };
-        if desired_api {
-            reconcile_desired(&DesiredTree::from_entries(vec![symlink_file(
-                a.clone(),
-                "demo",
-            )]))
-            .unwrap();
-            reconcile_desired(&DesiredTree::from_entries(vec![symlink_file(
-                b.clone(),
-                "demo",
-            )]))
-            .unwrap();
-        } else {
-            reconcile(&targets[..1]).unwrap();
-            reconcile(&targets[1..]).unwrap();
-        }
+        apply(&[(&a, "demo")]);
+        apply(&[(&b, "demo")]);
         let expected = exclude_content(&repo);
         assert!(
             expected.contains("/a\n") && expected.contains("/b\n"),
@@ -1891,47 +1569,20 @@ mod tests {
         assert!(repo.is_path_ignored(Path::new("a")).unwrap());
         let linked_repo = Repository::open(&linked).unwrap();
         assert!(linked_repo.is_path_ignored(Path::new("b")).unwrap());
-        assert!(apply().unwrap().updated.is_empty());
-        assert!(
-            diagnose(&targets)
-                .unwrap()
-                .iter()
-                .all(|item| item.status == ExcludeStatus::Ok)
-        );
-        assert!(
-            diagnose_existing(&desired)
-                .unwrap()
-                .iter()
-                .all(|item| item.status == ExcludeStatus::Ok)
-        );
+        assert!(apply(&[(&a, "demo"), (&b, "demo")]).updated.is_empty());
         let path = repo.commondir().join("info/exclude");
         let main_marker = exclude_marker(&repo, "demo").unwrap();
         let broken = expected.replace(&format!("# <<< over: {main_marker} <<<\n"), "");
         fs::write(&path, &broken).unwrap();
-        repair_existing(&DesiredTree::from_entries(vec![symlink_file(
-            a.clone(),
-            "demo",
-        )]))
-        .unwrap();
-        assert!(exclude_content(&repo).contains("/b\n"));
-        fs::write(&path, &broken).unwrap();
-        repair(&[ManagedTarget {
-            target: a.clone(),
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        repair(&[(&a, "demo")]);
         assert!(exclude_content(&repo).contains("/b\n"));
         // Repair preserves orphaned lines because a broken marker cannot establish ownership.
         fs::write(&path, &expected).unwrap();
-        reconcile_desired(&DesiredTree::from_entries(vec![symlink_file(b, "demo")])).unwrap();
+        apply(&[(&b, "demo")]);
         let content = exclude_content(&repo);
         assert!(content.contains("/a\n"));
         assert!(content.contains("/b\n"));
-        unreconcile(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        unapply(&[(&a, "demo")]);
         let content = exclude_content(&repo);
         assert!(!content.contains("/a\n"));
         assert!(content.contains("/b\n"));
@@ -1945,10 +1596,11 @@ mod tests {
         // subdirectory that itself contains a `.git`.
         let nested_repo = Repository::init(&nested_dir).unwrap();
 
-        reconcile(&[ManagedTarget {
-            target: nested_dir.clone(),
-            overlay: "demo".into(),
-        }])
+        reconcile_desired(&DesiredTree::from_entries(vec![entry(
+            nested_dir.clone(),
+            "demo",
+            MaterializationIntent::Checkout,
+        )]))
         .unwrap();
 
         let parent_content = exclude_content(&parent_repo);
@@ -1972,50 +1624,15 @@ mod tests {
         fs::write(&a, "a").unwrap();
         fs::write(&b, "b").unwrap();
 
-        reconcile(&[
-            ManagedTarget {
-                target: a.clone(),
-                overlay: "demo".into(),
-            },
-            ManagedTarget {
-                target: b,
-                overlay: "demo".into(),
-            },
-        ])
-        .unwrap();
+        apply(&[(&a, "demo"), (&b, "demo")]);
         assert!(exclude_content(&repo).contains("/b"));
 
         // "b" removed from the overlay's desired set.
-        reconcile(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        apply(&[(&a, "demo")]);
 
         let content = exclude_content(&repo);
         assert!(content.contains("/a"));
         assert!(!content.contains("/b"));
-    }
-
-    #[test]
-    fn an_empty_desired_set_removes_the_block_entirely() {
-        let (td, repo) = temp_git_repo();
-        let a = td.path().join("a");
-        fs::write(&a, "a").unwrap();
-
-        reconcile(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
-        assert!(exclude_content(&repo).contains("exclude:demo"));
-
-        reconcile(&[]).unwrap();
-        // Nothing to reconcile against with an empty `targets` slice (no
-        // repo is even discovered) — the block from the previous overlay
-        // run is left in place; this test only documents that calling
-        // `reconcile` with no targets never panics or touches the file.
-        assert!(exclude_content(&repo).contains("exclude:demo"));
     }
 
     #[test]
@@ -2028,11 +1645,7 @@ mod tests {
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
 
-        let report = reconcile(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        let report = apply(&[(&a, "demo")]);
 
         assert_eq!(report.malformed.len(), 1);
         assert!(report.updated.is_empty());
@@ -2051,11 +1664,7 @@ mod tests {
         let link = td.path().join("link");
         std::os::unix::fs::symlink(real_file.path(), &link).unwrap();
 
-        reconcile(&[ManagedTarget {
-            target: link,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        apply(&[(&link, "demo")]);
 
         let content = exclude_content(&repo);
         assert!(
@@ -2073,14 +1682,11 @@ mod tests {
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
 
-        let targets = [ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }];
-        reconcile(&targets).unwrap();
+        let targets = [(&a, "demo")];
+        apply(&targets);
         assert!(exclude_content(&repo).contains("exclude:demo"));
 
-        let report = unreconcile(&targets).unwrap();
+        let report = unapply(&targets);
         assert_eq!(report.updated.len(), 1);
         assert!(!exclude_content(&repo).contains("exclude:demo"));
     }
@@ -2094,15 +1700,12 @@ mod tests {
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
 
-        let targets = [ManagedTarget {
-            target: a.clone(),
-            overlay: "demo".into(),
-        }];
-        reconcile(&targets).unwrap();
+        let targets = [(&a, "demo")];
+        apply(&targets);
         assert!(exclude_content(&repo).contains("exclude:demo"));
 
         fs::remove_file(&a).unwrap();
-        let report = unreconcile(&targets).unwrap();
+        let report = unapply(&targets);
         assert_eq!(report.updated.len(), 1);
         assert!(!exclude_content(&repo).contains("exclude:demo"));
     }
@@ -2119,22 +1722,10 @@ mod tests {
         fs::write(&a, "a").unwrap();
         fs::write(&b, "b").unwrap();
 
-        reconcile(&[ManagedTarget {
-            target: a.clone(),
-            overlay: "one".into(),
-        }])
-        .unwrap();
-        reconcile(&[ManagedTarget {
-            target: b,
-            overlay: "two".into(),
-        }])
-        .unwrap();
+        apply(&[(&a, "one")]);
+        apply(&[(&b, "two")]);
 
-        unreconcile(&[ManagedTarget {
-            target: a,
-            overlay: "one".into(),
-        }])
-        .unwrap();
+        unapply(&[(&a, "one")]);
 
         let content = exclude_content(&repo);
         assert!(!content.contains("exclude:one"));
@@ -2155,11 +1746,7 @@ mod tests {
 
         // Never excluded (or already unapplied once) — must not error or
         // write anything.
-        let report = unreconcile(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        let report = unapply(&[(&a, "demo")]);
 
         assert!(report.updated.is_empty());
         assert!(!exclude_content(&repo).contains("exclude:demo"));
@@ -2176,11 +1763,7 @@ mod tests {
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
 
-        let report = unreconcile(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        let report = unapply(&[(&a, "demo")]);
 
         assert_eq!(report.malformed.len(), 1);
         assert!(report.updated.is_empty());
@@ -2188,119 +1771,44 @@ mod tests {
         assert_eq!(content, "# >>> over: exclude:demo >>>\n/stray\n");
     }
 
-    // ── diagnose: over status (#148) ───────────────────────────────────────
+    // ── diagnose_protection: over status (#148) ────────────────────────────
 
     #[test]
-    fn diagnose_reports_missing_when_no_exclude_file_exists_yet() {
-        let (td, _repo) = temp_git_repo();
-        let a = td.path().join("a");
-        fs::write(&a, "a").unwrap();
-
-        let diagnoses = diagnose(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
-
-        assert_eq!(diagnoses.len(), 1);
-        assert_eq!(diagnoses[0].status, ExcludeStatus::Missing);
-        assert!(diagnoses[0].tracked_conflicts.is_empty());
-        assert!(diagnoses[0].needs_attention());
-    }
-
-    #[test]
-    fn diagnose_never_creates_or_writes_the_exclude_file() {
+    fn diagnosis_reports_what_git_does_not_ignore_without_writing() {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
+        let tracked = td.path().join("tracked");
         fs::write(&a, "a").unwrap();
-        let exclude_path = repo.commondir().join("info").join("exclude");
-        let existed_before = exclude_path.exists();
+        fs::write(&tracked, "content").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("tracked")).unwrap();
+        index.write().unwrap();
+        let before = exclude_content(&repo);
+        let desired = tree(&[(&a, "demo"), (&tracked, "demo")]);
 
-        diagnose(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
+        let diagnosis = diagnose(&desired);
+        assert_eq!(diagnosis.missing, [PathBuf::from("a")]);
+        assert_eq!(diagnosis.tracked, [PathBuf::from("tracked")]);
+        assert!(!diagnosis.malformed);
+        assert_eq!(exclude_content(&repo), before);
 
-        // `git init` may or may not have pre-created `info/exclude` —
-        // whatever the state was before, `diagnose` must not change it.
-        assert_eq!(exclude_path.exists(), existed_before);
+        reconcile_desired(&desired).unwrap();
+        let diagnosis = diagnose(&desired);
+        assert!(diagnosis.missing.is_empty());
+        assert_eq!(diagnosis.tracked, [PathBuf::from("tracked")]);
     }
 
     #[test]
-    fn diagnose_reports_ok_when_the_block_matches_expected_content() {
-        let (td, repo) = temp_git_repo();
-        let a = td.path().join("a");
-        fs::write(&a, "a").unwrap();
-
-        let targets = [ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }];
-        reconcile(&targets).unwrap();
-        let _ = &repo;
-
-        let diagnoses = diagnose(&targets).unwrap();
-        assert_eq!(diagnoses.len(), 1);
-        assert_eq!(diagnoses[0].status, ExcludeStatus::Ok);
-        assert!(!diagnoses[0].needs_attention());
-    }
-
-    #[test]
-    fn diagnose_reports_modified_when_the_block_has_drifted() {
-        let (td, repo) = temp_git_repo();
-        let a = td.path().join("a");
-        fs::write(&a, "a").unwrap();
-
-        let targets = [ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }];
-        reconcile(&targets).unwrap();
-
-        // Hand-edit the block's content without touching the markers.
-        let exclude_path = repo.commondir().join("info").join("exclude");
-        fs::write(
-            &exclude_path,
-            "# >>> over: exclude:demo >>>\n/something-else\n# <<< over: exclude:demo <<<\n",
-        )
-        .unwrap();
-
-        let diagnoses = diagnose(&targets).unwrap();
-        assert_eq!(diagnoses.len(), 1);
-        assert_eq!(diagnoses[0].status, ExcludeStatus::Modified);
-        assert!(diagnoses[0].needs_attention());
-
-        // Read-only: the hand-edit must survive untouched.
-        assert_eq!(
-            exclude_content(&repo),
-            "# >>> over: exclude:demo >>>\n/something-else\n# <<< over: exclude:demo <<<\n"
-        );
-    }
-
-    #[test]
-    fn diagnose_reports_malformed_and_leaves_it_untouched() {
+    fn diagnosis_reports_a_malformed_block_and_leaves_it_untouched() {
         let (td, repo) = temp_git_repo();
         let exclude_path = repo.commondir().join("info").join("exclude");
-        fs::create_dir_all(exclude_path.parent().unwrap()).unwrap();
-        fs::write(&exclude_path, "# >>> over: exclude:demo >>>\n/stray\n").unwrap();
-
+        let stray = "# >>> over: exclude:demo >>>\n/stray\n";
+        fs::write(&exclude_path, stray).unwrap();
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
 
-        let diagnoses = diagnose(&[ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }])
-        .unwrap();
-
-        assert_eq!(diagnoses.len(), 1);
-        assert_eq!(diagnoses[0].status, ExcludeStatus::Malformed);
-        assert!(diagnoses[0].needs_attention());
-        assert_eq!(
-            exclude_content(&repo),
-            "# >>> over: exclude:demo >>>\n/stray\n"
-        );
+        assert!(diagnose(&tree(&[(&a, "demo")])).malformed);
+        assert_eq!(exclude_content(&repo), stray);
     }
 
     // ── bare enclosing repositories are skipped, never an error ─────────
@@ -2311,21 +1819,18 @@ mod tests {
         // a target lands directly in the bare repo's own directory (used
         // purely as an object store, never checked out) rather than in
         // one of its linked worktrees. There's no working tree there for
-        // any of `diagnose`/`reconcile`/`unreconcile`/`repair` to affect.
+        // a block to affect.
         let td = TempDir::new().unwrap();
         git2::Repository::init_bare(td.path()).unwrap();
         let target = td.path().join("some-file");
         fs::write(&target, "x").unwrap();
 
-        let targets = [ManagedTarget {
-            target,
-            overlay: "demo".into(),
-        }];
+        let targets = [(&target, "demo")];
 
-        assert!(diagnose(&targets).unwrap().is_empty());
-        assert!(reconcile(&targets).unwrap().updated.is_empty());
-        assert!(repair(&targets).unwrap().repaired.is_empty());
-        assert!(unreconcile(&targets).unwrap().updated.is_empty());
+        assert!(diagnose_protection(&tree(&targets)).unwrap().is_empty());
+        assert!(apply(&targets).updated.is_empty());
+        assert!(repair(&targets).repaired.is_empty());
+        assert!(unapply(&targets).updated.is_empty());
     }
 
     // ── repair (#149) ────────────────────────────────────────────────────
@@ -2343,12 +1848,9 @@ mod tests {
 
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
-        let targets = [ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }];
+        let targets = [(&a, "demo")];
 
-        let report = repair(&targets).unwrap();
+        let report = repair(&targets);
         assert_eq!(report.repaired.len(), 1);
         assert_eq!(report.repaired[0].1, "demo");
 
@@ -2360,8 +1862,7 @@ mod tests {
             "unrelated\n/stray-stale-line\n# >>> over: exclude:demo >>>\n/a\n# <<< over: exclude:demo <<<\n"
         );
 
-        let diagnoses = diagnose(&targets).unwrap();
-        assert_eq!(diagnoses[0].status, ExcludeStatus::Ok);
+        assert!(diagnose(&tree(&targets)).missing.is_empty());
     }
 
     #[test]
@@ -2380,12 +1881,9 @@ mod tests {
             index.add_path(Path::new("a")).unwrap();
             index.write().unwrap();
         }
-        let targets = [ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }];
+        let targets = [(&a, "demo")];
 
-        let report = repair(&targets).unwrap();
+        let report = repair(&targets);
         assert_eq!(report.repaired.len(), 1);
         assert_eq!(exclude_content(&repo), "stray\n");
     }
@@ -2395,15 +1893,12 @@ mod tests {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
-        let targets = [ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }];
+        let targets = [(&a, "demo")];
         // A well-formed, matching block — status `Ok`.
-        reconcile(&targets).unwrap();
+        apply(&targets);
         let before = exclude_content(&repo);
 
-        let report = repair(&targets).unwrap();
+        let report = repair(&targets);
         assert!(report.repaired.is_empty());
         assert_eq!(exclude_content(&repo), before);
     }
@@ -2413,11 +1908,8 @@ mod tests {
         let (td, repo) = temp_git_repo();
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
-        let targets = [ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }];
-        reconcile(&targets).unwrap();
+        let targets = [(&a, "demo")];
+        apply(&targets);
         // Hand-edit the block's content without touching the markers —
         // `Modified`, not `Malformed`.
         let exclude_path = repo.commondir().join("info").join("exclude");
@@ -2428,7 +1920,7 @@ mod tests {
         .unwrap();
         let before = exclude_content(&repo);
 
-        let report = repair(&targets).unwrap();
+        let report = repair(&targets);
         assert!(report.repaired.is_empty());
         assert_eq!(exclude_content(&repo), before);
     }
@@ -2438,82 +1930,9 @@ mod tests {
         let (td, _repo) = temp_git_repo();
         let a = td.path().join("a");
         fs::write(&a, "a").unwrap();
-        let targets = [ManagedTarget {
-            target: a,
-            overlay: "demo".into(),
-        }];
+        let targets = [(&a, "demo")];
 
-        let report = repair(&targets).unwrap();
+        let report = repair(&targets);
         assert!(report.repaired.is_empty());
-    }
-
-    #[test]
-    fn diagnose_reports_orphaned_when_every_managed_target_becomes_tracked() {
-        let (td, repo) = temp_git_repo();
-        let a = td.path().join("a");
-        fs::write(&a, "a").unwrap();
-
-        let targets = [ManagedTarget {
-            target: a.clone(),
-            overlay: "demo".into(),
-        }];
-        reconcile(&targets).unwrap();
-        assert!(exclude_content(&repo).contains("/a"));
-
-        // The only managed target is now tracked by the repository — the
-        // expected content becomes empty, but the block is still there.
-        {
-            let mut index = repo.index().unwrap();
-            index.add_path(Path::new("a")).unwrap();
-            index.write().unwrap();
-        }
-
-        let diagnoses = diagnose(&targets).unwrap();
-        assert_eq!(diagnoses.len(), 1);
-        assert_eq!(diagnoses[0].status, ExcludeStatus::Orphaned);
-        assert!(diagnoses[0].needs_attention());
-        // The now-tracked target is also reported as a conflict.
-        assert_eq!(diagnoses[0].tracked_conflicts.len(), 1);
-
-        // Read-only: the stale block must survive untouched.
-        assert!(exclude_content(&repo).contains("/a"));
-    }
-
-    #[test]
-    fn diagnose_reports_tracked_conflicts_independently_of_block_state() {
-        let (td, repo) = temp_git_repo();
-        let a = td.path().join("a");
-        let tracked = td.path().join("tracked");
-        fs::write(&a, "a").unwrap();
-        fs::write(&tracked, "content").unwrap();
-        {
-            let mut index = repo.index().unwrap();
-            index.add_path(Path::new("tracked")).unwrap();
-            index.write().unwrap();
-        }
-
-        let targets = [
-            ManagedTarget {
-                target: a,
-                overlay: "demo".into(),
-            },
-            ManagedTarget {
-                target: tracked,
-                overlay: "demo".into(),
-            },
-        ];
-        // The block matches expected content (just "/a" — "tracked" is
-        // skipped) — status is `Ok`, but the conflict is still reported.
-        reconcile(&targets).unwrap();
-
-        let diagnoses = diagnose(&targets).unwrap();
-        assert_eq!(diagnoses.len(), 1);
-        assert_eq!(diagnoses[0].status, ExcludeStatus::Ok);
-        assert_eq!(diagnoses[0].tracked_conflicts.len(), 1);
-        assert_eq!(
-            diagnoses[0].tracked_conflicts[0].path,
-            PathBuf::from("tracked")
-        );
-        assert!(diagnoses[0].needs_attention());
     }
 }

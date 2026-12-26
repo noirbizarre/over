@@ -1323,7 +1323,7 @@ mod tests {
     #[test]
     fn report_build_reports_ok_when_the_exclude_block_already_matches() {
         use crate::desired::Provenance;
-        use crate::git_exclude::{self, ManagedTarget};
+        use crate::git_exclude;
 
         let td = TempDir::new().unwrap();
         git2::Repository::init(td.path()).unwrap();
@@ -1332,7 +1332,7 @@ mod tests {
 
         let desired = DesiredTree::from_entries(vec![DesiredEntry {
             access: Default::default(),
-            target: target.clone(),
+            target,
             provenance: Provenance::Overlay {
                 overlay: "demo".to_string(),
                 source: std::path::PathBuf::new(),
@@ -1344,13 +1344,8 @@ mod tests {
             permissions: None,
         }]);
 
-        // Pre-reconcile so the block already matches what `diagnose` would
-        // expect to find.
-        git_exclude::reconcile(&[ManagedTarget {
-            target,
-            overlay: "demo".to_string(),
-        }])
-        .unwrap();
+        // Write the block first, so the report finds the target already ignored.
+        git_exclude::reconcile_desired(&desired).unwrap();
 
         let report = Report::build(&desired).unwrap();
 

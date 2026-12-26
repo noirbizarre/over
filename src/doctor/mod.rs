@@ -6,7 +6,7 @@
 //! the XDG state directory. State inspection itself creates no locks or files.
 //! The explicit repair path, [`repair`]: `over doctor --fix`
 //! repairs a malformed `.git/info/exclude` block (#149's literal ask) via
-//! [`crate::git_exclude::repair_existing`] — changing only `over`'s corrupted marker lines, never
+//! [`crate::git_exclude::repair_existing_batch`] — changing only `over`'s corrupted marker lines, never
 //! user-owned git configuration or content (see ADR-024).
 //!
 //! Overlays that are not listed as applied, not expected to be applied and show no
@@ -82,7 +82,7 @@ impl Finding {
     }
 
     /// Whether this finding should be shown without `--verbose` — mirrors
-    /// `status::Status::needs_attention`/`ExcludeDiagnosis::needs_attention`.
+    /// `status::Status::needs_attention`.
     pub fn needs_attention(&self) -> bool {
         !matches!(self.severity, Severity::Ok)
     }
