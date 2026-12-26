@@ -69,6 +69,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     if cli.debug {
         tracing::debug!(?overlay, "resolved overlay");
     }
+    let root = crate::cli::common::overlay_root(args.target.root.as_deref(), &overlay, &root)?;
 
     mount_repository(&over_repo, &overlay, &git_repo, &root, true, sudo).await
 }
