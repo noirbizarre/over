@@ -119,7 +119,7 @@ fn declare(ctx: &Context, overlay: &str, directory: &Path) -> Result<()> {
     );
     // `apply` runs this on a blocking thread of the runtime that drives the
     // plan, and the shared mount code is asynchronous.
-    tokio::runtime::Handle::current().block_on(crate::cli::git::mount::mount_repository(
+    tokio::runtime::Handle::current().block_on(crate::mount::mount_repository(
         &ctx.repository,
         &overlay,
         &git_repo,

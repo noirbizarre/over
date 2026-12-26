@@ -347,7 +347,7 @@ async fn resolve_nested_repositories(
     for repository in &undeclared {
         let git_repo = git2::Repository::open(&repository.path)
             .with_context(|| format!("failed to open '{}'", repository.path.display()))?;
-        super::git::mount::mount_repository(
+        crate::mount::mount_repository(
             &ctx.repository,
             &overlay,
             &git_repo,

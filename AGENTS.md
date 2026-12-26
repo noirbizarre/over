@@ -30,6 +30,7 @@ src/
 ├── hooks/          explicit lifecycle commands (entry point: hooks.rs)
 ├── lint/           `over lint` diagnostics
 ├── materialize/    Materializer backends (registry, symlink, checkout, partial, virtual checkout)
+├── mount.rs        recording a Git repository in an overlay (`over git mount`)
 ├── overlays/       the Overlay/Repository domain model
 ├── plan/           the Plan/PlanStep reconciliation model
 ├── restore/        `over restore` of explicit owned checkout paths

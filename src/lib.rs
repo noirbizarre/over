@@ -20,6 +20,7 @@ pub mod hooks;
 pub mod lint;
 pub mod materialize;
 pub mod memo;
+mod mount;
 pub mod overlays;
 pub mod plan;
 pub(crate) mod reporting;

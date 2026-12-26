@@ -1,15 +1,16 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
 
 use crate::cli::CLI;
 use crate::cli::crypt::FilterCommand;
+pub use crate::mount::{Inspection, main_repo_root, repo_relative_path, set_overlay_config};
 use crate::overlays::{Overlay, Repository};
 
 mod add;
 mod config;
-pub(crate) mod mount;
+mod mount;
 mod status;
 
 #[derive(Subcommand, Debug)]
@@ -63,88 +64,9 @@ pub fn discover_repo() -> Result<git2::Repository> {
     git2::Repository::discover(".").map_err(|e| anyhow!("not a git repository: {}", e))
 }
 
-/// Get the main repository root directory.
-///
-/// For regular repos this is `workdir()`. For worktrees this resolves
-/// back to the parent repo's root via `commondir().parent()`, since
-/// the overlay config is keyed by the main repo path, not individual
-/// worktree paths.
-///
-/// For bare repos (worktree workspace root), the root is
-/// `path().parent()` – i.e. the parent of the `.git` directory.
-/// This matches the convention used by `over` where bare repos are
-/// cloned to `<path>/.git` with worktrees alongside.
-pub fn main_repo_root(repo: &git2::Repository) -> Result<PathBuf> {
-    if repo.is_worktree() {
-        repo.commondir()
-            .parent()
-            .map(|p| p.to_path_buf())
-            .ok_or_else(|| anyhow!("could not determine main repository root from worktree"))
-    } else if repo.is_bare() {
-        // Bare repo at worktree workspace root: <workspace>/.git
-        repo.path()
-            .parent()
-            .map(|p| p.to_path_buf())
-            .ok_or_else(|| anyhow!("could not determine workspace root from bare repository"))
-    } else {
-        repo.workdir()
-            .map(|p| p.to_path_buf())
-            .ok_or_else(|| anyhow!("could not determine repository root"))
-    }
-}
-
 /// Read `over.overlay` from the repository's local git config.
 pub fn get_overlay_config(repo: &git2::Repository) -> Result<Option<String>> {
     crate::actions::git::association::read(repo)
-}
-
-/// Write `over.overlay` to the repository's local git config.
-pub fn set_overlay_config(repo: &git2::Repository, name: &str) -> Result<()> {
-    crate::document_edit::git::write(
-        &repo.commondir().join("config"),
-        std::collections::BTreeMap::from([("over.overlay".into(), Some(name.to_owned().into()))]),
-    )
-}
-
-/// How a `git` subcommand may inspect targets while finding and validating its overlay.
-#[derive(Clone, Copy, Default)]
-pub struct Inspection {
-    /// `--sudo` was given.
-    pub sudo: bool,
-    /// Nothing is written afterwards, so a `sudo` helper must start read-only.
-    pub dry_run: bool,
-}
-
-/// Compute the relative path from the overlay's resolved target to the repo working directory.
-///
-/// For example, if the overlay target is `~` and the repo is at `~/projects/myapp`,
-/// this returns `projects/myapp`.
-pub fn repo_relative_path(
-    over_repo: &Repository,
-    overlay: &Overlay,
-    root: &Path,
-    repo_workdir: &Path,
-    inspection: Inspection,
-) -> Result<PathBuf> {
-    let mut ctx = crate::exec::Context::builder()
-        .read_only(true)
-        .privileged_inspection(inspection.sudo)
-        .root(root.to_path_buf())
-        .repository(over_repo.clone())
-        .overlay(overlay.clone())
-        .build();
-    // The invocation shares one helper, which must accept the writes of a real run.
-    std::sync::Arc::make_mut(&mut ctx).writes_follow = inspection.sudo && !inspection.dry_run;
-    let ctx = ctx.resolve_data()?;
-    overlay
-        .resolve_mappings(&ctx)?
-        .logical_path_for(repo_workdir)
-        .map_err(|error| {
-            anyhow!(
-                "repository {} is not under overlay target or mappings: {error}",
-                repo_workdir.display()
-            )
-        })
 }
 
 /// Select without publishing an association so previews and failed validation stay read-only.
@@ -170,6 +92,7 @@ pub fn select_overlay(
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
