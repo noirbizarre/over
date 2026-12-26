@@ -41,6 +41,7 @@ src/
 ├── sync/           `over sync` bidirectional checkout synchronization
 ├── target_fs/      invocation-scoped privileged effects on targets
 ├── ui/             logging, styling, emojis
+├── test_support.rs fixtures shared by the unit tests
 ├── unapply/        `over unapply` reversal of an overlay's own entries
 ├── xdg/            XDG state/cache layout and persistence
 ├── editor.rs       opening descriptor files in the user's editor
