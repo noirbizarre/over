@@ -50,11 +50,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let git_path = git_repo.path().to_path_buf();
     let explicit = args.overlay.clone();
     let sudo = args.sudo;
+    let root = args.target.resolve()?;
+    let selection_root = root.clone();
     let overlay = tokio::task::spawn_blocking(move || {
         select_overlay(
             &selection_repo,
             &git2::Repository::open(git_path)?,
             explicit.as_deref(),
+            &selection_root,
             super::Inspection {
                 sudo,
                 dry_run: false,
@@ -67,6 +70,5 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         tracing::debug!(?overlay, "resolved overlay");
     }
 
-    let root = args.target.resolve()?;
     mount_repository(&over_repo, &overlay, &git_repo, &root, true, sudo).await
 }

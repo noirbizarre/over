@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
@@ -74,13 +74,14 @@ pub fn select_overlay(
     over_repo: &Repository,
     git_repo: &git2::Repository,
     overlay_name: Option<&str>,
+    root: &Path,
     inspection: Inspection,
 ) -> Result<Overlay> {
     let ctx = crate::exec::Context::builder()
         .privileged_inspection(inspection.sudo)
         .dry_run(inspection.dry_run)
         .repository(over_repo.clone())
-        .root(dirs::home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?)
+        .root(root.to_path_buf())
         .build();
     let path = match git_repo.workdir() {
         Some(path) => path.to_path_buf(),
@@ -110,7 +111,14 @@ mod tests {
             .unwrap();
         let over_repo = Repository::new(td.path().to_path_buf());
         let before = fs::read(git_repo.path().join("config")).unwrap();
-        let overlay = select_overlay(&over_repo, &git_repo, None, Default::default()).unwrap();
+        let overlay = select_overlay(
+            &over_repo,
+            &git_repo,
+            None,
+            Path::new("/"),
+            Default::default(),
+        )
+        .unwrap();
         assert_eq!(overlay.name, "ov");
         assert_eq!(fs::read(git_repo.path().join("config")).unwrap(), before);
         assert_eq!(get_overlay_config(&git_repo).unwrap(), None);
@@ -129,9 +137,15 @@ mod tests {
         temp.child("over/one/file").write_str("managed").unwrap();
         let over_repo = Repository::new(temp.path().join("over"));
         assert_eq!(
-            select_overlay(&over_repo, &git_repo, None, Default::default())
-                .unwrap()
-                .name,
+            select_overlay(
+                &over_repo,
+                &git_repo,
+                None,
+                Path::new("/"),
+                Default::default()
+            )
+            .unwrap()
+            .name,
             "one"
         );
         assert_eq!(get_overlay_config(&git_repo).unwrap(), None);
@@ -268,8 +282,14 @@ mod tests {
         let over_repo = Repository::new(td.path().to_path_buf());
         let (_gtd, git_repo) = temp_git_repo();
 
-        let overlay =
-            select_overlay(&over_repo, &git_repo, Some("myoverlay"), Default::default()).unwrap();
+        let overlay = select_overlay(
+            &over_repo,
+            &git_repo,
+            Some("myoverlay"),
+            Path::new("/"),
+            Default::default(),
+        )
+        .unwrap();
         assert_eq!(overlay.name, "myoverlay");
     }
 
@@ -287,7 +307,14 @@ mod tests {
         let (_gtd, git_repo) = temp_git_repo();
         set_overlay_config(&git_repo, "dev").unwrap();
 
-        let overlay = select_overlay(&over_repo, &git_repo, None, Default::default()).unwrap();
+        let overlay = select_overlay(
+            &over_repo,
+            &git_repo,
+            None,
+            Path::new("/"),
+            Default::default(),
+        )
+        .unwrap();
         assert_eq!(overlay.name, "dev");
     }
 }
