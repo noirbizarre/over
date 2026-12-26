@@ -127,8 +127,6 @@ pub struct Context {
     #[serde(skip)]
     pub source_read_only: bool,
     #[serde(skip)]
-    pub(crate) defer_partials: bool,
-    #[serde(skip)]
     pub(crate) path_inputs: PathInputs,
 
     #[serde(skip)]
@@ -375,7 +373,6 @@ impl ContextBuilder {
             privileged_inspection: self.privileged_inspection,
             writes_follow: false,
             source_read_only: self.source_read_only,
-            defer_partials: false,
             path_inputs: self.path_inputs,
             current_target: None,
             dry_run: self.dry_run,

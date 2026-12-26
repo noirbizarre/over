@@ -68,8 +68,8 @@ never compared or enforced this way — see the regression test
 - Materialization is a plain `fs::set_permissions` (`actions::fs::
   SetPermissions`, `#[cfg(unix)]`-gated; a no-op on non-unix, where
   permission bits aren't a meaningful concept to enforce), applied either
-  right after `EnsurePartialBlock` writes new/updated content, or on its
-  own for a pure `Repair` step.
+  by `materialize::partial::reconcile_partials` after it writes new or updated
+  blocks, or alone when only the mode drifted.
 
 ## Consequences
 

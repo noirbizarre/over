@@ -266,7 +266,6 @@ fn metadata_drift(
 pub struct Plan {
     steps: Vec<PlanStep>,
     guards: Vec<Option<crate::materialize::disposal::PathGuard>>,
-    partial_repair_guards: Vec<Option<crate::target_fs::MetadataGuard>>,
     metadata_repairs: Vec<Vec<MetadataRepair>>,
     // Children behind a replaceable scaffold have no inspectable actual state yet.
     blocked_by: Vec<Option<std::path::PathBuf>>,
@@ -343,23 +342,6 @@ impl Plan {
                 }
             })
             .collect::<Result<_>>()?;
-        // Path guards cover ancestors, but chmod also needs the planned regular file's identity.
-        let partial_repair_guards = steps
-            .iter()
-            .map(|step| {
-                if matches!(step.operation, Operation::Repair { .. })
-                    && matches!(step.entry.intent, MaterializationIntent::PartialFile { .. })
-                {
-                    crate::target_fs::MetadataGuard::capture(
-                        &step.entry.access.fs,
-                        &step.entry.target,
-                    )
-                    .map(Some)
-                } else {
-                    Ok(None)
-                }
-            })
-            .collect::<Result<_>>()?;
         let metadata_repairs = steps
             .iter()
             .map(|step| {
@@ -373,7 +355,6 @@ impl Plan {
         Ok(Self {
             steps,
             guards,
-            partial_repair_guards,
             metadata_repairs,
             blocked_by,
             desired: desired.clone(),
@@ -425,7 +406,6 @@ impl Plan {
                 // only the parent authorization must happen before provisioning.
                 scaffolds.steps.push(step.clone());
                 scaffolds.guards.push(self.guards[index].clone());
-                scaffolds.partial_repair_guards.push(None);
                 scaffolds
                     .metadata_repairs
                     .push(self.metadata_repairs[index].clone());
@@ -470,9 +450,9 @@ impl Plan {
         let directory_metadata = &mut metadata.0;
 
         for (index, step) in self.steps.iter().enumerate() {
-            if ctx.defer_partials
-                && matches!(step.entry.intent, MaterializationIntent::PartialFile { .. })
-            {
+            // Written by `reconcile_partials` after every overlay, so that blocks
+            // sharing a file get one edit and one final metadata policy.
+            if matches!(step.entry.intent, MaterializationIntent::PartialFile { .. }) {
                 continue;
             }
             let refreshed;
@@ -538,27 +518,6 @@ impl Plan {
                 }
             }
             progress.set_message(format!("{step}"));
-
-            if matches!(step.operation, Operation::Repair { .. })
-                && matches!(step.entry.intent, MaterializationIntent::PartialFile { .. })
-            {
-                if !ctx.dry_run {
-                    // A blocked child has no build-time identity; its freshly classified file does.
-                    let guard = match &self.partial_repair_guards[index] {
-                        Some(guard) => guard.clone(),
-                        None => crate::target_fs::MetadataGuard::capture(
-                            &step.entry.access.fs,
-                            &step.entry.target,
-                        )?,
-                    };
-                    let step = step.clone();
-                    tokio::task::spawn_blocking(move || {
-                        crate::materialize::partial::repair_permissions(&step, &guard)
-                    })
-                    .await??;
-                }
-                continue;
-            }
 
             if let Operation::RepairMetadata { .. } = &step.operation {
                 if !ctx.dry_run {
@@ -965,7 +924,6 @@ mod tests {
         // Reverse participant depth order to exercise global, rather than per-plan finalization.
         let mut metadata = DirectoryMetadata::default();
         let ctx = std::sync::Arc::new(Context {
-            defer_partials: true,
             ..Context::builder().build().as_ref().clone()
         });
         for target in [parent.clone(), child.clone()] {
@@ -1150,15 +1108,10 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
-    #[case("partial", false)]
-    #[case("partial", true)]
-    #[case("symlink", false)]
-    #[case("directory", false)]
+    #[case("symlink")]
+    #[case("directory")]
     #[tokio::test]
-    async fn stale_metadata_plans_never_repair_replacement_or_foreign_content(
-        #[case] kind: &str,
-        #[case] edit_in_place: bool,
-    ) {
+    async fn stale_metadata_plans_never_repair_replacement_or_foreign_content(#[case] kind: &str) {
         use std::os::unix::fs::MetadataExt;
 
         let temp = tempfile::tempdir().unwrap();
@@ -1166,17 +1119,6 @@ mod tests {
         let source = temp.path().join("source");
         fs::write(&source, "source").unwrap();
         let intent = match kind {
-            "partial" => {
-                fs::write(
-                    &target,
-                    crate::actions::partial::append_block("", "managed", "owned"),
-                )
-                .unwrap();
-                MaterializationIntent::PartialFile {
-                    content: "owned".into(),
-                    marker: "managed".into(),
-                }
-            }
             "symlink" => {
                 std::os::unix::fs::symlink(&source, &target).unwrap();
                 MaterializationIntent::SymlinkFile {
@@ -1208,10 +1150,8 @@ mod tests {
             plan.steps()[0].operation,
             Operation::RepairMetadata { .. }
         ));
-        if !edit_in_place {
-            // Keep the original inode alive so inode reuse cannot mask replacement.
-            fs::rename(&target, temp.path().join("old")).unwrap();
-        }
+        // Keep the original inode alive so inode reuse cannot mask replacement.
+        fs::rename(&target, temp.path().join("old")).unwrap();
         if kind == "directory" {
             fs::create_dir(&target).unwrap();
         } else {
@@ -1227,74 +1167,6 @@ mod tests {
         assert_eq!(
             (after.uid(), after.gid(), after.mode()),
             (before.uid(), before.gid(), before.mode())
-        );
-    }
-
-    #[cfg(unix)]
-    #[rstest]
-    #[case("replaced", false)]
-    #[case("edited", false)]
-    #[case("missing", false)]
-    #[case("malformed", false)]
-    #[case("unchanged", false)]
-    #[case("edited", true)]
-    #[case("unchanged", true)]
-    #[tokio::test]
-    async fn partial_permission_repairs_require_the_planned_file_and_managed_block(
-        #[case] change: &str,
-        #[case] dry_run: bool,
-    ) {
-        use std::os::unix::fs::PermissionsExt;
-
-        let temp = TempDir::new().unwrap();
-        let target = temp.path().join("target");
-        let original =
-            crate::actions::partial::append_block("foreign prefix\n", "managed", "owned");
-        fs::write(&target, &original).unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
-        let desired = DesiredTree::from_entries(vec![DesiredEntry {
-            access: Default::default(),
-            target: target.clone(),
-            provenance: Provenance::PartialSidecar {
-                overlay: "ov".into(),
-                config: temp.path().join("partial.toml"),
-            },
-            intent: MaterializationIntent::PartialFile {
-                content: "owned".into(),
-                marker: "managed".into(),
-            },
-            permissions: Some(crate::overlays::FileMode::from_bits(0o600)),
-        }]);
-        let plan = Plan::build(&desired).unwrap();
-        assert!(matches!(
-            plan.steps()[0].operation,
-            Operation::Repair { .. }
-        ));
-        let expected = match change {
-            "replaced" => {
-                // Preserve the old inode and identical content to isolate file identity from ownership.
-                fs::rename(&target, temp.path().join("old")).unwrap();
-                original.clone()
-            }
-            "edited" => original.replace("owned", "edited"),
-            "missing" => "foreign prefix\n".into(),
-            "malformed" => "# >>> over: managed >>>\nowned\n".into(),
-            _ => original,
-        };
-        fs::write(&target, &expected).unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
-        let result = plan
-            .execute(Context::builder().force(true).dry_run(dry_run).build())
-            .await;
-        assert_eq!(result.is_ok(), change == "unchanged" || dry_run);
-        assert_eq!(fs::read_to_string(&target).unwrap(), expected);
-        assert_eq!(
-            fs::metadata(&target).unwrap().permissions().mode() & 0o7777,
-            if change == "unchanged" && !dry_run {
-                0o600
-            } else {
-                0o644
-            }
         );
     }
 
@@ -1857,7 +1729,6 @@ mod tests {
         };
         let plan = Plan {
             guards: Vec::new(),
-            partial_repair_guards: vec![None],
             metadata_repairs: vec![Vec::new()],
             blocked_by: vec![None],
             desired: DesiredTree::default(),

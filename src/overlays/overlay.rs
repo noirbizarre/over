@@ -437,7 +437,6 @@ impl Overlay {
         // Shared partial destinations need one edit and one final metadata policy,
         // rather than a restrictive first block preventing subsequent contributors.
         let prepared = std::sync::Arc::new(crate::exec::Context {
-            defer_partials: true,
             application_overlays: std::sync::Arc::new(participants.clone()),
             ..prepared.as_ref().clone()
         });

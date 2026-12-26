@@ -5,17 +5,17 @@
 //! symlink/directory/checkout. Classification is content-aware (it reads
 //! the target file, unlike [`super::symlink::SymlinkMaterializer`]'s
 //! purely structural `symlink_metadata` comparison) but still strictly
-//! read-only — actual writes stay in
-//! [`crate::actions::partial::EnsurePartialBlock`].
+//! read-only. Writes happen in [`reconcile_partials`], once per target file, so
+//! that several blocks share one edit and one final metadata policy.
 
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 
-use crate::actions::partial::{BlockState, EnsurePartialBlock, canonical_content, find_block};
+use crate::actions::partial::{BlockState, canonical_content, find_block};
 use crate::desired::{DesiredEntry, MaterializationIntent};
-use crate::exec::{Action, Ctx};
+use crate::exec::Ctx;
 use crate::overlays::FileMode;
 use crate::plan::actual::{self, ActualState};
 use crate::plan::{Operation, PlanStep};
@@ -111,118 +111,9 @@ impl Materializer for PartialFileMaterializer {
         }
     }
 
-    async fn materialize(&self, ctx: Ctx, step: &PlanStep) -> Result<()> {
-        let MaterializationIntent::PartialFile { content, marker } = &step.entry.intent else {
-            unreachable!("MaterializerRegistry only calls materialize() after handles() passed")
-        };
-        crate::actions::partial::validate_block(marker, content)?;
-        if matches!(step.operation, Operation::Repair { .. }) {
-            if ctx.dry_run {
-                return Ok(());
-            }
-            let step = step.clone();
-            return tokio::task::spawn_blocking(move || {
-                let guard = crate::target_fs::MetadataGuard::capture(
-                    &step.entry.access.fs,
-                    &step.entry.target,
-                )?;
-                repair_permissions(&step, &guard)
-            })
-            .await?;
-        }
-        if step.entry.access.fs.is_privileged() {
-            if ctx.dry_run {
-                return Ok(());
-            }
-            let entry = step.entry.clone();
-            let marker = marker.clone();
-            let content = content.clone();
-            return tokio::task::spawn_blocking(move || -> Result<()> {
-                let fs = &entry.access.fs;
-                let operation = step_operation(&entry)?;
-                if matches!(operation, Operation::Repair { .. }) {
-                    let guard = crate::target_fs::MetadataGuard::capture(fs, &entry.target)?;
-                    return repair_permissions(&PlanStep { entry, operation }, &guard);
-                }
-                let current = match actual::inspect_with(&entry.target, fs)? {
-                    ActualState::Missing => String::new(),
-                    ActualState::File => fs.read_to_string(&entry.target)?,
-                    _ => anyhow::bail!("protected partial target is not a regular file"),
-                };
-                let updated = match find_block(&current, &marker) {
-                    BlockState::Absent => {
-                        crate::actions::partial::append_block(&current, &marker, &content)
-                    }
-                    BlockState::Found(existing) if existing == canonical_content(&content) => {
-                        current
-                    }
-                    BlockState::Found(_) | BlockState::Malformed => {
-                        if !crate::actions::partial::resolve_block_conflict(
-                            &ctx,
-                            &entry.target,
-                            &marker,
-                            &current,
-                            &content,
-                        )? {
-                            return Ok(());
-                        }
-                        match find_block(&current, &marker) {
-                            BlockState::Found(_) => {
-                                crate::actions::partial::replace_block(&current, &marker, &content)
-                            }
-                            _ => crate::actions::partial::append_block(&current, &marker, &content),
-                        }
-                    }
-                };
-                if let Some(parent) = entry.target.parent() {
-                    fs.create_dir_all(parent)?;
-                }
-                fs.write(&entry.target, updated.as_bytes(), entry.permissions)?;
-                fs.set_metadata(&entry.target, &entry.access.permissions)
-            })
-            .await?;
-        }
-        EnsurePartialBlock::new(step.entry.target.clone(), marker.clone(), content.clone())
-            .with_permissions(step.entry.permissions)
-            .execute(ctx)
-            .await
+    async fn materialize(&self, _ctx: Ctx, _step: &PlanStep) -> Result<()> {
+        anyhow::bail!("partial files are written together by reconcile_partials")
     }
-}
-
-pub(crate) fn repair_permissions(
-    step: &PlanStep,
-    guard: &crate::target_fs::MetadataGuard,
-) -> Result<()> {
-    let MaterializationIntent::PartialFile { content, marker } = &step.entry.intent else {
-        unreachable!("partial permission repair requires a partial file")
-    };
-    let Operation::Repair { desired, .. } = step.operation else {
-        unreachable!("partial permission repair requires a repair operation")
-    };
-    crate::actions::partial::validate_block(marker, content)?;
-    guard.verify()?;
-    let fs = &step.entry.access.fs;
-    anyhow::ensure!(
-        matches!(
-            actual::inspect_with(&step.entry.target, fs)?,
-            ActualState::File
-        ),
-        "partial repair target is not a regular file"
-    );
-    let current = fs.read_to_string(&step.entry.target)?;
-    // Permission authority comes from the unchanged managed block, never from --force.
-    anyhow::ensure!(
-        matches!(find_block(&current, marker), BlockState::Found(existing) if existing == canonical_content(content)),
-        "partial target ownership changed since planning; rerun to re-evaluate"
-    );
-    let mut permissions = step.entry.access.permissions.clone();
-    permissions.mode = Some(desired);
-    // The metadata backend verifies the same identity again at the actual mutation boundary.
-    guard.apply(&permissions)
-}
-
-fn step_operation(entry: &DesiredEntry) -> Result<Operation> {
-    PartialFileMaterializer.classify(entry)
 }
 
 fn permission_drift_with(entry: &DesiredEntry) -> Result<Option<(FileMode, FileMode)>> {
@@ -462,22 +353,21 @@ mod tests {
         let target = td.path().join("shellrc");
         fs::write(&target, "before\n").unwrap();
         let e = entry(target.clone(), content, "m");
-        let ctx = crate::exec::Context::builder().no_prompt(true).build();
-        let action = EnsurePartialBlock::new(target.clone(), "m".into(), content.into());
-        action.execute(ctx.clone()).await.unwrap();
+        let ctx = context(false, true);
+        reconcile_partials(std::slice::from_ref(&e), ctx.clone()).unwrap();
         let applied = fs::read_to_string(&target).unwrap();
         assert!(matches!(
             PartialFileMaterializer.classify(&e).unwrap(),
             Operation::Noop
         ));
-        let desired = crate::desired::DesiredTree::from_entries(vec![e]);
+        let desired = crate::desired::DesiredTree::from_entries(vec![e.clone()]);
         assert!(
             crate::diff::git::Report::build(&desired, &[])
                 .unwrap()
                 .diagnostics
                 .is_empty()
         );
-        action.execute(ctx.clone()).await.unwrap();
+        reconcile_partials(&[e], ctx.clone()).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), applied);
         assert_eq!(
             crate::actions::partial::remove_block(&applied, "m"),
@@ -586,24 +476,6 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn materialize_creates_missing_target() {
-        let m = PartialFileMaterializer;
-        let td = TempDir::new().unwrap();
-        let target = td.path().join("file.txt");
-        let e = entry(target.clone(), "alias x=y", "m");
-        let step = PlanStep {
-            entry: e,
-            operation: Operation::Create,
-        };
-        let ctx = crate::exec::Context::builder().build();
-        m.materialize(ctx, &step).await.unwrap();
-        assert_eq!(
-            fs::read_to_string(&target).unwrap(),
-            "# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
-        );
-    }
-
     // ── #65: permission classification/materialization ──────────────────
 
     #[test]
@@ -658,55 +530,155 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    // ── reconcile_partials: the writer `over apply` uses ───────────────────
+
+    fn context(force: bool, no_prompt: bool) -> Ctx {
+        crate::exec::Context::builder()
+            .force(force)
+            .no_prompt(no_prompt)
+            .build()
+    }
+
+    const BLOCK: &str = "# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n";
+    const DRIFTED: &str = "before\n# >>> over: m >>>\nhand-edited\n# <<< over: m <<<\nafter\n";
+
+    #[rstest::rstest]
+    #[case::a_missing_file_is_created(None, false, BLOCK.to_string())]
+    #[case::a_block_is_appended(Some("export FOO=bar\n"), false, format!("export FOO=bar\n{BLOCK}"))]
+    #[case::a_matching_block_is_left_alone(Some(BLOCK), false, BLOCK.to_string())]
+    #[case::force_replaces_a_drifted_block(
+        Some(DRIFTED),
+        true,
+        format!("before\n{BLOCK}after\n")
+    )]
+    #[case::force_appends_after_malformed_markers(
+        Some("# >>> over: m >>>\nstray\n"),
+        true,
+        format!("# >>> over: m >>>\nstray\n{BLOCK}")
+    )]
+    fn reconciling_a_block(
+        #[case] before: Option<&str>,
+        #[case] force: bool,
+        #[case] after: String,
+    ) {
+        let td = TempDir::new().unwrap();
+        let target = td.path().join("nested/dir/.zshrc");
+        if let Some(before) = before {
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(&target, before).unwrap();
+        }
+
+        let entries = [entry(target.clone(), "alias x=y", "m")];
+        reconcile_partials(&entries, context(force, true)).unwrap();
+
+        assert_eq!(fs::read_to_string(target).unwrap(), after);
+    }
+
+    #[rstest::rstest]
+    #[case::a_drifted_block(false)]
+    #[case::a_directory_in_the_way(true)]
+    fn a_conflict_without_a_prompt_is_an_error_and_changes_nothing(#[case] directory: bool) {
+        let td = TempDir::new().unwrap();
+        let target = td.path().join(".zshrc");
+        if directory {
+            fs::create_dir(&target).unwrap();
+        } else {
+            fs::write(&target, DRIFTED).unwrap();
+        }
+
+        let entries = [entry(target.clone(), "alias x=y", "m")];
+        assert!(reconcile_partials(&entries, context(false, true)).is_err());
+
+        if directory {
+            assert!(target.is_dir());
+        } else {
+            assert_eq!(fs::read_to_string(target).unwrap(), DRIFTED);
+        }
+    }
+
+    #[test]
+    fn force_replaces_a_directory_in_the_way() {
+        let td = TempDir::new().unwrap();
+        let target = td.path().join("blocked");
+        fs::create_dir(&target).unwrap();
+
+        let entries = [entry(target.clone(), "alias x=y", "m")];
+        reconcile_partials(&entries, context(true, false)).unwrap();
+
+        assert_eq!(fs::read_to_string(target).unwrap(), BLOCK);
+    }
+
+    #[rstest::rstest]
+    #[case("m\nnext", "text")]
+    #[case("m\0next", "text")]
+    #[case("m", "text\n# <<< over: m <<<\nmore")]
+    fn an_invalid_block_fails_before_creating_any_target(
+        #[case] marker: &str,
+        #[case] content: &str,
+    ) {
+        let td = TempDir::new().unwrap();
+        // The valid entry sorts first, so only up-front validation keeps it unwritten.
+        let entries = [
+            entry(td.path().join("a/target"), "ok", "valid"),
+            entry(td.path().join("b/target"), content, marker),
+        ];
+
+        assert!(reconcile_partials(&entries, context(true, true)).is_err());
+
+        assert!(!td.path().join("a").exists());
+        assert!(!td.path().join("b").exists());
+    }
+
     #[cfg(unix)]
-    async fn materialize_repair_only_changes_permission_not_content() {
+    #[rstest::rstest]
+    #[case::on_a_new_file(None)]
+    #[case::when_appending(Some("before\n"))]
+    #[case::when_only_the_mode_drifted(Some(BLOCK))]
+    fn a_declared_permission_is_applied(#[case] before: Option<&str>) {
         use std::os::unix::fs::PermissionsExt;
 
-        let m = PartialFileMaterializer;
         let td = TempDir::new().unwrap();
-        let target = td.child("file.txt");
-        let original = "before\n# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\nafter\n";
-        target.write_str(original).unwrap();
-        fs::set_permissions(target.path(), fs::Permissions::from_mode(0o644)).unwrap();
+        let target = td.path().join("file.txt");
+        if let Some(before) = before {
+            fs::write(&target, before).unwrap();
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let mut declared = entry_with_permissions(target.clone(), "alias x=y", "m", "600");
+        declared.access.permissions.mode = declared.permissions;
 
-        let e = entry_with_permissions(target.path().to_path_buf(), "alias x=y", "m", "600");
-        let step = PlanStep {
-            entry: e,
-            operation: Operation::Repair {
-                current: FileMode::parse("644").unwrap(),
-                desired: FileMode::parse("600").unwrap(),
-            },
-        };
-        let ctx = crate::exec::Context::builder().build();
-        m.materialize(ctx, &step).await.unwrap();
+        reconcile_partials(&[declared], context(false, true)).unwrap();
 
+        let content = fs::read_to_string(&target).unwrap();
         assert_eq!(
-            fs::read_to_string(target.path()).unwrap(),
-            original,
-            "Repair must never touch content"
+            content,
+            format!("{}{BLOCK}", before.filter(|b| *b != BLOCK).unwrap_or(""))
         );
-        let mode = fs::metadata(target.path()).unwrap().permissions().mode() & 0o7777;
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode, 0o600);
     }
 
-    #[tokio::test]
-    #[cfg(unix)]
-    async fn materialize_create_applies_declared_permission() {
-        use std::os::unix::fs::PermissionsExt;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn writing_a_block_preserves_the_surviving_file_metadata() {
+        use std::os::unix::fs::MetadataExt;
 
-        let m = PartialFileMaterializer;
         let td = TempDir::new().unwrap();
-        let target = td.path().join("file.txt");
-        let e = entry_with_permissions(target.clone(), "alias x=y", "m", "600");
-        let step = PlanStep {
-            entry: e,
-            operation: Operation::Create,
-        };
-        let ctx = crate::exec::Context::builder().build();
-        m.materialize(ctx, &step).await.unwrap();
+        let target = td.path().join("shellrc");
+        fs::write(&target, "export PRIVATE=keep\n").unwrap();
+        xattr::set(&target, "user.over-regression", b"keep metadata").unwrap();
+        let before = fs::metadata(&target).unwrap();
 
-        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(mode, 0o600);
+        let entries = [entry(target.clone(), "alias x=y", "m")];
+        reconcile_partials(&entries, context(false, true)).unwrap();
+
+        let after = fs::metadata(&target).unwrap();
+        assert_eq!(
+            (after.uid(), after.gid(), after.mode()),
+            (before.uid(), before.gid(), before.mode())
+        );
+        assert_eq!(
+            xattr::get(&target, "user.over-regression").unwrap(),
+            Some(b"keep metadata".to_vec())
+        );
     }
 }
