@@ -390,13 +390,17 @@ fn generated_conflicts_require_attention_in_preview_without_changing_files_or_gi
 
 #[cfg(unix)]
 #[rstest]
-#[case("template")]
-#[case("environment")]
-#[case("missing_artifact")]
-#[case("artifact_content")]
-#[case("artifact_permissions")]
-#[case("clean")]
-fn rendered_unapply_reports_retained_links_and_keeps_their_exclusions(#[case] change: &str) {
+#[case::current("clean", true)]
+#[case::outdated_template("template", true)]
+#[case::outdated_environment("environment", true)]
+#[case::missing_artifact("missing_artifact", true)]
+#[case::artifact_permissions("artifact_permissions", true)]
+#[case::edited("artifact_content", false)]
+#[case::edited_before_the_template_changed("both", false)]
+fn rendered_unapply_removes_its_links_unless_the_file_was_edited(
+    #[case] change: &str,
+    #[case] removed: bool,
+) {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = Fixture::new(false);
@@ -409,6 +413,10 @@ fn rendered_unapply_reports_retained_links_and_keeps_their_exclusions(#[case] ch
         "environment" | "clean" => {}
         "missing_artifact" => fs::remove_file(&artifact).unwrap(),
         "artifact_content" => fs::write(&artifact, "changed\n").unwrap(),
+        "both" => {
+            fs::write(&artifact, "changed\n").unwrap();
+            fs::write(fixture.source.join("app/config.jinja"), "changed again\n").unwrap();
+        }
         "artifact_permissions" => {
             fs::set_permissions(&artifact, fs::Permissions::from_mode(0o644)).unwrap()
         }
@@ -421,7 +429,7 @@ fn rendered_unapply_reports_retained_links_and_keeps_their_exclusions(#[case] ch
     if change == "environment" {
         command.env("OVER_UNAPPLY_REGRESSION", "changed");
     }
-    if change == "clean" {
+    if removed {
         command.assert().success();
         assert!(!target.is_symlink());
     } else {

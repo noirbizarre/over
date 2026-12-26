@@ -242,9 +242,7 @@ impl Report {
                         Status::Broken if never_deployed(&step.entry)? => Outcome::AlreadyAbsent,
                         other => Outcome::CheckoutNotClean { status: other },
                     },
-                    (MaterializationIntent::RenderedFile(_), operation) => {
-                        rendered_outcome(&step.entry, operation)?
-                    }
+                    (MaterializationIntent::RenderedFile(_), _) => rendered_outcome(&step.entry)?,
                     (_, Operation::Create) => Outcome::AlreadyAbsent,
                     // A permission-only drift (#65) doesn't change ownership:
                     // the content is still exactly what this overlay put
@@ -389,14 +387,9 @@ impl Report {
                 entry_outcome.entry.intent,
                 MaterializationIntent::RenderedFile(_)
             ) {
-                use crate::materialize::Materializer;
                 let entry = entry_outcome.entry.clone();
-                entry_outcome.outcome = tokio::task::spawn_blocking(move || {
-                    let operation =
-                        crate::materialize::rendered::RenderedMaterializer.classify(&entry)?;
-                    rendered_outcome(&entry, &operation)
-                })
-                .await??;
+                entry_outcome.outcome =
+                    tokio::task::spawn_blocking(move || rendered_outcome(&entry)).await??;
             }
             if matches!(
                 entry_outcome.entry.intent,
@@ -523,15 +516,14 @@ fn never_deployed(entry: &DesiredEntry) -> Result<bool> {
     Ok(true)
 }
 
-fn rendered_outcome(entry: &DesiredEntry, operation: &Operation) -> Result<Outcome> {
-    if matches!(
-        operation,
-        Operation::Noop | Operation::RepairMetadata { .. }
-    ) {
+fn rendered_outcome(entry: &DesiredEntry) -> Result<Outcome> {
+    let MaterializationIntent::RenderedFile(file) = &entry.intent else {
+        anyhow::bail!("'{}' is not a rendered file", entry.target.display());
+    };
+    // Classification is not enough here: it reports an earlier rendering as to be created.
+    if crate::materialize::rendered::removable_link(entry, file)?.is_some() {
         return Ok(Outcome::Removed);
     }
-    // Create also means a stale or damaged artifact link. Without historical
-    // provenance we cannot prove ownership merely from its cache directory.
     Ok(
         match actual::inspect_with(&entry.target, &entry.access.fs)? {
             ActualState::Missing => Outcome::AlreadyAbsent,
@@ -550,8 +542,16 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
     if entry.access.fs.is_privileged() && !entry.intent.is_virtual_checkout() {
         let entry = entry.clone();
         return tokio::task::spawn_blocking(move || -> Result<()> {
-            let operation = crate::materialize::materializer(&entry.intent).classify(&entry)?;
-            if !matches!(operation, Operation::Noop | Operation::Repair { .. }) {
+            let owned = match &entry.intent {
+                MaterializationIntent::RenderedFile(file) => {
+                    crate::materialize::rendered::removable_link(&entry, file)?.is_some()
+                }
+                intent => matches!(
+                    crate::materialize::materializer(intent).classify(&entry)?,
+                    Operation::Noop | Operation::Repair { .. }
+                ),
+            };
+            if !owned {
                 return Ok(());
             }
             match &entry.intent {
@@ -598,11 +598,10 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
             "ephemeral files have no deployment association; remove disposable targets directly"
         ),
         MaterializationIntent::RenderedFile(file) => {
-            remove_symlink_if_unchanged(
-                entry.target.clone(),
-                crate::materialize::rendered::artifact(file)?,
-            )
-            .await
+            match crate::materialize::rendered::removable_link(entry, file)? {
+                Some(link) => remove_symlink_if_unchanged(entry.target.clone(), link).await,
+                None => Ok(()),
+            }
         }
         MaterializationIntent::EncryptedFile(_) => {
             let entry = entry.clone();

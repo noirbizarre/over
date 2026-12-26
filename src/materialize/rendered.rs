@@ -27,6 +27,14 @@ struct Association {
     target: PathBuf,
     source: PathBuf,
     artifact: PathBuf,
+    /// Hash of what was deployed, so that later edits are recognized. Absent from records
+    /// written by earlier versions.
+    #[serde(default)]
+    content: Option<String>,
+}
+
+fn content_hash(bytes: &[u8]) -> Result<String> {
+    Ok(git2::Oid::hash_object(git2::ObjectType::Blob, bytes)?.to_string())
 }
 
 fn association_path(entry: &DesiredEntry) -> Result<PathBuf> {
@@ -38,23 +46,58 @@ fn association_path(entry: &DesiredEntry) -> Result<PathBuf> {
         .join(key.to_string()))
 }
 
-fn previously_managed(entry: &DesiredEntry, source: &Path, points_to: &Path) -> Result<bool> {
-    let bytes = match fs::read(association_path(entry)?) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
+/// The record of this template having deployed a link to `points_to` at the target.
+fn association(
+    entry: &DesiredEntry,
+    source: &Path,
+    points_to: &Path,
+) -> Result<Option<Association>> {
+    let Some(bytes) = crate::utils::found(fs::read(association_path(entry)?))? else {
+        return Ok(None);
     };
     let association: Association = serde_json::from_slice(&bytes)?;
-    Ok(association.target == entry.target
-        && association.source == source
-        && association.artifact == points_to)
+    Ok(Some(association).filter(|association| {
+        association.target == entry.target
+            && association.source == source
+            && association.artifact == points_to
+    }))
 }
 
-fn record_association(entry: &DesiredEntry, source: &Path, artifact: &Path) -> Result<()> {
+/// The link at the target that may be removed: one showing the current rendering, or one
+/// this template deployed earlier whose file was not edited since. Edits made through the
+/// link live only in that file, so removing the link would lose sight of them.
+pub(crate) fn removable_link(
+    entry: &DesiredEntry,
+    file: &crate::desired::content::RenderedFile,
+) -> Result<Option<PathBuf>> {
+    let ActualState::Symlink { points_to } = actual::inspect_with(&entry.target, &entry.access.fs)?
+    else {
+        return Ok(None);
+    };
+    let content = crate::utils::found(fs::read(&points_to))?;
+    if points_to == artifact(file)? && content.as_deref() == Some(file.bytes.as_ref()) {
+        return Ok(Some(points_to));
+    }
+    let Some(association) = association(entry, &file.source, &points_to)? else {
+        return Ok(None);
+    };
+    let unedited = match content {
+        Some(content) => association.content == Some(content_hash(&content)?),
+        None => true,
+    };
+    Ok(unedited.then_some(points_to))
+}
+
+fn record_association(
+    entry: &DesiredEntry,
+    file: &crate::desired::content::RenderedFile,
+    artifact: &Path,
+) -> Result<()> {
     let association = Association {
         target: entry.target.clone(),
-        source: source.to_path_buf(),
+        source: file.source.clone(),
         artifact: artifact.to_path_buf(),
+        content: Some(content_hash(&file.bytes)?),
     };
     atomic_write(
         &association_path(entry)?,
@@ -125,7 +168,7 @@ impl Materializer for RenderedMaterializer {
                     }
                 }
                 ActualState::Symlink { points_to }
-                    if previously_managed(entry, &file.source, &points_to)? =>
+                    if association(entry, &file.source, &points_to)?.is_some() =>
                 {
                     Operation::Create
                 }
@@ -145,7 +188,7 @@ impl Materializer for RenderedMaterializer {
             crate::desired::content::validate_destination(file, &entry.target, &entry.access.fs)?;
             let actual = actual::inspect_with(&entry.target, &entry.access.fs)?;
             let managed_link = match &actual {
-                ActualState::Symlink { points_to } => points_to == &path || previously_managed(&entry, &file.source, points_to)?,
+                ActualState::Symlink { points_to } => points_to == &path || association(&entry, &file.source, points_to)?.is_some(),
                 _ => false,
             };
             ensure!(matches!(actual, ActualState::Missing) || managed_link || ctx.force, "rendered destination '{}' conflicts with source template '{}'; move it aside or use --force", entry.target.display(), file.source.display());
@@ -158,7 +201,7 @@ impl Materializer for RenderedMaterializer {
             guard.verify()?;
             if !matches!(actual, ActualState::Missing) { entry.access.fs.remove_file(&entry.target)?; }
             entry.access.fs.symlink(&path, &entry.target)?;
-            record_association(&entry, &file.source, &path)?;
+            record_association(&entry, file, &path)?;
             Ok(())
         }).await??;
         Ok(())
