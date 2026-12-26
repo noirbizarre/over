@@ -246,7 +246,7 @@ mod tests {
             crypto: crypto.clone(),
             ..Default::default()
         };
-        let copy = context.with_progress(indicatif::ProgressBar::hidden());
+        let copy = context.clone();
         assert!(Arc::ptr_eq(&copy.crypto, &crypto));
         let temp = tempfile::TempDir::new().unwrap();
         let store = SecretStore::new(temp.path(), crypto.clone()).unwrap();

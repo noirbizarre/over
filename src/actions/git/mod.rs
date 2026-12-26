@@ -23,8 +23,6 @@ use async_trait::async_trait;
 use futures::future::join_all;
 use git2::{Progress, Repository};
 use git2_credentials::CredentialHandler;
-#[cfg(test)]
-use indicatif::MultiProgress;
 use indicatif::{ProgressBar, ProgressStyle};
 use tokio::{
     spawn,
@@ -1980,13 +1978,12 @@ mod tests {
         }
     }
 
-    fn multiprogress_ctx() -> crate::exec::Ctx {
+    fn temp_repository_ctx() -> crate::exec::Ctx {
         use crate::exec::Context;
         use crate::overlays::Repository;
         Context::builder()
             .repository(Repository::new(std::env::temp_dir()))
             .build()
-            .with_multiprogress(MultiProgress::new())
     }
 
     #[tokio::test]
@@ -2003,7 +2000,7 @@ mod tests {
             git_config(source_td.path().to_str().unwrap()),
             "ov".to_string(),
         );
-        assert!(action.execute(multiprogress_ctx()).await.is_err());
+        assert!(action.execute(temp_repository_ctx()).await.is_err());
         assert_eq!(fs::read_link(&target).unwrap(), stale_source);
         assert!(!target.join(".git").exists());
     }
@@ -2029,7 +2026,7 @@ mod tests {
             git_config(source_td.path().to_str().unwrap()),
             "ov".to_string(),
         );
-        assert!(action.execute(multiprogress_ctx()).await.is_err());
+        assert!(action.execute(temp_repository_ctx()).await.is_err());
         assert!(!target.join(".git").exists());
         assert_eq!(
             fs::read_link(target.join("a.txt")).unwrap(),
@@ -2049,7 +2046,7 @@ mod tests {
             git_config(source_td.path().to_str().unwrap()),
             "ov".to_string(),
         );
-        let result = action.execute(multiprogress_ctx()).await;
+        let result = action.execute(temp_repository_ctx()).await;
 
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "not from over");
@@ -2074,7 +2071,7 @@ mod tests {
             git_config(source_td.path().to_str().unwrap()),
             "ov".to_string(),
         );
-        let result = action.execute(multiprogress_ctx()).await;
+        let result = action.execute(temp_repository_ctx()).await;
 
         assert!(result.is_err());
         assert!(
@@ -2109,7 +2106,6 @@ mod tests {
                 .repository(Repository::new(std::env::temp_dir()))
                 .dry_run(true)
                 .build()
-                .with_multiprogress(MultiProgress::new())
         };
         action.execute(ctx).await.unwrap();
 

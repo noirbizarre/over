@@ -741,11 +741,7 @@ mod tests {
             .resolve_data()
             .unwrap();
         assert!(repo.get("legacy").unwrap().data.is_empty());
-        let copies = [
-            ctx.with_progress(indicatif::ProgressBar::hidden()),
-            ctx.with_multiprogress(indicatif::MultiProgress::new()),
-            ctx.with_resolved_overlay("legacy".into(), "/target".into()),
-        ];
+        let copies = [ctx.with_resolved_overlay("legacy".into(), "/target".into())];
         for copy in copies {
             assert_eq!(copy.data, ctx.data);
             assert_eq!(

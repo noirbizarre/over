@@ -400,10 +400,6 @@ mod tests {
                 .identity
         };
         let first = identity(&ctx);
-        assert_eq!(
-            identity(&ctx.with_progress(indicatif::ProgressBar::hidden())),
-            first
-        );
         ctx.host.insert(
             "value".into(),
             crate::overlays::DataValue::String("second".into()),

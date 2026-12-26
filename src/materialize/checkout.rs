@@ -499,8 +499,7 @@ mod tests {
         let ctx = Context::builder()
             .root(dest_td.path().to_path_buf())
             .repository(repo)
-            .build()
-            .with_multiprogress(indicatif::MultiProgress::new());
+            .build();
 
         assert!(m.materialize(ctx, &step).await.is_err());
 
@@ -533,8 +532,7 @@ mod tests {
         let ctx = Context::builder()
             .root(dest_td.path().to_path_buf())
             .repository(repo)
-            .build()
-            .with_multiprogress(indicatif::MultiProgress::new());
+            .build();
 
         m.materialize(ctx, &step).await.unwrap();
 

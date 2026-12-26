@@ -1847,9 +1847,7 @@ mod tests {
             repo.clone(),
             Some(overlay.clone()),
         );
-        let clone_ctx = c
-            .clone()
-            .with_multiprogress(indicatif::MultiProgress::new());
+        let clone_ctx = c.clone();
         // Mirrors `Overlay::apply_inner`: `clone_repositories` runs before
         // `Plan::build`/`execute` (ADR-014) — by the time the plan sees the
         // `Checkout` entry, the repository already exists and classifies
@@ -1934,9 +1932,7 @@ mod tests {
             .unwrap();
         assert!(matches!(step.operation, Operation::Conflict { .. }));
 
-        let clone_ctx = c
-            .clone()
-            .with_multiprogress(indicatif::MultiProgress::new());
+        let clone_ctx = c.clone();
         assert!(plan2.execute(clone_ctx).await.is_err());
         assert_eq!(fs::read_link(&conf_target).unwrap(), elsewhere.path());
         assert!(!conf_target.join(".git").exists());
@@ -1960,9 +1956,7 @@ mod tests {
 
         let overlay = repo.get("ov").unwrap();
         let c = ctx(td.path().to_path_buf(), repo.clone(), Some(overlay.clone()));
-        let clone_ctx = c
-            .clone()
-            .with_multiprogress(indicatif::MultiProgress::new());
+        let clone_ctx = c.clone();
         let desired = DesiredTree::build(&c, &overlay).unwrap();
         Plan::build(&desired)
             .unwrap()
@@ -2034,9 +2028,7 @@ mod tests {
 
         let overlay = repo.get("ov").unwrap();
         let c = ctx(td.path().to_path_buf(), repo.clone(), Some(overlay.clone()));
-        let clone_ctx = c
-            .clone()
-            .with_multiprogress(indicatif::MultiProgress::new());
+        let clone_ctx = c.clone();
         let desired = DesiredTree::build(&c, &overlay).unwrap();
         Plan::build(&desired)
             .unwrap()
