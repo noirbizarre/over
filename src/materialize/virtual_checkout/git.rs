@@ -1531,15 +1531,7 @@ pub(crate) fn source_worktree_blob_in(
     let mut command = std::process::Command::new("git");
     command.current_dir(repo.workdir().context("source has no working directory")?);
     // Hooks and parent Git commands may export routing for another repository.
-    for name in [
-        "GIT_DIR",
-        "GIT_COMMON_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_PREFIX",
-    ] {
+    for name in crate::utils::GIT_ROUTING_VARIABLES {
         command.env_remove(name);
     }
     if let Some(scratch) = scratch {

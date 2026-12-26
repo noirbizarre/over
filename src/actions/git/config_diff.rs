@@ -21,15 +21,7 @@ pub(crate) fn present(repo: &Repository, inputs: (String, String), difftool: boo
     let mut command = Command::new("git");
     command.current_dir(repo.workdir().unwrap_or_else(|| repo.path()));
     // Parent Git processes may export routing for a different repository or index.
-    for variable in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_PREFIX",
-    ] {
+    for variable in crate::utils::GIT_ROUTING_VARIABLES {
         command.env_remove(variable);
     }
     command.arg(if difftool { "difftool" } else { "diff" });

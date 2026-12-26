@@ -85,6 +85,19 @@ pub fn detect_linux_distro_name() -> Option<String> {
         .clone()
 }
 
+/// Variables with which a parent Git process (a hook, an alias) points commands
+/// at its own repository, index or objects. Every Git subprocess that names its
+/// repository itself removes them.
+pub(crate) const GIT_ROUTING_VARIABLES: [&str; 7] = [
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

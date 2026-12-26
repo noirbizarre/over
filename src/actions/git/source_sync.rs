@@ -38,15 +38,7 @@ impl SourceRepository {
         let mut command = Command::new("git");
         command.current_dir(&self.worktree);
         // Git hooks/aliases can export routing for an unrelated repository or index.
-        for variable in [
-            "GIT_DIR",
-            "GIT_COMMON_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_PREFIX",
-        ] {
+        for variable in crate::utils::GIT_ROUTING_VARIABLES {
             command.env_remove(variable);
         }
         command

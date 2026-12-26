@@ -26,19 +26,12 @@ pub(crate) fn git_command(repo: &git2::Repository) -> Result<Command> {
     command.arg("-C").arg(access::root(repo)?);
     command.env_remove(super::bootstrap::ENV);
     // Parent hooks/scratch Git processes must not redirect canonical repository operations.
-    for name in [
-        "GIT_DIR",
-        "GIT_COMMON_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_PREFIX",
+    for name in crate::utils::GIT_ROUTING_VARIABLES.into_iter().chain([
         "GIT_CONFIG",
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_PARAMETERS",
         "GIT_ATTR_SOURCE",
-    ] {
+    ]) {
         command.env_remove(name);
     }
     Ok(command)

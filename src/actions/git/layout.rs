@@ -439,15 +439,7 @@ pub(crate) fn resolve_all(
 fn git_command(git_dir: &Path) -> Command {
     let mut command = Command::new("git");
     // Inherited repository variables would redirect the command to another repository.
-    for name in [
-        "GIT_DIR",
-        "GIT_COMMON_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_PREFIX",
-    ] {
+    for name in crate::utils::GIT_ROUTING_VARIABLES {
         command.env_remove(name);
     }
     command.arg("--git-dir").arg(git_dir);
