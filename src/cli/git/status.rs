@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use clap::Args;
 use walkdir::WalkDir;
 
-use crate::overlays::{self, Repository};
+use crate::overlays::Repository;
 use crate::ui;
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
@@ -185,7 +185,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 &overlay_subdir,
                 &blocking_repo_root,
                 &blocking_overlay_root,
-                Some((&routing, &source)),
+                (&routing, &source),
                 desired.entries(),
                 &policy,
             )
@@ -282,7 +282,7 @@ fn find_unapplied_files_routed(
     overlay_subdir: &Path,
     repo_root: &Path,
     overlay_root_canonical: &Path,
-    routing: Option<(&crate::overlays::mapping::ResolvedMappings, &Path)>,
+    (routing, source): (&crate::overlays::mapping::ResolvedMappings, &Path),
     entries: &[crate::desired::DesiredEntry],
     policy: &crate::overlays::ignore::SourcePolicy,
 ) -> Result<Vec<String>> {
@@ -294,24 +294,16 @@ fn find_unapplied_files_routed(
     {
         let entry = entry.with_context(|| format!("inspect {}", overlay_subdir.display()))?;
         let path = entry.path();
-        if path.is_file()
-            && !is_overlay_descriptor(path)
-            && let Ok(rel) = path.strip_prefix(overlay_subdir)
-        {
+        if path.is_file() {
             // Check the main repo root (not worktree) since overlays are
             // symlinked into the main repo root.
-            let check_path = if let Some((routing, source)) = routing {
-                let Ok(logical) = path.strip_prefix(source) else {
-                    continue;
-                };
-                let destination = routing.target_for(logical);
-                if !destination.starts_with(repo_root) {
-                    continue;
-                }
-                destination
-            } else {
-                repo_root.join(rel)
+            let Ok(logical) = path.strip_prefix(source) else {
+                continue;
             };
+            let check_path = routing.target_for(logical);
+            if !check_path.starts_with(repo_root) {
+                continue;
+            }
             let is_linked = is_symlink_to(&check_path, path, overlay_root_canonical)?
                 || entries.iter().any(|entry| {
                     entry.intent.is_virtual_checkout()
@@ -371,59 +363,15 @@ fn is_symlink_to(
     )
 }
 
-/// Check if a path is an overlay descriptor file (e.g., `over.yml`, `over.yaml`, `over.toml`).
-fn is_overlay_descriptor(path: &Path) -> bool {
-    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    stem == overlays::BASENAME && overlays::EXTENSIONS.contains(&ext)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
-    use rstest::rstest;
     use std::path::PathBuf;
 
     #[allow(unused_imports)]
     use symlink::symlink_file;
-
-    // ── is_overlay_descriptor ────────────────────────────────────────────
-
-    #[rstest]
-    #[case("over.yml", true)]
-    #[case("over.yaml", true)]
-    #[case("over.toml", true)]
-    fn known_overlay_descriptor_extensions_are_detected(
-        #[case] name: &str,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(is_overlay_descriptor(Path::new(name)), expected);
-    }
-
-    #[rstest]
-    #[case("over.json")]
-    #[case("over.txt")]
-    #[case("config.yml")]
-    #[case("overlay.yaml")]
-    #[case("over")]
-    #[case(".yml")]
-    fn non_descriptor_names_are_not_flagged_as_overlay_descriptors(#[case] name: &str) {
-        assert!(!is_overlay_descriptor(Path::new(name)));
-    }
-
-    #[test]
-    fn overlay_descriptor_detection_ignores_leading_path_components() {
-        assert!(is_overlay_descriptor(Path::new("some/deep/path/over.yml")));
-        assert!(!is_overlay_descriptor(Path::new(
-            "some/deep/path/readme.md"
-        )));
-    }
 
     // ── is_symlink_to ────────────────────────────────────────────────────
 
