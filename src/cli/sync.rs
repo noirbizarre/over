@@ -353,13 +353,15 @@ async fn sync_selection(
 ) -> Result<(Vec<Overlay>, bool)> {
     match (names.is_empty(), all) {
         (false, _) => {
-            // A repeated name would reconcile (and report) the same overlay twice.
-            let mut seen = std::collections::BTreeSet::new();
-            let overlays = names
-                .iter()
-                .filter(|name| seen.insert(name.as_str()))
-                .map(|name| repo.get(name))
-                .collect::<Result<_>>()?;
+            // A repeated overlay would be reconciled (and reported) twice, however
+            // each operand spells it.
+            let mut overlays = Vec::<Overlay>::new();
+            for name in names {
+                let overlay = repo.get(name)?;
+                if overlays.iter().all(|seen| seen.name != overlay.name) {
+                    overlays.push(overlay);
+                }
+            }
             Ok((overlays, false))
         }
         (true, true) => Ok((
@@ -1042,5 +1044,27 @@ mod tests {
     #[test]
     fn summarize_empty_outcomes_is_empty_string() {
         assert_eq!(summarize(&[]), "");
+    }
+
+    #[tokio::test]
+    async fn an_overlay_spelled_several_ways_is_selected_once() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(temp.path().join("a")).unwrap();
+        std::fs::write(temp.path().join("a/over.toml"), "target = \"~\"").unwrap();
+        let repo = Repository::new(temp.path().to_path_buf());
+        let names = ["a", "a/", "./a"].map(String::from);
+
+        let (overlays, _) = sync_selection(
+            &repo,
+            temp.path(),
+            &names,
+            false,
+            false,
+            &SyncOptions::default(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(overlays.len(), 1);
     }
 }
