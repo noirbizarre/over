@@ -670,20 +670,11 @@ pub(crate) fn stage_blob(
     // Raw IndexEntry paths bypass git2's Path conversion and always use Git separators.
     #[cfg(windows)]
     let serialized = serialized.replace('\\', "/");
-    let mut entry = index.get_path(path, 0).unwrap_or(git2::IndexEntry {
-        ctime: git2::IndexTime::new(0, 0),
-        mtime: git2::IndexTime::new(0, 0),
-        dev: 0,
-        ino: 0,
-        mode: 0o100644,
-        uid: 0,
-        gid: 0,
-        file_size: 0,
-        id: git2::Oid::ZERO_SHA1,
-        flags: 0,
-        flags_extended: 0,
-        path: serialized.as_bytes().to_vec(),
-    });
+    let mut entry = index.get_path(path, 0).unwrap_or(crate::utils::index_entry(
+        serialized.as_bytes().to_vec(),
+        git2::Oid::ZERO_SHA1,
+        0o100644,
+    ));
     ensure!(
         matches!(entry.mode, 0o100644 | 0o100755),
         "crypt only supports regular files"

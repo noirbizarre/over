@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
-use git2::{Index, IndexEntry, Oid, Repository, Signature, Time, Tree};
+use git2::{Index, Oid, Repository, Signature, Time, Tree};
 
 use crate::actions::git::index::{IndexLock, IndexSnapshot, read_index};
 
@@ -208,7 +208,7 @@ fn take(index: &mut Index, tree: &Tree<'_>, paths: &[PathBuf]) -> Result<bool> {
             Ok(committed) => {
                 let wanted = (committed.id(), committed.filemode() as u32);
                 if current != Some(wanted) {
-                    index.add(&entry(
+                    index.add(&crate::utils::index_entry(
                         super::git::encode_index_path(path)?,
                         wanted.0,
                         wanted.1,
@@ -311,7 +311,7 @@ fn apply(index: &mut Index, delta: Delta) -> Result<()> {
     }
     for (path, staged) in delta {
         if let Some((oid, mode)) = staged {
-            index.add(&entry(path, oid, mode))?;
+            index.add(&crate::utils::index_entry(path, oid, mode))?;
         }
     }
     Ok(())
@@ -326,21 +326,4 @@ fn path_from(bytes: &[u8]) -> Result<PathBuf> {
 #[cfg(not(unix))]
 fn path_from(bytes: &[u8]) -> Result<PathBuf> {
     Ok(Path::new(std::str::from_utf8(bytes)?).to_path_buf())
-}
-
-pub(crate) fn entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
-    IndexEntry {
-        ctime: git2::IndexTime::new(0, 0),
-        mtime: git2::IndexTime::new(0, 0),
-        dev: 0,
-        ino: 0,
-        mode,
-        uid: 0,
-        gid: 0,
-        file_size: 0,
-        id,
-        flags: 0,
-        flags_extended: 0,
-        path,
-    }
 }

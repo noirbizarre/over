@@ -1425,18 +1425,8 @@ pub(crate) fn commit_selected_prepared(
         if let Some((bytes, mode)) = &update.content {
             // Preparation already ran clean filters; filtering again can corrupt canonical bytes.
             let entry = git2::IndexEntry {
-                ctime: git2::IndexTime::new(0, 0),
-                mtime: git2::IndexTime::new(0, 0),
-                dev: 0,
-                ino: 0,
-                mode: *mode,
-                uid: 0,
-                gid: 0,
                 file_size: bytes.len().try_into().context("file too large to commit")?,
-                id: repo.blob(bytes)?,
-                flags: 0,
-                flags_extended: 0,
-                path: encode_index_path(path)?,
+                ..crate::utils::index_entry(encode_index_path(path)?, repo.blob(bytes)?, *mode)
             };
             index.add(&entry)?;
         } else if index.get_path(path, 0).is_some() {

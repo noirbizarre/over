@@ -91,11 +91,7 @@ pub(super) fn validate_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Re
 }
 
 fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => Ok(Some(metadata)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    Ok(crate::utils::found(fs::symlink_metadata(path))?)
 }
 
 pub(crate) fn legacy_files(directory: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {

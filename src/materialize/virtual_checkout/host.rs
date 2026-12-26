@@ -317,7 +317,7 @@ fn absorb(repo: &Repository) -> Result<Absorbed> {
         }
         // Without file statistics: Git would take the old ones to mean the source
         // file already holds the new content, and never write it.
-        let staged = super::staging::entry(
+        let staged = crate::utils::index_entry(
             super::git::encode_index_path(path)?,
             entry.id(),
             entry.filemode() as u32,

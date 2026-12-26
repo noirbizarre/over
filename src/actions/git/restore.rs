@@ -206,23 +206,13 @@ pub(crate) fn restore_paths(
                     path.display()
                 );
                 let entry = git2::IndexEntry {
-                    ctime: git2::IndexTime::new(0, 0),
-                    mtime: git2::IndexTime::new(0, 0),
-                    dev: 0,
-                    ino: 0,
-                    uid: 0,
-                    gid: 0,
-                    mode,
                     file_size: prepared
                         .repo
                         .find_blob(oid)?
                         .size()
                         .try_into()
                         .context("restore file too large")?,
-                    id: oid,
-                    flags: 0,
-                    flags_extended: 0,
-                    path: serialized.into_bytes(),
+                    ..crate::utils::index_entry(serialized.into_bytes(), oid, mode)
                 };
                 prepared.index.add(&entry)?;
             } else {

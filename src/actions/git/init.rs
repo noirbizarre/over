@@ -137,11 +137,8 @@ fn head_state(repo: &Repository) -> Result<(Option<String>, Option<git2::Oid>)> 
 }
 
 fn index_state(repo: &Repository) -> Result<Option<Vec<u8>>> {
-    match fs::read(repo.path().join("index")) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).context("failed to inspect pending initial index"),
-    }
+    crate::utils::found(fs::read(repo.path().join("index")))
+        .context("failed to inspect pending initial index")
 }
 
 fn configure_checkout(repo: &Repository) -> Result<crate::crypt::detect::Detection> {

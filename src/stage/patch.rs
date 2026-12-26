@@ -281,18 +281,8 @@ fn run_with(
                 let blob = prepared.scratch.repo.find_blob(oid)?;
                 let oid = prepared.repo.blob(blob.content())?;
                 let entry = git2::IndexEntry {
-                    ctime: git2::IndexTime::new(0, 0),
-                    mtime: git2::IndexTime::new(0, 0),
-                    dev: 0,
-                    ino: 0,
-                    uid: 0,
-                    gid: 0,
-                    mode: mode as u32,
                     file_size: blob.size().try_into().context("file too large to stage")?,
-                    id: oid,
-                    flags: 0,
-                    flags_extended: 0,
-                    path: git::encode_index_path(&path)?,
+                    ..crate::utils::index_entry(git::encode_index_path(&path)?, oid, mode as u32)
                 };
                 index.add(&entry)?;
             } else {

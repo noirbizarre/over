@@ -47,11 +47,7 @@ pub struct Snapshot {
 }
 
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
-    }
+    crate::utils::found(fs::read(path)).with_context(|| format!("cannot read {}", path.display()))
 }
 
 fn parse(path: &Path, bytes: &[u8]) -> Result<Value> {
