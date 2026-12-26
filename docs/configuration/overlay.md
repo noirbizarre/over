@@ -241,7 +241,7 @@ templates change. If an older deployment lacks that association, a changed
 artifact link is a conflict; verify the destination and use `--force` to replace
 it and establish the association.
 In checkout mode, generated output is an ordinary physical file, rendered from
-committed source `HEAD`; commit template-file edits with Git in the source
+the last source commit (see [the host branch](../commands/sync.md#the-host-branch)); commit template-file edits with Git in the source
 repository before syncing them, or use
 [`over commit`](../commands/commit.md#rendered-file-edits) to propagate compatible
 literal edits from the rendered file. Context

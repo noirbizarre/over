@@ -10,7 +10,7 @@ Already have an Over repository? [`over init`](../commands/init.md) clones or
 validates it. Initialization does not apply files. For a new setup, create a
 Git repository and [discover overlays](../configuration/root.md#overlay-discovery)
 or use [`over new`](../commands/new.md). Commit source files before initializing
-a checkout: its starting content comes from committed source `HEAD`.
+a checkout: its starting content comes from the last source commit.
 
 ## Preview, apply, and inspect
 

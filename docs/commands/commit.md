@@ -146,7 +146,8 @@ Commits use Git's configured identity and signing settings, including
 index containing the selected snapshot. Message edits are accepted; hooks that
 change that snapshot are rejected so generated-file provenance stays accurate.
 Inspect hook-created working-file changes and retry. Hook or signing failures
-do not publish the commit. `post-commit` runs after HEAD advances; a failure in
+do not publish the commit. `post-commit` runs after the host branch advances (`HEAD` does not move yet);
+a failure in
 that hook does not undo the successful commit.
 
 Preparation remains bound to the original parent commit and checkout staging.

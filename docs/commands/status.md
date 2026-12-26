@@ -218,7 +218,8 @@ Each row has four tab-separated columns and ends with a newline:
 XY<TAB>JSON(worktree)<TAB>JSON(path)<TAB>JSON(target-or-null)
 ```
 
-- For ordinary paths, `X` compares HEAD to index (staged); `Y` compares index to
+- For ordinary paths, `X` compares the last commit (`HEAD`, or the [host branch](sync.md#the-host-branch)
+  while it has commits that are not synced) to the index (staged); `Y` compares index to
   working content (unstaged). Working content is the materialized target for a
   virtual checkout. Generated destinations instead compare physical content to
   the recorded generated snapshot, not template text in the source index;
@@ -346,7 +347,7 @@ An ordinary checkout's status is computed against its recorded base revision —
 not by inspecting a real git working tree, since there isn't one at the
 target:
 
-Only paths tracked in the overlay's recorded base, current source HEAD or source
+Only paths tracked in the overlay's recorded base, last source commit or source
 index are inspected. Status does not crawl the target for additions: unrelated
 target files and mounted repositories' own files are ignored. Explicitly tracked
 overlay files inside a mounted repository are still checked. Use `over add` to
@@ -404,7 +405,7 @@ without prompting. Mapping holes and protected checkout boundaries remain protec
 The association is stored in `$XDG_STATE_HOME/over/virtual_checkout.toml`.
 Losing it leaves target files intact, but loses the recorded base revision and
 ownership scope needed to interpret those files. Reapplying can initialize the
-existing directory against current source `HEAD`, using the collision choices
+existing directory against the last source commit, using the collision choices
 above. That creates a new association; it cannot reconstruct the old base.
 
 Preserve the target files, source repository history, and any remaining state
