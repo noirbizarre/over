@@ -268,8 +268,8 @@ fn execute_blocking(
         {
             stdout.write_all(change.short()?.as_bytes())?;
         }
-    } else {
-        write_output(&render_changes(&changes))?;
+    } else if let Some(section) = render_changes(&changes) {
+        write_output(&section)?;
     }
     if !args.short {
         write_not_applied_note(not_applied)?;
@@ -347,7 +347,11 @@ fn write_not_applied_note(count: usize) -> Result<()> {
     ))
 }
 
-fn render_changes(changes: &BTreeSet<AttributedChange>) -> String {
+/// `None` without changes: an empty section would only repeat that there is nothing to do.
+fn render_changes(changes: &BTreeSet<AttributedChange>) -> Option<String> {
+    if changes.is_empty() {
+        return None;
+    }
     let mut lines = vec![format!("{} {}", emojis::PENCIL, style::heading("Changes:"))];
     let mut previous = None;
     for row in changes {
@@ -375,11 +379,8 @@ fn render_changes(changes: &BTreeSet<AttributedChange>) -> String {
             }
         }
     }
-    if changes.is_empty() {
-        lines.push("  none".into());
-    }
     lines.push(String::new());
-    lines.join("\n")
+    Some(lines.join("\n"))
 }
 
 fn change_path(path: &std::path::Path) -> String {

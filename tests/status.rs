@@ -874,7 +874,7 @@ fn root_declared_repositories_report_provisioning_without_repository_content(
             .assert()
             .success()
             .stdout(contains("Fully applied"))
-            .stdout(contains("Changes:\n  none"))
+            .stdout(contains("Changes:").not())
             .stdout(contains("repository.txt").not())
             .stdout(contains("untracked.txt").not())
             .stderr("");
@@ -1255,7 +1255,8 @@ fn source_updates_remain_actionable_independently_of_staging() {
         .assert()
         .success()
         .stdout(contains("✘ Behind\n"))
-        .stdout(contains("Changes:"));
+        // Source updates are not target edits, so there is no Changes section.
+        .stdout(contains("Changes:").not());
     fs::write(fixture.root.join("file"), "independent\n").unwrap();
     fixture
         .command("status")

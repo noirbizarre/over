@@ -1120,8 +1120,8 @@ fn a_relative_path_prefix_disambiguates_an_overlay_name() {
         if operand == "one" {
             assert!(text.contains(&format!("Overlay {selected}")), "{text}");
         } else {
-            assert!(text.contains("Changes:"), "{text}");
-            assert!(!text.contains("Overlay two"), "{text}");
+            // A path operand reports only its changes, and this one has none.
+            assert!(text.is_empty(), "{text}");
         }
         assert!(!text.contains(&format!("Overlay {excluded}")), "{text}");
     }
