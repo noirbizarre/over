@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::Path;
 
@@ -16,11 +18,7 @@ fn historical_json_batches_preserve_strings_and_fail_without_a_prefix() {
         ("second", "héllo\n".as_bytes()),
         ("binary", b"\xff".as_slice()),
     ] {
-        command(home.path())
-            .args(["add", name])
-            .write_stdin(value)
-            .assert()
-            .success();
+        common::legacy_secret(home.path(), name, value, PASSPHRASE);
     }
     let output = command(home.path())
         .args(["get", "first", "second", "first", "--json"])
@@ -45,11 +43,7 @@ fn historical_json_batches_preserve_strings_and_fail_without_a_prefix() {
 #[test]
 fn historical_secret_renames_preserve_ciphertext_and_reject_occupied_names() {
     let home = TempDir::new().unwrap();
-    command(home.path())
-        .args(["add", "token"])
-        .write_stdin(VALUE)
-        .assert()
-        .success();
+    common::legacy_secret(home.path(), "token", VALUE, PASSPHRASE);
     let original = fs::read(home.path().join(".over/secrets/token.age")).unwrap();
     for (old, new) in [
         ("token", "renamed"),
@@ -72,11 +66,7 @@ fn historical_secret_renames_preserve_ciphertext_and_reject_occupied_names() {
             .success()
             .stdout(VALUE);
     }
-    command(home.path())
-        .args(["add", "occupied"])
-        .write_stdin("other")
-        .assert()
-        .success();
+    common::legacy_secret(home.path(), "occupied", b"other", PASSPHRASE);
     command(home.path())
         .args(["rename", "renamed", "occupied"])
         .assert()
@@ -102,11 +92,7 @@ fn secret_plaintext_preserves_literal_home_paths_and_binary_bytes() {
         .display()
         .to_string();
     let value = format!("{path}\0\n").into_bytes();
-    command(repo.path())
-        .args(["add", "path"])
-        .write_stdin(value.clone())
-        .assert()
-        .success();
+    common::legacy_secret(repo.path(), "path", &value, PASSPHRASE);
     command(repo.path())
         .args(["get", "path"])
         .assert()
@@ -126,7 +112,7 @@ fn command(home: &Path) -> Command {
 }
 
 #[test]
-fn named_secrets_round_trip_replace_and_remove_without_disclosing_values() {
+fn historical_secrets_can_be_listed_read_and_removed_without_disclosing_values() {
     let home = TempDir::new().unwrap();
     command(home.path())
         .args(["list"])
@@ -135,16 +121,8 @@ fn named_secrets_round_trip_replace_and_remove_without_disclosing_values() {
         .success()
         .stdout("");
     assert!(!home.path().join(".over").exists());
-    command(home.path())
-        .args(["add", "token"])
-        .write_stdin(VALUE)
-        .assert()
-        .success()
-        .stdout("");
+    common::legacy_secret(home.path(), "token", VALUE, PASSPHRASE);
     let path = home.path().join(".over/secrets/token.age");
-    let original = fs::read(&path).unwrap();
-    assert!(original.starts_with(b"age-encryption.org/v1\n"));
-    assert!(!original.windows(VALUE.len()).any(|bytes| bytes == VALUE));
     command(home.path())
         .args(["list"])
         .env_remove("OVER_SECRET")
@@ -157,23 +135,6 @@ fn named_secrets_round_trip_replace_and_remove_without_disclosing_values() {
         .success()
         .stdout(VALUE);
     command(home.path())
-        .args(["add", "token"])
-        .write_stdin("replacement")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("--replace"));
-    assert_eq!(fs::read(&path).unwrap(), original);
-    command(home.path())
-        .args(["add", "token", "--replace"])
-        .write_stdin("replacement")
-        .assert()
-        .success();
-    command(home.path())
-        .args(["get", "token"])
-        .assert()
-        .success()
-        .stdout("replacement");
-    command(home.path())
         .args(["remove", "token", "--yes"])
         .env_remove("OVER_SECRET")
         .assert()
@@ -181,15 +142,28 @@ fn named_secrets_round_trip_replace_and_remove_without_disclosing_values() {
     assert!(!path.exists());
 }
 
+#[rstest::rstest]
+fn adding_a_secret_without_repository_encryption_writes_nothing(
+    #[values(false, true)] historical_store: bool,
+) {
+    let home = TempDir::new().unwrap();
+    if historical_store {
+        common::legacy_secret(home.path(), "token", VALUE, PASSPHRASE);
+    }
+    command(home.path())
+        .args(["add", "other"])
+        .write_stdin(VALUE)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("over user add"));
+    assert!(!home.path().join(".over/secrets/other.age").exists());
+}
+
 #[cfg(unix)]
 #[rstest::rstest]
 fn historical_reads_identify_the_secret_in_the_password_prompt(#[values(false, true)] color: bool) {
     let home = TempDir::new().unwrap();
-    command(home.path())
-        .args(["add", "token"])
-        .write_stdin(VALUE)
-        .assert()
-        .success();
+    common::legacy_secret(home.path(), "token", VALUE, PASSPHRASE);
     let mut process = std::process::Command::new("python3");
     process
         .args(["-c", include_str!("fixtures/age-pty.py")])
@@ -222,6 +196,21 @@ fn historical_reads_identify_the_secret_in_the_password_prompt(#[values(false, t
 #[test]
 fn interactive_secret_input_identifies_the_secret_without_echoing_its_value() {
     let home = TempDir::new().unwrap();
+    let identity = TempDir::new().unwrap();
+    let repo = git2::Repository::init(home.path()).unwrap();
+    repo.config().unwrap().set_str("user.name", "Test").unwrap();
+    repo.config()
+        .unwrap()
+        .set_str("user.email", "test@example.invalid")
+        .unwrap();
+    Command::cargo_bin("over")
+        .unwrap()
+        .arg("--home")
+        .arg(home.path())
+        .args(["user", "add", "owner", "--x25519", "--identity-output"])
+        .arg(identity.path().join("identity.txt"))
+        .assert()
+        .success();
     let output = std::process::Command::new("python3")
         .args(["-c", include_str!("fixtures/age-pty.py")])
         .arg(serde_json::to_string(&[("Secret value for token", "value-sentinel\n")]).unwrap())
@@ -249,11 +238,7 @@ fn interactive_secret_input_identifies_the_secret_without_echoing_its_value() {
 fn repositories_are_isolated_and_wrong_credentials_release_no_plaintext() {
     let first = TempDir::new().unwrap();
     let second = TempDir::new().unwrap();
-    command(first.path())
-        .args(["add", "token"])
-        .write_stdin(VALUE)
-        .assert()
-        .success();
+    common::legacy_secret(first.path(), "token", VALUE, PASSPHRASE);
     command(second.path())
         .args(["list"])
         .assert()
@@ -311,13 +296,9 @@ fn invalid_names_are_rejected_before_input_or_storage(#[case] name: &str) {
 }
 
 #[test]
-fn failed_replacement_keeps_the_original_ciphertext_and_debug_output_is_redacted() {
+fn refused_replacement_keeps_the_original_ciphertext_and_debug_output_is_redacted() {
     let home = TempDir::new().unwrap();
-    command(home.path())
-        .args(["add", "token"])
-        .write_stdin(VALUE)
-        .assert()
-        .success();
+    common::legacy_secret(home.path(), "token", VALUE, PASSPHRASE);
     let path = home.path().join(".over/secrets/token.age");
     let original = fs::read(&path).unwrap();
     command(home.path())

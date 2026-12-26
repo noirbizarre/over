@@ -17,6 +17,9 @@ Storage requires the source Git repository root. There are no overlay or
 target options. Credential and JSON options apply only to `get`.
 
 Adding, listing, removing, and renaming require an existing [`over unlock`](unlock.md).
+A source repository without repository encryption refuses every addition and
+replacement; set it up with [`over user add`](user.md) first. Standalone
+historical Age stores can still be listed, read, renamed and removed without it.
 Getting a native secret uses a matching local key when available; otherwise it
 acquires a key for this invocation only. Each value is ciphertext in `.over/secrets/<name>` even
 while unlocked. Names are public filenames in Git history. Each add, replacement, removal, or rename
