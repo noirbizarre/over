@@ -258,7 +258,11 @@ impl Prepared {
         self.manifests.extend(other.manifests);
     }
 
-    pub fn journal(&self, repo: &git2::Repository, source_commit: git2::Oid) -> Result<()> {
+    pub fn journal(
+        &self,
+        repo: &crate::materialize::virtual_checkout::source::Source,
+        source_commit: git2::Oid,
+    ) -> Result<()> {
         use crate::materialize::virtual_checkout::generated::{self, ReversePublication};
         for (entry, original) in &self.records {
             let files: Vec<_> = self

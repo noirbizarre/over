@@ -38,6 +38,8 @@ workflows.
 | [`over mv`](mv.md) | Move tracked checkout files and stage the rename, like `git mv` |
 | [`over restore`](restore.md) | Discard selected changes, unstage files, or recover historical content |
 | [`over log`](log.md) | Show the git history behind a checkout-materialized overlay |
+| [`over branch`](branch.md) | List or create branches of the source repository |
+| [`over switch`](switch.md) | Make overlays track another source branch, and synchronize them |
 
 ## `over git`
 

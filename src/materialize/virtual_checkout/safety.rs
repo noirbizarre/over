@@ -324,7 +324,7 @@ pub(crate) fn validate_entry_with_record_scoped(
 }
 
 fn collect_ordinary_paths(
-    repo: &Repository,
+    repo: &crate::materialize::virtual_checkout::source::Source,
     managed: &Path,
     scope: &CheckoutScope,
     record: Option<&VirtualCheckoutRecord>,

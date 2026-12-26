@@ -22,6 +22,7 @@ use git2::{
     IndexEntryExtendedFlag, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult,
 };
 
+use super::source::Source;
 use crate::desired::CheckoutScope;
 
 /// Discover the git repository backing `source` (an overlay's root, or one
@@ -34,7 +35,7 @@ use crate::desired::CheckoutScope;
 /// itself a git repository, or that it's the same directory as the git
 /// worktree root — an overlay may live in a subdirectory of a larger
 /// repository.
-pub(crate) fn discover_source(source: &Path) -> Result<(Repository, PathBuf)> {
+pub(crate) fn discover_source(source: &Path) -> Result<(Source, PathBuf)> {
     let anchor = source
         .ancestors()
         .find(|path| path.exists())
@@ -75,6 +76,7 @@ pub(crate) fn discover_source(source: &Path) -> Result<(Repository, PathBuf)> {
         .map(Path::to_path_buf)
         .unwrap_or_default();
 
+    let repo = Source::new(repo, &managed_path)?;
     // Every checkout command reads the index, and must see what Over staged.
     super::staging::attach(&repo)?;
     Ok((repo, managed_path))
@@ -255,10 +257,7 @@ impl std::error::Error for MissingBaseCommit {
 /// one is already recorded (an existing virtual checkout), else the
 /// host branch tip, which is `HEAD` when no commit is waiting for `over sync`
 /// (first-time materialization).
-pub(crate) fn base_tree<'repo>(
-    repo: &'repo Repository,
-    base_oid: Option<&str>,
-) -> Result<Tree<'repo>> {
+pub(crate) fn base_tree<'repo>(repo: &'repo Source, base_oid: Option<&str>) -> Result<Tree<'repo>> {
     match base_oid {
         Some(raw) => {
             let oid = Oid::from_str(raw)
@@ -772,7 +771,7 @@ pub(crate) enum FileChangeKind {
 /// Only `tracked` paths are read. Target files that Git does not track are never
 /// discovered here, so nested repositories below the target stay untouched.
 pub(crate) fn diff_canonical_target(
-    repo: &Repository,
+    repo: &crate::materialize::virtual_checkout::source::Source,
     managed: &Path,
     target: &Path,
     tracked: &BTreeMap<PathBuf, (Oid, i32)>,
@@ -1221,7 +1220,7 @@ pub(crate) fn filemode_from_raw(raw: i32) -> Option<git2::FileMode> {
 /// Snapshot staged content independently of target bytes: edits after `add`
 /// must stay unstaged even if a commit happens much later.
 pub(crate) fn staged_changes(
-    repo: &Repository,
+    repo: &crate::materialize::virtual_checkout::source::Source,
     managed: &Path,
     scope: &CheckoutScope,
 ) -> Result<Vec<FileChange>> {
@@ -1229,7 +1228,7 @@ pub(crate) fn staged_changes(
 }
 
 pub(crate) fn staged_changes_selected(
-    repo: &Repository,
+    repo: &crate::materialize::virtual_checkout::source::Source,
     managed: &Path,
     scope: &CheckoutScope,
     selected: &impl Fn(&Path) -> bool,
@@ -1288,7 +1287,7 @@ pub(crate) fn is_supported_mode(mode: u32) -> bool {
 /// Unsupported entries may coexist with checkout content, but their staged
 /// changes must not disappear silently when the user asks to commit this unit.
 pub(crate) fn ensure_supported_staged_selected(
-    repo: &Repository,
+    repo: &crate::materialize::virtual_checkout::source::Source,
     managed: &Path,
     scope: &CheckoutScope,
     selected: &impl Fn(&Path) -> bool,
@@ -1368,7 +1367,11 @@ pub(crate) fn ensure_supported_path(head: &Tree, index: &git2::Index, path: &Pat
 
 /// Commit exactly these repository-relative staged paths onto the host branch,
 /// preserving unrelated index entries. The source files are not touched.
-pub(crate) fn commit_staged(repo: &Repository, paths: &[PathBuf], message: &str) -> Result<Oid> {
+pub(crate) fn commit_staged(
+    repo: &crate::materialize::virtual_checkout::source::Source,
+    paths: &[PathBuf],
+    message: &str,
+) -> Result<Oid> {
     commit_selected_prepared(
         repo,
         paths,
@@ -1391,7 +1394,7 @@ pub(crate) struct OrdinaryUpdate {
 }
 
 pub(crate) fn commit_selected_prepared(
-    repo: &Repository,
+    repo: &Source,
     paths: &[PathBuf],
     message: &str,
     prepared: &BTreeMap<PathBuf, SourceUpdate>,
@@ -1468,7 +1471,7 @@ pub(crate) fn commit_selected_prepared(
     }
     let tree = repo.find_tree(builder.create_updated(repo, &head)?)?;
     crate::crypt::policy::validate_tree(repo, &tree)?;
-    let reference = super::host::reference();
+    let reference = super::host::reference(repo);
     let commit = crate::actions::git::commit::PreparedCommit::prepare_on(
         repo,
         tree.id(),
@@ -1488,6 +1491,9 @@ pub(crate) fn commit_selected_prepared(
     );
     before_publish(commit.oid)?;
     let oid = commit.publish(repo).context("failed to publish commit")?;
+    if let Err(error) = repo.record_host_owner() {
+        tracing::warn!("commit {oid} succeeded, but its branch was not recorded: {error:#}");
+    }
     drop(index_lock);
     // The branch is authoritative from here: a failure must not report a failed commit.
     let released = super::staging::release(repo, oid, paths).and_then(|()| {
@@ -1972,8 +1978,8 @@ mod tests {
     use assert_fs::prelude::*;
     use git2::Signature;
 
-    fn init_committed_repo(path: &std::path::Path) -> git2::Repository {
-        let repo = crate::test_support::init_committed_repo(path);
+    fn init_committed_repo(path: &std::path::Path) -> Source {
+        let repo = Source::tracking(crate::test_support::init_committed_repo(path), None);
         crate::materialize::virtual_checkout::host::testing::integrate_on_commit(path);
         repo
     }

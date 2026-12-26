@@ -10,6 +10,7 @@ use crate::cli::CLI;
 use crate::desired::{CheckoutScope, DesiredTree, Provenance};
 use crate::exec::Context;
 use crate::materialize::virtual_checkout::git as vc_git;
+use crate::materialize::virtual_checkout::source::Source;
 use crate::overlays::{Overlay, Repository};
 use crate::ui;
 use crate::ui::{emojis, style};
@@ -57,7 +58,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         resolve_scope(&scope_repo, &root, explicit.as_deref(), name.as_deref())
     })
     .await??;
-    let entries = log_scoped_entries(&git_repo, &managed_path, args.limit, revision)?;
+    // Without a revision, history starts at the branch the overlay tracks.
+    let start = if revision.is_none() && !git_repo.follows_head() {
+        Some(git_repo.upstream()?.id())
+    } else {
+        None
+    };
+    let entries = log_scoped_entries(&git_repo, &managed_path, args.limit, revision, start)?;
     let colors = log_colors_enabled();
 
     ui::literal(format!(
@@ -131,7 +138,7 @@ fn resolve_scope(
     root: &Path,
     explicit: Option<&Path>,
     name: Option<&str>,
-) -> Result<(GitRepository, Vec<HistoryScope>, HistoryLabel)> {
+) -> Result<(Source, Vec<HistoryScope>, HistoryLabel)> {
     if let Some(name) = name {
         let overlay = repo.get(name)?;
         let root = super::common::overlay_root(explicit, &overlay, root)?;
@@ -165,7 +172,7 @@ fn resolve_scope(
     };
     let cwd = ctx.absolute_path(Path::new("."))?;
     // Selection identifies an overlay; history still honors its containing checkout unit.
-    let mut best: Option<(usize, GitRepository, HistoryScope, String)> = None;
+    let mut best: Option<(usize, Source, HistoryScope, String)> = None;
     for overlay in inferred.iter() {
         let root = super::common::overlay_root(explicit, overlay, root)?;
         let ctx = Context::builder()
@@ -240,15 +247,16 @@ fn resolve_scope(
     repository_scope(repo)
 }
 
-fn repository_scope(repo: &Repository) -> Result<(GitRepository, Vec<HistoryScope>, HistoryLabel)> {
+fn repository_scope(repo: &Repository) -> Result<(Source, Vec<HistoryScope>, HistoryLabel)> {
     let git_repo = GitRepository::discover(&repo.root).with_context(|| {
         format!(
             "{} is not inside a git repository",
             style::path(repo.root.display()).for_stderr()
         )
     })?;
+    // Without one overlay there is no tracked branch: history starts at `HEAD`.
     Ok((
-        git_repo,
+        Source::tracking(git_repo, None),
         vec![HistoryScope {
             managed: PathBuf::new(),
             scope: CheckoutScope::default(),
@@ -264,7 +272,7 @@ fn checkout_scope(
     repo: &Repository,
     root: &Path,
     overlay: &Overlay,
-) -> Result<(GitRepository, Vec<HistoryScope>)> {
+) -> Result<(Source, Vec<HistoryScope>)> {
     let ctx = Context::builder()
         .root(root.to_path_buf())
         .repository(repo.clone())
@@ -277,10 +285,8 @@ fn checkout_scope(
         .context("no `checkout` materialization rule applies to this overlay")
 }
 
-fn checkout_tree_scope(
-    desired: &DesiredTree,
-) -> Result<Option<(GitRepository, Vec<HistoryScope>)>> {
-    let mut repository: Option<GitRepository> = None;
+fn checkout_tree_scope(desired: &DesiredTree) -> Result<Option<(Source, Vec<HistoryScope>)>> {
+    let mut repository: Option<Source> = None;
     let mut scopes = Vec::new();
     for entry in desired
         .entries()
@@ -296,7 +302,7 @@ fn checkout_tree_scope(
         let (repo, managed) = vc_git::discover_source(source)?;
         if let Some(existing) = &repository {
             anyhow::ensure!(
-                existing.path() == repo.path(),
+                existing.key() == repo.key(),
                 "checkout scopes belong to different repositories"
             );
         } else {
@@ -460,6 +466,7 @@ fn log_entries(repo: &GitRepository, managed_path: &Path, limit: usize) -> Resul
         }],
         limit,
         None,
+        None,
     )
 }
 
@@ -468,9 +475,14 @@ fn log_scoped_entries(
     scopes: &[HistoryScope],
     limit: usize,
     revision: Option<&str>,
+    start: Option<git2::Oid>,
 ) -> Result<Vec<LogEntry>> {
     let mut revwalk = repo.revwalk()?;
-    configure_walk(repo, &mut revwalk, revision).with_context(|| {
+    match start {
+        Some(start) => revwalk.push(start).map_err(Into::into),
+        None => configure_walk(repo, &mut revwalk, revision),
+    }
+    .with_context(|| {
         format!(
             "invalid or unsupported revision '{}'",
             revision.unwrap_or("HEAD")
@@ -981,7 +993,7 @@ mod tests {
             scope: CheckoutScope::default(),
         }];
         let range = format!("{base}..HEAD");
-        let entries = log_scoped_entries(&repo, &scopes, 1, Some(&range)).unwrap();
+        let entries = log_scoped_entries(&repo, &scopes, 1, Some(&range), None).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].summary, "scoped change");
         let plain = entries[0].render(false);
@@ -991,7 +1003,7 @@ mod tests {
         // The hash must be magenta (SGR 35), not just styled elsewhere on the line.
         assert!(colored.starts_with("\x1b[35m"), "{colored:?}");
         assert!(
-            log_scoped_entries(&repo, &scopes, 0, Some(&range))
+            log_scoped_entries(&repo, &scopes, 0, Some(&range), None)
                 .unwrap()
                 .is_empty()
         );
@@ -1207,7 +1219,7 @@ mod tests {
         assert_eq!(scopes.len(), 1);
         assert_eq!(scopes[0].managed, Path::new("dotfiles"));
         // Whole-repository fallback also succeeds, so verify it cannot leak unrelated history.
-        let entries = log_scoped_entries(&resolved, &scopes, 20, None).unwrap();
+        let entries = log_scoped_entries(&resolved, &scopes, 20, None, None).unwrap();
         let summaries: Vec<_> = entries.iter().map(|entry| entry.summary.as_str()).collect();
         assert_eq!(summaries, vec!["initial"]);
         let result = execute(&cli, &params(None, root.path().to_path_buf())).await;

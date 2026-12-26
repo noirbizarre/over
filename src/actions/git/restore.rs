@@ -9,19 +9,22 @@ use git2::{IndexEntryExtendedFlag, Oid, Repository};
 
 use super::index::{IndexLock, read_index};
 use crate::materialize::virtual_checkout::git::{self, SourceTransaction};
+use crate::materialize::virtual_checkout::source::Source;
 use crate::materialize::virtual_checkout::staging;
 use crate::restore::RestoreOptions;
 
 pub(crate) struct RestorePath {
     pub access: crate::target_fs::Access,
     pub repository: PathBuf,
+    /// The source branch of the overlay the path belongs to.
+    pub tracked: Option<String>,
     pub source: PathBuf,
     pub root: PathBuf,
     pub relative: PathBuf,
 }
 
 struct PreparedIndex {
-    repo: Repository,
+    repo: Source,
     path: PathBuf,
     original: Option<Vec<u8>>,
     /// The source index the staging view was built on.
@@ -63,7 +66,10 @@ pub(crate) fn restore_paths(
     let mut index_updates = Vec::new();
     for request in paths {
         if !indexes.contains_key(&request.repository) {
-            let repo = Repository::open(&request.repository)?;
+            let repo = Source::tracking(
+                Repository::open(&request.repository)?,
+                request.tracked.clone(),
+            );
             let source = read_index(&repo.path().join("index"))?;
             if !dry_run {
                 staging::begin(&repo)?;
@@ -106,6 +112,12 @@ pub(crate) fn restore_paths(
                 },
             );
         }
+        ensure!(
+            indexes
+                .get(&request.repository)
+                .is_some_and(|prepared| prepared.repo.tracked() == request.tracked.as_deref()),
+            "selected files belong to overlays tracking different branches; restore them separately"
+        );
         let prepared = indexes
             .get_mut(&request.repository)
             .context("missing restore repository")?;
@@ -490,6 +502,7 @@ mod tests {
             let request = RestorePath {
                 access: Default::default(),
                 repository: repo.path().to_path_buf(),
+                tracked: None,
                 source: PathBuf::from("file"),
                 root,
                 relative: PathBuf::from("file"),
@@ -627,6 +640,7 @@ mod tests {
         let second = RestorePath {
             access: Default::default(),
             repository: sibling_repo.path().to_path_buf(),
+            tracked: None,
             source: PathBuf::from("file"),
             root: second_target,
             relative: PathBuf::from("file"),

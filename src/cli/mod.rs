@@ -7,6 +7,7 @@ use crate::ui::style::clap_styles;
 
 pub mod add;
 mod apply;
+mod branch;
 mod cd;
 mod commit;
 pub(crate) mod common;
@@ -28,6 +29,7 @@ mod secret;
 mod selection;
 mod setup;
 mod status;
+mod switch;
 mod sync;
 mod unapply;
 
@@ -92,6 +94,11 @@ pub enum Commands {
     Add(add::Params),
     #[command(name = "apply", about = "Apply a given overlay")]
     Apply(apply::Params),
+    #[command(
+        name = "branch",
+        about = "List or create branches of the source repository"
+    )]
+    Branch(branch::Params),
     #[command(about = "Print the repository or explicit overlay directory")]
     Cd(cd::Params),
     #[command(
@@ -162,6 +169,11 @@ pub enum Commands {
         about = "Show resolved overlay configuration, deployment health and Git prerequisites"
     )]
     Status(status::Params),
+    #[command(
+        name = "switch",
+        about = "Make virtual checkouts track another source branch, and synchronize them"
+    )]
+    Switch(switch::Params),
     #[command(
         name = "sync",
         about = "Reconcile virtual checkouts, optionally pulling/pushing the Over source repository"
@@ -270,6 +282,7 @@ pub async fn main() -> Result<()> {
         Some(Commands::Doctor(_)) => Some("Checking overlay health"),
         Some(Commands::Status(_)) => Some("Inspecting overlays"),
         Some(Commands::Sync(_)) => Some("Synchronizing overlays"),
+        Some(Commands::Switch(_)) => Some("Switching overlays"),
         Some(Commands::Unapply(_)) => Some("Unapplying overlay"),
         Some(Commands::Restore(_)) => Some("Restoring overlay files"),
         Some(Commands::Commit(_)) => Some("Recording overlay changes"),
@@ -342,6 +355,12 @@ pub async fn main() -> Result<()> {
             }
             Some(Commands::Mv(ref opt)) => {
                 mv::execute(&args, opt).await?;
+            }
+            Some(Commands::Branch(ref opt)) => {
+                branch::execute(&args, opt).await?;
+            }
+            Some(Commands::Switch(ref opt)) => {
+                switch::execute(&args, opt).await?;
             }
             Some(Commands::Sync(ref opt)) => {
                 sync::execute(&args, opt).await?;

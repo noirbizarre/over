@@ -109,6 +109,10 @@ Over constructs private temporary Git snapshots and asks Git to compare them:
 | Default (unstaged) | [Checkout index](add.md#virtual-checkout-staging) → materialized target |
 | `--staged` / `--cached` | Recorded base revision → checkout index |
 
+Both views use the staged content of the branch the overlay
+[tracks](branch.md#the-branch-an-overlay-tracks). `over diff` accepts overlay names
+and paths, not Git revisions.
+
 The recorded base is the revision saved when the virtual checkout was created
 or synchronized. If source `HEAD` has advanced, the staged view intentionally
 shows changes since that **recorded revision**, even when `git diff --cached`

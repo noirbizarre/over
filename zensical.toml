@@ -67,6 +67,8 @@ nav = [
       { "over sync" = "commands/sync.md" },
       { "over restore" = "commands/restore.md" },
       { "over log" = "commands/log.md" },
+      { "over branch" = "commands/branch.md" },
+      { "over switch" = "commands/switch.md" },
     ] },
     { "Encryption and access" = [
       { "over crypt (including list)" = "commands/crypt.md" },
@@ -142,6 +144,7 @@ nav = [
       { "039: Overlay inference" = "adr/039-one-overlay-inference-and-a-named-file-can-be-acquired.md" },
       { "040: Checkout staging" = "adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md" },
       { "041: Host branch" = "adr/041-over-commit-records-on-a-host-branch.md" },
+      { "042: Source branches" = "adr/042-each-virtual-checkout-tracks-its-own-source-branch.md" },
     ] },
   ] },
 ]

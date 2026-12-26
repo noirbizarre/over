@@ -26,14 +26,27 @@ use crate::xdg::state::{StateFile, VersionedState};
 pub struct VirtualCheckoutState {
     /// Legacy target keys coexist with source-unit keys for shared destinations.
     pub checkouts: HashMap<String, VirtualCheckoutRecord>,
+    /// Source branches chosen with `over switch`. They belong to this machine only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<BranchSelection>,
+}
+
+/// The source branch one overlay follows.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BranchSelection {
+    /// Working directory of the source repository.
+    pub repository: PathBuf,
+    /// Overlay directory, relative to `repository`.
+    pub path: PathBuf,
+    pub branch: String,
 }
 
 impl VersionedState for VirtualCheckoutState {
-    const VERSION: u32 = 4;
+    const VERSION: u32 = 5;
 
     fn migrate(version: u32, raw: toml::Value) -> Result<Self> {
         anyhow::ensure!(
-            (1..=3).contains(&version),
+            (1..=4).contains(&version),
             "cannot migrate virtual checkout state from version {version}"
         );
         // Legacy records owned their complete subtree. Never infer new holes

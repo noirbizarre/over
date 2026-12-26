@@ -7,7 +7,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
-use git2::{IndexEntryExtendedFlag, Repository};
+use git2::IndexEntryExtendedFlag;
 
 use crate::actions::git::diff::Scratch;
 use crate::actions::git::index::{IndexLock, read_index};
@@ -18,6 +18,7 @@ use crate::materialize::virtual_checkout::git;
 use crate::materialize::virtual_checkout::snapshot::{
     canonical_entry, canonical_source_entry, target_content,
 };
+use crate::materialize::virtual_checkout::source::Source;
 use crate::materialize::virtual_checkout::{staging, state};
 use crate::overlays::Overlay;
 
@@ -29,7 +30,7 @@ pub(crate) enum Decision {
 }
 
 struct Prepared {
-    repo: Repository,
+    repo: Source,
     index_path: PathBuf,
     original: Option<Vec<u8>>,
     _snapshot_directory: tempfile::TempDir,
@@ -312,7 +313,7 @@ fn prepare_entry(
         anyhow::bail!("checkout has no overlay source");
     };
     let (repo, managed) = git::discover_source(source)?;
-    let key = repo.path().to_path_buf();
+    let key = repo.key();
     if !repositories.contains_key(&key) {
         if !dry_run {
             staging::begin(&repo)?;
@@ -473,6 +474,7 @@ mod tests {
     use crate::actions::git::patch::Kind;
     use crate::exec::Context;
     use crate::overlays::Repository as Overlays;
+    use git2::Repository;
 
     struct Fixture {
         _directory: tempfile::TempDir,
@@ -666,7 +668,7 @@ mod tests {
             &fixture.overlay,
             false,
             &|entry| Ok(fixture.records.get(&entry.target).cloned()),
-            &git::source_entry,
+            &|repo, path| git::source_entry(repo, path),
         );
         assert!(result.unwrap_err().to_string().contains("symlink"));
         assert_eq!(fixture.index_bytes(), original_index);

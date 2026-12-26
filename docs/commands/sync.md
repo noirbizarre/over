@@ -62,8 +62,18 @@ default_to_host = true
 ## The host branch
 
 [`over commit`](commit.md) records on `host/<hostname>`, a local branch that is not
-checked out. `over sync` brings those commits into the branch checked out in the
-source repository:
+checked out. `over sync` brings those commits into the branch the overlay
+[tracks](branch.md#the-branch-an-overlay-tracks), which is usually the one checked
+out in the source repository.
+
+Overlays can track [different branches](switch.md), and one `over sync` run
+synchronizes each against its own. Each other branch has its own host branch,
+`host/<hostname>@<branch>`. A branch that cannot be rebased is reported for its
+overlays, and the other overlays are synchronized. Source files change only for a
+branch that is checked out in a worktree. `--pull` and `--push` cover only the
+branch checked out in the source repository.
+
+For each tracked branch:
 
 1. When that branch has moved, for example after a pull, sync rebases the host
    branch onto it. Your files and both branches stay as they were if the two

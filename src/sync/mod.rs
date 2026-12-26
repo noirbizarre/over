@@ -1379,7 +1379,12 @@ mod tests {
         let signature = Signature::now("Test", "test@example.com").unwrap();
         let pending = repo
             .commit(
-                Some(&crate::materialize::virtual_checkout::host::reference()),
+                Some(&crate::materialize::virtual_checkout::host::reference(
+                    &crate::materialize::virtual_checkout::source::Source::tracking(
+                        git2::Repository::open(repo.path()).unwrap(),
+                        None,
+                    ),
+                )),
                 &signature,
                 &signature,
                 "pending",
