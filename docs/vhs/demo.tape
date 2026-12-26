@@ -41,6 +41,9 @@ Type `cat > "$OVER_HOME/over.toml" <<'CFG'`
 Enter
 Type 'overlays = ["apps/*", "hosts/*"]'
 Enter
+# `over commit` records edits from virtual checkouts only.
+Type 'mode = "checkout"'
+Enter
 Type "CFG"
 Enter
 Type `cat > "$OVER_HOME/apps/git/.gitconfig" <<'CFG'`
@@ -58,6 +61,11 @@ Enter
 Type 'uses = ["apps/git"]'
 Enter
 Type "CFG"
+Enter
+# A checkout reads committed content, and the global Git identity is disabled.
+Type `git -C "$OVER_HOME" config user.name "Ada Lovelace" && git -C "$OVER_HOME" config user.email "ada@example.com"`
+Enter
+Type `git -C "$OVER_HOME" add . && git -C "$OVER_HOME" commit -qm "Add dotfiles"`
 Enter
 
 # Leave ~/.gitconfig absent so preview and apply show a genuine state change.
@@ -84,10 +92,21 @@ Enter
 Wait /\~\$$/
 Sleep 4s
 
-Type "cat ~/.gitconfig"
+Type "git config --file ~/.gitconfig core.editor vim"
 Enter
 Wait /\~\$$/
-Sleep 4s
+Sleep 2s
+
+# Clear before each status so the whole report starts at the top.
+Type "clear && over status hosts/demo"
+Enter
+Wait /\~\$$/
+Sleep 5s
+
+Type "clear && over commit apps/git --message 'Set the Git editor'"
+Enter
+Wait /\~\$$/
+Sleep 3s
 
 Type "over status hosts/demo"
 Enter

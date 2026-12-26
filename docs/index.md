@@ -8,7 +8,7 @@ Wondering why Over exists or whether it fits your workspace? Read the [FAQ](faq.
 including its [comparison with other tools](faq.md#alternatives).
 
 <p align="center">
-  <img src="images/demo.gif" alt="Over composing, previewing, and applying dotfile overlays">
+  <img src="images/demo.gif" alt="Over composing and applying dotfile overlays, then committing a local edit">
 </p>
 
 ## Getting started
