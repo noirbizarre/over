@@ -215,7 +215,7 @@ see the [Git command group](docs/commands/git.md).
   and install-hook references
 - [Usage and lifecycle](docs/usage/index.md)
 - [Commands](docs/commands/index.md)
-- [Architecture decisions](docs/adr/README.md)
+- [Architecture](docs/architecture/index.md), including the [decisions](docs/adr/README.md)
 
 ## Contributing
 
