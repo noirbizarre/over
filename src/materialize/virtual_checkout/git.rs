@@ -766,48 +766,6 @@ pub(crate) enum FileChangeKind {
     Deleted,
 }
 
-/// Compare `target`'s current on-disk content against `tracked` (a tree's
-/// blob paths/oids, see [`tracked_blobs`]): the core primitive behind
-/// `over status`/`over diff`/`over commit`'s per-file reporting for a
-/// virtual checkout, computed entirely from blob hashes since there's no
-/// real git index at `target` to diff against.
-#[cfg(test)]
-pub(crate) fn diff_target_against_tree(
-    target: &Path,
-    tracked: &BTreeMap<PathBuf, Oid>,
-) -> Result<Vec<FileChange>> {
-    let mut changes = Vec::new();
-
-    for (rel_path, expected_oid) in tracked {
-        let on_disk = target.join(rel_path);
-        match on_disk.symlink_metadata() {
-            Ok(meta) if meta.is_file() => {
-                let local_oid = hash_file(&on_disk)?;
-                if local_oid != *expected_oid {
-                    changes.push(FileChange {
-                        path: rel_path.clone(),
-                        kind: FileChangeKind::Modified,
-                        local_oid: Some(local_oid),
-                        local_mode: Some(i32::from(on_disk_filemode(&on_disk)?)),
-                    });
-                }
-            }
-            _ => changes.push(FileChange {
-                path: rel_path.clone(),
-                kind: FileChangeKind::Deleted,
-                local_oid: None,
-                local_mode: None,
-            }),
-        }
-    }
-
-    // Only tracked paths are compared: a target file Git does not track is not
-    // this overlay's content until `over add` stages it, and listing the target
-    // to find such files reads (and filters) unrelated working trees nested in it.
-    changes.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(changes)
-}
-
 /// Shared status/commit/sync view: both content and executable changes use the
 /// source repository's attributes and configuration, never the host repository's.
 ///
@@ -1221,8 +1179,7 @@ fn tracked_entries_uncached(tree: &Tree) -> Result<BTreeMap<PathBuf, (Oid, i32)>
 /// virtual checkout's target from [`tracked_entries`]'s already-filtered
 /// view (excluding `over`'s own metadata) rather than checking out
 /// `managed_subtree` directly, which would include it. Built from an
-/// empty baseline via [`git2::build::TreeUpdateBuilder`] (the same
-/// mechanism [`commit_changes`] uses to patch an existing tree) so nested
+/// empty baseline via [`git2::build::TreeUpdateBuilder`] so nested
 /// directories are created automatically from slash-containing paths.
 pub(crate) fn build_content_tree<'repo>(
     repo: &'repo Repository,
@@ -1259,17 +1216,6 @@ pub(crate) fn filemode_from_raw(raw: i32) -> Option<git2::FileMode> {
     ]
     .into_iter()
     .find(|mode| i32::from(*mode) == raw)
-}
-
-/// Just the blob `Oid`s from [`tracked_entries`] — what
-/// [`diff_target_against_tree`]/`status::virtual_checkout` need for
-/// content comparison, which never cares about filemode.
-#[cfg(test)]
-pub(crate) fn tracked_blobs(tree: &Tree) -> Result<BTreeMap<PathBuf, Oid>> {
-    Ok(tracked_entries(tree)?
-        .into_iter()
-        .map(|(path, (oid, _mode))| (path, oid))
-        .collect())
 }
 
 /// Snapshot staged content independently of target bytes: edits after `add`
@@ -2036,59 +1982,6 @@ pub(crate) fn on_disk_filemode(_path: &Path) -> Result<git2::FileMode> {
     Ok(git2::FileMode::Blob)
 }
 
-/// Create a new commit in `repo` recording `changes` (from
-/// [`diff_target_against_tree`]) at `managed_path`, on top of `repo`'s
-/// current `HEAD` — everything outside `managed_path` (sibling overlays,
-/// other files in the same repository) is carried over unchanged via
-/// [`git2::build::TreeUpdateBuilder`], which shares every untouched tree
-/// object rather than rebuilding the whole tree by hand. This is an
-/// ordinary, single-parent commit: fully inspectable and revertable with
-/// plain `git log`/`git show`/`git revert` in the source repository.
-#[cfg(test)]
-pub(crate) fn commit_changes(
-    repo: &Repository,
-    managed_path: &Path,
-    target: &Path,
-    changes: &[FileChange],
-    message: &str,
-) -> Result<Oid> {
-    let head_commit = repo
-        .head()
-        .context("source repository has no HEAD yet (no commits)")?
-        .peel_to_commit()?;
-    let head_tree = head_commit.tree()?;
-
-    let mut builder = git2::build::TreeUpdateBuilder::new();
-    for change in changes {
-        let full_path = if managed_path.as_os_str().is_empty() {
-            change.path.clone()
-        } else {
-            managed_path.join(&change.path)
-        };
-        match change.kind {
-            FileChangeKind::Deleted => {
-                builder.remove(full_path);
-            }
-            FileChangeKind::Added | FileChangeKind::Modified => {
-                let on_disk = target.join(&change.path);
-                let bytes = fs::read(&on_disk)
-                    .with_context(|| format!("failed to read '{}'", on_disk.display()))?;
-                let oid = repo.blob(&bytes)?;
-                let mode = on_disk_filemode(&on_disk)?;
-                builder.upsert(full_path, oid, mode);
-            }
-        }
-    }
-
-    let tree_id = builder
-        .create_updated(repo, &head_tree)
-        .with_context(|| format!("failed to build updated tree for '{}'", target.display()))?;
-    let tree = repo.find_tree(tree_id)?;
-    let sig = repo.signature()?;
-    repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &[&head_commit])
-        .with_context(|| "failed to create commit".to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2616,7 +2509,7 @@ mod tests {
     }
 
     #[test]
-    fn tracked_blobs_lists_every_nested_file_relative_to_the_subtree() {
+    fn tracked_entries_lists_every_nested_file_relative_to_the_subtree() {
         let src_td = TempDir::new().unwrap();
         src_td.child("sub/a.txt").write_str("a").unwrap();
         src_td.child("sub/nested/b.txt").write_str("b").unwrap();
@@ -2625,7 +2518,7 @@ mod tests {
 
         let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
         let subtree = managed_subtree(&repo, &head_tree, Path::new("sub")).unwrap();
-        let blobs = tracked_blobs(&subtree).unwrap();
+        let blobs = tracked_entries(&subtree).unwrap();
 
         assert_eq!(blobs.len(), 2);
         assert!(blobs.contains_key(&PathBuf::from("a.txt")));
@@ -2750,86 +2643,6 @@ mod tests {
     }
 
     #[test]
-    fn diff_target_against_tree_reports_everything_deleted_when_target_is_entirely_missing() {
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        let repo = init_committed_repo(src_td.path());
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        let tracked = tracked_blobs(&head_tree).unwrap();
-
-        let dst_td = TempDir::new().unwrap();
-        let missing_target = dst_td.path().join("does-not-exist");
-
-        let changes = diff_target_against_tree(&missing_target, &tracked).unwrap();
-        assert_eq!(changes.len(), 1);
-        assert_eq!(changes[0].kind, FileChangeKind::Deleted);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn commit_changes_preserves_an_executable_bit_for_a_newly_added_file() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        let repo = init_committed_repo(src_td.path());
-
-        let target_td = TempDir::new().unwrap();
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        checkout_subtree(&repo, &head_tree, target_td.path()).unwrap();
-        let script = target_td.path().join("run.sh");
-        fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let changes = vec![FileChange {
-            path: PathBuf::from("run.sh"),
-            kind: FileChangeKind::Added,
-            local_oid: Some(hash_file(&script).unwrap()),
-            local_mode: Some(0o100755),
-        }];
-        let commit_oid = commit_changes(
-            &repo,
-            Path::new(""),
-            target_td.path(),
-            &changes,
-            "add script",
-        )
-        .unwrap();
-
-        let commit = repo.find_commit(commit_oid).unwrap();
-        let tree = commit.tree().unwrap();
-        let entry = tree.get_path(Path::new("run.sh")).unwrap();
-        assert_eq!(entry.filemode(), i32::from(git2::FileMode::BlobExecutable));
-    }
-
-    #[test]
-    fn commit_changes_removes_a_locally_deleted_file() {
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        src_td.child("b.txt").write_str("b").unwrap();
-        let repo = init_committed_repo(src_td.path());
-
-        let target_td = TempDir::new().unwrap();
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        checkout_subtree(&repo, &head_tree, target_td.path()).unwrap();
-        fs::remove_file(target_td.path().join("b.txt")).unwrap();
-
-        let changes = vec![FileChange {
-            path: PathBuf::from("b.txt"),
-            kind: FileChangeKind::Deleted,
-            local_oid: None,
-            local_mode: None,
-        }];
-        let commit_oid =
-            commit_changes(&repo, Path::new(""), target_td.path(), &changes, "remove b").unwrap();
-
-        let commit = repo.find_commit(commit_oid).unwrap();
-        let tree = commit.tree().unwrap();
-        assert!(tree.get_path(Path::new("b.txt")).is_err());
-        assert!(tree.get_path(Path::new("a.txt")).is_ok());
-    }
-
-    #[test]
     fn checkout_subtree_resolves_a_relative_target_correctly() {
         // Regression test: libgit2's `target_dir` checkout silently failed
         // to create nested directories when given a relative path (only
@@ -2870,60 +2683,6 @@ mod tests {
         let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
         let tree = base_tree(&repo, None).unwrap();
         assert_eq!(tree.id(), head_tree.id());
-    }
-
-    #[test]
-    fn diff_target_against_tree_detects_modified_and_deleted_and_never_lists_untracked_files() {
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        src_td.child("b.txt").write_str("b").unwrap();
-        src_td.child("c.txt").write_str("c").unwrap();
-        let repo = init_committed_repo(src_td.path());
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        let tracked = tracked_blobs(&head_tree).unwrap();
-
-        let dst_td = TempDir::new().unwrap();
-        dst_td.child("a.txt").write_str("a").unwrap(); // unchanged
-        dst_td.child("b.txt").write_str("changed").unwrap(); // modified
-        // c.txt deliberately absent -> deleted
-        // An untracked file is not the overlay's content, so it is never listed.
-        dst_td.child("new.txt").write_str("new").unwrap();
-
-        let changes = diff_target_against_tree(dst_td.path(), &tracked).unwrap();
-        let summary: Vec<_> = changes.iter().map(|c| (c.path.clone(), c.kind)).collect();
-        assert_eq!(
-            summary,
-            vec![
-                (PathBuf::from("b.txt"), FileChangeKind::Modified),
-                (PathBuf::from("c.txt"), FileChangeKind::Deleted),
-            ]
-        );
-        // Every non-`Deleted` change carries the on-disk file's current
-        // blob oid, computed once, reusable without re-hashing.
-        for change in &changes {
-            match change.kind {
-                FileChangeKind::Deleted => assert!(change.local_oid.is_none()),
-                _ => assert!(change.local_oid.is_some()),
-            }
-        }
-    }
-
-    #[test]
-    fn diff_target_against_tree_is_empty_when_nothing_changed() {
-        let src_td = TempDir::new().unwrap();
-        src_td.child("a.txt").write_str("a").unwrap();
-        let repo = init_committed_repo(src_td.path());
-        let head_tree = repo.head().unwrap().peel_to_tree().unwrap();
-        let tracked = tracked_blobs(&head_tree).unwrap();
-
-        let dst_td = TempDir::new().unwrap();
-        dst_td.child("a.txt").write_str("a").unwrap();
-
-        assert!(
-            diff_target_against_tree(dst_td.path(), &tracked)
-                .unwrap()
-                .is_empty()
-        );
     }
 
     #[test]
