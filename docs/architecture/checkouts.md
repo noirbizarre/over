@@ -1,0 +1,90 @@
+# Editable checkouts
+
+With the `checkout` mode, you edit ordinary files at the target and then record
+the changes you choose in your source repository. The target has no `.git`
+directory
+([ADR-022](../adr/022-virtual-checkout-materialization.md)).
+
+## Where your change is at each step
+
+```mermaid
+stateDiagram-v2
+    state "Matches the source" as clean
+    state "Edited at the target" as edited
+    state "Staged by over" as staged
+    state "Committed on the host branch" as committed
+    state "Present in your source branch" as synced
+
+    [*] --> clean: over apply
+    clean --> edited: you edit the file
+    edited --> staged: over add
+    staged --> committed: over commit
+    edited --> committed: over commit PATH
+    edited --> clean: over restore
+    staged --> edited: over restore --staged
+    committed --> synced: over sync
+    synced --> [*]
+```
+
+| Step | Where the content is stored | Source |
+| --- | --- | --- |
+| `over add` | `refs/worktree/over/staged`, so `git status` in the source repository stays clean | [ADR-040](../adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md) |
+| `over commit` | The local branch `host/<hostname>`, which is not checked out | [ADR-041](../adr/041-over-commit-records-on-a-host-branch.md) |
+| `over sync` | The branch checked out in the source repository | [`over sync`](../commands/sync.md#the-host-branch) |
+
+`over add --crypt` is an exception: it stages in the Git index of the source
+repository.
+
+## What `over sync` does
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant CLI as over sync
+    participant Target
+    participant Host as host/hostname
+    participant Branch as Checked-out branch
+    participant Remote
+
+    You->>CLI: over sync --pull --push
+    CLI->>CLI: select overlays and run pre-sync hooks
+    CLI->>Remote: fetch
+    CLI->>Branch: rebase local commits on the fetched commits
+    CLI->>Host: rebase on the checked-out branch
+    CLI->>Target: refresh files that changed only in the source
+    opt you edited files and accept to commit them
+        Target->>Host: commit the edits
+    end
+    CLI->>Branch: fast-forward to the host branch
+    CLI->>CLI: run post-sync hooks
+    CLI->>Remote: push the checked-out branch
+```
+
+- Without `--pull` and `--push`, or the matching `sync` settings, `over sync`
+  contacts no remote.
+- `--pull-only` and `--push-only` limit the direction of the local step.
+- Over never pushes the host branch.
+
+See [`over sync`](../commands/sync.md) for every option.
+
+## When a file changed on both sides
+
+| Situation | What `over sync` does |
+| --- | --- |
+| Changed only in the source | Updates the target file |
+| Changed only at the target | Asks whether to commit it; with `--no-prompt`, reports the overlay as blocked |
+| Changed on both sides, incompatibly | Reports a conflict and keeps your file |
+| Same, with `--merge` or `--mergetool` | Merges the file, and records the files you still have to settle ([ADR-037](../adr/037-a-merge-records-the-files-the-user-still-has-to-settle.md)) |
+
+If a file is blocked or in conflict, the commits already recorded are still
+brought into the checked-out branch, but post-sync hooks and the push do not
+run.
+
+## Related behavior
+
+- [`over restore`](../commands/restore.md) discards selected changes or recovers
+  content from an earlier revision, after you confirm.
+- [`over mv`](../commands/mv.md) moves checkout files and stages the rename.
+- When an overlay is renamed in the source repository, its checkouts follow the
+  new name
+  ([ADR-036](../adr/036-a-checkout-follows-an-overlay-renamed-in-its-source-repository.md)).
