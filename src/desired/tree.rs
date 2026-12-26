@@ -602,7 +602,7 @@ fn collect_own_entries(
 
     // Every overlay needs a place to live, even one with no files of its own
     // (a `uses`-only or git-only overlay) — mirrors the unconditional
-    // `EnsureDir` at the top of `Overlay::apply_inner`.
+    // `EnsureDir` at the top of `Overlay::apply_own`.
     entries.push(DesiredEntry {
         target: routing.target_for(Path::new("")),
         access: Default::default(),

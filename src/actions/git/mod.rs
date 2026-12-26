@@ -1855,7 +1855,7 @@ mod tests {
 
     // ── legacy symlink-only installation migration (#130) ───────────────
     //
-    // `Overlay::apply_inner` calls `clone_repositories` (and so
+    // `Overlay::apply_own` calls `clone_repositories` (and so
     // `EnsureGitRepository::execute`) directly, *before* `Plan::build`
     // classifies anything — this is the actual `over apply` path a legacy
     // install with zero prior XDG state hits, distinct from

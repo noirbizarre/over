@@ -262,8 +262,7 @@ pub(crate) fn verify_live_target_snapshot(
 
 /// The real, default state file location under `$XDG_STATE_HOME/over`.
 /// Kept separate from the `_in`-suffixed functions below so tests can point
-/// at an isolated `StateFile` instead (mirrors `crate::sync`'s own
-/// `persist_checkpoint(state_file: &StateFile<SyncState>, ...)` pattern).
+/// at an isolated `StateFile` instead.
 pub(crate) fn state_file() -> Result<StateFile<VirtualCheckoutState>> {
     Ok(StateFile::new(
         XdgDirs::new()?.state_dir().join("virtual_checkout.toml"),

@@ -607,7 +607,7 @@ pub(crate) async fn expected_overlays(repo: &Repository, root: &Path) -> BTreeSe
 }
 
 /// Build `overlay`'s [`crate::desired::DesiredTree`] against `root`,
-/// exactly like `cli::status::print_overlay_status` does. `None` means
+/// exactly like `over status` does. `None` means
 /// `overlay.target` failed to resolve (e.g. a broken template) — already
 /// surfaced by `lint`'s own config diagnostics, so doctor's exclude pass
 /// simply skips it rather than duplicating the error.
