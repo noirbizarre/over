@@ -42,6 +42,12 @@ fn confirm_removal_with(
     Ok(())
 }
 
+/// Parse a root given as an option or a variable. A quoted `~`, or one from an environment
+/// file, is never expanded by a shell and would otherwise name a directory called `~`.
+pub(crate) fn path_argument(value: &str) -> Result<PathBuf, std::convert::Infallible> {
+    Ok(expand_tilde(value))
+}
+
 /// The target root, as commands that resolve overlay targets accept it.
 #[derive(Args, Clone, Debug, Default)]
 pub struct TargetRoot {
@@ -50,6 +56,7 @@ pub struct TargetRoot {
         long = "target",
         value_name = "TARGET",
         env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
         help = "Set the target directory (defaults to ~)"
     )]
     pub root: Option<PathBuf>,

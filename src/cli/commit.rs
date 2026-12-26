@@ -47,7 +47,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // No `--target`: each overlay's recorded root decides where its checkout is. The
     // variable still says what `~` means while finding the overlays.
     let root = std::env::var_os("OVER_TARGET")
-        .map(PathBuf::from)
+        .map(|value| super::common::expand_tilde(&value.to_string_lossy()))
         .or_else(dirs::home_dir)
         .ok_or_else(|| anyhow!("could not determine home directory"))?;
 

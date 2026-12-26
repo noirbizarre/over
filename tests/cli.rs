@@ -4396,3 +4396,56 @@ fn over_git_commands_resolve_targets_under_the_selected_root(#[case] flag: bool)
     }
     Ok(())
 }
+
+#[test]
+fn a_quoted_tilde_in_a_target_variable_means_the_home_directory() -> TestResult {
+    let tmp = TempDir::new()?;
+    let source = tmp.path().join("source");
+    let home = tmp.path().join("home");
+    fs::create_dir_all(source.join("ov"))?;
+    fs::create_dir_all(&home)?;
+    fs::write(source.join("ov/over.toml"), "target = '~'\n")?;
+    fs::write(source.join("ov/file"), "content")?;
+
+    // Windows resolves the home directory through other means than these variables.
+    if cfg!(unix) {
+        Command::cargo_bin("over")?
+            .env("HOME", &home)
+            .env("OVER_HOME", &source)
+            .env("OVER_TARGET", "~/selected")
+            .env("XDG_STATE_HOME", tmp.path().join("state"))
+            .current_dir(tmp.path())
+            .args(["apply", "ov", "--no-prompt"])
+            .assert()
+            .success();
+        assert!(home.join("selected/file").is_symlink());
+    }
+    Ok(())
+}
+
+#[test]
+fn unapplying_twice_does_not_ask_to_confirm_removing_nothing() -> TestResult {
+    let tmp = TempDir::new()?;
+    let source = tmp.path().join("source");
+    let target = tmp.path().join("target");
+    fs::create_dir_all(source.join("ov"))?;
+    fs::create_dir_all(&target)?;
+    fs::write(source.join("ov/over.toml"), "target = '~'\n")?;
+    fs::write(source.join("ov/file"), "content")?;
+    let command = |verb: &str| -> Result<Command, Box<dyn Error>> {
+        let mut command = Command::cargo_bin("over")?;
+        command
+            .env("XDG_STATE_HOME", tmp.path().join("state"))
+            .arg("--home")
+            .arg(&source)
+            .args([verb, "ov", "--target"])
+            .arg(&target);
+        Ok(command)
+    };
+    command("apply")?.arg("--no-prompt").assert().success();
+    command("unapply")?.arg("--yes").assert().success();
+
+    // Neither `--yes` nor a terminal to ask on.
+    command("unapply")?.assert().success();
+    Ok(())
+}

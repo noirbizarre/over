@@ -49,6 +49,7 @@ pub struct CLI {
         global = true,
         required = false,
         env = "OVER_HOME",
+        value_parser = crate::cli::common::path_argument,
         help = "Configuration and overlays root"
     )]
     home: Option<PathBuf>,

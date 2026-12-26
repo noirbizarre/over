@@ -20,7 +20,8 @@ pub struct Params {
         short = 'r',
         long = "target",
         value_name = "TARGET",
-        env = "OVER_TARGET"
+        env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
     )]
     pub root: Option<PathBuf>,
 

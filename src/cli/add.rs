@@ -41,6 +41,7 @@ pub struct Params {
         long = "target",
         value_name = "TARGET",
         env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
         help = "Set the target directory (defaults to ~)"
     )]
     root: Option<PathBuf>,

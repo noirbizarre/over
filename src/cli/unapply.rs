@@ -26,6 +26,7 @@ pub struct Params {
         long = "target",
         value_name = "TARGET",
         env = "OVER_TARGET",
+        value_parser = crate::cli::common::path_argument,
         help = "Set the target directory (defaults to ~)"
     )]
     root: Option<PathBuf>,
@@ -136,7 +137,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
     ui::info("");
 
-    if !ctx.dry_run {
+    // Re-running on an unapplied overlay removes nothing, so there is nothing to approve.
+    let removes_something = report
+        .entries()
+        .iter()
+        .any(|entry| !matches!(entry.outcome, Outcome::AlreadyAbsent));
+    if !ctx.dry_run && removes_something {
         let message = format!(
             "Remove materializations from {} for overlay {}?",
             style::path(target.display()).for_stderr(),
