@@ -190,7 +190,8 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 | `apply` | Infer active context, then use the host only if `apply.default_to_host` is true; otherwise interactive selection or an explicit overlay |
 | `sync` | Infer active context, then use the host only if `sync.default_to_host` is true; otherwise interactive selection, an explicit overlay or `--all` |
 | `data` | Infer active context, then use the host, otherwise require an explicit overlay |
-| `status`, `diff` | Infer active context, then use the host, otherwise all overlays; `--all` overrides selection |
+| `status` | Infer active context, then use the host, otherwise all applied overlays; `--all` overrides selection |
+| `diff` | Infer active context, then use the host, otherwise all overlays; `--all` overrides selection |
 | `add`, `git add`, `git mount`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
 | `log` | Infer context, otherwise source-repository history; no default selection |
 | `lint` | Check the repository; the host does not narrow it |
@@ -274,8 +275,8 @@ patterns.
 
 ## Lifecycle hooks
 
-Hooks run repository-provided shell commands or package-manager builtins. Only initialize or apply
-repositories you trust. Hook-enabled operations require exactly one valid,
+Hooks run repository-provided shell commands or package-manager builtins. Only initialize, apply or
+sync repositories you trust. Hook-enabled operations require exactly one valid,
 plaintext root descriptor, even when overlay content is encrypted.
 
 ```yaml
@@ -374,7 +375,8 @@ the argument string, not a MiniJinja filter.
 
 Native resolution uses the active source repository. Native stores require
 the local repository key established by `over unlock`; hook lookup does not prompt
-to unlock them. Hook secrets must be valid UTF-8. Secret access
+to unlock them. Legacy Age stores are different: unless `--no-prompt` is set, a hook lookup can ask
+for the Age passphrase. Hook secrets must be valid UTF-8. Secret access
 is not available in overlay destination or sidecar path templates. Prefer
 injecting secrets through `env`, for example:
 
@@ -476,16 +478,16 @@ their manager-specific defaults.
 | `OVER_HOOK_EVENT` | All hooks: event name |
 | `OVER_REPOSITORY_ROOT` | All hooks: absolute repository source root |
 | `OVER_HOOK_ACTIVE` | All hooks: `1`, suppressing nested dispatch |
-| `OVER_TARGET_ROOT` | Apply hooks (including post-install): resolved absolute execution target root (`--target` or `OVER_TARGET`, otherwise the home directory) |
-| `OVER_OVERLAY_NAME` | Apply hooks: repository-relative overlay name |
-| `OVER_OVERLAY_ROOT` | Apply hooks: absolute overlay source directory |
-| `OVER_OVERLAY_TARGET` | Apply hooks: absolute resolved base target |
+| `OVER_TARGET_ROOT` | Apply and sync hooks (including post-install): resolved absolute execution target root (`--target` or `OVER_TARGET`, otherwise the home directory) |
+| `OVER_OVERLAY_NAME` | Apply and sync hooks: repository-relative overlay name |
+| `OVER_OVERLAY_ROOT` | Apply and sync hooks: absolute overlay source directory |
+| `OVER_OVERLAY_TARGET` | Apply and sync hooks: absolute resolved base target |
 
-For root apply hooks with one distinct selected root, overlay
+For root apply and sync hooks with one distinct selected root, overlay
 variables identify that selected overlay. With multiple distinct roots, root
 hooks remove all three `OVER_OVERLAY_*` variables, including inherited values;
 `OVER_TARGET_ROOT` remains available. Overlay hooks identify that hook's own
-overlay regardless of root selection. Init events remove the four apply-only
+overlay regardless of root selection. Init events remove the four apply and sync
 variables even if inherited from the caller.
 
 ### Failures and retries

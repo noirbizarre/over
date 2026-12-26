@@ -50,6 +50,9 @@ An exact overlay name takes precedence over a path; use `./` or an absolute path
 to choose a path with the same spelling. Unmatched operands are errors. `--all`
 may be combined with paths but not with overlay names.
 
+Without `--target` or `OVER_TARGET`, a virtual checkout is looked for under the target
+root it was applied with.
+
 `--all` selects overlays; `--all-changes` selects both change views. The
 `--staged` and `--all-changes` options are mutually exclusive.
 
@@ -73,16 +76,6 @@ receive a diagnostic explaining that no Git comparison is available.
 
 ### Rendered files
 
-## Protected targets
-
-Without elevation, `diff` cannot compare a `sudo: true` target which your account
-cannot read. `over diff --sudo` reads such targets through a read-only helper.
-
-Their content is then printed to the terminal or pager, given to the difftool with
-`--difftool`, and copied to a temporary repository which only your account can
-access and which is removed when the command ends. An interrupted command can leave
-that directory behind.
-
 For templated symlink-mode files, diff compares the deployed content with the
 rendered output. This corrective comparison is **current target → desired rendered
 output**, identified in the comparison header: removed lines are current content,
@@ -94,6 +87,16 @@ read access. This lets you compare an existing configuration before replacing it
 Unlike apply/unapply ownership checks, a foreign link or conflicting scaffold
 does not prevent this read-only comparison. Inspection does not make those
 paths owned by Over or authorize their replacement or removal.
+
+## Protected targets
+
+Without elevation, `diff` cannot compare a `sudo: true` target which your account
+cannot read. `over diff --sudo` reads such targets through a read-only helper.
+
+Their content is then printed to the terminal or pager, given to the difftool with
+`--difftool`, and copied to a temporary repository which only your account can
+access and which is removed when the command ends. An interrupted command can leave
+that directory behind.
 
 ## Virtual checkout materialization
 

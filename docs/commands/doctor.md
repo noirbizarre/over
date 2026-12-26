@@ -35,7 +35,7 @@ issue.
 |---|---|---|
 | Environment | doctor and repository encryption | Git on `PATH`, XDG state directory writability, and encryption-security diagnostics: effective attributes, required local filters, raw index/HEAD blobs, and bounded historical exposure. |
 | Overlay health | lint and status | Per-overlay warning/error summaries. |
-| XDG state | doctor | Stale or corrupt sync/virtual-checkout bookkeeping, and virtual checkouts whose recorded base commit no longer exists in the source repository (an error). |
+| XDG state | doctor | Stale or corrupt virtual-checkout bookkeeping, and virtual checkouts whose recorded base commit no longer exists in the source repository (an error). |
 
 For example:
 
@@ -55,7 +55,7 @@ cross and count; nonzero warnings use a yellow warning symbol and count. Zero
 buckets and trailing command hints are omitted. Healthy rows use a green check.
 
 Without `--verbose`, healthy rows are omitted; an empty section prints
-"✔ No issues found". Verbose adds healthy checks, not duplicate detailed reports.
+"No issues found", preceded by ✔ in the overlay health section. Verbose adds healthy checks, not duplicate detailed reports.
 Several compositions can be affected by one dependency, but equivalent underlying
 issues count once in the overall warning/error totals. Overlay summary rows do
 not add findings to those totals.

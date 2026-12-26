@@ -6,8 +6,8 @@ Git-invoked `over crypt filter`, `filter-process`, and `textconv` commands are
 documented in [Encryption filters and textconv](crypt-filters.md).
 
 ```text
-over crypt add <PATHS>...
-over crypt remove <PATHS>... [--yes]
+over crypt add <PATHS>... [--target <TARGET>] [--sudo]
+over crypt remove <PATHS>... [--yes] [--target <TARGET>] [--sudo]
 over crypt list
 over crypt recover
 over crypt migrate

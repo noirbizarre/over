@@ -195,7 +195,7 @@ over --help
 The [command reference](docs/commands/index.md) groups setting up and selecting
 overlays (`init`, `add`, `new`, `edit`, `list`, `cd`, `data`, `completion`), applying
 and inspecting (`apply`, `lint`, `doctor`, `status`, `show`, `diff`, `unapply`),
-reconciling editable checkouts (`sync`, `commit`, `restore`, `log`), the `over git`
+reconciling editable checkouts (`sync`, `commit`, `restore`, `mv`, `log`), the `over git`
 group, and encryption, access and secrets (`crypt`, `lock`, `unlock`, `user`, `key`,
 `secret`). `ls` aliases `list`; `show` aliases `status`.
 

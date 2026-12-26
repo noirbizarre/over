@@ -14,6 +14,7 @@ Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
   -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from file context or choose interactively)
   -d, --debug              Toggle debug traces
+  -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -n, --dry-run            Run without applying changes
   -f, --force              Overwrite without prompting
   -v, --verbose            Toggle verbose output
@@ -30,6 +31,11 @@ filter, use arrows or PageUp/PageDown to navigate, and Enter to choose. Escape
 clears a filter first; Escape with no filter or Ctrl+C cancels. Conflicting
 operand ownership and ambiguous mappings within one overlay remain errors.
 The configured default does not choose an ingestion destination.
+
+A successful add without `--overlay` records the selected overlay as
+`over.overlay` when the repository has no association yet. Nested repositories
+are handled [as `over add` handles them](add.md): in a terminal you are asked
+about them, otherwise undeclared ones are skipped with a warning.
 
 Added files are also excluded from this repository's `git status` via the
 same per-overlay `.git/info/exclude` block that `over apply` maintains.

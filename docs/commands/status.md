@@ -71,6 +71,9 @@ An exact overlay name takes precedence over a path; use `./` or an absolute path
 to choose a path with the same spelling. Unmatched operands are errors. `--all`
 may be combined with paths but not with overlay names.
 
+Without `--target` or `OVER_TARGET`, a virtual checkout is looked for under the target
+root it was applied with.
+
 ## Example
 
 ```sh

@@ -3,7 +3,8 @@
 Round-trip repository-local Git settings between a mounted host repository and
 its overlay declaration. Run inside the host repository, including a subdirectory
 or linked worktree. Select an overlay with `-o/--overlay`, or use the existing
-association and [contextual selection](../usage/selection.md).
+association and [contextual selection](../usage/selection.md). Every subcommand
+accepts `-r/--target` (or `OVER_TARGET`) for the root that `~` means.
 
 ```sh
 over git config add

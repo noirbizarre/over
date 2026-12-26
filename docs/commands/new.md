@@ -12,9 +12,10 @@ Arguments:
 Options:
   -f, --format <FORMAT>  Overlay descriptor format [possible values: toml, yaml]
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
+  -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug            Toggle debug traces
   -n, --dry-run          Run without applying changes
-      --force            Overwrite without prompting
+      --force            Overwrite an existing descriptor, without offering to absorb files
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help
@@ -49,6 +50,7 @@ over new workspaces/demo '~/Workspaces/demo'
 
 Use an empty or nonexistent destination to start with a new overlay. If the
 destination already contains files or repositories, new offers to absorb selected
-entries. To preview descriptor creation and ingestion, add `--dry-run`.
+entries.
+`--force` overwrites an existing descriptor and skips that offer. To preview descriptor creation and ingestion, add `--dry-run`.
 Creating a descriptor is distinct from applying its future contents; see
 [`over apply`](apply.md) and [Examples](../examples.md).

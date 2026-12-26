@@ -11,6 +11,7 @@ Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
   -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from repository context)
   -d, --debug              Toggle debug traces
+  -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
       --sudo               Use sudo to read protected targets while inferring the overlay
