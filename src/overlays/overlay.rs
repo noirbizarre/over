@@ -449,44 +449,11 @@ impl Overlay {
             ctx.repository.validate_initialization()?;
         }
         let run_hooks = !ctx.dry_run && hooks_enabled && !crate::hooks::nested();
-        // Multiple roots have no selected identity; repeated selection of one root
-        // retains the existing repository-hook environment and template scope.
-        let selected = overlays
-            .first()
-            .filter(|first| overlays.iter().all(|overlay| overlay.name == first.name));
-        let selected_target = selected
-            .map(|overlay| overlay.resolve_target(ctx))
-            .transpose()?;
-        let selected_ctx = match (selected, &selected_target) {
-            (Some(overlay), Some(target)) => ctx
-                .with_overlay(overlay.clone())
-                .with_target(target.clone()),
-            _ => std::sync::Arc::new(crate::exec::Context {
-                overlay: None,
-                current_target: None,
-                ..ctx.as_ref().clone()
-            }),
-        };
-        let root_context = || crate::hooks::HookContext {
-            templates: selected_ctx.clone(),
-            repository: &ctx.repository.root,
-            cwd: &ctx.repository.root,
-            scope: "repository root",
-            overlay: selected
-                .zip(selected_target.as_ref())
-                .map(|(overlay, target)| {
-                    (
-                        overlay.name.as_str(),
-                        overlay.root.as_path(),
-                        target.as_path(),
-                    )
-                }),
-            target_root: Some(&ctx.root),
-        };
+        let scope = RootHookScope::new(overlays, ctx)?;
         if run_hooks && ctx.install {
             // Root commands may invoke nested applies: never hold the checkout mutation
             // guard here, and discover filesystem-dependent desired state afterward.
-            crate::hooks::run(&root_hooks, crate::hooks::Event::Install, root_context()).await?;
+            scope.run(&root_hooks, crate::hooks::Event::Install).await?;
         }
         let mut desired = DesiredTree::build_apply(ctx, overlays)?;
         if ctx.source_read_only {
@@ -628,35 +595,17 @@ impl Overlay {
         ];
         for event in events.into_iter().flatten() {
             if matches!(event, crate::hooks::Event::PostApply) {
-                crate::hooks::run(&root_hooks, event, root_context()).await?;
+                scope.run(&root_hooks, event).await?;
             }
             for (overlay, target) in &applied {
-                let overlay_ctx = ctx
-                    .with_overlay((*overlay).clone())
-                    .with_target(target.clone());
-                crate::hooks::run(
-                    &overlay.hooks,
-                    event,
-                    crate::hooks::HookContext {
-                        templates: overlay_ctx,
-                        repository: &ctx.repository.root,
-                        cwd: &overlay.root,
-                        scope: &format!("overlay '{}'", overlay.name),
-                        overlay: Some((&overlay.name, &overlay.root, target)),
-                        target_root: Some(&ctx.root),
-                    },
-                )
-                .await?;
+                overlay.run_own_hooks(ctx, target, event).await?;
             }
         }
         if ctx.install {
             // Finalization is suppressed by any deployment or earlier lifecycle failure.
-            crate::hooks::run(
-                &root_hooks,
-                crate::hooks::Event::PostInstall,
-                root_context(),
-            )
-            .await?;
+            scope
+                .run(&root_hooks, crate::hooks::Event::PostInstall)
+                .await?;
         }
         Ok(())
     }
@@ -687,63 +636,38 @@ impl Overlay {
         }
         // Executable configuration requires an explicitly validated repository.
         prepared.repository.validate_initialization()?;
-        // Several distinct roots have no single selected identity, as in apply.
-        let selected = overlays
-            .first()
-            .filter(|first| overlays.iter().all(|overlay| overlay.name == first.name));
-        let selected_target = selected
-            .map(|overlay| overlay.resolve_target(&prepared))
-            .transpose()?;
-        let selected_ctx = match (selected, &selected_target) {
-            (Some(overlay), Some(target)) => prepared
-                .with_overlay(overlay.clone())
-                .with_target(target.clone()),
-            _ => std::sync::Arc::new(crate::exec::Context {
-                overlay: None,
-                current_target: None,
-                ..prepared.as_ref().clone()
-            }),
-        };
-        crate::hooks::run(
-            &root_hooks,
-            event,
-            crate::hooks::HookContext {
-                templates: selected_ctx,
-                repository: &prepared.repository.root,
-                cwd: &prepared.repository.root,
-                scope: "repository root",
-                overlay: selected
-                    .zip(selected_target.as_ref())
-                    .map(|(overlay, target)| {
-                        (
-                            overlay.name.as_str(),
-                            overlay.root.as_path(),
-                            target.as_path(),
-                        )
-                    }),
-                target_root: Some(&prepared.root),
-            },
-        )
-        .await?;
-        for overlay in &participants {
-            let overlay_ctx = prepared.with_overlay(overlay.clone());
-            let target = overlay.resolve_target(&overlay_ctx)?;
-            let overlay_ctx = overlay_ctx.with_target(target.clone());
-            crate::hooks::run(
-                &overlay.hooks,
-                event,
-                crate::hooks::HookContext {
-                    templates: overlay_ctx,
-                    repository: &prepared.repository.root,
-                    cwd: &overlay.root,
-                    scope: &format!("overlay '{}'", overlay.name),
-                    overlay: Some((&overlay.name, &overlay.root, &target)),
-                    target_root: Some(&prepared.root),
-                },
-            )
+        RootHookScope::new(overlays, &prepared)?
+            .run(&root_hooks, event)
             .await?;
+        for overlay in &participants {
+            let target = overlay.resolve_target(&prepared.with_overlay(overlay.clone()))?;
+            overlay.run_own_hooks(&prepared, &target, event).await?;
         }
         Ok(())
+    }
+
+    /// Run the hooks this overlay declares, from its own directory.
+    async fn run_own_hooks(
+        &self,
+        ctx: &Ctx,
+        target: &Path,
+        event: crate::hooks::Event,
+    ) -> Result<()> {
+        crate::hooks::run(
+            &self.hooks,
+            event,
+            crate::hooks::HookContext {
+                templates: ctx
+                    .with_overlay(self.clone())
+                    .with_target(target.to_path_buf()),
+                repository: &ctx.repository.root,
+                cwd: &self.root,
+                scope: &format!("overlay '{}'", self.name),
+                overlay: Some((&self.name, &self.root, target)),
+                target_root: Some(&ctx.root),
+            },
+        )
+        .await
     }
 
     fn collect_participants(
@@ -904,6 +828,63 @@ fn verify_checkout_links(
         "destination symlinks changed since apply preflight; rerun to re-evaluate"
     );
     Ok(())
+}
+
+/// What the repository root hooks see for one operation over several overlays.
+struct RootHookScope<'a> {
+    ctx: &'a Ctx,
+    templates: Ctx,
+    /// The overlay the operation is about, with its target, when there is only one.
+    selected: Option<(&'a Overlay, PathBuf)>,
+}
+
+impl<'a> RootHookScope<'a> {
+    fn new(overlays: &'a [Overlay], ctx: &'a Ctx) -> Result<Self> {
+        // Multiple roots have no selected identity; repeated selection of one root
+        // retains the existing repository-hook environment and template scope.
+        let selected = overlays
+            .first()
+            .filter(|first| overlays.iter().all(|overlay| overlay.name == first.name))
+            .map(|overlay| Ok::<_, anyhow::Error>((overlay, overlay.resolve_target(ctx)?)))
+            .transpose()?;
+        let templates = match &selected {
+            Some((overlay, target)) => ctx
+                .with_overlay((*overlay).clone())
+                .with_target(target.clone()),
+            None => std::sync::Arc::new(crate::exec::Context {
+                overlay: None,
+                current_target: None,
+                ..ctx.as_ref().clone()
+            }),
+        };
+        Ok(Self {
+            ctx,
+            templates,
+            selected,
+        })
+    }
+
+    async fn run(&self, hooks: &crate::hooks::Hooks, event: crate::hooks::Event) -> Result<()> {
+        crate::hooks::run(
+            hooks,
+            event,
+            crate::hooks::HookContext {
+                templates: self.templates.clone(),
+                repository: &self.ctx.repository.root,
+                cwd: &self.ctx.repository.root,
+                scope: "repository root",
+                overlay: self.selected.as_ref().map(|(overlay, target)| {
+                    (
+                        overlay.name.as_str(),
+                        overlay.root.as_path(),
+                        target.as_path(),
+                    )
+                }),
+                target_root: Some(&self.ctx.root),
+            },
+        )
+        .await
+    }
 }
 
 #[cfg(test)]
