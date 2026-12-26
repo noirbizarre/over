@@ -479,6 +479,13 @@ fn apply_linux_acl_mode(acl: &mut [u8], mode: u32) -> Result<()> {
 /// Prepare before replacing so a failed copy cannot truncate the source.
 fn absorb_file(source: &Path, target: &Path) -> Result<()> {
     validate_absorb(source, target)?;
+    // Renaming over the source must not bypass its read-only permission.
+    anyhow::ensure!(
+        !crate::utils::found(fs::symlink_metadata(source))?
+            .is_some_and(|metadata| metadata.permissions().readonly()),
+        "file '{}' is read-only",
+        source.display()
+    );
     // Preparing beside the source avoids truncating it on copy failure.
     let parent = source
         .parent()
@@ -2148,6 +2155,27 @@ mod tests {
 
         absorb_file(&source, &target).unwrap();
         assert_eq!(fs::read_to_string(&source).unwrap(), "new content");
+    }
+
+    /// Privileged absorption writes through `replace_file`, which refuses this already.
+    #[test]
+    fn absorb_file_refuses_to_replace_a_read_only_source() {
+        let td = TempDir::new().unwrap();
+        let source = td.path().join("overlay_file.txt");
+        fs::write(&source, "old content").unwrap();
+        let writable = fs::metadata(&source).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&source, read_only).unwrap();
+        let target = td.path().join("target_file.txt");
+        fs::write(&target, "new content").unwrap();
+
+        let error = absorb_file(&source, &target).unwrap_err();
+
+        // Windows cannot remove read-only test files during TempDir cleanup.
+        fs::set_permissions(&source, writable).unwrap();
+        assert!(error.to_string().contains("is read-only"), "{error:#}");
+        assert_eq!(fs::read_to_string(&source).unwrap(), "old content");
     }
 
     #[test]
