@@ -47,6 +47,7 @@ or `over git config diff` to compare declared and live settings.
 When exporting Git properties creates a descriptor, it includes the overlay
 schema association: a `#:schema` directive for TOML or a `# $schema:` modeline
 for YAML. See [Editor support](../configuration/overlay.md#editor-support).
+The new descriptor uses the repository's `format` setting, TOML when unset.
 
 Exporting into an existing descriptor preserves comments, spacing, section
 order, line endings, and unrelated declarations, including `config_ignore`.
