@@ -151,12 +151,15 @@ remain available as metadata with `--no-uses`.
 `overlay` is the current full overlay object, or null when no overlay is bound.
 It differs from a dependency node in `overlays`.
 
-`allowOverlays` is a list of full overlay objects participating in apply. It is
+`allowOverlays` is a list of full overlay objects participating in the command. It is
 dependency-first, follows selected-root and authored `uses` order, and includes
 each participant once. With `--no-uses`, it contains selected overlays only.
-It is populated after initial rendering preparation and before root install
-hooks, remaining available through root post-install. Contexts that do not
-populate participants expose an empty list: it is not a discovery API.
+It is populated after initial rendering preparation, before any file template or
+hook runs. `apply`, `status`, `diff`, `sync` and `commit` fill it in the same way.
+They derive it from the overlays selected for that rendering, so a template that
+reads it renders differently when unrelated overlays are applied together and
+later inspected one at a time. Contexts that do not populate participants expose
+an empty list: it is not a discovery API.
 
 Both full objects expose these attributes:
 

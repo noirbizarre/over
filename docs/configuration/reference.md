@@ -415,7 +415,7 @@ child `post-clone`, `post-init`, and `post-install` declarations are accepted bu
 | `hooks.pre-sync` | Both | List of hooks | `[]` | In `over sync`, after overlay selection and before any source pull; root first, then overlays dependency-first. |
 | `hooks.post-sync` | Both | List of hooks | `[]` | In `over sync`, after local reconciliation succeeds and before any source push; root first, then overlays dependency-first. |
 
-During apply, `allowOverlays` exposes the deduplicated operational overlay objects
+During apply and sync, `allowOverlays` exposes the deduplicated operational overlay objects
 and their local `data` in dependency-first application order, including transitive
 dependencies unless `--no-uses` is set. Both root install phases share this snapshot.
 

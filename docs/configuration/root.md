@@ -345,7 +345,7 @@ host's overrides, and a namespace union of roots and dependencies, but no `overl
 or `paths.target`; guard optional
 target access with `paths.target is defined`.
 
-During apply, `allowOverlays` is the ordered sequence of actual participant
+During apply and sync, `allowOverlays` is the ordered sequence of actual participant
 objects, including selected roots and their complete transitive dependency closure.
 Each object exposes its `name`, source `root`, local `data`, `host`, and configured
 `target`, alongside the existing overlay fields. This shared snapshot is ready

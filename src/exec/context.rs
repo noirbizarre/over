@@ -478,8 +478,12 @@ impl Context {
                 );
             }
         }
+        // Filled here rather than by `apply`: a command that rebuilds desired content without the
+        // same `allowOverlays` renders other bytes, and `sync` would deploy them.
+        let participants = Overlay::participants(selected, &prepared)?;
         Ok(Arc::new(Self {
             rendering_prepared: true,
+            application_overlays: Arc::new(participants),
             ..prepared.as_ref().clone()
         }))
     }
