@@ -214,7 +214,6 @@ pub(crate) fn windows_acl(path: &Path, initialize: bool) -> Result<()> {
 /// Sentinel inode is never replaced, so atomic data writes cannot split locks.
 pub fn guard(repo: &git2::Repository, exclusive: bool) -> Result<File> {
     let file = lifecycle_guard(repo, exclusive)?;
-    crate::materialize::virtual_checkout::generated_migration::ensure_ready(repo)?;
     Ok(file)
 }
 
@@ -239,7 +238,6 @@ pub(crate) fn inspection_guard(repo: &git2::Repository) -> Result<File> {
             && !super::mutation::pending(repo)?,
         "interrupted crypt transaction; run over crypt recover before continuing"
     );
-    crate::materialize::virtual_checkout::generated_migration::ensure_ready(repo)?;
     Ok(file)
 }
 

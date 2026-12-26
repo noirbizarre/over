@@ -811,8 +811,8 @@ Known plaintext exposure is reported; absence of a finding does not establish
 clean history. A complete reachable-history audit is a separate future
 capability. Encrypting current versions does not erase historical exposure.
 Generated refs and operational roots are checked separately across their complete
-history; the object database is also inspected for orphaned Over snapshot commits
-and known leaked blob IDs. These checks do not mutate refs or encryption state.
+history; the object database is also inspected for orphaned Over snapshot commits.
+These checks do not mutate refs or encryption state.
 
 Payload v1 uses RustCrypto RFC 5297 AES-256-SIV, authenticates its version/domain/
 generation header, and authenticates the entire message before returning

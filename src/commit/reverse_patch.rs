@@ -15,17 +15,6 @@ use crate::overlays::Overlay;
 
 use super::CommitOptions;
 
-fn snapshot_message(
-    manifest: Option<&generated_snapshot::Manifest>,
-    title: &str,
-) -> Result<String> {
-    // Reading a legacy base must not certify its unchanged historical leaves as public.
-    match manifest {
-        Some(manifest) => manifest.message(title),
-        None => Ok(title.to_owned()),
-    }
-}
-
 #[derive(Clone, Debug)]
 struct Edit {
     range: Range<usize>,
@@ -253,7 +242,7 @@ pub(crate) struct Prepared {
     pub selected_sources: std::collections::BTreeSet<PathBuf>,
     checks: Vec<Check>,
     records: Vec<(DesiredEntry, state::VirtualCheckoutRecord)>,
-    manifests: std::collections::BTreeMap<String, Option<generated_snapshot::Manifest>>,
+    manifests: std::collections::BTreeMap<String, generated_snapshot::Manifest>,
 }
 
 impl Prepared {
@@ -324,25 +313,23 @@ impl Prepared {
                 None,
                 &signature,
                 &signature,
-                &snapshot_message(manifest.as_ref(), "Reverse-patch consumed rendering")?,
+                &manifest.message("Reverse-patch consumed rendering")?,
                 &observed_tree,
                 &[&parent],
             )?;
             let observed_parent = repo.find_commit(observed_commit)?;
-            if let Some(manifest) = &mut manifest {
-                for file in &files {
-                    manifest
-                        .entries
-                        .get_mut(&file.destination)
-                        .context("missing reverse snapshot provenance")?
-                        .source_revision = Some(source_commit.to_string());
-                }
+            for file in &files {
+                manifest
+                    .entries
+                    .get_mut(&file.destination)
+                    .context("missing reverse snapshot provenance")?
+                    .source_revision = Some(source_commit.to_string());
             }
             let generated_commit = repo.commit(
                 None,
                 &signature,
                 &signature,
-                &snapshot_message(manifest.as_ref(), "Reverse-patched generated checkout")?,
+                &manifest.message("Reverse-patched generated checkout")?,
                 &tree,
                 &[&parent, &observed_parent],
             )?;
@@ -562,13 +549,13 @@ pub(crate) fn prepare(
         let inventory = crate::materialize::virtual_checkout::generated::tree_inventory(
             &repo,
             &generated.base,
-            &record,
         )?;
         prepared.manifests.insert(
             generated.base.clone(),
             generated_snapshot::Manifest::read(
                 &repo.find_commit(git2::Oid::from_str(&generated.base)?)?,
-            )?,
+            )?
+            .context("generated snapshot has no provenance manifest")?,
         );
         for (destination, template_source) in &generated.sources {
             let target = entry.target.join(destination);
@@ -600,7 +587,7 @@ pub(crate) fn prepare(
                 if let Some(observed) = generated.reverse_observed.get(destination) {
                     let consumed_inventory =
                         crate::materialize::virtual_checkout::generated::tree_inventory(
-                            &repo, observed, &record,
+                            &repo, observed,
                         )?;
                     let consumed = &consumed_inventory
                         .get(destination)

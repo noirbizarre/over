@@ -205,17 +205,9 @@ fn canonical_ordinary(
     .transpose()
 }
 
-pub(crate) fn tree_inventory(
-    repo: &Repository,
-    commit: &str,
-    record: &state::VirtualCheckoutRecord,
-) -> Result<RenderedInventory> {
-    if let Some(inventory) = generated_snapshot::read(repo, Oid::from_str(commit)?)? {
-        return Ok(inventory);
-    }
-    let commit = repo.find_commit(Oid::from_str(commit)?)?;
-    let manifest = super::generated_migration::legacy_plain_manifest(repo, &commit, record)?;
-    generated_snapshot::inventory(repo, &commit, manifest)
+pub(crate) fn tree_inventory(repo: &Repository, commit: &str) -> Result<RenderedInventory> {
+    generated_snapshot::read(repo, Oid::from_str(commit)?)?
+        .with_context(|| format!("generated snapshot {commit} has no provenance manifest"))
 }
 
 fn desired(entry: &DesiredEntry, repo: &Repository, managed: &Path) -> Result<RenderedInventory> {
@@ -388,11 +380,7 @@ pub(crate) fn analyze_scoped(
         && let Some(pending) = &generated.pending
     {
         // Finish the exact journaled operation before considering a newer context/render.
-        let mut inventory = tree_inventory(
-            &repo,
-            pending,
-            record.context("missing pending snapshot association")?,
-        )?;
+        let mut inventory = tree_inventory(&repo, pending)?;
         for (path, permissions) in &generated.permissions {
             if let Some(file) = inventory.get_mut(path) {
                 file.permissions = Some(crate::overlays::FileMode::from_bits(*permissions));
@@ -404,11 +392,7 @@ pub(crate) fn analyze_scoped(
     };
     let mut base = if let Some(generated) = generated.filter(|generated| !generated.base.is_empty())
     {
-        tree_inventory(
-            &repo,
-            &generated.base,
-            record.context("missing generated snapshot association")?,
-        )?
+        tree_inventory(&repo, &generated.base)?
     } else if let Some(record) =
         record.filter(|record| !record.initializing && !record.base_oid.is_empty())
     {
@@ -442,13 +426,7 @@ pub(crate) fn analyze_scoped(
     };
     if let Some(generated) = generated {
         for (path, commit) in &generated.reverse_observed {
-            if let Some(observed) = tree_inventory(
-                &repo,
-                commit,
-                record.context("missing consumed snapshot association")?,
-            )?
-            .remove(path)
-            {
+            if let Some(observed) = tree_inventory(&repo, commit)?.remove(path) {
                 base.insert(path.clone(), observed);
             }
         }
@@ -503,12 +481,7 @@ pub(crate) fn analyze_scoped(
         let wanted = analysis.desired.get(&path);
         let previous_conflict = generated.and_then(|generated| generated.conflicts.get(&path));
         if let Some(commit) = previous_conflict.filter(|commit| !commit.is_empty()) {
-            base = tree_inventory(
-                &repo,
-                commit,
-                record.context("missing conflict snapshot association")?,
-            )?
-            .remove(&path);
+            base = tree_inventory(&repo, commit)?.remove(&path);
         }
         let (matches_wanted, matches_base, wanted_matches_base) = if ordinary(base.as_ref(), wanted)
         {
@@ -866,12 +839,9 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
     };
     let commit = if let Some(pending) = old.as_ref().and_then(|old| old.pending.as_ref()) {
         let pending = repo.find_commit(Oid::from_str(pending)?)?;
-        let pending_manifest = match generated_snapshot::Manifest::read(&pending)? {
-            Some(manifest) => manifest,
-            None => super::generated_migration::legacy_plain_manifest(&repo, &pending, &record)?,
-        };
         ensure!(
-            pending.tree_id() == tree.id() && pending_manifest == manifest,
+            pending.tree_id() == tree.id()
+                && generated_snapshot::Manifest::read(&pending)?.as_ref() == Some(&manifest),
             "pending generated snapshot does not match its journal"
         );
         pending.id()
@@ -1279,7 +1249,7 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
     );
     let (_, source) = source(entry)?;
     let (repo, _) = git::discover_source(source)?;
-    let inventory = tree_inventory(&repo, &generated.base, &record)?;
+    let inventory = tree_inventory(&repo, &generated.base)?;
     let protection = super::safety::SourceProtection::new(&repo)?;
     protection.validate_paths(&entry.target, paths, &entry.access)?;
     let directory_access: BTreeMap<_, _> = super::metadata::directory_assignments(entry)?
@@ -1511,7 +1481,7 @@ pub(crate) fn remove(entry: &DesiredEntry) -> Result<()> {
         "generated ref changed during removal"
     );
     reference.delete()?;
-    super::generated_migration::release(&repo, &record)?;
+    super::generated_history::release(&repo, &record)?;
     Ok(())
 }
 

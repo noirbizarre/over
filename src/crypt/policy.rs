@@ -540,31 +540,21 @@ pub(crate) fn finish(repo: &git2::Repository) -> Result<()> {
 
 pub fn recover(repo: &git2::Repository) -> Result<()> {
     let _mutation = super::mutation::ownership(repo)?;
-    // Check migration state only after ownership: it can become pending while waiting for crypto.
     let _ownership =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let _guard = access::raw_guard(repo, true)?;
     if super::mutation::pending(repo)? {
         return super::mutation::recover_locked(repo);
-    }
-    if crate::materialize::virtual_checkout::generated_migration::recover(repo)?
-        && !access::private_dir(repo)
-            .join("transaction.json")
-            .try_exists()?
-    {
-        return crate::materialize::virtual_checkout::generated_migration::verify_exposure(repo);
     }
     let key = access::recovery_key(repo)?;
     recover_locked(repo, &key)
 }
 
 pub(crate) fn recover_source(repo: &git2::Repository) -> Result<()> {
-    // Source rollback may already own checkout mutation; it never recovers generated migrations.
     let _guard = access::raw_guard(repo, true)?;
     if super::mutation::pending(repo)? {
         return super::mutation::recover_locked(repo);
     }
-    crate::materialize::virtual_checkout::generated_migration::ensure_ready(repo)?;
     let key = access::recovery_key(repo)?;
     recover_locked(repo, &key)
 }
@@ -1694,7 +1684,7 @@ pub fn unlock_with(
     authenticate: impl FnOnce(&git2::Repository) -> Result<format::RepositoryKey>,
 ) -> Result<()> {
     let _ownership =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let _guard = access::raw_guard(repo, true)?;
     ensure!(
         !super::mutation::pending(repo)?,
@@ -1716,7 +1706,7 @@ pub fn unlock_with(
         (access::local_key(repo).is_ok(), BTreeMap::new())
     };
     let key = authenticate(repo)?;
-    crate::materialize::virtual_checkout::generated_migration::migrate(repo, &key)?;
+    crate::materialize::virtual_checkout::generated_history::verify_and_retain(repo, &key)?;
     let prepared = Refresh::prepare_with(repo, &key, false, repair, indices)?;
     access::configure_filters(repo)?;
     let previous = if access::local_key_missing(repo)? {
@@ -1759,10 +1749,10 @@ pub fn refresh(repo: &git2::Repository, locking: bool) -> Result<()> {
         });
     }
     let _ownership =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let _guard = access::lifecycle_guard(repo, true)?;
     let key = access::local_key(repo)?;
-    crate::materialize::virtual_checkout::generated_migration::migrate(repo, &key)?;
+    crate::materialize::virtual_checkout::generated_history::verify_and_retain(repo, &key)?;
     let prepared = Refresh::prepare(repo, &key, locking)?;
     // A successful lock must leave required fail-closed filters, not merely remove a key.
     access::configure_filters(repo)?;
@@ -1885,7 +1875,7 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
         }
     };
     if let Err(error) =
-        crate::materialize::virtual_checkout::generated_migration::inspect(repo, key.as_ref())
+        crate::materialize::virtual_checkout::generated_history::inspect(repo, key.as_ref())
     {
         findings.push(Diagnostic::Error(format!(
             "ERROR generated snapshot protection: {error:#}"
@@ -2159,9 +2149,9 @@ pub fn rotate_with<C: age::Callbacks>(
         }
     }
     let _ownership =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let _guard = access::guard(repo, true)?;
-    crate::materialize::virtual_checkout::generated_migration::rotation_preflight(repo)?;
+    crate::materialize::virtual_checkout::generated_history::rotation_preflight(repo)?;
     let old = access::local_key(repo)?;
     access::configure_filters(repo)?;
     let mut new = format::RepositoryKey::generate()?;
@@ -2360,9 +2350,9 @@ pub fn rotate_committed_with<C: age::Callbacks>(
 ) -> Result<()> {
     let _mutation = super::mutation::ownership(repo)?;
     let _generated =
-        crate::materialize::virtual_checkout::generated_migration::ownership_guard(repo)?;
+        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
     let guard = access::guard(repo, true)?;
-    crate::materialize::virtual_checkout::generated_migration::rotation_preflight(repo)?;
+    crate::materialize::virtual_checkout::generated_history::rotation_preflight(repo)?;
     let old = access::local_key(repo)?;
     let original = access::load(repo)?;
     let mut registry = original.clone();

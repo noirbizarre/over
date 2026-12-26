@@ -19,7 +19,7 @@
 
 pub(crate) mod foreign;
 pub(crate) mod generated;
-pub(crate) mod generated_migration;
+pub(crate) mod generated_history;
 pub(crate) mod generated_snapshot;
 pub(crate) mod git;
 pub(crate) mod host;
