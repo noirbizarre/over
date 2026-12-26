@@ -139,3 +139,18 @@ pub fn checked(output: std::process::Output) -> std::process::Output {
     );
     output
 }
+
+/// Write a secret in the historical passphrase format, which `over secret add` no longer
+/// creates but existing stores still hold.
+pub fn legacy_secret(home: &Path, name: &str, value: &[u8], passphrase: &str) {
+    use std::io::Write;
+
+    let store = home.join(".over/secrets");
+    std::fs::create_dir_all(&store).unwrap();
+    let encryptor = age::Encryptor::with_user_passphrase(passphrase.to_owned().into());
+    let mut ciphertext = Vec::new();
+    let mut writer = encryptor.wrap_output(&mut ciphertext).unwrap();
+    writer.write_all(value).unwrap();
+    writer.finish().unwrap();
+    std::fs::write(store.join(format!("{name}.age")), ciphertext).unwrap();
+}

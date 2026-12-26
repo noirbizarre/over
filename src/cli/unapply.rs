@@ -92,8 +92,15 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // dependency here could silently break another overlay that still
     // `uses` it (a diamond dependency): removing a shared dependency's
     // entries is left to explicitly unapplying it by name.
-    let desired = DesiredTree::build_own(&ctx, &overlay)?;
-    let report = Report::build(&desired)?;
+    let (desired, report) = {
+        let (ctx, overlay) = (ctx.clone(), overlay.clone());
+        tokio::task::spawn_blocking(move || {
+            let desired = DesiredTree::build_own(&ctx, &overlay)?;
+            let report = Report::build(&desired)?;
+            Ok::<_, anyhow::Error>((desired, report))
+        })
+        .await??
+    };
     let report = if ctx.dry_run {
         report.execute(ctx.clone()).await?
     } else {

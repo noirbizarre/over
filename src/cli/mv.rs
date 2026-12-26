@@ -85,6 +85,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     })
     .await??;
     let mut ctx = ctx;
+    let root = super::common::overlay_root(args.target.root.as_deref(), &overlay, &ctx.root)?;
+    std::sync::Arc::make_mut(&mut ctx).root = root;
     // Naming or picking an overlay also lets a directory destination acquire unowned files.
     std::sync::Arc::make_mut(&mut ctx).acquire_checkout_paths = chosen;
     let ctx = ctx.with_overlay(overlay.clone()).resolve_data()?;

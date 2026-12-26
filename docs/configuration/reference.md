@@ -7,7 +7,7 @@ The repository defaults to `~/.dotfiles`; select another with `--home` or
 
 | Scope | Available in |
 | --- | --- |
-| Root | The repository-root descriptor only |
+| Root | The repository-root descriptor only; ignored with a warning elsewhere |
 | Overlay | Intermediate and overlay-local descriptors only |
 | Both | Root, intermediate, and overlay-local descriptors |
 
@@ -38,7 +38,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 | `description` | Both | String | None | Human-readable overlay description. |
 | `target` | Both | String | `~` | Base destination path; supports destination templates. |
 | `uses` | Both | List of strings | No dependencies | Literal repository-relative overlay identifiers, composed in order. |
-| `exclude` | Both | String or list of strings | No exclusions | Source exclusion globs relative to the declaring descriptor. |
+| `exclude` | Both | String or list of strings | No exclusions | Source exclusion globs relative to the declaring descriptor; a pattern without `/` matches at every depth. |
 | `mode` | Both | [Materialization mode](#materialization-mode) | `symlink` | Materialization baseline for this scope. |
 | `permissions` | Both | [Octal string or object](#permissions) | No explicit assignment | Mode and ownership policy for managed destinations. |
 | `sudo` | Both | Boolean | `false` | Use elevated target-filesystem access; rules can override it. |
@@ -415,7 +415,7 @@ child `post-clone`, `post-init`, and `post-install` declarations are accepted bu
 | `hooks.pre-sync` | Both | List of hooks | `[]` | In `over sync`, after overlay selection and before any source pull; root first, then overlays dependency-first. |
 | `hooks.post-sync` | Both | List of hooks | `[]` | In `over sync`, after local reconciliation succeeds and before any source push; root first, then overlays dependency-first. |
 
-During apply, `allowOverlays` exposes the deduplicated operational overlay objects
+During apply and sync, `allowOverlays` exposes the deduplicated operational overlay objects
 and their local `data` in dependency-first application order, including transitive
 dependencies unless `--no-uses` is set. Both root install phases share this snapshot.
 

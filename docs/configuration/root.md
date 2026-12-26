@@ -192,7 +192,7 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 | `data` | Infer active context, then use the host, otherwise require an explicit overlay |
 | `status` | Infer active context, then use the host, otherwise all applied overlays; `--all` overrides selection |
 | `diff` | Infer active context, then use the host, otherwise all overlays; `--all` overrides selection |
-| `add`, `git add`, `git mount`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
+| `add`, `git add`, `git mount`, `mv`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
 | `log` | Infer context, otherwise source-repository history; no default selection |
 | `lint` | Check the repository; the host does not narrow it |
 | `doctor` | Check every overlay and take no overlay name; the host does not narrow it |
@@ -345,7 +345,7 @@ host's overrides, and a namespace union of roots and dependencies, but no `overl
 or `paths.target`; guard optional
 target access with `paths.target is defined`.
 
-During apply, `allowOverlays` is the ordered sequence of actual participant
+During apply and sync, `allowOverlays` is the ordered sequence of actual participant
 objects, including selected roots and their complete transitive dependency closure.
 Each object exposes its `name`, source `root`, local `data`, `host`, and configured
 `target`, alongside the existing overlay fields. This shared snapshot is ready

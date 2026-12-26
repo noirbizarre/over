@@ -837,7 +837,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn secret_conditions_leave_the_runtime_responsive_and_share_one_unlock() {
-        use crate::secrets::{CryptoService, SecretBytes, SecretName, SecretStore};
+        use crate::secrets::{CryptoService, SecretName, SecretStore};
         use std::sync::{
             Arc, Mutex,
             atomic::{AtomicUsize, Ordering},
@@ -847,14 +847,7 @@ mod tests {
         let writer = Arc::new(CryptoService::for_test(|_| Ok(Some("passphrase".into()))));
         let store = SecretStore::new(directory.path(), writer).unwrap();
         for name in ["first", "second"] {
-            store
-                .add(
-                    &SecretName::parse(name).unwrap(),
-                    &SecretBytes::new(Vec::new()),
-                    false,
-                    false,
-                )
-                .unwrap();
+            store.write_historical(&SecretName::parse(name).unwrap(), b"", false);
         }
         let (started, observed) = tokio::sync::oneshot::channel();
         let started = Mutex::new(Some(started));

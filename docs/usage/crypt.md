@@ -325,7 +325,7 @@ Repairing an already completed unlock also preserves ordinary protected plaintex
 edits. File replacements are individually atomic and preserve supported metadata;
 multi-file publication is journaled and recoverable.
 
-Untracked protected plaintext, policy overrides, symlinked protected ancestry,
+Untracked protected plaintext (including Git-ignored files), policy overrides, symlinked protected ancestry,
 and unstaged protection declarations prevent lock. Representation changes retain
 executability and supported native access metadata; read-only destinations are
 not silently replaced. An inaccessible worktree blocks the common transition.
@@ -817,7 +817,8 @@ These checks do not mutate refs or encryption state.
 Payload v1 uses RustCrypto RFC 5297 AES-256-SIV, authenticates its version/domain/
 generation header, and authenticates the entire message before returning
 plaintext. Identical plaintext/key/domain/generation produces identical bytes across
-invocations and machines. Equality, length, names, and Git metadata are visible;
+invocations and machines; native secrets also authenticate their name, so the
+same value under two names differs. Equality, length, names, and Git metadata are visible;
 small changes replace the complete ciphertext. Files are processed in memory
 with a 256 MiB limit. See [ADR-028](../adr/028-repository-encryption.md).
 

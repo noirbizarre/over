@@ -41,8 +41,8 @@ means adding both a placeholder and the substitution that fills it, and
 
 The templates address assets by name, so `.github/workflows/publish-
 release.yaml` and these files change together: each archive is
-`over_<version>_<asset>.<tar.gz|zip>`, produced by that workflow's "Stage
-the asset" step, and carries **no leading directory** — only `over` sits at
+`over_<version>_<asset>.<tar.gz|zip>`, produced by that workflow's "Build and
+stage the asset" step, and carries **no leading directory** — only `over` sits at
 its root today. The archive intentionally carries no man
 pages or completions: completions are generated at install/package time by
 running the extracted binary, and there is no `man` subcommand to generate

@@ -47,6 +47,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let opts = doctor::Options {
         root,
+        explicit_root: args.target.root.is_some(),
         no_uses: args.no_uses,
         fix: args.fix,
         rebase_base: args.rebase_base.clone(),
@@ -55,7 +56,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             && std::io::IsTerminal::is_terminal(&std::io::stderr()),
         refresh: args.refresh,
     };
-    let report = doctor::check(&repo, &opts).await?;
+    // Doctor inspects the filesystem and Git synchronously between its awaits.
+    let report = {
+        let (repo, runtime) = (repo.clone(), tokio::runtime::Handle::current());
+        tokio::task::spawn_blocking(move || runtime.block_on(doctor::check(&repo, &opts))).await??
+    };
 
     ui::literal(format!("{}", style::heading("Context")))?;
     for line in render_context(&report.context).lines() {
@@ -248,7 +253,7 @@ mod tests {
 
     #[test]
     fn overlay_health_uses_semantic_colors_and_only_nonzero_severities() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         // Isolate console's global color switch from concurrently rendered tests.

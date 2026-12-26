@@ -261,6 +261,45 @@ fn templates_explicitly_access_dependency_data_without_inheriting_it(#[case] che
 #[rstest]
 #[case(false)]
 #[case(true)]
+fn templates_see_the_same_participants_after_apply(#[case] checkout: bool) {
+    let fixture = Fixture::new(checkout);
+    fs::create_dir_all(fixture.source.join("base")).unwrap();
+    fs::write(
+        fixture.source.join("base/over.yaml"),
+        "data: {packages: [git]}\n",
+    )
+    .unwrap();
+    let descriptor = fixture.source.join("app/over.yaml");
+    let configuration = fs::read_to_string(&descriptor).unwrap().replace(
+        "data: {hostname: first}",
+        "uses: [base]\ndata: {hostname: first, packages: [vim]}",
+    );
+    fs::write(descriptor, configuration).unwrap();
+    fs::write(
+        fixture.source.join("app/config.jinja"),
+        "{{ _.data.collect('packages') | join(',') }} {{ allowOverlays | length }}",
+    )
+    .unwrap();
+    common::commit_all(&fixture.repo(), "source");
+    fixture.apply();
+    let target = fixture.target.join("config");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "git,vim 2");
+
+    fixture
+        .command("status")
+        .args(["app", "--short", "--target"])
+        .arg(&fixture.target)
+        .assert()
+        .success()
+        .stdout("");
+    fixture.sync().assert().success();
+
+    assert_eq!(fs::read_to_string(&target).unwrap(), "git,vim 2");
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
 fn explicitly_composed_roots_render_from_their_own_local_contexts(#[case] checkout: bool) {
     let fixture = Fixture::new(checkout);
     fs::write(fixture.source.join("over.yaml"), format!("mode: {}\ndata: {{config: {{inherited: root}}}}\nrules:\n  - {{path: '**/*.jinja', template: true, strip_extension: true}}\n", if checkout { "checkout" } else { "symlink" })).unwrap();
@@ -3760,4 +3799,19 @@ fn sync_can_commit_an_ordinary_sibling_with_consent_without_recording_generated_
             .contains("{{ data.hostname }}")
     );
     assert_eq!(fixture.snapshot(), snapshot);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_environment_variable_that_is_not_unicode_does_not_stop_a_command() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = Fixture::new(false);
+
+    fixture
+        .command("status")
+        .args(["app", "--target"])
+        .arg(&fixture.target)
+        .env("OVER_TEST_BINARY", std::ffi::OsStr::from_bytes(b"\xff"))
+        .assert()
+        .success();
 }

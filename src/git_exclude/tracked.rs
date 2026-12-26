@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, anyhow};
 
-use super::{ExcludeReport, TrackedConflict, overlay_name};
+use super::{ExcludeReport, TrackedConflict};
 use crate::desired::{DesiredTree, MaterializationIntent, Provenance};
 use crate::ui;
 use crate::ui::prompt::Prompts;
@@ -38,7 +38,7 @@ pub fn resolve(desired: &DesiredTree, conflict: &TrackedConflict) -> Option<Remo
         .entries()
         .iter()
         .filter(|entry| {
-            overlay_name(&entry.provenance) == conflict.overlay
+            entry.provenance.overlay() == conflict.overlay
                 && conflict.target.starts_with(&entry.target)
                 && (entry.target == conflict.target || entry.intent.is_virtual_checkout())
         })

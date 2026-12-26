@@ -300,7 +300,7 @@ fn check_multiple_descriptors(dir: &Path, overlay_name: &str) -> Vec<Diagnostic>
                 overlay_name,
                 format!("multiple descriptor files found: {}", files.join(", ")),
             )
-            .with_hint("use a single format to avoid unexpected config merging"),
+            .with_hint("only one of them is read; keep a single format"),
         ]
     } else {
         Vec::new()
@@ -1253,8 +1253,16 @@ mod tests {
             None => lint_repository(&repo),
         };
         assert_eq!(result.error_count(), 1, "{:?}", result.diagnostics);
-        assert_eq!(result.warning_count(), 1, "{:?}", result.diagnostics);
-        assert!(result.diagnostics.iter().all(|d| d.overlay.is_empty()));
+        // The root's unmatched glob, and the child's declaration having no effect.
+        assert_eq!(result.warning_count(), 2, "{:?}", result.diagnostics);
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .filter(|d| !d.overlay.is_empty())
+                .count(),
+            1
+        );
         assert!(
             !result
                 .diagnostics

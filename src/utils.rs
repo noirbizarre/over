@@ -139,6 +139,20 @@ pub(crate) fn index_entry(path: Vec<u8>, id: git2::Oid, mode: u32) -> git2::Inde
     }
 }
 
+/// Expand a tilde prefix in a path string to the home directory.
+pub fn expand_tilde(s: &str) -> PathBuf {
+    if let Some(rest) = s.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(rest);
+    } else if s == "~"
+        && let Some(home) = dirs::home_dir()
+    {
+        return home;
+    }
+    PathBuf::from(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

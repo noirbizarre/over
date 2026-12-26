@@ -396,7 +396,7 @@ fn short_failures(report: &Report) -> Vec<String> {
             // Short diagnostics identify the claim without exposing its source path.
             Some(entry) => format!(
                 "{}: {detail}",
-                diagnostic_style(style::overlay(claim_owner(entry)), true)
+                diagnostic_style(style::overlay(entry.provenance.overlay()), true)
             ),
             None => detail,
         });
@@ -415,8 +415,13 @@ fn short_failures(report: &Report) -> Vec<String> {
     messages
 }
 
-fn issue_heading(label: &str) -> String {
-    format!("{} {}", style::red("✘"), style::yellow(label))
+fn issue_heading(label: &str, status: &Status) -> String {
+    // The same symbol as in the counts above the list.
+    let symbol = match status.health_severity() {
+        Some(crate::status::configuration::Severity::Error) => style::red("✘"),
+        _ => style::yellow("⚠"),
+    };
+    format!("{symbol} {}", style::yellow(label))
 }
 
 fn diagnostic_style<T>(label: console::StyledObject<T>, short: bool) -> console::StyledObject<T> {
@@ -487,15 +492,6 @@ fn render_inspection_detail(detail: &InspectionDetail, short: bool) -> String {
         InspectionDetail::Filesystem { path, reason, .. } => {
             format!("Could not inspect {:?}: {reason}", path)
         }
-    }
-}
-
-fn claim_owner(entry: &DesiredEntry) -> &str {
-    match &entry.provenance {
-        Provenance::Overlay { overlay, .. }
-        | Provenance::Git { overlay, .. }
-        | Provenance::PartialSidecar { overlay, .. }
-        | Provenance::SymlinkSidecar { overlay, .. } => overlay,
     }
 }
 
@@ -765,7 +761,7 @@ fn render_consolidated(
 /// line each. Without them the user learns that a conflict exists but not where.
 fn conflict_lines(entry: &DesiredEntry, changes: &BTreeSet<AttributedChange>) -> Vec<String> {
     use crate::status::changes::FileState;
-    let owner = claim_owner(entry);
+    let owner = entry.provenance.overlay();
     let mut lines = Vec::new();
     for row in changes {
         let Some(destination) = &row.destination else {
@@ -824,7 +820,7 @@ fn render_health(
             }
             for ((_, label), rows) in groups {
                 let heading = if rows[0].0.status.needs_attention() {
-                    issue_heading(label)
+                    issue_heading(label, &rows[0].0.status)
                 } else {
                     style::green(format!("✔ {label}")).to_string()
                 };
@@ -1006,7 +1002,7 @@ mod tests {
     /// create the block as a side effect; a reported finding is a successful check.
     #[tokio::test]
     async fn status_reports_a_missing_exclude_block_successfully_without_writing() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();

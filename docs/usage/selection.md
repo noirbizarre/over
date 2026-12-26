@@ -60,8 +60,9 @@ checks the containing Git repository's association first,
 then recorded checkout ownership (source context takes precedence over target
 context), then ancestor source descriptors within the configured Over home.
 It does not discover every overlay or use the sibling and target-containment tiers
-above. Missing or ambiguous context offers a picker, or requires `--overlay NAME`
-when prompting is unavailable; a uniquely owned
+above. Missing or ambiguous context offers a picker, or requires the overlay name
+(`over commit NAME`, which commits all its owned changes) when prompting is
+unavailable; a uniquely owned
 file operand works even from a shared destination directory. The configured host is never a
 fallback for commit.
 
@@ -128,7 +129,8 @@ when another overlay is selected; its data and unrelated dependencies do not.
 Invalid configured hosts remain errors during data resolution.
 
 `lint` and `doctor` retain their repository-wide diagnostic policies.
-`git status` requires an explicit repository association; it does not prompt.
+`git status` uses the repository association when there is one. Otherwise it infers
+the overlay as `git add` does, with a picker in a terminal, and records nothing.
 
 For example, if only `workspaces/client` manages files in `/etc/client`:
 

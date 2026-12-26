@@ -94,7 +94,14 @@ impl Default for PathInputs {
         Self {
             cwd: std::env::current_dir().map_err(|error| error.to_string()),
             home: dirs::home_dir(),
-            environment: Arc::new(std::env::vars().collect()),
+            // `vars` panics on a value that is not Unicode; templates cannot use one anyway.
+            environment: Arc::new(
+                std::env::vars_os()
+                    .filter_map(|(name, value)| {
+                        Some((name.into_string().ok()?, value.into_string().ok()?))
+                    })
+                    .collect(),
+            ),
         }
     }
 }
@@ -478,8 +485,12 @@ impl Context {
                 );
             }
         }
+        // Filled here rather than by `apply`: a command that rebuilds desired content without the
+        // same `allowOverlays` renders other bytes, and `sync` would deploy them.
+        let participants = Overlay::participants(selected, &prepared)?;
         Ok(Arc::new(Self {
             rendering_prepared: true,
+            application_overlays: Arc::new(participants),
             ..prepared.as_ref().clone()
         }))
     }

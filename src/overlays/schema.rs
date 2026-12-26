@@ -162,6 +162,31 @@ pub(crate) fn descriptor_path(
     super::mapping::absolute(&path)
 }
 
+/// Settings read from the repository-root descriptor only.
+const ROOT_ONLY_KEYS: &[&str] = &[
+    "apply",
+    "crypt",
+    "format",
+    "host_overlay",
+    "overlays",
+    "repository",
+    "secrets",
+    "sync",
+];
+
+/// Warn about root settings declared below the root, where they have no effect.
+pub(crate) fn root_only(values: &Map<String, Value>, file: &Path) -> Vec<Warning> {
+    ROOT_ONLY_KEYS
+        .iter()
+        .filter(|key| values.contains_key(**key))
+        .map(|key| Warning {
+            file: file.to_path_buf(),
+            message: rich!["root-only key ", config_key(key), " ignored"],
+            hint: Rich::from("declare it in the repository-root descriptor"),
+        })
+        .collect()
+}
+
 pub(crate) fn normalize(values: &mut Map<String, Value>, file: &Path) -> Vec<Warning> {
     // Editor associations belong to this document and must not enter the inheritance cascade.
     values.remove("$schema");

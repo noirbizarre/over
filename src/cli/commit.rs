@@ -61,7 +61,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let selection_ctx = ctx.clone();
     // Each operand is an overlay name or a path; overlays and the owners of paths all share one commit.
-    let (names, selection_paths) = super::common::split_overlay_operands(&ctx, args.paths.clone());
+    let (names, selection_paths) = super::common::split_overlay_operands(
+        &ctx,
+        // A quoted `~` reaches us unexpanded, and would otherwise be read below the current directory.
+        args.paths
+            .iter()
+            .map(|path| super::common::expand_tilde(&path.to_string_lossy()))
+            .collect(),
+    );
     let selections = tokio::task::spawn_blocking(move || {
         super::selection::commit(&selection_ctx, &names, &selection_paths)
     })

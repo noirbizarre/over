@@ -159,6 +159,22 @@ pub(crate) fn recorded_root(
     }
 }
 
+/// The root to rebuild one overlay under: an explicit `--target`, else the root its checkouts
+/// were applied with, else `fallback`. Without the recorded one, a checkout applied under a
+/// custom target would be looked for under the home directory.
+pub(crate) fn overlay_root(
+    explicit: Option<&std::path::Path>,
+    overlay: &crate::overlays::Overlay,
+    fallback: &std::path::Path,
+) -> Result<PathBuf> {
+    if explicit.is_some() {
+        return Ok(fallback.to_path_buf());
+    }
+    let state = state_file()?.inspect_blocking()?;
+    let recorded = recorded_root(&state, overlay)?;
+    Ok(recorded.unwrap_or_else(|| fallback.to_path_buf()))
+}
+
 /// A changed configuration cannot silently reinterpret a deployed checkout.
 pub(crate) fn verify(
     entry: &crate::desired::DesiredEntry,
@@ -246,8 +262,7 @@ pub(crate) fn verify_live_target_snapshot(
 
 /// The real, default state file location under `$XDG_STATE_HOME/over`.
 /// Kept separate from the `_in`-suffixed functions below so tests can point
-/// at an isolated `StateFile` instead (mirrors `crate::sync`'s own
-/// `persist_checkpoint(state_file: &StateFile<SyncState>, ...)` pattern).
+/// at an isolated `StateFile` instead.
 pub(crate) fn state_file() -> Result<StateFile<VirtualCheckoutState>> {
     Ok(StateFile::new(
         XdgDirs::new()?.state_dir().join("virtual_checkout.toml"),

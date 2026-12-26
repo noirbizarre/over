@@ -1819,7 +1819,7 @@ mod tests {
             Some(overlay.clone()),
         );
         let clone_ctx = c.clone();
-        // Mirrors `Overlay::apply_inner`: `clone_repositories` runs before
+        // Mirrors `Overlay::apply_own`: `clone_repositories` runs before
         // `Plan::build`/`execute` (ADR-014) — by the time the plan sees the
         // `Checkout` entry, the repository already exists and classifies
         // as `Noop`, exactly like a real `apply`.

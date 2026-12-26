@@ -298,7 +298,8 @@ pub(crate) fn operands(
         {
             selected.insert(repo.canonical_name(operand)?);
         } else {
-            paths.push(mapping::absolute(Path::new(operand))?);
+            // A quoted `~` reaches us unexpanded, and would otherwise name a directory of that name.
+            paths.push(mapping::absolute(&crate::utils::expand_tilde(operand))?);
         }
     }
     let matched = Arc::new(Mutex::new(vec![false; paths.len()]));

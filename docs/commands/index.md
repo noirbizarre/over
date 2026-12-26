@@ -132,7 +132,8 @@ Commit first infers ownership from named files' recorded checkout associations,
 then uses bounded inference from the current directory's Git association,
 recorded checkout/source ownership, or an ancestor source descriptor within the
 configured Over home, without discovering every overlay. Missing or ambiguous
-context offers a picker, or requires `--overlay NAME` when prompting is unavailable.
+context offers a picker, or requires the overlay name (`over commit NAME`) when
+prompting is unavailable.
 A uniquely owned file operand works from a shared destination directory. Commit
 never falls back to the host.
 Apply and sync can separately opt into host fallback; sync requires explicit

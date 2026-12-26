@@ -191,6 +191,11 @@ impl Overlay {
             })?;
             let directory = directories[directories.len() - 1 - index];
             let descriptor = super::schema::descriptor_path(&values, directory)?;
+            if directory != repository.root {
+                repository
+                    .warnings
+                    .report(super::schema::root_only(&values, &descriptor));
+            }
             repository
                 .warnings
                 .report(super::schema::normalize(&mut values, &descriptor));
@@ -428,18 +433,7 @@ impl Overlay {
             "at least one overlay must be selected"
         );
         let prepared = ctx.prepare_rendering_many(overlays)?;
-        let mut visited = HashSet::new();
-        let mut stack = Vec::new();
-        let mut participants = Vec::new();
-        for overlay in overlays {
-            overlay.collect_participants(&prepared, &mut visited, &mut stack, &mut participants)?;
-        }
-        // Shared partial destinations need one edit and one final metadata policy,
-        // rather than a restrictive first block preventing subsequent contributors.
-        let prepared = std::sync::Arc::new(crate::exec::Context {
-            application_overlays: std::sync::Arc::new(participants.clone()),
-            ..prepared.as_ref().clone()
-        });
+        let participants = prepared.application_overlays.clone();
         let ctx = &prepared;
         let root_hooks = ctx.repository.hooks()?;
         let hooks_enabled =
@@ -625,12 +619,7 @@ impl Overlay {
         let root_hooks = ctx.repository.hooks()?;
         // Fail on an unreadable descriptor even when only overlays declare hooks.
         let prepared = ctx.prepare_rendering_many(overlays)?;
-        let mut visited = HashSet::new();
-        let mut stack = Vec::new();
-        let mut participants = Vec::new();
-        for overlay in overlays {
-            overlay.collect_participants(&prepared, &mut visited, &mut stack, &mut participants)?;
-        }
+        let participants = prepared.application_overlays.clone();
         if root_hooks.is_empty() && participants.iter().all(|overlay| overlay.hooks.is_empty()) {
             return Ok(());
         }
@@ -639,7 +628,7 @@ impl Overlay {
         RootHookScope::new(overlays, &prepared)?
             .run(&root_hooks, event)
             .await?;
-        for overlay in &participants {
+        for overlay in participants.iter() {
             let target = overlay.resolve_target(&prepared.with_overlay(overlay.clone()))?;
             overlay.run_own_hooks(&prepared, &target, event).await?;
         }
@@ -668,6 +657,18 @@ impl Overlay {
             },
         )
         .await
+    }
+
+    /// The overlays that take part in a command selecting `selected`: each selected overlay and
+    /// what it uses, dependency-first and once each.
+    pub(crate) fn participants(selected: &[Self], ctx: &Ctx) -> Result<Vec<Self>> {
+        let mut visited = HashSet::new();
+        let mut stack = Vec::new();
+        let mut participants = Vec::new();
+        for overlay in selected {
+            overlay.collect_participants(ctx, &mut visited, &mut stack, &mut participants)?;
+        }
+        Ok(participants)
     }
 
     fn collect_participants(

@@ -78,9 +78,15 @@ Warnings do not prevent application. Invalid values for recognized settings,
 missing required fields, and malformed descriptors remain errors. Arbitrary
 consumer keys inside `data`, `host`, and supported Git configuration namespaces are allowed.
 
-Structured `permissions` and `rules[].permissions` objects are an exception to
-unknown-key warnings: they accept only `mode`, `owner`, and `group`. An unknown
-field in either permissions object prevents descriptor loading.
+Some objects are exceptions to unknown-key warnings: an unknown field in them
+prevents descriptor loading. These are:
+
+- structured `permissions` and `rules[].permissions` objects, which accept only
+  `mode`, `owner`, and `group`;
+- the `git_config` object;
+- Flatpak package and remote entries in builtin hooks.
+
+A root-only setting declared below the root is ignored with a warning.
 
 ## Targets and templates
 
@@ -265,7 +271,8 @@ errors. See [Examples](../examples.md#compose-a-host) for a complete layout.
 
 ## Excludes and ignore files
 
-`exclude` selects source paths using globs relative to the declaring descriptor:
+`exclude` selects source paths using globs relative to the declaring descriptor.
+A pattern without `/`, such as `notes.txt`, also matches at every depth below it:
 
 ```yaml
 # ~/.dotfiles/apps/editor/over.yaml
@@ -811,7 +818,7 @@ diagnostics on stderr. Terminal output is pretty-printed; piped or redirected
 output is compact and uncolored:
 
 ```sh
-over data                # Configured default context
+over data                # Active context, then the configured host
 over data apps/editor    # Editor-local data, its dependencies, and host overrides
 over data | jq -r '.data.hostname'
 ```

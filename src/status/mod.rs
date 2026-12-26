@@ -106,10 +106,10 @@ impl fmt::Display for EntryStatus {
                 label("locked:")
             )?,
             Status::Applied => write!(f, "{} {}", label("✔ applied:"), target)?,
-            Status::Missing => write!(f, "{} {}", label("✘ missing:"), target)?,
+            Status::Missing => write!(f, "{} {}", label("⚠ missing:"), target)?,
             Status::Modified => write!(f, "{} {}", label("⚠ modified:"), target)?,
-            Status::Broken => write!(f, "{} {}", label("⚠ broken:"), target)?,
-            Status::Conflict => write!(f, "{} {}", label("⚠ conflict:"), target)?,
+            Status::Broken => write!(f, "{} {}", label("✘ broken:"), target)?,
+            Status::Conflict => write!(f, "{} {}", label("✘ conflict:"), target)?,
             Status::Ahead(n) => write!(
                 f,
                 "{} {} {} ({} commit{} ahead)",
@@ -318,7 +318,7 @@ impl std::error::Error for InspectionDetail {}
 impl Report {
     /// Classify every entry in `desired` — [`Plan::build`] handles
     /// directories/symlinks (never touching the filesystem beyond
-    /// read-only inspection), while `git::inspect_reporting` and
+    /// read-only inspection), while `git::inspect_reporting_with_reason` and
     /// [`virtual_checkout::inspect`] recompute their own, richer status
     /// directly rather than trusting `Plan`'s coarse `Noop`/`Create` for
     /// [`MaterializationIntent::Checkout`]/[`MaterializationIntent::VirtualCheckout`]
@@ -676,7 +676,7 @@ pub(crate) fn classify_noop_with(entry: &DesiredEntry) -> Result<Status> {
     Ok(classify_noop(&entry.intent))
 }
 
-/// Short, human-readable reason a checkout isn't safe to migrate away from
+/// Short, human-readable reason a virtual checkout isn't safe to migrate away from
 /// yet — used by [`Operation::Migrate`](crate::plan::Operation)'s `blocked`
 /// field (#129). `unapply`'s own `status_word` stays separate (its own
 /// taxonomy, ADR-013); this is a full phrase, not a single word.
@@ -686,12 +686,12 @@ pub(crate) fn describe(status: &Status) -> String {
         Status::Applied => "is applied".to_string(),
         Status::Missing => "is missing".to_string(),
         Status::Modified => "has uncommitted changes".to_string(),
-        Status::Broken => "isn't a valid git repository".to_string(),
-        Status::Conflict => "has a merge/rebase/cherry-pick in progress".to_string(),
-        Status::Ahead(n) => format!("is {n} commit{} ahead of its upstream", plural(*n)),
-        Status::Behind(n) => format!("is {n} commit{} behind its upstream", plural(*n)),
+        Status::Broken => "has a broken checkout association".to_string(),
+        Status::Conflict => "has conflicting changes".to_string(),
+        Status::Ahead(n) => format!("is {n} commit{} ahead of its source", plural(*n)),
+        Status::Behind(n) => format!("is {n} commit{} behind its source", plural(*n)),
         Status::Diverged { ahead, behind } => {
-            format!("has diverged from its upstream ({ahead} ahead, {behind} behind)")
+            format!("has diverged from its source ({ahead} ahead, {behind} behind)")
         }
     }
 }
@@ -1184,29 +1184,29 @@ mod tests {
         assert_eq!(describe(&Status::Applied), "is applied");
         assert_eq!(describe(&Status::Missing), "is missing");
         assert_eq!(describe(&Status::Modified), "has uncommitted changes");
-        assert_eq!(describe(&Status::Broken), "isn't a valid git repository");
         assert_eq!(
-            describe(&Status::Conflict),
-            "has a merge/rebase/cherry-pick in progress"
+            describe(&Status::Broken),
+            "has a broken checkout association"
         );
+        assert_eq!(describe(&Status::Conflict), "has conflicting changes");
         assert_eq!(
             describe(&Status::Ahead(1)),
-            "is 1 commit ahead of its upstream"
+            "is 1 commit ahead of its source"
         );
         assert_eq!(
             describe(&Status::Ahead(2)),
-            "is 2 commits ahead of its upstream"
+            "is 2 commits ahead of its source"
         );
         assert_eq!(
             describe(&Status::Behind(1)),
-            "is 1 commit behind its upstream"
+            "is 1 commit behind its source"
         );
         assert_eq!(
             describe(&Status::Diverged {
                 ahead: 2,
                 behind: 3
             }),
-            "has diverged from its upstream (2 ahead, 3 behind)"
+            "has diverged from its source (2 ahead, 3 behind)"
         );
     }
 

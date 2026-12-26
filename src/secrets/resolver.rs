@@ -291,14 +291,7 @@ mod tests {
         let writer = Arc::new(CryptoService::for_test(|_| Ok(Some("passphrase".into()))));
         let store = SecretStore::new(directory.path(), writer).unwrap();
         for name in ["first", "second"] {
-            store
-                .add(
-                    &SecretName::parse(name).unwrap(),
-                    &SecretBytes::new(b"value\0\n".to_vec()),
-                    false,
-                    false,
-                )
-                .unwrap();
+            store.write_historical(&SecretName::parse(name).unwrap(), b"value\0\n", false);
         }
         let count = Arc::new(AtomicUsize::new(0));
         let observed = count.clone();

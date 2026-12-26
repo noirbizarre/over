@@ -109,6 +109,13 @@ Options:
   overlay blocks are retained when migrating because their worktree ownership
   cannot be determined; remove obsolete patterns from those blocks manually.
 
+## A remote URL that differs {#a-remote-url-that-differs}
+
+When an existing repository stores another URL than the declared `url` or
+`remotes` entry, apply asks whether to replace it, defaulting to No. `--force`
+replaces it without asking. Without a terminal, or with `--no-prompt`, apply keeps
+the repository's URL and warns. A missing remote is created without asking.
+
 ## A renamed overlay {#a-renamed-overlay}
 
 If an overlay was renamed in its source repository and the rename is committed,

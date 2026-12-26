@@ -39,3 +39,8 @@ the one git-clone hot path — large trees still apply file-by-file,
 sequentially. The dead `plan.rs` file is also a standing source of confusion
 about where execution-planning logic is meant to live; it should either be
 implemented or removed.
+
+## Amendment (2026-12-26): `src/exec/plan.rs` was removed
+
+The empty file described above no longer exists. Reconciliation planning is
+described by [ADR-011](011-plan-then-execute-reconciliation.md).

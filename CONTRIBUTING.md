@@ -151,7 +151,7 @@ profile/target options.
 | `mise cover` | Run the tests with coverage |
 | `mise format` | Format |
 | `mise format:check` | Check formatting without rewriting |
-| `mise lint` | Clippy, all Clippy lints denied |
+| `mise lint` | Clippy, with the `clippy::all` group denied |
 | `mise lint:actions` | actionlint over the workflows |
 | `mise lint:md` | Check all project Markdown except the generated root CHANGELOG.md |
 | `mise spell` | typos |
@@ -166,7 +166,7 @@ profile/target options.
 | `mise docker:build` | Build the native binary and package the runtime image |
 | `mise schemas:generate` | Regenerate the published configuration schemas |
 | `mise schemas:validate` | Validate generated configuration schemas and descriptor shapes |
-| `mise demo` | Regenerate the README demo GIF |
+| `mise demo` | Regenerate the README demo GIF (needs `ffmpeg` and `gifsicle` installed) |
 | `mise tpl:update` | Bring the rendered template ref up to date |
 | `mise tpl:diff` | Show what merging the template would change |
 | `mise tpl:merge` | Merge the updated rendered template |
@@ -309,11 +309,17 @@ The Feature workflow independently bundles the same release binaries, tests its
 package on native amd64/arm64 runners, then publishes it. It does not depend on
 the Docker image or rebuild Rust. Image/Feature publication failures are separate
 from GitHub Release completion.
-Rolling development releases skip this path; main CI already publishes their
-images. The Feature's version selects its bundled binary version; there is no
-separate binary-version default. See the [Feature contributor guide](devcontainer/README.md)
-for staging, tests and publication, and the [user guide](docs/devcontainer.md)
-for the drop-in configuration.
+The AUR and Homebrew workflows also run on `release: published`, and push the
+packages rendered from [`packaging/`](packaging/README.md), which also describes
+how to replay them.
+
+A rolling development release only comes from a manual dispatch of Publish
+Release, and skips this path. Main CI publishes the `main` images and Feature.
+The Feature's version selects its bundled binary version; there is no separate
+binary-version default. See the
+[Feature contributor guide](devcontainer/README.md) for staging, tests and
+publication, and the [user guide](docs/devcontainer.md) for the drop-in
+configuration.
 
 Nothing to release is the normal case for step 1, and costs one workflow run
 reporting `changed: false`.
@@ -329,6 +335,9 @@ no CI results. That means the repository needs:
 
 - a `release` environment holding the variable `APP_CLIENT_ID` and the secret
   `APP_PRIVATE_KEY`.
+- an `aur` environment holding the secret `AUR_SSH_PRIVATE_KEY`, and a
+  `homebrew` environment holding `TAP_TOKEN`; see
+  [One-off setup](packaging/README.md#one-off-setup).
 - the corresponding GitHub App installed on `noirbizarre/over` with
   Contents, Actions, Pull requests and Issues read/write permissions.
 

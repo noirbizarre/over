@@ -72,40 +72,14 @@ impl TargetRoot {
     }
 }
 
-/// The root to rebuild one overlay under: an explicit `--target`, else the root its checkouts
-/// were applied with, else `fallback`. Without the recorded one, a checkout applied under a
-/// custom target would be looked for under the home directory.
-pub(crate) fn overlay_root(
-    explicit: Option<&Path>,
-    overlay: &Overlay,
-    fallback: &Path,
-) -> Result<PathBuf> {
-    if explicit.is_some() {
-        return Ok(fallback.to_path_buf());
-    }
-    let state = crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?;
-    let recorded = crate::materialize::virtual_checkout::state::recorded_root(&state, overlay)?;
-    Ok(recorded.unwrap_or_else(|| fallback.to_path_buf()))
-}
+pub(crate) use crate::materialize::virtual_checkout::state::overlay_root;
 
 /// Check whether a string contains glob metacharacters.
 pub fn is_glob_pattern(s: &str) -> bool {
     s.contains('*') || s.contains('?') || s.contains('[') || s.contains('{')
 }
 
-/// Expand a tilde prefix in a path string to the home directory.
-pub fn expand_tilde(s: &str) -> PathBuf {
-    if let Some(rest) = s.strip_prefix("~/")
-        && let Some(home) = home_dir()
-    {
-        return home.join(rest);
-    } else if s == "~"
-        && let Some(home) = home_dir()
-    {
-        return home;
-    }
-    PathBuf::from(s)
-}
+pub use crate::utils::expand_tilde;
 
 /// Resolve a list of input strings (which may be globs, tildes, relative paths,
 /// directories, or plain files) into a flat list of absolute paths.
@@ -231,37 +205,11 @@ pub fn select_overlay(ctx: &exec::Context, name: Option<&str>) -> Result<Overlay
     super::selection::select(ctx, name, &[])
 }
 
-/// Re-run a cwd-sensitive test alone, including when libtest runs tests in parallel.
-#[cfg(test)]
-pub(crate) fn run_in_isolated_process() -> bool {
-    const CHILD: &str = "OVER_CLI_ISOLATED_TEST";
-    let thread = std::thread::current();
-    let name = thread.name().expect("test thread has a name");
-    if std::env::var(CHILD).as_deref() == Ok(name) {
-        return false;
-    }
-    let temp = assert_fs::TempDir::new().unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture", "--test-threads=1"])
-        .env(CHILD, name)
-        // Set process-global inputs before any child runtime threads start.
-        .env("XDG_STATE_HOME", temp.path().join("state"))
-        .current_dir(temp.path())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name}:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::overlays::Repository;
+    use crate::test_support::run_in_isolated_process;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use rstest::rstest;

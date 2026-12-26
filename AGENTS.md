@@ -41,6 +41,7 @@ src/
 ├── sync/           `over sync` bidirectional checkout synchronization
 ├── target_fs/      invocation-scoped privileged effects on targets
 ├── ui/             logging, styling, emojis
+├── test_support.rs fixtures shared by the unit tests
 ├── unapply/        `over unapply` reversal of an overlay's own entries
 ├── xdg/            XDG state/cache layout and persistence
 ├── editor.rs       opening descriptor files in the user's editor
@@ -58,7 +59,7 @@ reusable modules.
 
 - Full build: `mise run build`
 - Format: `mise run format`
-- Lint: `mise run lint`
+- Lint: `mise run lint` (denies the `clippy::all` group, not every warning)
 - Test all: `mise run test`
 - Single test: `mise run test <name::path>`
 - Coverage: `mise run cover`

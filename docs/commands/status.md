@@ -324,9 +324,11 @@ isn't something `over` manages. This also applies to all of its Git worktrees.
 Configuration drift appears as individual warnings
 in **Git configuration**, separately from content conflicts. Tag/revision drift
 retains its reconciliation conflict classification. Re-running `over apply` reconciles managed
-settings such as declared remotes and Git configuration, but does not rewrite an
-existing checkout's `origin` URL to match `url`. For origin URL drift, inspect
-the checkout and its intended repository identity, then explicitly repair it:
+settings such as declared remotes and Git configuration. A remote URL that differs
+is replaced only when you accept it or pass `--force`; see
+[`over apply`](apply.md#a-remote-url-that-differs) and
+[`over sync`](sync.md#declared-git-repositories). To repair it yourself, inspect
+the checkout and its intended repository identity first:
 
 ```sh
 git -C /path/to/checkout remote set-url origin https://example.com/intended-repo.git

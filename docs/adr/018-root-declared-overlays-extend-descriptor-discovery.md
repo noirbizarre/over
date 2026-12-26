@@ -79,3 +79,8 @@ An empty-match root glob and a malformed root glob are both silent by
 design (see Decision) — no `over lint` check was added for either in this
 issue. A future issue can add one, mirroring `check_invalid_rules_globs`/
 `check_rules_paths_exist`.
+
+## Amendment (2026-12-26): lint checks root declarations
+
+`over lint` now warns about a declaration that matches no overlay directory, and
+reports a malformed glob. Runtime discovery still skips both.

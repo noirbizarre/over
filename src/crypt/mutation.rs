@@ -745,7 +745,7 @@ impl Mutation {
         })
     }
 
-    /// Local updates (including sibling indexes) never enter the initiating commit tree.
+    /// Refuse to commit native entries that lose `filter=over` or `diff=over-secret`.
     pub(crate) fn require_protected(&self, repo: &Repository, paths: &[PathBuf]) -> Result<()> {
         let directory = tempfile::tempdir_in(repo.path())?;
         let path = directory.path().join("index");

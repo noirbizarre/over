@@ -80,6 +80,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         tracing::debug!(?overlay, "resolved overlay");
     }
 
+    // Selection may run under the default root; the work runs where the overlay was applied.
+    let root = crate::cli::common::overlay_root(args.target.root.as_deref(), &overlay, &root)?;
+
     // Validate that the repo root is under the overlay target.
     // Use main repo root (not worktree) for the overlay path computation.
     let _rel_path = repo_relative_path(

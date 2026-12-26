@@ -137,11 +137,17 @@ impl fmt::Display for EntryOutcome {
             ),
             Outcome::CheckoutNotClean { status } => write!(
                 f,
-                "{} {} {} ({} — run `over sync` or resolve manually first)",
+                "{} {} {} ({} — {})",
                 emojis::warning(),
                 style::yellow("skip:"),
                 target,
                 status_word(status),
+                // Sync cannot reconcile a broken association; it asks for an apply too.
+                if matches!(status, Status::Broken) {
+                    "run `over apply` to re-adopt it first"
+                } else {
+                    "run `over sync` or resolve manually first"
+                },
             ),
             Outcome::CheckoutDisposal { reason } => {
                 write!(f, "skip: {target} (checkout disposal: {reason})")

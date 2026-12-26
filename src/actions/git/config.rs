@@ -510,8 +510,8 @@ pub const ROOT_PATH: &str = ".";
 ///    The repo is cloned to the overlay target root (path `"."`).
 /// 2. **Map** – a map of destination paths to repo configs (current behaviour).
 ///
-/// *Edge case*: if you literally need a destination path called `"url"`, add
-/// at least one other path entry so the map variant is selected instead.
+/// *Edge case*: `url` cannot be a destination path in the map form, because that
+/// key selects the single-repository form and the other entries are ignored.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

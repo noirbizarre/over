@@ -37,9 +37,13 @@ edits through Over before recording them:
 over diff hosts/laptop
 over add --overlay hosts/laptop ~/.config/example/config
 over diff hosts/laptop --staged
-over commit hosts/laptop -m 'Update configuration'
+over commit -m 'Update configuration'
 over sync hosts/laptop
 ```
+
+`over commit` without an overlay name records only what you staged; run it where the
+context identifies the overlay, or choose it in the picker. Naming the overlay
+commits all its current owned changes instead.
 
 The paths above are illustrative: use a file actually managed by your overlay.
 Follow the [checkout example](../examples.md#edit-ordinary-files-with-checkout)

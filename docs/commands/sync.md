@@ -23,7 +23,7 @@ Options:
       --push             Push existing source-repository commits after successful local sync
       --no-push          Disable source-repository push for this invocation
       --pull-only        Only refresh virtual checkouts from the local source
-      --push-only        Only record virtual-checkout changes in the local source
+      --push-only        Only record checkout changes and fast-forward the source to them
       --merge            Merge files edited in the target and in the source, writing conflict markers where both sides differ
       --mergetool[=<TOOL>]
                          Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)
@@ -170,6 +170,12 @@ All repositories declared by an overlay's `git` map, including root entries and
 worktrees, have independent Git lifecycles. `over apply` provisions them; manage
 their fetch, merge, rebase, push, and conflict recovery with ordinary Git.
 `over sync` does not perform Git lifecycle operations on them.
+
+It does settle a remote URL that differs from the declaration. In a terminal you
+choose to overwrite the repository's URL (not with `--push-only`), record the
+repository's URL in the overlay (not with `--pull-only`), or skip. Without a
+terminal, with `--no-prompt`, or when skipped, the repository is reported as
+blocked.
 The obsolete declared-checkout synchronization library API and its `sync.toml`
 history support have been removed. Existing history files are ignored, including
 by `over doctor`; they are neither migrated nor deleted. Current virtual-checkout

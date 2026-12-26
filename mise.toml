@@ -268,7 +268,7 @@ depends = ["build"]
 # than the real error. Confirmed against both the v0.12.0 tag and `main` as
 # of 2026-09; 0.11.0 predates the regression. Revisit once upstream fixes it.
 # ffmpeg and gifsicle are NOT mise-managed here (neither is in mise's
-# Install both via your system package manager.
+# registry). Install both via your system package manager.
 # (gifsicle reduce gif size by ~2)
 tools = { vhs = "0.11.0", "aqua:tsl0922/ttyd" = "latest" }
 run = """

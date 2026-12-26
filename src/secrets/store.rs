@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -39,6 +38,14 @@ pub struct SecretStore {
     root: PathBuf,
     repository: PathBuf,
     crypto: Arc<CryptoService>,
+}
+
+/// Writing needs the repository key; accepting a value without it would start a store in the
+/// historical passphrase format, which is not committed.
+fn not_set_up() -> anyhow::Error {
+    anyhow::anyhow!(
+        "repository encryption is not set up; run over user add in the source repository first"
+    )
 }
 
 impl SecretStore {
@@ -99,6 +106,14 @@ impl SecretStore {
         Ok(path)
     }
 
+    /// Seed a store in the historical format, which `add` no longer writes.
+    #[cfg(test)]
+    pub(crate) fn write_historical(&self, name: &SecretName, value: &[u8], prompt: bool) {
+        fs::create_dir_all(&self.root).unwrap();
+        let ciphertext = self.crypto.encrypt(value, prompt).unwrap();
+        fs::write(self.path(name).unwrap(), ciphertext).unwrap();
+    }
+
     pub fn check_add(&self, name: &SecretName, replace: bool) -> Result<()> {
         if let Some(repo) = self.unified()? {
             let _guard = crate::crypt::access::guard(&repo, false)?;
@@ -133,12 +148,7 @@ impl SecretStore {
             );
             return Ok(());
         }
-        let path = self.path(name)?;
-        ensure!(
-            replace || !path.exists(),
-            "secret already exists; use --replace to replace it"
-        );
-        Ok(())
+        Err(not_set_up())
     }
 
     pub fn add(
@@ -227,31 +237,7 @@ impl SecretStore {
             drop(guard);
             return mutation.commit(&repo);
         }
-        self.check_add(name, replace)?;
-        let ciphertext = self.crypto.encrypt(value.expose(), prompt)?;
-        fs::create_dir_all(&self.root).context("could not create secret store")?;
-        let path = self.path(name)?;
-        let mut prepared = tempfile::NamedTempFile::new_in(&self.root)
-            .context("could not prepare encrypted secret")?;
-        prepared
-            .write_all(&ciphertext)
-            .context("could not write encrypted secret")?;
-        prepared
-            .as_file()
-            .sync_all()
-            .context("could not flush encrypted secret")?;
-        if replace {
-            prepared
-                .persist(path)
-                .map_err(|error| error.error)
-                .context("could not replace encrypted secret")?;
-        } else {
-            prepared
-                .persist_noclobber(path)
-                .map_err(|error| error.error)
-                .context("could not add encrypted secret; use --replace if it exists")?;
-        }
-        Ok(())
+        Err(not_set_up())
     }
 
     pub fn get(&self, name: &SecretName, prompt: bool) -> Result<SecretBytes> {

@@ -42,8 +42,8 @@ Only the selected overlay's own entries are removed.
 After displaying the report, unapply asks for confirmation, defaulting to No.
 Interactive confirmation requires terminal stdin and stderr. Use `--yes` to
 approve in scripts, including with `--no-prompt`; `--no-prompt` alone refuses
-before removal. Dry runs need no approval. Non-preview invocations confirm even
-when the report ultimately has nothing to remove.
+before removal. Dry runs need no approval, and neither does an overlay that is
+already unapplied.
 
 This approval does not authorize real-checkout data/history loss: that still
 requires its separate confirmation or `--discard-checkout`. For unattended

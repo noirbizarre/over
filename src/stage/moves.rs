@@ -10,13 +10,39 @@ use super::{acquire_paths, checkout_entries, owns, prepare_index};
 use crate::desired::{DesiredEntry, DesiredTree, Provenance};
 use crate::exec::Ctx;
 use crate::materialize::virtual_checkout::{git, snapshot, staging, state};
-use crate::overlays::Overlay;
+use crate::overlays::{Overlay, mapping};
 
 /// One file renamed in the checkout, with the paths that file has in the target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rename {
     pub from: PathBuf,
     pub to: PathBuf,
+}
+
+/// Spell `path` as the checkout that holds it does.
+///
+/// A symlinked directory above the target, such as `/var` on macOS, gives one file two
+/// spellings: the current directory reports the resolved one, `apply` recorded the other.
+fn as_recorded(entries: &[DesiredEntry], path: &Path) -> PathBuf {
+    if entries.iter().any(|entry| path.starts_with(&entry.target)) {
+        return path.to_path_buf();
+    }
+    // Only the parent is resolved, so that a symlink being moved stays itself.
+    let resolved = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => mapping::physical(parent).map(|parent| parent.join(name)),
+        _ => mapping::physical(path),
+    };
+    let Ok(resolved) = resolved else {
+        return path.to_path_buf();
+    };
+    entries
+        .iter()
+        .find_map(|entry| {
+            let target = mapping::physical(&entry.target).ok()?;
+            let relative = resolved.strip_prefix(target).ok()?;
+            Some(entry.target.join(relative))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// What was done, or with `--dry-run` what would be done.
@@ -60,6 +86,14 @@ pub(crate) fn run_blocking(
         "no checkout of overlay '{}'; run over apply first",
         overlay.name
     );
+
+    let sources: Vec<PathBuf> = sources
+        .iter()
+        .map(|path| as_recorded(&entries, path))
+        .collect();
+    let sources = sources.as_slice();
+    let destination = as_recorded(&entries, destination);
+    let destination = destination.as_path();
 
     let owner = owning_entry(&entries, sources)?;
     let routing = overlay.resolve_mappings(ctx)?;

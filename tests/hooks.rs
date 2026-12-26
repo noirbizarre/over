@@ -1,6 +1,8 @@
 //! Shell execution fixtures are Unix-only; schema tests also run on Windows.
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -399,12 +401,7 @@ impl Fixture {
     }
 
     fn add_secret(&self, name: &str, value: &[u8]) {
-        self.command()
-            .env("OVER_SECRET", "hook-passphrase-sentinel")
-            .args(["secret", "add", name])
-            .write_stdin(value)
-            .assert()
-            .success();
+        common::legacy_secret(&self.source, name, value, "hook-passphrase-sentinel");
     }
 
     fn new() -> Self {

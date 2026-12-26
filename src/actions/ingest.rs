@@ -57,6 +57,7 @@ pub(crate) fn publish_symlink(
         target,
         r#type: LinkType::Soft,
     };
+    let mut existing = None;
     let output = match fs::read_to_string(&path) {
         Ok(original) => {
             let before: serde_json::Value = toml::from_str(&original)?;
@@ -72,6 +73,7 @@ pub(crate) fn publish_symlink(
             if output == original {
                 return Ok(path);
             }
+            existing = Some(original);
             output
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -79,7 +81,11 @@ pub(crate) fn publish_symlink(
         }
         Err(error) => return Err(error.into()),
     };
-    fs::write(&path, output)?;
+    crate::document_edit::publish(
+        &path,
+        existing.as_deref().map(str::as_bytes),
+        output.as_bytes(),
+    )?;
     Ok(path)
 }
 

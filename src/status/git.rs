@@ -31,7 +31,7 @@
 //! checkout's, so that gate must never be relaxed just because `status`/
 //! `diff`'s *reporting* got more lenient for declared entries.
 //!
-//! Reconciliation reports use `inspect_reporting` for every declared repository,
+//! Reconciliation reports use `inspect_reporting_with_reason` for every declared repository,
 //! including root entries: only provisioning and declared revisions matter there.
 //! Content and operation state remain relevant to removal safety.
 

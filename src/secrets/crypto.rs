@@ -251,9 +251,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let store = SecretStore::new(temp.path(), crypto.clone()).unwrap();
         let name = SecretName::parse("one").unwrap();
-        store
-            .add(&name, &SecretBytes::new(b"first".to_vec()), false, true)
-            .unwrap();
+        store.write_historical(&name, b"first", true);
         store.get(&name, true).unwrap();
         let file = EncryptedFile {
             source: temp.path().join(".over/secrets/one.age"),

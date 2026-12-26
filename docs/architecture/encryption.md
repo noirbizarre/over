@@ -49,8 +49,8 @@ sequenceDiagram
 ```
 
 - While the repository is locked, the clean filter refuses plaintext.
-- A clone that has not run `over unlock` has no filter configured, so Git can
-  stage plaintext there.
+- A clone made with `git clone` that has run neither `over init` nor
+  `over unlock` has no filter configured, so Git can stage plaintext there.
 - `over lock` restores ciphertext in the source working files. It does not erase
   files already deployed at a target.
 

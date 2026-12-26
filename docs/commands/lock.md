@@ -15,7 +15,7 @@ timeout, dry-run, or session option.
 Lock requires the currently installed key. It preflights all registered linked
 worktrees sharing that common key, refreshes protected files from **index**
 ciphertext, then removes the key. Staged content is preserved. Unsafe edits,
-untracked protected plaintext, conflicts, inaccessible worktrees, incompatible
+untracked protected plaintext (including Git-ignored files), conflicts, inaccessible worktrees, incompatible
 generations, or unsafe filesystem state cause failure before key removal.
 An already-locked repository is not an unconditional successful no-op.
 

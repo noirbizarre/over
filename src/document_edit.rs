@@ -1,11 +1,14 @@
 //! Localized edits to user-maintained declarations, separate from file publication.
 
+use std::fs;
 use std::ops::Range;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use noyalib::compat::serde_yaml as serde_yml;
 use serde_json::Value;
+
+use crate::actions::git::index::IndexLock;
 
 pub(crate) mod git;
 
@@ -18,6 +21,33 @@ pub(crate) fn newline(text: &str) -> &'static str {
     } else {
         "\n"
     }
+}
+
+/// Publish an edited declaration without ever leaving a truncated or half-written file.
+///
+/// `expected` is what the edit was computed from, `None` for a new file, so that a change
+/// made in the meantime is not overwritten.
+pub(crate) fn publish(path: &Path, expected: Option<&[u8]>, output: &[u8]) -> Result<()> {
+    ensure!(
+        !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()),
+        "refusing to replace symlink configuration {}",
+        path.display()
+    );
+    let mut lock = IndexLock::acquire(path)
+        .with_context(|| format!("cannot lock {} for writing", path.display()))?;
+    let current = crate::utils::found(fs::read(path))
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    ensure!(
+        current.as_deref() == expected,
+        "configuration changed while it was edited: {}; retry",
+        path.display()
+    );
+    let written = match expected {
+        Some(_) => lock.replace_while_locked(path, output),
+        // A temporary file is private to its owner; a new declaration follows the umask.
+        None => fs::write(path, output).map_err(Into::into),
+    };
+    written.with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// Keep semantic planning independent of syntax, but never regenerate untouched source.
@@ -584,6 +614,32 @@ fn remove_toml(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publishing_over_a_declaration_changed_since_it_was_read_keeps_the_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("over.toml");
+        fs::write(&path, "new").unwrap();
+
+        assert!(publish(&path, Some(b"old"), b"edited").is_err());
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert!(!directory.path().join("over.toml.lock").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publishing_refuses_to_write_through_a_symlinked_declaration() {
+        let directory = tempfile::tempdir().unwrap();
+        let shared = directory.path().join("shared.toml");
+        let path = directory.path().join("over.toml");
+        fs::write(&shared, "shared").unwrap();
+        std::os::unix::fs::symlink(&shared, &path).unwrap();
+
+        assert!(publish(&path, Some(b"shared"), b"edited").is_err());
+
+        assert_eq!(fs::read_to_string(&shared).unwrap(), "shared");
+    }
     use rstest::rstest;
     use serde_json::json;
 

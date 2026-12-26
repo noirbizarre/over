@@ -10,7 +10,7 @@ over --home ~/dotfiles edit shells/zsh
 
 Without an operand, `over edit` always opens the root descriptor in the configured
 [Over home](index.md#shared-options-and-selection). Your current directory,
-configured host overlay, and default overlay selection do not change this target.
+configured host overlay, and contextual overlay selection do not change this target.
 An explicit overlay name/path is resolved literally within that repository;
 dependencies and host overlays are never included.
 

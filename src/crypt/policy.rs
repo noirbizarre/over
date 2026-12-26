@@ -1422,7 +1422,9 @@ impl Refresh {
             if !locking {
                 continue;
             }
-            let others = git(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+            // No `--exclude-standard`: a Git-ignored plaintext file is as readable as any other,
+            // so skipping it would report a locked repository that still exposes it.
+            let others = git(repo, &["ls-files", "--others", "-z"])?;
             let others = utf8_paths(repo, &others)?;
             for (path, selected) in attribute_map(repo, &others, None)? {
                 if !selected {
@@ -1438,7 +1440,7 @@ impl Refresh {
                 let bytes = zeroize::Zeroizing::new(fs::read(physical)?);
                 ensure!(
                     format::recognized(&bytes),
-                    "untracked protected plaintext at {}; stage or save it before lock/unlock",
+                    "untracked protected plaintext at {}; stage it or move it away before lock/unlock (Git-ignored files count too)",
                     path.display()
                 );
                 context::decrypt(key, &bytes, &path)?;
@@ -1866,7 +1868,12 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
         findings.push(Diagnostic::Healthy(format!(
             "{} working-tree: {}",
             crate::ui::style::path(path.display()),
-            if key.is_some() {
+            if path.starts_with(crate::secrets::layout::PATH)
+                || path == Path::new(crate::secrets::layout::OLD_PATH)
+            {
+                // Secret stores are never materialized as plaintext.
+                "ciphertext is expected, including while unlocked"
+            } else if key.is_some() {
                 "plaintext is expected while unlocked"
             } else {
                 "locked; inspect retained ciphertext"

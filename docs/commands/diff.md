@@ -78,8 +78,9 @@ receive a diagnostic explaining that no Git comparison is available.
 
 For templated symlink-mode files, diff compares the deployed content with the
 rendered output. This corrective comparison is **current target → desired rendered
-output**, identified in the comparison header: removed lines are current content,
-and added lines are desired output. A missing target appears as an addition.
+output**: removed lines are current content, and added lines are desired output.
+The comparison header names this direction, and is printed only when a single
+overlay is compared and no path is given without its overlay name. A missing target appears as an addition.
 This differs from checkout local-edit views, which compare a baseline to local content.
 Inspection follows destination-file and parent-directory
 symlinks, including links into another dotfiles repository, using the caller's
@@ -111,7 +112,8 @@ Over constructs private temporary Git snapshots and asks Git to compare them:
 The recorded base is the revision saved when the virtual checkout was created
 or synchronized. If source `HEAD` has advanced, the staged view intentionally
 shows changes since that **recorded revision**, even when `git diff --cached`
-in the source would be empty. The comparison header identifies that baseline.
+in the source would be empty. The comparison header, when printed, identifies that
+baseline.
 Use [`over status`](status.md) to inspect source drift and checkout health.
 
 Both views preserve staged content independently of subsequent edits. Git

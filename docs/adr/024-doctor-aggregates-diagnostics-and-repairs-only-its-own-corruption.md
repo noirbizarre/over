@@ -187,3 +187,8 @@ repository of this collection are never touched.
 This is a narrow exception to "repairs only its own corruption": the record is
 state that over owns and writes, and the removed commit is the corruption. Stale
 records (a missing target or overlay) are still never pruned.
+
+## Amendment (2026-12-26): status exit status
+
+Status no longer fails for attention conditions. It exits nonzero only when
+inspection or output fails.

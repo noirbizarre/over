@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 /// `globset` (which only tests an already-known path against a pattern,
 /// as used by `GLOB_PATTERN`/`exclude`/`rules`) because a declaration
 /// describes what to enumerate on disk, not what to test — mirrors
-/// `cli::common::resolve_inputs`. A malformed glob, or one matching
+/// `cli::common::resolve_inputs_with_missing`. A malformed glob, or one matching
 /// nothing, is skipped (ADR-018); `over lint` diagnoses declarations
 /// separately so runtime discovery stays tolerant.
 pub(super) fn resolve_declared_dirs(

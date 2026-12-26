@@ -600,9 +600,7 @@ fn build_action(ctx: Ctx, entry: &DesiredEntry) -> Box<dyn Action> {
         | MaterializationIntent::VirtualCheckout
         | MaterializationIntent::ScopedVirtualCheckout(_)
         | MaterializationIntent::PartialFile { .. } => {
-            unreachable!(
-                "SymlinkMaterializer::handles filters out Checkout/VirtualCheckout/PartialFile entries"
-            )
+            unreachable!("the registry routes no Checkout/VirtualCheckout/PartialFile entry here")
         }
     }
 }

@@ -43,7 +43,7 @@ semantics, use the [configuration reference](../configuration.md) and
 | [011](011-plan-then-execute-reconciliation.md) | Plan-then-execute reconciliation, amending ADR-005 and ADR-006 |
 | [012](012-materializer-backend-registry.md) | Materializer backend registry, amending ADR-011 |
 | [013](013-diff-has-its-own-taxonomy-and-uses-similar-for-content-diffs.md) | Diff taxonomy and `similar` rendering; command presentation superseded by ADR-026 |
-| [014](014-bidirectional-checkout-synchronization.md) | Bidirectional checkout synchronization is `over sync`, scoped to an overlay's root git entry |
+| [014](014-bidirectional-checkout-synchronization.md) | Bidirectional checkout synchronization is `over sync`, scoped to an overlay's root git entry (synchronization scope superseded by #231) |
 | [015](015-unapply-reuses-plan-classification-and-only-removes-safely-reversible-state.md) | `unapply` reuses `Plan`'s classification and only ever removes safely reversible state |
 | [016](016-partial-file-managed-blocks.md) | Partial files are managed blocks injected via a sidecar, not a stem-plus-sidecar pair |
 | [017](017-materialization-rules-generalize-link-dirs.md) | Materialization rules generalize `link_dirs` into path/subtree overrides, amending ADR-006 |
@@ -57,11 +57,11 @@ semantics, use the [configuration reference](../configuration.md) and
 | [025](025-directory-mappings-and-checkout-staging.md) | Directory mappings partition ownership; virtual-checkout adds stage snapshots |
 | [026](026-git-aware-diff-delegates-presentation-to-git.md) | Git-aware diff delegates presentation to Git |
 | [027](027-installation-is-an-opt-in-hook-event.md) | Installation is an opt-in lifecycle hook event, superseding ADR-004 |
-| [028](028-repository-encryption.md) | Deterministic authenticated repository encryption and persistent local unlock state |
+| [028](028-repository-encryption.md) | Deterministic authenticated repository encryption and persistent local unlock state (native-entry format amended by ADR-031) |
 | [029](029-virtual-checkouts-project-file-ownership.md) | Fresh virtual checkouts project individual files into shared destination directories |
 | [030](030-file-templates-produce-desired-content.md) | File templates produce desired content and generated Git snapshots, superseding ADR-010's path-only scope |
 | [031](031-encrypted-git-diffs-use-textconv.md) | Authenticated encrypted Git diffs use textconv without persistent plaintext caching |
-| [032](032-host-context-is-distinct-from-deployment-selection.md) | Host context is distinct from deployment selection, superseding ADR-019 |
+| [032](032-host-context-is-distinct-from-deployment-selection.md) | Host context is distinct from deployment selection, superseding ADR-019 (status scope amended by ADR-034) |
 | [033](033-share-invocation-scoped-sudo-between-target-effects-and-explicit-hooks.md) | Invocation-scoped sudo for target effects and explicitly elevated command hooks |
 | [034](034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md) | A cached list of applied overlays limits what doctor and status inspect, with a probe for everything else |
 | [035](035-checkout-commands-read-tracked-paths-and-only-add-lists-new-files.md) | Checkout commands read tracked paths, and only `over add` lists new files |

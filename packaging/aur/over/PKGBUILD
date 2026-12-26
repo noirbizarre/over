@@ -13,11 +13,10 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/noirbizarre/over"
 license=('MIT')
 
-# zlib because libgit2 links the system one rather than bundling it: the
-# binaries really do need libz.so.1, and namcap errors on a needed library
-# left undeclared.
+# libgit2, OpenSSL and zlib are linked statically by the `vendored` feature, so
+# they are not runtime dependencies.
 # Native Git implements diff, commit and configured filter execution at runtime.
-depends=('gcc-libs' 'git' 'glibc' 'zlib')
+depends=('gcc-libs' 'git' 'glibc')
 
 # cmake, because `git2` is built with the `vendored` feature (vendored-libgit2
 # + vendored-openssl) — libgit2 and OpenSSL are compiled from source rather

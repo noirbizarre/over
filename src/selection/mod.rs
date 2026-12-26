@@ -1139,7 +1139,7 @@ mod tests {
 
     #[test]
     fn an_ambiguous_working_directory_is_settled_by_the_host_when_allowed() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let (_temp, ctx) = ambiguous_home("host_overlay = 'two'");
@@ -1151,7 +1151,7 @@ mod tests {
 
     #[test]
     fn an_ambiguous_working_directory_still_asks_when_the_host_may_only_fill_in_absence() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let (_temp, ctx) = ambiguous_home("host_overlay = 'two'");
@@ -1163,7 +1163,7 @@ mod tests {
 
     #[test]
     fn apply_from_an_ambiguous_working_directory_ignores_the_host_even_with_default_to_host() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let (_temp, ctx) = ambiguous_home("host_overlay = 'two'\napply.default_to_host = true");
@@ -1176,7 +1176,7 @@ mod tests {
 
     #[test]
     fn apply_from_an_ambiguous_working_directory_still_asks_when_default_to_host_is_unset() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let (_temp, ctx) = ambiguous_home("host_overlay = 'two'");
@@ -1186,7 +1186,7 @@ mod tests {
 
     #[test]
     fn an_ambiguous_working_directory_without_a_host_keeps_its_ambiguity() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let (_temp, ctx) = ambiguous_home("");
@@ -1208,7 +1208,7 @@ mod tests {
 
     #[test]
     fn an_overlay_that_cannot_be_resolved_is_reported_as_skipped() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let (temp, ctx) = ambiguous_home("");

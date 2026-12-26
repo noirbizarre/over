@@ -225,9 +225,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     // Targets are built from the host branch, so it has to include `HEAD` first.
     if opts.pull && !args.dry_run {
-        crate::materialize::virtual_checkout::host::rebase_all(
-            overlays.iter().map(|overlay| overlay.root.as_path()),
-        )?;
+        let roots: Vec<PathBuf> = overlays
+            .iter()
+            .map(|overlay| overlay.root.clone())
+            .collect();
+        tokio::task::spawn_blocking(move || {
+            crate::materialize::virtual_checkout::host::rebase_all(
+                roots.iter().map(PathBuf::as_path),
+            )
+        })
+        .await??;
     }
 
     // A renamed overlay is followed before its tree is built: building reads the
@@ -249,19 +256,26 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let mut targets = Vec::new();
     let mut desired = Vec::new();
     for overlay in &overlays {
+        let root = super::common::overlay_root(args.target.root.as_deref(), overlay, &root)?;
         let (target, tree) = sync_desired(&repo, &root, overlay, args.no_uses, args.sudo, &opts)?;
         targets.push(target);
         desired.push(tree);
     }
     // Remote URLs are settled first: the questions come before any file is refreshed, and a
     // repository shared by several overlays is asked about once.
-    let mut remote_outcomes = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for tree in &desired {
-        remote_outcomes.push(sync::remotes::sync_remote_urls(
-            &repo, tree, &opts, &mut seen,
-        )?);
-    }
+    let (desired, remote_outcomes) = {
+        let (repo, opts) = (repo.clone(), opts.clone());
+        // It can prompt and writes files, so the trees are moved there and handed back.
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let mut seen = std::collections::BTreeSet::new();
+            let outcomes = desired
+                .iter()
+                .map(|tree| sync::remotes::sync_remote_urls(&repo, tree, &opts, &mut seen))
+                .collect::<Result<Vec<_>>>()?;
+            Ok((desired, outcomes))
+        })
+        .await??
+    };
     // Preflight every root before publication while retaining its resolved template context.
     let mut outcomes = sync::sync_local_many(&desired, &opts).await?;
     for (outcomes, remote_outcomes) in outcomes.iter_mut().zip(remote_outcomes) {
@@ -276,9 +290,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         if args.dry_run {
             ui::info("Would fast-forward the source repository to the host branch.");
         } else {
-            crate::materialize::virtual_checkout::host::integrate_all(
-                overlays.iter().map(|overlay| overlay.root.as_path()),
-            )?;
+            let roots: Vec<PathBuf> = overlays
+                .iter()
+                .map(|overlay| overlay.root.clone())
+                .collect();
+            tokio::task::spawn_blocking(move || {
+                crate::materialize::virtual_checkout::host::integrate_all(
+                    roots.iter().map(PathBuf::as_path),
+                )
+            })
+            .await??;
         }
     }
     if needs_attention {
@@ -321,11 +342,22 @@ async fn run_sync_hooks(
     opts: &SyncOptions,
     event: crate::hooks::Event,
 ) -> Result<()> {
+    // One context serves every selected overlay, so the recorded root is only used when
+    // they agree on it.
+    let mut roots = overlays
+        .iter()
+        .map(|overlay| super::common::overlay_root(args.target.root.as_deref(), overlay, root))
+        .collect::<Result<Vec<_>>>()?;
+    roots.dedup();
+    let root = match roots.as_slice() {
+        [recorded] => recorded.clone(),
+        _ => root.to_path_buf(),
+    };
     let ctx = Context::builder()
         .dry_run(opts.dry_run)
         .no_prompt(opts.no_prompt)
         .no_uses(args.no_uses)
-        .root(root.to_path_buf())
+        .root(root)
         .repository(repo.clone())
         .build();
     Overlay::run_sync_hooks(overlays, &ctx, event).await
@@ -579,7 +611,7 @@ mod tests {
 
     #[tokio::test]
     async fn several_explicit_overlays_are_each_selected_in_the_order_given() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -605,7 +637,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_repeated_overlay_name_is_selected_once() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -629,7 +661,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_name_among_several_fails_the_whole_command() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -783,7 +815,7 @@ mod tests {
 
     #[test]
     fn summarize_colors_successes_green_and_failures_red() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         // Isolate console's global color switch from concurrently rendered tests.
@@ -814,7 +846,7 @@ mod tests {
 
     #[test]
     fn a_blocked_line_shows_no_backticks_and_styles_commands() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         // Isolate console's global color switch from concurrently rendered tests.
