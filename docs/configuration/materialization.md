@@ -68,9 +68,10 @@ recorded base, staged snapshots, and source lifecycle at a shared destination.
 
 Older deployed checkout associations retain their exclusive directory ownership;
 upgrading does not narrow them automatically. To adopt projections, resolve edits,
-unapply using the old layout, and apply again. Deployed symlinks and recursive
-symlink mirrors also require unapplying the old layout before checkout deployment;
-`--force` does not convert them.
+unapply using the old layout, and apply again. On Unix, applying a checkout over
+deployed symlinks or recursive symlink mirrors asks how to settle each one, and
+`--force` overwrites them; see [`over apply`](../commands/apply.md). On other
+platforms, unapply the old layout first.
 
 ## Rule configuration
 
