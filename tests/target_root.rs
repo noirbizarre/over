@@ -85,3 +85,21 @@ fn add_takes_a_file_from_the_root_a_checkout_was_applied_under() {
 
     fixture.over(&["status", "app"]).assert().success();
 }
+
+#[rstest]
+#[case::status(&["status", "~/config"])]
+#[case::diff(&["diff", "~/config"])]
+#[case::commit(&["commit", "~/config", "--no-prompt"])]
+fn a_quoted_tilde_names_a_file_below_the_home_directory(#[case] args: &[&str]) {
+    let fixture = Fixture::new();
+    fs::write(fixture.target.join("config"), "edited\n").unwrap();
+
+    fixture
+        .over(args)
+        // The deployment stands in for the home directory, away from the current one.
+        .current_dir(fixture.temp.path())
+        .env("HOME", &fixture.target)
+        .env("USERPROFILE", &fixture.target)
+        .assert()
+        .success();
+}

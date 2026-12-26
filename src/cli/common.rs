@@ -79,19 +79,7 @@ pub fn is_glob_pattern(s: &str) -> bool {
     s.contains('*') || s.contains('?') || s.contains('[') || s.contains('{')
 }
 
-/// Expand a tilde prefix in a path string to the home directory.
-pub fn expand_tilde(s: &str) -> PathBuf {
-    if let Some(rest) = s.strip_prefix("~/")
-        && let Some(home) = home_dir()
-    {
-        return home.join(rest);
-    } else if s == "~"
-        && let Some(home) = home_dir()
-    {
-        return home;
-    }
-    PathBuf::from(s)
-}
+pub use crate::utils::expand_tilde;
 
 /// Resolve a list of input strings (which may be globs, tildes, relative paths,
 /// directories, or plain files) into a flat list of absolute paths.
