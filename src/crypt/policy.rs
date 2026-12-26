@@ -206,7 +206,7 @@ fn read_attribute_map(
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Operation {
+pub(crate) enum Operation {
     #[default]
     Generic,
     Unlock {
@@ -246,17 +246,7 @@ struct Snapshot {
     #[serde(default)]
     created_directories: Vec<PathBuf>,
     #[serde(default)]
-    directory_moves: BTreeMap<PathBuf, DirectoryMove>,
-    #[serde(default)]
     head_references: BTreeMap<PathBuf, Vec<u8>>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct DirectoryMove {
-    backup: PathBuf,
-    files: BTreeMap<PathBuf, Vec<u8>>,
-    #[serde(default)]
-    identity: Option<String>,
 }
 
 impl Drop for Snapshot {
@@ -271,124 +261,34 @@ impl Drop for Snapshot {
     }
 }
 
-#[cfg(test)]
-fn begin(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-) -> Result<()> {
-    begin_commit(repo, key, files, None, expected)
+/// What a transaction is about to write, recorded so that it can be undone.
+#[derive(Default)]
+pub(crate) struct JournalPlan<'a> {
+    pub files: &'a [PathBuf],
+    pub expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
+    pub expected_links: BTreeMap<PathBuf, PathBuf>,
+    pub expected_modes: BTreeMap<PathBuf, u32>,
+    pub operation: Operation,
+    pub replacing: bool,
+    /// The commit that makes the new content authoritative. Releases up to
+    /// 0.17.1 recorded it, so recovery still honours it; only tests set it now.
+    pub committed: Option<String>,
 }
 
-#[cfg(test)]
-pub(crate) fn begin_commit(
+pub(crate) fn begin(
     repo: &git2::Repository,
     key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
+    plan: JournalPlan<'_>,
 ) -> Result<()> {
-    begin_commit_with_links(repo, key, files, committed, expected, BTreeMap::new())
-}
-
-#[cfg(test)]
-pub(crate) fn begin_secret_commit(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    committed: String,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    directory_backup: Option<PathBuf>,
-) -> Result<()> {
-    begin_operation(
-        repo,
-        key,
-        &expected.keys().cloned().collect::<Vec<_>>(),
-        Some(committed),
-        expected,
-        BTreeMap::new(),
-        BTreeMap::new(),
-        Operation::Generic,
-        false,
-        directory_backup,
-    )
-}
-
-pub(crate) fn begin_commit_with_links(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    expected_links: BTreeMap<PathBuf, PathBuf>,
-) -> Result<()> {
-    begin_states(
-        repo,
-        key,
+    let JournalPlan {
         files,
-        committed,
-        expected,
-        expected_links,
-        BTreeMap::new(),
-    )
-}
-
-pub(crate) fn begin_commit_with_modes(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    modes: BTreeMap<PathBuf, u32>,
-) -> Result<()> {
-    begin_states(
-        repo,
-        key,
-        files,
-        committed,
-        expected,
-        BTreeMap::new(),
-        modes,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn begin_states(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    expected_links: BTreeMap<PathBuf, PathBuf>,
-    expected_modes: BTreeMap<PathBuf, u32>,
-) -> Result<()> {
-    begin_operation(
-        repo,
-        key,
-        files,
-        committed,
         expected,
         expected_links,
         expected_modes,
-        Operation::Generic,
-        false,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn begin_operation(
-    repo: &git2::Repository,
-    key: &format::RepositoryKey,
-    files: &[PathBuf],
-    committed: Option<String>,
-    expected: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    expected_links: BTreeMap<PathBuf, PathBuf>,
-    expected_modes: BTreeMap<PathBuf, u32>,
-    operation: Operation,
-    replacing: bool,
-    directory_backup: Option<PathBuf>,
-) -> Result<()> {
+        operation,
+        replacing,
+        committed,
+    } = plan;
     // Own all sensitive buffers before the first fallible read, including partial preparation.
     let mut snapshot = Snapshot {
         version: 1,
@@ -407,7 +307,6 @@ fn begin_operation(
         heads: BTreeMap::new(),
         identities: BTreeMap::new(),
         created_directories: Vec::new(),
-        directory_moves: BTreeMap::new(),
         head_references: BTreeMap::new(),
     };
     snapshot.administrative = fs::canonicalize(repo.commondir())?;
@@ -437,33 +336,6 @@ fn begin_operation(
             )?,
         );
         let bytes = match fs::symlink_metadata(path) {
-            Ok(metadata)
-                if metadata.is_dir()
-                    && directory_backup.is_some()
-                    && *path == access::root(repo)?.join(crate::secrets::layout::PATH) =>
-            {
-                let backup = directory_backup
-                    .as_ref()
-                    .context("missing directory backup")?;
-                ensure!(
-                    backup.parent() == Some(access::private_dir(repo).as_path())
-                        && !backup.try_exists()?,
-                    "invalid or occupied legacy directory backup"
-                );
-                snapshot.directory_moves.insert(
-                    path.clone(),
-                    DirectoryMove {
-                        backup: backup.clone(),
-                        files: crate::secrets::layout::legacy_files(path)?,
-                        #[cfg(unix)]
-                        identity: Some(super::transaction::file_identity(path)?),
-                        // std::fs::File::open cannot identify directories on Windows.
-                        #[cfg(not(unix))]
-                        identity: None,
-                    },
-                );
-                None
-            }
             Ok(metadata) if metadata.is_symlink() => {
                 snapshot.links.insert(path.clone(), fs::read_link(path)?);
                 None
@@ -631,45 +503,6 @@ fn restore_snapshot(repo: &git2::Repository, mut snapshot: Snapshot, finalize: b
     }
     // Refuse intervening edits before restoring even the first path.
     for (path, old) in &snapshot.files {
-        if let Some(directory) = snapshot.directory_moves.get(path) {
-            let original = fs::symlink_metadata(path)
-                .is_ok_and(|metadata| metadata.is_dir() && !metadata.is_symlink());
-            if original {
-                if let Some(parent) = snapshot.parents.get(path) {
-                    ensure!(
-                        crate::overlays::mapping::location(
-                            path.parent().context("directory has no parent")?
-                        )? == *parent,
-                        "legacy directory ancestry changed before recovery"
-                    );
-                }
-                if let Some(identity) = &directory.identity {
-                    ensure!(
-                        super::transaction::file_identity(path)? == *identity,
-                        "legacy directory identity changed before recovery"
-                    );
-                }
-                ensure!(
-                    crate::secrets::layout::legacy_files(path)? == directory.files
-                        && !directory.backup.try_exists()?,
-                    "legacy directory changed before recovery"
-                );
-                continue;
-            }
-            ensure!(
-                directory.backup.parent() == Some(access::private_dir(repo).as_path())
-                    && fs::symlink_metadata(&directory.backup)
-                        .is_ok_and(|metadata| metadata.is_dir() && !metadata.is_symlink())
-                    && crate::secrets::layout::legacy_files(&directory.backup)? == directory.files,
-                "legacy directory backup changed or disappeared; preserve remaining data before recovery"
-            );
-            if let Some(identity) = &directory.identity {
-                ensure!(
-                    super::transaction::file_identity(&directory.backup)? == *identity,
-                    "legacy directory backup identity changed before recovery"
-                );
-            }
-        }
         if let Some(parent) = snapshot.parents.get(path) {
             ensure!(
                 crate::overlays::mapping::location(
@@ -765,17 +598,6 @@ fn restore_snapshot(repo: &git2::Repository, mut snapshot: Snapshot, finalize: b
         fs::rename(source, input).context(
             "could not move the original ingestion inode back; recovery journal retained",
         )?;
-    }
-    // Restore the original directory inode before generic files; children were
-    // never rewritten and the authenticated backup retains their permissions.
-    for (path, directory) in &snapshot.directory_moves {
-        if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
-            if path.try_exists()? {
-                fs::remove_file(path)?;
-            }
-            fs::rename(&directory.backup, path)?;
-        }
-        snapshot.files.remove(path);
     }
     let mut restore: Vec<_> = snapshot.files.iter().collect();
     // Restore attributes/files first, publishing the coherent old index last.
@@ -1345,7 +1167,16 @@ fn update_with_ingestion(
         .as_ref()
         .map(|ingestion| ingestion.journal(&mut snapshots, &mut expected))
         .unwrap_or_default();
-    begin_commit_with_links(repo, &key, &snapshots, None, expected, expected_links)?;
+    begin(
+        repo,
+        &key,
+        JournalPlan {
+            files: &snapshots,
+            expected,
+            expected_links,
+            ..Default::default()
+        },
+    )?;
     let result = (|| -> Result<()> {
         super::transaction::worktree_write(&attributes_path, working_proposed.as_bytes(), None)?;
         lock.replace_while_locked(&repo.path().join("index"), &index_bytes)?;
@@ -1623,17 +1454,16 @@ impl Refresh {
             .iter()
             .map(|file| (file.path.clone(), Some(file.after.to_vec())))
             .collect();
-        begin_operation(
+        begin(
             repo,
             key,
-            &paths,
-            None,
-            expected,
-            BTreeMap::new(),
-            BTreeMap::new(),
-            operation,
-            replacing,
-            None,
+            JournalPlan {
+                files: &paths,
+                expected,
+                operation,
+                replacing,
+                ..Default::default()
+            },
         )?;
         let result = (|| {
             for file in &self.files {
@@ -2599,60 +2429,6 @@ mod tests {
         git2::Repository::open(root).unwrap()
     }
 
-    #[rstest::rstest]
-    #[case(0, false)]
-    #[case(1, false)]
-    #[case(2, false)]
-    #[case(2, true)]
-    fn interrupted_secret_directory_replacement_restores_or_keeps_the_published_state(
-        #[case] writes: usize,
-        #[case] published: bool,
-    ) {
-        let (_directory, repo, key) = protected_repository();
-        // libgit2 resolves macOS's /var alias; journal only the repository's
-        // owned physical path, just as production mutation preparation does.
-        let store = access::root(&repo)
-            .unwrap()
-            .join(crate::secrets::layout::PATH);
-        fs::create_dir(&store).unwrap();
-        fs::write(store.join("TOKEN.age"), b"legacy encrypted bytes").unwrap();
-        let backup = access::private_dir(&repo).join("legacy-secrets-test-backup");
-        let ciphertext = key.encrypt(b"native encrypted map", 1).unwrap();
-        let planned = advance_head(&repo, false);
-        begin_secret_commit(
-            &repo,
-            &key,
-            planned.to_string(),
-            [(store.clone(), Some(ciphertext.clone()))].into(),
-            Some(backup.clone()),
-        )
-        .unwrap();
-        if writes > 0 {
-            fs::rename(&store, &backup).unwrap();
-        }
-        if writes > 1 {
-            super::super::transaction::worktree_write(&store, &ciphertext, None).unwrap();
-        }
-        if published {
-            repo.set_head_detached(planned).unwrap();
-        }
-        recover_source(&repo).unwrap();
-        if published {
-            assert_eq!(fs::read(&store).unwrap(), ciphertext);
-            assert_eq!(
-                fs::read(backup.join("TOKEN.age")).unwrap(),
-                b"legacy encrypted bytes"
-            );
-        } else {
-            assert_eq!(
-                fs::read(store.join("TOKEN.age")).unwrap(),
-                b"legacy encrypted bytes"
-            );
-            assert!(!backup.exists());
-        }
-        assert!(!access::private_dir(&repo).join("transaction.json").exists());
-    }
-
     fn advance_head(repo: &git2::Repository, publish: bool) -> git2::Oid {
         let parent = repo.head().unwrap().peel_to_commit().unwrap();
         let tree = parent.tree().unwrap();
@@ -2678,8 +2454,11 @@ mod tests {
         begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            BTreeMap::from([(path.clone(), Some(b"first".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                expected: BTreeMap::from([(path.clone(), Some(b"first".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         let journal = fs::read(access::private_dir(&repo).join("transaction.json")).unwrap();
@@ -2687,8 +2466,11 @@ mod tests {
             begin(
                 &repo,
                 &key,
-                std::slice::from_ref(&path),
-                BTreeMap::from([(path.clone(), Some(b"second".to_vec()))])
+                JournalPlan {
+                    files: std::slice::from_ref(&path),
+                    expected: BTreeMap::from([(path.clone(), Some(b"second".to_vec()))]),
+                    ..Default::default()
+                }
             )
             .is_err()
         );
@@ -2754,17 +2536,15 @@ mod tests {
             .iter()
             .map(|file| (file.path.clone(), Some(file.after.to_vec())))
             .collect();
-        begin_operation(
+        begin(
             repo,
             key,
-            &paths,
-            None,
-            expected,
-            BTreeMap::new(),
-            BTreeMap::new(),
-            Operation::Unlock { repair: false },
-            false,
-            None,
+            JournalPlan {
+                files: &paths,
+                expected,
+                operation: Operation::Unlock { repair: false },
+                ..Default::default()
+            },
         )
         .unwrap();
         for file in prepared.files.iter().take(published) {
@@ -2863,8 +2643,11 @@ mod tests {
         begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            BTreeMap::from([(path.clone(), Some(b"expected".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                expected: BTreeMap::from([(path.clone(), Some(b"expected".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         for legacy in [false, true] {
@@ -2929,11 +2712,14 @@ mod tests {
         begin(
             &repo,
             &key,
-            &[first.clone(), second.clone()],
-            BTreeMap::from([
-                (first.clone(), Some(b"prepared".to_vec())),
-                (second.clone(), Some(b"prepared".to_vec())),
-            ]),
+            JournalPlan {
+                files: &[first.clone(), second.clone()],
+                expected: BTreeMap::from([
+                    (first.clone(), Some(b"prepared".to_vec())),
+                    (second.clone(), Some(b"prepared".to_vec())),
+                ]),
+                ..Default::default()
+            },
         )
         .unwrap();
         fs::write(&first, b"prepared").unwrap();
@@ -2959,12 +2745,15 @@ mod tests {
         let path = directory.path().join("transaction-file");
         fs::write(&path, b"old").unwrap();
         let published = advance_head(&repo, false);
-        begin_commit(
+        begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            Some(published.to_string()),
-            BTreeMap::from([(path.clone(), Some(b"published data".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                committed: Some(published.to_string()),
+                expected: BTreeMap::from([(path.clone(), Some(b"published data".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         fs::write(&path, b"published data").unwrap();
@@ -2989,8 +2778,11 @@ mod tests {
         begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            BTreeMap::from([(path.clone(), Some(b"prepared".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                expected: BTreeMap::from([(path.clone(), Some(b"prepared".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         fs::write(&path, b"prepared").unwrap();
@@ -3029,8 +2821,11 @@ mod tests {
         begin(
             &repo,
             &key,
-            std::slice::from_ref(&path),
-            BTreeMap::from([(path.clone(), Some(b"new sentinel".to_vec()))]),
+            JournalPlan {
+                files: std::slice::from_ref(&path),
+                expected: BTreeMap::from([(path.clone(), Some(b"new sentinel".to_vec()))]),
+                ..Default::default()
+            },
         )
         .unwrap();
         let journal = fs::read(access::private_dir(&repo).join("transaction.json")).unwrap();

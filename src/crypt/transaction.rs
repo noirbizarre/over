@@ -213,13 +213,15 @@ impl FileTransaction {
                 );
             }
         }
-        policy::begin_commit_with_modes(
+        policy::begin(
             &repo,
             &key,
-            &self.updates.keys().cloned().collect::<Vec<_>>(),
-            None,
-            expected,
-            modes,
+            policy::JournalPlan {
+                files: &self.updates.keys().cloned().collect::<Vec<_>>(),
+                expected,
+                expected_modes: modes,
+                ..Default::default()
+            },
         )?;
         self.guard = Some(guard);
         for (path, update) in &self.updates {
