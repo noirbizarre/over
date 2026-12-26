@@ -4,7 +4,92 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.17.1](https://github.com/noirbizarre/over/compare/0.17.0..0.17.1) - 2026-12-24
+## [0.18.0](https://github.com/noirbizarre/over/compare/0.17.1..0.18.0) - 2026-12-26
+
+### 💫 Features
+
+- **commit**  🚨 **breaking** Record virtual checkout commits on a host branch ([#524](https://github.com/noirbizarre/over/issues/524)) - ([ccee927](https://github.com/noirbizarre/over/commit/ccee927bbf4e105b882ea0f7d2719d60e9fb30cf))
+
+### 🐛 Bug Fixes
+
+- **apply** Do not absorb into a read-only overlay file - ([62be579](https://github.com/noirbizarre/over/commit/62be57912be4903930cca43635ffc360ffd2d2ad))
+- **apply** Report overlay directories that cannot be read - ([c45dbf2](https://github.com/noirbizarre/over/commit/c45dbf2f1b3095970a114c71d3be6cd76c1c86b5))
+- **apply** Absorb files while the host branch has unsynced commits - ([d543f66](https://github.com/noirbizarre/over/commit/d543f6610bdc4fee971e45c91320c02a5501e6e8))
+- **cli** Expand ~ in roots and skip empty unapply confirmations - ([e762524](https://github.com/noirbizarre/over/commit/e762524ca6aae30ea2589da8fa31b2187e3c9234))
+- **cli** Accept a directory without a descriptor as an overlay operand - ([7712cc5](https://github.com/noirbizarre/over/commit/7712cc5be76a5f6175c27c5940b95a24019a1071))
+- **cli** Resolve the target root the same way across commands - ([21efaac](https://github.com/noirbizarre/over/commit/21efaacd6c6c4752a9cfa1dec03da40bb5c47afe))
+- **crypt** Tolerate unrelated file names that are not UTF-8 - ([ef55d78](https://github.com/noirbizarre/over/commit/ef55d78ed304da018e90e0af8424ef2e24a47ecf))
+- **crypt** Let lock and unlock ignore executable bits when Git does - ([a59e8f9](https://github.com/noirbizarre/over/commit/a59e8f9f4c791ba0e53523b977ee3974c5d33797))
+- **diff** Show the ownership drift that status reports - ([d55fa12](https://github.com/noirbizarre/over/commit/d55fa12dd16e9f80f7940281af93f676dada04c4))
+- **doctor** Inspect what an expected overlay uses - ([ddcafdb](https://github.com/noirbizarre/over/commit/ddcafdb5b06365e63cf32cfae9cb26619de62156))
+- **git** Count a link as managed only when it names the overlay source - ([2e6d8dd](https://github.com/noirbizarre/over/commit/2e6d8ddb07af44b3495b3f683cb6c2609dedaf45))
+- **git** Infer the overlay under the selected target root - ([2700d4b](https://github.com/noirbizarre/over/commit/2700d4b4a98514996ce219966f08eb883749d111))
+- **git-add** Handle nested repositories and report what was added as over add does - ([9988166](https://github.com/noirbizarre/over/commit/9988166a6740705fa3cb69d958a21c1c2054e1a1))
+- **lint** Skip descriptors inside .git and .over - ([234aea4](https://github.com/noirbizarre/over/commit/234aea4cf6250a18a3016bd9f3ac9a3479c57ca5))
+- **mount** Create a new descriptor in the preferred format - ([6a9c78e](https://github.com/noirbizarre/over/commit/6a9c78ed06995d2de4ca646a8dbaf57d0e61213f))
+- **mount** Refuse an overlay with several descriptors - ([ec70f99](https://github.com/noirbizarre/over/commit/ec70f99bb34602879b90c619200c0da4f4f5ef59))
+- **new** Warn about selected repositories that have no origin to declare - ([9dc55db](https://github.com/noirbizarre/over/commit/9dc55dbc8d53a91df0132e40935970cf21ba4d63))
+- **new** Say what would be created under --dry-run - ([921d439](https://github.com/noirbizarre/over/commit/921d439aabe0e3234098c77aa49595516d2fccb3))
+- **overlays** Refuse the Git directory as an overlay name - ([dbd01c3](https://github.com/noirbizarre/over/commit/dbd01c39b4bcaeeb38d69d5a4874a542849fba94))
+- **overlays** Name the sidecar an entry was read from - ([8c43a36](https://github.com/noirbizarre/over/commit/8c43a362b3f9b8ccadbfadbd83c4be20976a6871))
+- **status** List applied overlays that discovery omits - ([d88b98b](https://github.com/noirbizarre/over/commit/d88b98b3cccb70f4d227f0f9286eacfade30a522))
+- **sync** Reconcile an overlay once however its name is spelled - ([8b87f78](https://github.com/noirbizarre/over/commit/8b87f781ddec069059cbfb7ea49c95032f750832))
+- **sync** Clear every inherited Git routing variable before merging - ([cc479bb](https://github.com/noirbizarre/over/commit/cc479bb191e6b7955ba03c82977838633b203217))
+- **sync** Refresh checkouts from the host branch, not HEAD - ([e840e0c](https://github.com/noirbizarre/over/commit/e840e0c0aaa819358de86d33b41acd823aeaeb73))
+- **unapply** Remove outdated generated links that over created - ([1e94d6c](https://github.com/noirbizarre/over/commit/1e94d6c4cc51b334360e7e4075e7ed8f432eeee3))
+- **unapply** Report an already unapplied checkout as absent - ([6a6e0f3](https://github.com/noirbizarre/over/commit/6a6e0f3b59f3d757705cd90f2ae3f40f8759cdf2))
+- Make commands, help and documentation behave consistently ([#526](https://github.com/noirbizarre/over/issues/526)) - ([364235e](https://github.com/noirbizarre/over/commit/364235ed435debce175b6f262bf0da3e3188db25))
+
+### 🔨 Refactor
+
+- **actions** Link files and directories with one action - ([c61b21d](https://github.com/noirbizarre/over/commit/c61b21d7166cd51de38f8c5920ba8a5da6dabd47))
+- **actions** Remove functions only tests reached - ([96f0131](https://github.com/noirbizarre/over/commit/96f0131b9886cfd173939ef808014d57d63a84a4))
+- **checkout** Remove the comparison and commit code only tests ran - ([be07c90](https://github.com/noirbizarre/over/commit/be07c903ebf996ad3f014055c5a11e4ad152f5d4))
+- **cli** Select reported overlays in one place - ([47e7488](https://github.com/noirbizarre/over/commit/47e7488661e9d223dec58e56e0a1f9670e29d0b4))
+- **cli** Declare --target once - ([2a2e514](https://github.com/noirbizarre/over/commit/2a2e514bc545f0c7f595d8f1573c28f23b03757e))
+- **crypt** Start recovery journals through one function - ([93b6f31](https://github.com/noirbizarre/over/commit/93b6f313c3d7580b8e57026553c592316155aee5))
+- **crypt** Remove access functions only tests reached - ([130b9df](https://github.com/noirbizarre/over/commit/130b9dfc740fa3430387c15f81022997b4dac1e2))
+- **crypt** Remove the superseded key rotation - ([23c54da](https://github.com/noirbizarre/over/commit/23c54da0416b9c109d60561aa89ef59311b2b4a0))
+- **crypt** Drop the conversion of snapshots without a manifest - ([6f72608](https://github.com/noirbizarre/over/commit/6f726083ed83a77655ac47327ea5184c3f04cf36))
+- **diff** Remove the unused reconciliation report - ([8d29eb3](https://github.com/noirbizarre/over/commit/8d29eb320262bd3bc873349c7b68f83c864e3e77))
+- **exec** Prepare an overlay context in one place - ([d83307a](https://github.com/noirbizarre/over/commit/d83307abf12d333d678a7a6e4da6699cb8ff243d))
+- **exec** Remove the unread progress bar from the context - ([7a3e26f](https://github.com/noirbizarre/over/commit/7a3e26f367aec529dc9bf4561fe4898c122df660))
+- **git-exclude** Keep one reconcile, diagnose and repair interface - ([8ad2d88](https://github.com/noirbizarre/over/commit/8ad2d88216addd3da20619da281ed1f37bbc1134))
+- **git-mount** Move repository mounting out of the CLI layer - ([95a57ae](https://github.com/noirbizarre/over/commit/95a57ae66778500067363d4ab30b64d7eda1e802))
+- **init** Accept a missing root descriptor on one path - ([0309d16](https://github.com/noirbizarre/over/commit/0309d16ae1253bb735b8e42669ebba4587f0edd7))
+- **materialize** Pick the backend with an exhaustive match - ([8d685c4](https://github.com/noirbizarre/over/commit/8d685c4a8e1708710b2c3c5114650ee21417434d))
+- **overlays** Build the hook context for apply and sync in one place - ([46121c4](https://github.com/noirbizarre/over/commit/46121c448c60ff94308cbb8b8a6a03a7b223d816))
+- **partial** Write managed blocks through one path - ([f0cb38b](https://github.com/noirbizarre/over/commit/f0cb38b97ac1a7989e31c892c6a199a8a21ad536))
+- **rules** Remove the directory flag that path rules ignored - ([5980f89](https://github.com/noirbizarre/over/commit/5980f896982abd156f63b3c662119ba48eecc952))
+- **status** Drop checks that could not apply in over git status - ([c78b7a0](https://github.com/noirbizarre/over/commit/c78b7a059c8b4d65087801b4b6f902c9e7dde4f1))
+- **xdg** Keep one update and one read path for state files - ([831be2b](https://github.com/noirbizarre/over/commit/831be2b65118112fb6d809c3ece70ed157121288))
+- Remove duplicated code and make commands report the same results ([#527](https://github.com/noirbizarre/over/issues/527)) - ([1bfd446](https://github.com/noirbizarre/over/commit/1bfd446507b1f95baf9778decda98727f125df8e))
+- Share optional reads, permission bits and index entries - ([28f9683](https://github.com/noirbizarre/over/commit/28f96838be8bc8a61e7085d1bbf36a8b2f802268))
+- Remove test-only wrappers and unused terminal constants - ([26db3e8](https://github.com/noirbizarre/over/commit/26db3e81bdb38df601fac0d7cf38eb57c960a589))
+- Remove helpers no command calls - ([f105af7](https://github.com/noirbizarre/over/commit/f105af79b08686a522357db78b595fa79174ed77))
+
+### 📚 Documentation
+
+- **adr** Mark amended records and list ADR-038 in the navigation - ([96df3e4](https://github.com/noirbizarre/over/commit/96df3e4b983a6ad1b30addb316aa27c9936780fb))
+- **cli** Describe the host branch and staged view in help, errors and comments - ([34acd44](https://github.com/noirbizarre/over/commit/34acd4415be90e5a500b48c525a54cbc5cd34d6d))
+- **mount** Name the format of a new descriptor - ([4b0e27f](https://github.com/noirbizarre/over/commit/4b0e27f194ee41d3f4735b38e07e2914eec7312d))
+- Add an architecture section with diagrams ([#528](https://github.com/noirbizarre/over/issues/528)) - ([bbfa057](https://github.com/noirbizarre/over/commit/bbfa0575afbbcd23b29ce700aad3240752e8f3f1))
+- Correct the target root, hook, selection and reference pages - ([48a7232](https://github.com/noirbizarre/over/commit/48a72328ef2cbfed7cd5592567a28b82fbeee3c1))
+- Describe whole-overlay restore and commits on the host branch - ([68eadbd](https://github.com/noirbizarre/over/commit/68eadbde66d42b7e8c6b875db6f2818b141b50be))
+
+### 🧪 Tests
+
+- **cli** Remove command tests the binary tests already cover - ([94d80a3](https://github.com/noirbizarre/over/commit/94d80a3e4308afcb7e55576dd644fab6934025d6))
+- **desired** Share the overlay setup and entry lookup - ([7c0630a](https://github.com/noirbizarre/over/commit/7c0630a5e9a36ba902bddf9ce6cc271affb2a3ca))
+- **git** Check target root resolution without the mount prompt - ([cf351dd](https://github.com/noirbizarre/over/commit/cf351dd16b6041c42b1e428588c6deac3837a96f))
+- **sync** Do not inherit the caller's GIT_EDITOR - ([4df957c](https://github.com/noirbizarre/over/commit/4df957c90c0e9b038553be12264cd960e7549a69))
+- Turn repeated cases into rstest tables - ([fd5e3ca](https://github.com/noirbizarre/over/commit/fd5e3cae1839b6be11063dccd4e9ceca01f070ed))
+- Share the successful command assertion - ([355c161](https://github.com/noirbizarre/over/commit/355c161eec14ee94ca1abd8a3e8f6e4f75c4e993))
+- Default the unrelated fields of Git repository fixtures - ([9db8bea](https://github.com/noirbizarre/over/commit/9db8bea5bb432d6a6bf255c3968df5fa9cbec226))
+- Share the repository and XDG state fixtures - ([4263bdd](https://github.com/noirbizarre/over/commit/4263bdd2ba93cc0fb3759dcc0e0e768aca6cb27b))
+- Make two assertions able to fail - ([512fd89](https://github.com/noirbizarre/over/commit/512fd899be8e293fe22e813920d7e5041b2f7bac))
+
+## [0.17.1](https://github.com/noirbizarre/over/compare/0.17.0..0.17.1) - 2026-12-25
 
 ### 🐛 Bug Fixes
 
