@@ -16,6 +16,7 @@ use crate::materialize::{Materializer, PartialFileMaterializer, SymlinkMateriali
 use crate::overlays::MaterializationKind;
 use crate::overlays::mapping;
 use crate::plan::actual::{self, ActualState};
+use crate::plan::{Operation, Plan};
 
 type Entries = BTreeMap<PathBuf, (Oid, i32)>;
 
@@ -355,6 +356,16 @@ impl Report {
                     report.entry_diagnostic(entry, super::classify_checkout(entry)?)
                 }
                 _ => {}
+            }
+            // The backends above compare content and type; `status` adds ownership and
+            // permission drift on top, so it has to be added here too. Declared Git
+            // checkouts are the exception: `status` does not report it for them.
+            if !matches!(entry.intent, MaterializationIntent::Checkout)
+                && (entry.access.has_metadata() || entry.intent.is_virtual_checkout())
+                && let operation @ Operation::RepairMetadata { .. } =
+                    Plan::classify_for_reporting(desired, entry)?
+            {
+                report.entry_diagnostic(entry, super::classify_fs(entry, &operation)?);
             }
         }
         for (root, scope) in linked {

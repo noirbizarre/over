@@ -4433,3 +4433,57 @@ fn unapplying_twice_does_not_ask_to_confirm_removing_nothing() -> TestResult {
     command("unapply")?.assert().success();
     Ok(())
 }
+
+/// `status` calls this drift "modified", so `diff` has to show what differs.
+#[cfg(unix)]
+#[rstest]
+#[case::links("symlink")]
+#[case::checkout("checkout")]
+fn diff_reports_the_ownership_drift_that_status_reports(#[case] mode: &str) -> TestResult {
+    use std::os::unix::fs::MetadataExt;
+
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    let home = temp.path().join("home");
+    let state = temp.path().join("state");
+    fs::create_dir_all(repository.join("ov"))?;
+    fs::create_dir(&home)?;
+    let group = fs::metadata(&home)?.gid();
+    fs::write(
+        repository.join("ov/over.toml"),
+        format!("target = '~'\nmode = '{mode}'\npermissions = {{ group = '{group}' }}\n"),
+    )?;
+    fs::write(repository.join("ov/file"), "content")?;
+    common::commit_all(&git2::Repository::init(&repository)?, "source");
+    let over = |command: &str| {
+        let mut over = Command::cargo_bin("over").unwrap();
+        over.arg("--home")
+            .arg(&repository)
+            .args([command, "ov", "--target"])
+            .arg(&home)
+            .env("XDG_STATE_HOME", &state);
+        over
+    };
+    over("apply").assert().success();
+
+    // Only an account with a second group can give a file away without privileges.
+    let mut groups = [0; 256];
+    // SAFETY: the length passed matches the buffer.
+    let count = unsafe { libc::getgroups(groups.len() as i32, groups.as_mut_ptr()) };
+    let Some(other) = groups[..count.max(0) as usize]
+        .iter()
+        .copied()
+        .find(|other| *other != group)
+    else {
+        eprintln!("skipped: no second group to drift to");
+        return Ok(());
+    };
+    std::os::unix::fs::lchown(home.join("file"), None, Some(other))?;
+
+    over("status").assert().stdout(contains("Modified"));
+    over("diff")
+        .assert()
+        .success()
+        .stderr(contains(format!("group={other}")).and(contains(format!("group={group}"))));
+    Ok(())
+}
