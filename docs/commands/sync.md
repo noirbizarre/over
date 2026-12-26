@@ -23,7 +23,7 @@ Options:
       --push             Push existing source-repository commits after successful local sync
       --no-push          Disable source-repository push for this invocation
       --pull-only        Only refresh virtual checkouts from the local source
-      --push-only        Only record virtual-checkout changes in the local source
+      --push-only        Only record checkout changes and fast-forward the source to them
       --merge            Merge files edited in the target and in the source, writing conflict markers where both sides differ
       --mergetool[=<TOOL>]
                          Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)
