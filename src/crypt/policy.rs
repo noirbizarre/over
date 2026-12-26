@@ -1868,7 +1868,12 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
         findings.push(Diagnostic::Healthy(format!(
             "{} working-tree: {}",
             crate::ui::style::path(path.display()),
-            if key.is_some() {
+            if path.starts_with(crate::secrets::layout::PATH)
+                || path == Path::new(crate::secrets::layout::OLD_PATH)
+            {
+                // Secret stores are never materialized as plaintext.
+                "ciphertext is expected, including while unlocked"
+            } else if key.is_some() {
                 "plaintext is expected while unlocked"
             } else {
                 "locked; inspect retained ciphertext"
