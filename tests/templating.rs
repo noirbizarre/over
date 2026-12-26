@@ -3800,3 +3800,18 @@ fn sync_can_commit_an_ordinary_sibling_with_consent_without_recording_generated_
     );
     assert_eq!(fixture.snapshot(), snapshot);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_environment_variable_that_is_not_unicode_does_not_stop_a_command() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = Fixture::new(false);
+
+    fixture
+        .command("status")
+        .args(["app", "--target"])
+        .arg(&fixture.target)
+        .env("OVER_TEST_BINARY", std::ffi::OsStr::from_bytes(b"\xff"))
+        .assert()
+        .success();
+}
