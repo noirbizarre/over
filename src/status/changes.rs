@@ -357,11 +357,8 @@ pub(crate) fn collect_native_changes_scoped(
                         if crate::secrets::is_encrypted(logical) {
                             return None;
                         }
-                        let properties = crate::overlays::rules::resolve_with_origins(
-                            &source.overlay,
-                            logical,
-                            false,
-                        );
+                        let properties =
+                            crate::overlays::rules::resolve_with_origins(&source.overlay, logical);
                         if properties.template || properties.strip_extension {
                             return None;
                         }

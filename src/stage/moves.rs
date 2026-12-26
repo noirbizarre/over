@@ -355,7 +355,7 @@ fn inspect(entry: &DesiredEntry, path: &Path) -> Result<Option<fs::Metadata>> {
             entry.target.display()
         )
     })?;
-    match entry.access.child(relative, false).fs.metadata(path, false) {
+    match entry.access.child(relative).fs.metadata(path, false) {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error)
             if matches!(
@@ -400,14 +400,14 @@ impl<'a> Moved<'a> {
             let relative = parent.strip_prefix(&self.entry.target)?;
             self.entry
                 .access
-                .child(relative, true)
+                .child(relative)
                 .fs
                 .create_dir_all(parent)?;
             self.created.extend(missing);
             let relative = rename.from.strip_prefix(&self.entry.target)?;
             self.entry
                 .access
-                .child(relative, false)
+                .child(relative)
                 .fs
                 .rename(&rename.from, &rename.to)
                 .with_context(|| {
@@ -432,17 +432,13 @@ impl<'a> Moved<'a> {
                 .context("source has no parent")
                 .and_then(|parent| {
                     let relative = parent.strip_prefix(&self.entry.target)?;
-                    self.entry
-                        .access
-                        .child(relative, true)
-                        .fs
-                        .create_dir_all(parent)
+                    self.entry.access.child(relative).fs.create_dir_all(parent)
                 })
                 .and_then(|()| {
                     let relative = rename.to.strip_prefix(&self.entry.target)?;
                     self.entry
                         .access
-                        .child(relative, false)
+                        .child(relative)
                         .fs
                         .rename(&rename.to, &rename.from)
                 });
@@ -461,12 +457,7 @@ impl<'a> Moved<'a> {
             let relative = directory.strip_prefix(&self.entry.target).ok();
             if let Some(relative) = relative {
                 // A directory that is not empty holds something this move did not create.
-                let _ = self
-                    .entry
-                    .access
-                    .child(relative, true)
-                    .fs
-                    .remove_dir(&directory);
+                let _ = self.entry.access.child(relative).fs.remove_dir(&directory);
             }
         }
     }
@@ -496,12 +487,7 @@ impl<'a> Moved<'a> {
         for directory in candidates {
             if let Ok(relative) = directory.strip_prefix(&self.entry.target) {
                 // Non-empty directories refuse removal, which is the check wanted here.
-                let _ = self
-                    .entry
-                    .access
-                    .child(relative, true)
-                    .fs
-                    .remove_dir(&directory);
+                let _ = self.entry.access.child(relative).fs.remove_dir(&directory);
             }
         }
     }

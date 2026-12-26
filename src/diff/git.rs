@@ -80,7 +80,7 @@ impl Report {
                     continue;
                 };
                 let source = overlay.root.join(relative);
-                let policy = crate::overlays::rules::resolve_with_origins(overlay, relative, false);
+                let policy = crate::overlays::rules::resolve_with_origins(overlay, relative);
                 if policy.template || policy.strip_extension {
                     continue;
                 }

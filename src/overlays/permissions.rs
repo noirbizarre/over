@@ -171,7 +171,7 @@ impl<'de> Deserialize<'de> for FileMode {
 }
 
 pub(super) fn resolve(overlay: &Overlay, relative: &Path) -> Option<FileMode> {
-    super::rules::resolve_properties(overlay, relative, false).1
+    super::rules::resolve_properties(overlay, relative).1
 }
 
 #[cfg(test)]

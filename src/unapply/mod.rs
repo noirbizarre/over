@@ -827,7 +827,7 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
         );
         for path in tracked.keys() {
             let file = target.join(path);
-            scope.access.child(path, false).fs.remove_file(&file)?;
+            scope.access.child(path).fs.remove_file(&file)?;
             let mut parent = file.parent();
             while let Some(dir) = parent {
                 if dir == target || !dir.starts_with(&target) {
@@ -835,7 +835,7 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
                 }
                 match scope
                     .access
-                    .child(dir.strip_prefix(&target)?, true)
+                    .child(dir.strip_prefix(&target)?)
                     .fs
                     .remove_dir(dir)
                 {

@@ -249,7 +249,7 @@ pub(crate) fn leaf_access(entry: &DesiredEntry, path: &Path) -> Result<crate::ta
         .as_ref()
         .and_then(|files| files.get(path))
     {
-        return Ok(entry.access.child(file.source.strip_prefix(root)?, false));
+        return Ok(entry.access.child(file.source.strip_prefix(root)?));
     }
     if let Some(record) = state::record_for_entry(entry)?
         && let Some(source) = record
@@ -257,9 +257,9 @@ pub(crate) fn leaf_access(entry: &DesiredEntry, path: &Path) -> Result<crate::ta
             .as_ref()
             .and_then(|generated| generated.sources.get(path))
     {
-        return Ok(entry.access.child(source.strip_prefix(root)?, false));
+        return Ok(entry.access.child(source.strip_prefix(root)?));
     }
-    Ok(entry.access.child(path, false))
+    Ok(entry.access.child(path))
 }
 
 fn local(entry: &DesiredEntry, path: &Path) -> Result<Option<RenderedFile>> {
@@ -1287,7 +1287,7 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
                 let access = directory_access
                     .get(&directory)
                     .cloned()
-                    .unwrap_or_else(|| entry.access.child(relative, true));
+                    .unwrap_or_else(|| entry.access.child(relative));
                 access.validate_identities()?;
                 let missing = match access.fs.metadata(&directory, false) {
                     Ok(metadata) => {

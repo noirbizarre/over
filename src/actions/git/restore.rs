@@ -316,7 +316,7 @@ pub(crate) fn restore_paths(
     let mut privileged = Vec::new();
     let result = (|| -> Result<()> {
         for target in &targets {
-            let access = target.request.access.child(&target.request.relative, false);
+            let access = target.request.access.child(&target.request.relative);
             if access.fs.is_privileged() {
                 privileged.push(
                     access.fs.prepare_file(
@@ -406,7 +406,7 @@ fn target_content(
             path.push(component);
         }
         let metadata = match access
-            .child(path.strip_prefix(root)?, false)
+            .child(path.strip_prefix(root)?)
             .fs
             .metadata(&path, false)
         {
@@ -429,7 +429,7 @@ fn target_content(
         );
         if !leaf && path != root {
             match access
-                .child(path.strip_prefix(root)?, true)
+                .child(path.strip_prefix(root)?)
                 .fs
                 .metadata(&path.join(".git"), false)
             {
@@ -456,7 +456,7 @@ fn target_content(
             #[cfg(not(unix))]
             let mode = 0o100644;
             return Ok(Some((
-                zeroize::Zeroizing::new(access.child(relative, false).fs.read(&path)?),
+                zeroize::Zeroizing::new(access.child(relative).fs.read(&path)?),
                 mode,
             )));
         }

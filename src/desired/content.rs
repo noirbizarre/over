@@ -179,7 +179,7 @@ pub(crate) fn transform(
     bytes: &[u8],
     mode: i32,
 ) -> Result<(PathBuf, RenderedFile)> {
-    let policy = crate::overlays::rules::resolve_with_origins(overlay, relative, false);
+    let policy = crate::overlays::rules::resolve_with_origins(overlay, relative);
     if !policy.template && !policy.strip_extension {
         return Ok((
             relative.to_path_buf(),

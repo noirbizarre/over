@@ -680,7 +680,7 @@ pub(crate) fn prepare(
                     "binary reverse patches are unsupported"
                 );
                 let relative = template_source.strip_prefix(&overlay.root)?;
-                let policy = crate::overlays::rules::resolve_with_origins(overlay, relative, false);
+                let policy = crate::overlays::rules::resolve_with_origins(overlay, relative);
                 let (old_destination, old_render) = crate::desired::content::transform(
                     ctx,
                     overlay,

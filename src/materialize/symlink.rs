@@ -441,7 +441,7 @@ pub(crate) fn directory_is_symlink_mirror_with(
     }
     for path in access.fs.read_dir(target)? {
         let relative = path.strip_prefix(target)?;
-        let child_access = access.child(relative, false);
+        let child_access = access.child(relative);
         let file_type = child_access.fs.metadata(&path, false)?.file_type();
         let expected = source.join(relative);
         if file_type.is_symlink() {

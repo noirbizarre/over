@@ -839,8 +839,7 @@ fn attach_rendered_checkouts(
             }
             transformed |= content.generated;
             if content.generated {
-                let properties =
-                    crate::overlays::rules::resolve_with_origins(overlay, logical, false);
+                let properties = crate::overlays::rules::resolve_with_origins(overlay, logical);
                 let access = ctx.target_fs.target(
                     properties.sudo,
                     ctx.no_prompt,
@@ -945,12 +944,7 @@ fn finalize_entries(
                 .with_extension(""),
             Provenance::Git { repo_key, .. } => PathBuf::from(repo_key),
         };
-        entry.access = crate::target_fs::Access::new(
-            ctx,
-            overlay.clone(),
-            &logical,
-            entry.kind() == super::EntryKind::Directory,
-        );
+        entry.access = crate::target_fs::Access::new(ctx, overlay.clone(), &logical);
         if entry.permissions.is_none() {
             // Existing mode baselines must not chmod scaffolds or source-link referents.
             entry.access.permissions.mode = None;
@@ -1037,8 +1031,7 @@ fn finalize_entries(
             for (source, destination) in &routing.boundaries {
                 // Lexically distinct aliases must not punch holes into indivisible units.
                 // Each mapped sibling retains its own privilege policy during validation.
-                let properties =
-                    crate::overlays::rules::resolve_with_origins(&overlay, source, false);
+                let properties = crate::overlays::rules::resolve_with_origins(&overlay, source);
                 let access = ctx.target_fs.target(
                     properties.sudo,
                     ctx.no_prompt,
@@ -1139,7 +1132,7 @@ fn validate_directory_link_policy(
     if !has_descendant_assignment {
         return Ok(());
     }
-    let baseline = crate::overlays::rules::resolve_with_origins(overlay, logical, true);
+    let baseline = crate::overlays::rules::resolve_with_origins(overlay, logical);
     let policy = ctx.repository.source_policy(overlay)?;
     let identity = |identity: &Option<crate::overlays::Identity>, group| -> Result<Option<u32>> {
         identity
@@ -1159,11 +1152,7 @@ fn validate_directory_link_policy(
             continue;
         }
         let relative = logical.join(child.path().strip_prefix(source)?);
-        let properties = crate::overlays::rules::resolve_with_origins(
-            overlay,
-            &relative,
-            child.file_type().is_dir(),
-        );
+        let properties = crate::overlays::rules::resolve_with_origins(overlay, &relative);
         // A directory link has one destination inode; enforcing child policy would touch source referents.
         anyhow::ensure!(
             properties.sudo == baseline.sudo
@@ -1384,7 +1373,7 @@ fn walk_overlay_tree(
                 permissions: None,
             });
         } else {
-            let properties = crate::overlays::rules::resolve_with_origins(overlay, rel_path, false);
+            let properties = crate::overlays::rules::resolve_with_origins(overlay, rel_path);
             let rendered = if properties.template || properties.strip_extension {
                 anyhow::ensure!(
                     !encrypted && entry.file_type().is_file(),
@@ -1455,7 +1444,6 @@ fn subtree_has_transform(overlay: &Overlay, root: &Path) -> Result<bool> {
             let properties = crate::overlays::rules::resolve_with_origins(
                 overlay,
                 item.path().strip_prefix(&overlay.root)?,
-                false,
             );
             if properties.template || properties.strip_extension {
                 return Ok(true);

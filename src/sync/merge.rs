@@ -257,7 +257,7 @@ pub(super) fn write_merged(
         "refusing to write through symlink '{}'",
         on_disk.display()
     );
-    let access = access.child(relative, false);
+    let access = access.child(relative);
     #[cfg(unix)]
     let file_mode = {
         use std::os::unix::fs::PermissionsExt;

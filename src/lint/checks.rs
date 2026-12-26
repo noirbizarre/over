@@ -249,9 +249,9 @@ fn check_duplicate_rule_paths(overlay: &Overlay) -> Vec<Diagnostic> {
                 let literal = !rule.is_glob() && !later.is_glob();
                 let witness = if literal {
                     if first.starts_with(&second) {
-                        Some((first.clone(), first.is_dir()))
+                        Some(first.clone())
                     } else if second.starts_with(&first) {
-                        Some((second.clone(), second.is_dir()))
+                        Some(second.clone())
                     } else {
                         None
                     }
@@ -261,18 +261,10 @@ fn check_duplicate_rule_paths(overlay: &Overlay) -> Vec<Diagnostic> {
                     for entry in WalkDir::new(&overlay.root).sort_by_file_name() {
                         match entry {
                             Ok(entry)
-                                if scope.matches(
-                                    rule,
-                                    entry.path(),
-                                    entry.file_type().is_dir(),
-                                ) && scope.matches(
-                                    later,
-                                    entry.path(),
-                                    entry.file_type().is_dir(),
-                                ) =>
+                                if scope.matches(rule, entry.path())
+                                    && scope.matches(later, entry.path()) =>
                             {
-                                witness =
-                                    Some((entry.path().to_path_buf(), entry.file_type().is_dir()));
+                                witness = Some(entry.path().to_path_buf());
                                 break;
                             }
                             Ok(_) => {}
@@ -287,13 +279,13 @@ fn check_duplicate_rule_paths(overlay: &Overlay) -> Vec<Diagnostic> {
                     }
                     witness
                 };
-                let Some((witness, is_dir)) = witness else {
+                let Some(witness) = witness else {
                     continue;
                 };
                 let Ok(relative) = witness.strip_prefix(&overlay.root) else {
                     continue;
                 };
-                let resolved = resolve_with_origins(overlay, relative, is_dir);
+                let resolved = resolve_with_origins(overlay, relative);
                 let mut winners = Vec::new();
                 for (property, active, origin, value) in [
                     (
@@ -404,7 +396,7 @@ fn check_rules_paths_exist(overlay: &Overlay) -> Vec<Diagnostic> {
         let exists = WalkDir::new(&overlay.root)
             .into_iter()
             .filter_map(Result::ok)
-            .any(|e| scope.matches(rule, e.path(), e.file_type().is_dir()));
+            .any(|e| scope.matches(rule, e.path()));
         // An ancestor scope may intentionally configure another overlay's tree.
         if !exists
             && (scope.root == overlay.root
@@ -464,9 +456,7 @@ fn check_terminal_rules_with_boundaries(
                 candidates = WalkDir::new(&overlay.root)
                     .into_iter()
                     .filter_map(Result::ok)
-                    .filter(|entry| {
-                        entry.file_type().is_dir() && scope.matches(rule, entry.path(), true)
-                    })
+                    .filter(|entry| entry.file_type().is_dir() && scope.matches(rule, entry.path()))
                     .map(|entry| entry.into_path())
                     .collect();
             }

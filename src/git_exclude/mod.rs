@@ -169,7 +169,7 @@ pub fn managed_targets(desired: &DesiredTree) -> Result<Vec<ManagedTarget>> {
                 }
                 match entry
                     .access
-                    .child(&path, false)
+                    .child(&path)
                     .fs
                     .metadata(&entry.target.join(&path), false)
                 {
@@ -685,7 +685,7 @@ fn desired_target_access(
             crate::materialize::virtual_checkout::generated::leaf_access(entry, relative)?.fs,
         );
     }
-    Ok(entry.access.child(relative, false).fs)
+    Ok(entry.access.child(relative).fs)
 }
 
 fn discover_existing_groups(desired: &DesiredTree) -> Result<DiscoveredGroups> {

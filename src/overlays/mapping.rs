@@ -277,7 +277,6 @@ impl ResolvedMappings {
                     ctx,
                     std::sync::Arc::new(overlay.clone()),
                     Path::new(""),
-                    true,
                 )
             } else {
                 Default::default()
@@ -313,7 +312,7 @@ impl ResolvedMappings {
         // Validate final regions, not dead declarations superseded by later rules.
         for (source, target) in &routing.boundaries {
             let key = source.display();
-            let properties = super::rules::resolve_with_origins(overlay, source, false);
+            let properties = super::rules::resolve_with_origins(overlay, source);
             let access = ctx.target_fs.for_context(properties.sudo, ctx);
             let physical_target = if validate_targets {
                 access.physical_destination(target, &root.join(source))?
@@ -371,7 +370,7 @@ impl ResolvedMappings {
             && routing.target_for(Path::new("")) != routing.base
         {
             let root_target = routing.target_for(Path::new(""));
-            let properties = super::rules::resolve_with_origins(overlay, Path::new(""), true);
+            let properties = super::rules::resolve_with_origins(overlay, Path::new(""));
             let access = ctx.target_fs.for_context(properties.sudo, ctx);
             let physical_target = if validate_targets {
                 access.physical_destination(&root_target, &root)?
@@ -436,7 +435,7 @@ impl ResolvedMappings {
 
     /// Target access following the context these mappings were resolved with.
     pub(crate) fn access_for(&self, logical: &Path) -> crate::target_fs::Access {
-        self.access.child(logical, false)
+        self.access.child(logical)
     }
 
     pub fn reverse(&self, target: &Path) -> Result<ReverseResolution> {
@@ -466,7 +465,7 @@ impl ResolvedMappings {
                     .map(|tail| join_suffix(source, tail))
             })
             .filter(|source| self.target_for(source) == target)
-            .map(|source| self.access.child(&source, false).fs)
+            .map(|source| self.access.child(&source).fs)
             .find(|access| access.is_privileged());
         let identity = match query_access {
             Some(access) => self.alias_location(&target, Some(&access))?,
@@ -478,7 +477,7 @@ impl ResolvedMappings {
                 .map(|assignment| (assignment.source.as_path(), &assignment.target)),
         ) {
             let destination_identity = if identity.is_some() {
-                self.alias_location(destination, Some(&self.access.child(source, true).fs))?
+                self.alias_location(destination, Some(&self.access.child(source).fs))?
             } else {
                 None
             };
@@ -492,7 +491,7 @@ impl ResolvedMappings {
                     &identity,
                     self.alias_location(
                         boundary_target,
-                        Some(&self.access.child(boundary_source, true).fs),
+                        Some(&self.access.child(boundary_source).fs),
                     )?,
                 ) {
                     reserved |= identity.starts_with(boundary);
@@ -516,7 +515,7 @@ impl ResolvedMappings {
                     let aliases_match = if forward != target
                         && let Some(identity) = &identity
                     {
-                        self.alias_location(&forward, Some(&self.access.child(&logical, false).fs))?
+                        self.alias_location(&forward, Some(&self.access.child(&logical).fs))?
                             .as_ref()
                             == Some(identity)
                     } else {

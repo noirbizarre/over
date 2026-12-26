@@ -413,7 +413,7 @@ pub(crate) fn preflight_tree_changes(
                 current.push(component);
             }
             let metadata = match access
-                .child(current.strip_prefix(target)?, false)
+                .child(current.strip_prefix(target)?)
                 .fs
                 .metadata(&current, false)
             {
@@ -485,7 +485,7 @@ pub(crate) fn preflight_tree_changes(
                 for (path, metadata) in walk_target(
                     &current,
                     &CheckoutScope {
-                        access: Box::new(access.child(current.strip_prefix(target)?, true)),
+                        access: Box::new(access.child(current.strip_prefix(target)?)),
                         ..Default::default()
                     },
                     true,
@@ -566,7 +566,7 @@ impl TreeChanges {
                 &on_disk,
                 &self.access,
             )?;
-            match self.access.child(&path, false).fs.remove_file(&on_disk) {
+            match self.access.child(&path).fs.remove_file(&on_disk) {
                 Ok(()) => {}
                 Err(error) if crate::target_fs::is_not_found(&error) => {}
                 Err(error) => {
@@ -583,7 +583,7 @@ impl TreeChanges {
                 &directory,
                 &self.access,
             )?;
-            self.access.child(&path, true).fs.remove_dir(&directory)?;
+            self.access.child(&path).fs.remove_dir(&directory)?;
         }
         for (path, content, mode) in self.writes {
             let on_disk = target.join(&path);
@@ -597,7 +597,7 @@ impl TreeChanges {
                 "refusing to write through symlink '{}'",
                 on_disk.display()
             );
-            let access = self.access.child(&path, false);
+            let access = self.access.child(&path);
             if let Some(parent) = on_disk.parent() {
                 access
                     .fs
@@ -974,7 +974,7 @@ fn is_nested_repository(root: &Path, relative: &Path, scope: &CheckoutScope) -> 
     }
     match scope
         .access
-        .child(relative, true)
+        .child(relative)
         .fs
         .metadata(&root.join(relative).join(".git"), false)
     {
@@ -1017,7 +1017,7 @@ pub(crate) fn untracked_files_below(
         {
             match scope
                 .access
-                .child(path, false)
+                .child(path)
                 .fs
                 .metadata(&root.join(path), false)
             {
@@ -1036,7 +1036,7 @@ pub(crate) fn untracked_files_below(
         ancestor.push(component);
         let is_directory = scope
             .access
-            .child(&ancestor, false)
+            .child(&ancestor)
             .fs
             .metadata(&root.join(&ancestor), false)
             .map(|metadata| metadata.is_dir());
@@ -1054,12 +1054,7 @@ pub(crate) fn untracked_files_below(
     let mut pending = vec![start.to_path_buf()];
     while let Some(relative) = pending.pop() {
         let path = root.join(&relative);
-        let metadata = match scope
-            .access
-            .child(&relative, false)
-            .fs
-            .metadata(&path, false)
-        {
+        let metadata = match scope.access.child(&relative).fs.metadata(&path, false) {
             Ok(metadata) => metadata,
             Err(error) if crate::target_fs::is_not_found(&error) => continue,
             Err(error) => return Err(error),
@@ -1074,11 +1069,11 @@ pub(crate) fn untracked_files_below(
         if !metadata.is_dir() {
             continue;
         }
-        for child in scope.access.child(&relative, true).fs.read_dir(&path)? {
+        for child in scope.access.child(&relative).fs.read_dir(&path)? {
             let child = child.strip_prefix(root)?.to_owned();
             let child_metadata = match scope
                 .access
-                .child(&child, false)
+                .child(&child)
                 .fs
                 .metadata(&root.join(&child), false)
             {
@@ -1150,7 +1145,7 @@ fn walk_target(
         } else {
             root.join(&relative)
         };
-        let access = scope.access.child(&relative, false);
+        let access = scope.access.child(&relative);
         let metadata = match access.fs.metadata(&path, false) {
             Ok(metadata) => metadata,
             Err(error)

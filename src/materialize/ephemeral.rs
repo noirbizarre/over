@@ -67,7 +67,6 @@ pub(crate) fn lower(
                                 ctx,
                                 Arc::new(overlay.clone()),
                                 original,
-                                true,
                             ),
                             provenance: Provenance::Overlay {
                                 overlay: overlay.name.clone(),
@@ -77,8 +76,7 @@ pub(crate) fn lower(
                             permissions: None,
                         });
                 }
-                let access =
-                    crate::target_fs::Access::new(ctx, Arc::new(overlay.clone()), logical, false);
+                let access = crate::target_fs::Access::new(ctx, Arc::new(overlay.clone()), logical);
                 outputs.push(DesiredEntry {
                     target: entry.target.join(relative),
                     access,

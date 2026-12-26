@@ -167,7 +167,7 @@ pub(crate) fn target_content(
         if let Some(component) = component {
             path.push(component);
         }
-        let node_access = access.child(path.strip_prefix(root)?, false);
+        let node_access = access.child(path.strip_prefix(root)?);
         let metadata = match node_access.fs.metadata(&path, false) {
             Ok(metadata) => metadata,
             Err(error)
