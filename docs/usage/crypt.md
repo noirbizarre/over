@@ -325,7 +325,7 @@ Repairing an already completed unlock also preserves ordinary protected plaintex
 edits. File replacements are individually atomic and preserve supported metadata;
 multi-file publication is journaled and recoverable.
 
-Untracked protected plaintext, policy overrides, symlinked protected ancestry,
+Untracked protected plaintext (including Git-ignored files), policy overrides, symlinked protected ancestry,
 and unstaged protection declarations prevent lock. Representation changes retain
 executability and supported native access metadata; read-only destinations are
 not silently replaced. An inaccessible worktree blocks the common transition.

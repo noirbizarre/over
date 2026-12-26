@@ -281,6 +281,22 @@ fn unlock_materializes_the_index_without_touching_untracked_files_or_unrelated_e
     assert!(fixture.key().exists());
 }
 
+#[test]
+fn lock_refuses_while_a_git_ignored_protected_file_is_plaintext() {
+    let fixture = Fixture::new();
+    fs::write(fixture.path(".git/info/exclude"), "protected/ignored\n").unwrap();
+    fs::write(fixture.path("protected/ignored"), b"ignored plaintext\n").unwrap();
+
+    let output = fixture.over(&["lock"]);
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("protected/ignored"), "{stderr}");
+    assert!(fixture.key().exists());
+    fs::remove_file(fixture.path("protected/ignored")).unwrap();
+    fixture.success(&["lock"]);
+}
+
 #[rstest]
 #[case(false)]
 #[case(true)]
