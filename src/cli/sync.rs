@@ -249,6 +249,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let mut targets = Vec::new();
     let mut desired = Vec::new();
     for overlay in &overlays {
+        let root = super::common::overlay_root(args.target.root.as_deref(), overlay, &root)?;
         let (target, tree) = sync_desired(&repo, &root, overlay, args.no_uses, args.sudo, &opts)?;
         targets.push(target);
         desired.push(tree);
@@ -321,11 +322,22 @@ async fn run_sync_hooks(
     opts: &SyncOptions,
     event: crate::hooks::Event,
 ) -> Result<()> {
+    // One context serves every selected overlay, so the recorded root is only used when
+    // they agree on it.
+    let mut roots = overlays
+        .iter()
+        .map(|overlay| super::common::overlay_root(args.target.root.as_deref(), overlay, root))
+        .collect::<Result<Vec<_>>>()?;
+    roots.dedup();
+    let root = match roots.as_slice() {
+        [recorded] => recorded.clone(),
+        _ => root.to_path_buf(),
+    };
     let ctx = Context::builder()
         .dry_run(opts.dry_run)
         .no_prompt(opts.no_prompt)
         .no_uses(args.no_uses)
-        .root(root.to_path_buf())
+        .root(root)
         .repository(repo.clone())
         .build();
     Overlay::run_sync_hooks(overlays, &ctx, event).await

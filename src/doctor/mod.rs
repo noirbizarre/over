@@ -170,6 +170,9 @@ impl Report {
 /// What to check and, optionally, repair.
 pub struct Options {
     pub root: PathBuf,
+    /// Whether the user chose `root`. Otherwise each overlay is inspected under the root its
+    /// checkouts were applied with.
+    pub explicit_root: bool,
     pub no_uses: bool,
     /// Repair malformed `.git/info/exclude` blocks before diagnosing them
     /// (#149), and give a new base to virtual checkouts whose recorded base
@@ -184,6 +187,16 @@ pub struct Options {
     /// Inspect every overlay and rewrite the cached list of applied overlays
     /// (ADR-034). The one doctor option that writes state other than `--fix`.
     pub refresh: bool,
+}
+
+impl Options {
+    fn overlay_root(&self, overlay: &Overlay) -> Result<PathBuf> {
+        crate::materialize::virtual_checkout::state::overlay_root(
+            self.explicit_root.then_some(self.root.as_path()),
+            overlay,
+            &self.root,
+        )
+    }
 }
 
 /// Run every check and return the aggregated [`Report`].
@@ -250,7 +263,10 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
         let mut trees = Vec::new();
         for overlay in &overlays {
             // Lint/status below report invalid compositions; valid ones can still repair.
-            if let Ok(Some(desired)) = build_desired_tree(repo, &opts.root, overlay, opts.no_uses) {
+            if let Ok(Some(desired)) = opts
+                .overlay_root(overlay)
+                .and_then(|root| build_desired_tree(repo, &root, overlay, opts.no_uses))
+            {
                 trees.push(desired);
             }
         }
@@ -287,10 +303,13 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
     for (index, overlay) in overlays.iter().enumerate() {
         summarized.insert(overlay.name.clone());
         // A refresh inspects everything: it is how the list is verified.
+        // An unreadable root keeps the overlay inspected, so that the failure is reported.
         let skip = !opts.refresh
-            && !crate::applied::needs_inspection(
-                repo, &opts.root, overlay, &listed, &expected, &checkouts,
-            );
+            && opts.overlay_root(overlay).is_ok_and(|root| {
+                !crate::applied::needs_inspection(
+                    repo, &root, overlay, &listed, &expected, &checkouts,
+                )
+            });
         if skip {
             // Not applied, so only worth inspecting if an applied overlay uses it.
             deferred.push((index, overlay));
@@ -334,7 +353,9 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
             let witness = overlays
                 .iter()
                 .find(|overlay| overlay.name == candidate.name)
-                .and_then(|overlay| build_own_tree(repo, &opts.root, overlay))
+                .and_then(|overlay| {
+                    build_own_tree(repo, &opts.overlay_root(overlay).ok()?, overlay)
+                })
                 .and_then(|tree| crate::applied::witness(&tree, &candidate.name));
             applied.push((candidate.name.clone(), witness));
         }
@@ -425,14 +446,16 @@ fn inspect_candidate(
     let lint_explains_failure = config.diagnostics.iter().any(|diagnostic| {
         diagnostic.severity == lint::Severity::Error && dependencies.contains(&diagnostic.overlay)
     });
-    let snapshot = OverlayReport::inspect_mode(
-        repo,
-        &opts.root,
-        overlay,
-        opts.no_uses,
-        cache,
-        crate::status::overlay::InspectionMode::Health,
-    );
+    let snapshot = opts.overlay_root(overlay).and_then(|root| {
+        OverlayReport::inspect_mode(
+            repo,
+            &root,
+            overlay,
+            opts.no_uses,
+            cache,
+            crate::status::overlay::InspectionMode::Health,
+        )
+    });
     // An overlay whose state cannot be read is kept: hiding it would hide the failure.
     let mut deployed = true;
     let runtime = match snapshot {

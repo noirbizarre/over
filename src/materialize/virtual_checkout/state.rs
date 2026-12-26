@@ -159,6 +159,22 @@ pub(crate) fn recorded_root(
     }
 }
 
+/// The root to rebuild one overlay under: an explicit `--target`, else the root its checkouts
+/// were applied with, else `fallback`. Without the recorded one, a checkout applied under a
+/// custom target would be looked for under the home directory.
+pub(crate) fn overlay_root(
+    explicit: Option<&std::path::Path>,
+    overlay: &crate::overlays::Overlay,
+    fallback: &std::path::Path,
+) -> Result<PathBuf> {
+    if explicit.is_some() {
+        return Ok(fallback.to_path_buf());
+    }
+    let state = state_file()?.inspect_blocking()?;
+    let recorded = recorded_root(&state, overlay)?;
+    Ok(recorded.unwrap_or_else(|| fallback.to_path_buf()))
+}
+
 /// A changed configuration cannot silently reinterpret a deployed checkout.
 pub(crate) fn verify(
     entry: &crate::desired::DesiredEntry,

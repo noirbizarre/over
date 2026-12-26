@@ -1,0 +1,87 @@
+//! Commands find a checkout applied under `--target` without being told the root again.
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+
+use assert_cmd::Command;
+use rstest::rstest;
+
+struct Fixture {
+    temp: tempfile::TempDir,
+    source: PathBuf,
+    target: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let target = temp.path().join("alternate");
+        fs::create_dir_all(source.join("app")).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(temp.path().join("home")).unwrap();
+        fs::write(source.join("app/over.toml"), "mode = 'checkout'\n").unwrap();
+        fs::write(source.join("app/config"), "content\n").unwrap();
+        let repo = git2::Repository::init(&source).unwrap();
+        repo.config().unwrap().set_str("user.name", "Test").unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("user.email", "test@example.invalid")
+            .unwrap();
+        common::commit_all(&repo, "source");
+        let fixture = Self {
+            temp,
+            source,
+            target,
+        };
+        fixture
+            .over(&["apply", "app", "--no-prompt", "--target"])
+            .arg(&fixture.target)
+            .assert()
+            .success();
+        fixture
+    }
+
+    fn over(&self, args: &[&str]) -> Command {
+        let mut command = Command::cargo_bin("over").unwrap();
+        command
+            .current_dir(&self.target)
+            .env("HOME", self.temp.path().join("home"))
+            .env("USERPROFILE", self.temp.path().join("home"))
+            .env_remove("OVER_TARGET")
+            .env("XDG_STATE_HOME", self.temp.path().join("state"))
+            .env("XDG_CACHE_HOME", self.temp.path().join("cache"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.temp.path().join("gitconfig"))
+            .arg("--home")
+            .arg(&self.source)
+            .args(args);
+        command
+    }
+}
+
+#[rstest]
+#[case::status(&["status", "app"])]
+#[case::diff(&["diff", "app"])]
+#[case::sync(&["sync", "app", "--no-prompt"])]
+#[case::doctor(&["doctor"])]
+#[case::log(&["log", "app"])]
+#[case::mv(&["mv", "--overlay", "app", "config", "renamed"])]
+fn a_command_uses_the_root_a_checkout_was_applied_under(#[case] args: &[&str]) {
+    Fixture::new().over(args).assert().success();
+}
+
+#[test]
+fn add_takes_a_file_from_the_root_a_checkout_was_applied_under() {
+    let fixture = Fixture::new();
+    fs::write(fixture.target.join("new"), "new\n").unwrap();
+
+    fixture
+        .over(&["add", "--overlay", "app", "new"])
+        .assert()
+        .success();
+
+    fixture.over(&["status", "app"]).assert().success();
+}

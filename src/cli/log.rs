@@ -52,9 +52,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let (name, revision) = select_input(&repo, args)?;
     let scope_repo = repo.clone();
     let name = name.map(str::to_owned);
-    let (git_repo, managed_path, label) =
-        tokio::task::spawn_blocking(move || resolve_scope(&scope_repo, &root, name.as_deref()))
-            .await??;
+    let explicit = args.target.root.clone();
+    let (git_repo, managed_path, label) = tokio::task::spawn_blocking(move || {
+        resolve_scope(&scope_repo, &root, explicit.as_deref(), name.as_deref())
+    })
+    .await??;
     let entries = log_scoped_entries(&git_repo, &managed_path, args.limit, revision)?;
     let colors = log_colors_enabled();
 
@@ -127,11 +129,13 @@ impl HistoryLabel {
 fn resolve_scope(
     repo: &Repository,
     root: &Path,
+    explicit: Option<&Path>,
     name: Option<&str>,
 ) -> Result<(GitRepository, Vec<HistoryScope>, HistoryLabel)> {
     if let Some(name) = name {
         let overlay = repo.get(name)?;
-        return checkout_scope(repo, root, &overlay)
+        let root = super::common::overlay_root(explicit, &overlay, root)?;
+        return checkout_scope(repo, &root, &overlay)
             .with_context(|| {
                 format!(
                     "overlay {} is not checkout-materialized",
@@ -163,8 +167,9 @@ fn resolve_scope(
     // Selection identifies an overlay; history still honors its containing checkout unit.
     let mut best: Option<(usize, GitRepository, HistoryScope, String)> = None;
     for overlay in inferred.iter() {
+        let root = super::common::overlay_root(explicit, overlay, root)?;
         let ctx = Context::builder()
-            .root(root.to_path_buf())
+            .root(root)
             .repository(repo.clone())
             .overlay(overlay.clone())
             .read_only(true)
@@ -928,7 +933,7 @@ mod tests {
             select_input(&repository, &args).unwrap(),
             (Some("main"), None)
         );
-        let error = resolve_scope(&repository, tmp.path(), Some("main"))
+        let error = resolve_scope(&repository, tmp.path(), None, Some("main"))
             .err()
             .unwrap();
         assert!(format!("{error:#}").contains("failed to load overlay main"));
@@ -1015,7 +1020,7 @@ mod tests {
         } else {
             tmp.path().join("unrelated-target")
         };
-        let (resolved, scopes, label) = resolve_scope(&repo, &root, None).unwrap();
+        let (resolved, scopes, label) = resolve_scope(&repo, &root, None, None).unwrap();
         assert_eq!(resolved.path(), git_repo.path());
         assert_eq!(scopes.len(), 1);
         if infer {
@@ -1025,7 +1030,9 @@ mod tests {
             assert_eq!(label.render(false), tmp.path().display().to_string());
             assert!(scopes[0].managed.as_os_str().is_empty());
         }
-        let explicit_error = resolve_scope(&repo, &root, Some("invalid")).err().unwrap();
+        let explicit_error = resolve_scope(&repo, &root, None, Some("invalid"))
+            .err()
+            .unwrap();
         assert!(format!("{explicit_error:#}").contains(error));
     }
 
@@ -1194,7 +1201,7 @@ mod tests {
         let cli = make_cli(tmp.path().to_path_buf());
         assert_eq!(std::env::current_dir().unwrap(), invocation_dir);
         let repo = Repository::new(tmp.path().to_path_buf());
-        let (resolved, scopes, label) = resolve_scope(&repo, root.path(), None).unwrap();
+        let (resolved, scopes, label) = resolve_scope(&repo, root.path(), None, None).unwrap();
         assert_eq!(resolved.path(), git_repo.path());
         assert_eq!(label.render(false), "dotfiles");
         assert_eq!(scopes.len(), 1);

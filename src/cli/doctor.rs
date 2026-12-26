@@ -47,6 +47,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let opts = doctor::Options {
         root,
+        explicit_root: args.target.root.is_some(),
         no_uses: args.no_uses,
         fix: args.fix,
         rebase_base: args.rebase_base.clone(),

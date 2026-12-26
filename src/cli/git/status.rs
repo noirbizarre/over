@@ -59,6 +59,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             .context("no overlay configured; run `over git mount` first")?
         }
     };
+    let root = crate::cli::common::overlay_root(args.target.root.as_deref(), &overlay, &root)?;
     let policy = std::sync::Arc::new(crate::overlays::ignore::SourcePolicy::new(
         &over_repo.root,
         &overlay,

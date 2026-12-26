@@ -72,21 +72,7 @@ impl TargetRoot {
     }
 }
 
-/// The root to rebuild one overlay under: an explicit `--target`, else the root its checkouts
-/// were applied with, else `fallback`. Without the recorded one, a checkout applied under a
-/// custom target would be looked for under the home directory.
-pub(crate) fn overlay_root(
-    explicit: Option<&Path>,
-    overlay: &Overlay,
-    fallback: &Path,
-) -> Result<PathBuf> {
-    if explicit.is_some() {
-        return Ok(fallback.to_path_buf());
-    }
-    let state = crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?;
-    let recorded = crate::materialize::virtual_checkout::state::recorded_root(&state, overlay)?;
-    Ok(recorded.unwrap_or_else(|| fallback.to_path_buf()))
-}
+pub(crate) use crate::materialize::virtual_checkout::state::overlay_root;
 
 /// Check whether a string contains glob metacharacters.
 pub fn is_glob_pattern(s: &str) -> bool {
