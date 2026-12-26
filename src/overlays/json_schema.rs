@@ -77,8 +77,8 @@ struct OverlayDescriptor {
     /// Ordered declaration-relative policy overrides.
     #[schemars(default, with = "Vec<Rule>", skip_serializing_if = "Option::is_none")]
     rules: Option<Vec<Rule>>,
-    /// Local lifecycle commands. Hooks never inherit; post-clone and post-init
-    /// only execute when declared in the repository-root descriptor.
+    /// Local lifecycle commands. Hooks never inherit; post-clone, post-init and
+    /// post-install only execute when declared in the repository-root descriptor.
     #[schemars(default, with = "Hooks", skip_serializing_if = "Option::is_none")]
     hooks: Option<Hooks>,
 }
