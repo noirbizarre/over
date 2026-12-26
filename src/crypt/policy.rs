@@ -102,15 +102,69 @@ pub(crate) fn bootstrap_equal(path: &Path, staged: &[u8], working: &[u8]) -> boo
 }
 
 fn tracked(repo: &git2::Repository) -> Result<Vec<PathBuf>> {
-    git(repo, &["ls-files", "-z"])?
-        .split(|b| *b == 0)
-        .filter(|b| !b.is_empty())
-        .map(|bytes| {
-            Ok(PathBuf::from(
-                std::str::from_utf8(bytes).context("crypt requires UTF-8 Git paths")?,
-            ))
-        })
-        .collect()
+    utf8_paths(repo, &git(repo, &["ls-files", "-z"])?)
+}
+
+/// Decode a NUL-separated path listing. Encryption only handles UTF-8 names, so any other
+/// name is left out, unless an encryption attribute covers it: skipping that one would skip
+/// the encryption checks.
+fn utf8_paths(repo: &git2::Repository, listing: &[u8]) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let mut other = Vec::new();
+    for bytes in listing.split(|b| *b == 0).filter(|b| !b.is_empty()) {
+        match std::str::from_utf8(bytes) {
+            Ok(path) => paths.push(PathBuf::from(path)),
+            Err(_) => {
+                other.extend_from_slice(bytes);
+                other.push(0);
+            }
+        }
+    }
+    if !other.is_empty() {
+        ensure_unprotected(repo, &other)?;
+    }
+    Ok(paths)
+}
+
+fn ensure_unprotected(repo: &git2::Repository, listing: &[u8]) -> Result<()> {
+    // The working tree, the index and HEAD can disagree while a policy is being changed.
+    let mut sources = vec![None, Some("--cached")];
+    if repo.head().is_ok() {
+        sources.push(Some("--source=HEAD"));
+    }
+    for source in sources {
+        let mut command = git_command(repo)?;
+        command.args(["check-attr", "-z", "--stdin"]);
+        command.args(source);
+        let mut child = command
+            .args(["filter", "diff"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().context("missing Git attribute stdin")?;
+        let output = std::thread::scope(|scope| -> Result<_> {
+            let writer = scope.spawn(move || input.write_all(listing));
+            let output = child.wait_with_output()?;
+            writer
+                .join()
+                .map_err(|_| anyhow::anyhow!("Git attribute input failed"))??;
+            Ok(output)
+        })?;
+        ensure!(
+            output.status.success(),
+            "could not inspect effective Git encryption attributes"
+        );
+        let fields: Vec<_> = output.stdout.split(|b| *b == 0).collect();
+        for triple in fields.as_chunks::<3>().0 {
+            ensure!(
+                !matches!(triple[2], b"over" | b"over-secret"),
+                "crypt cannot protect '{}': its name is not valid UTF-8",
+                String::from_utf8_lossy(triple[0])
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn attribute_map(
@@ -969,7 +1023,15 @@ fn update_with_ingestion(
     // an absent legacy header must not replace the flattened bootstrap paths.
     let mut bootstrap_paths = bootstrap_paths;
     for entry in index.iter() {
-        let path = PathBuf::from(std::str::from_utf8(&entry.path)?);
+        let Ok(name) = std::str::from_utf8(&entry.path) else {
+            // An attributes file decides what is encrypted, so it cannot be passed over.
+            ensure!(
+                !entry.path.ends_with(b".gitattributes"),
+                "crypt cannot read attributes below a directory whose name is not valid UTF-8"
+            );
+            continue;
+        };
+        let path = PathBuf::from(name);
         if is_bootstrap(&path) {
             if path
                 .file_name()
@@ -1361,11 +1423,7 @@ impl Refresh {
                 continue;
             }
             let others = git(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-            let others: Vec<PathBuf> = others
-                .split(|byte| *byte == 0)
-                .filter(|path| !path.is_empty())
-                .map(|path| Ok(PathBuf::from(std::str::from_utf8(path)?)))
-                .collect::<Result<_>>()?;
+            let others = utf8_paths(repo, &others)?;
             for (path, selected) in attribute_map(repo, &others, None)? {
                 if !selected {
                     continue;
@@ -1683,18 +1741,19 @@ pub fn inspect(repo: &git2::Repository) -> Result<Vec<Diagnostic>> {
         )));
     }
     let mut paths: std::collections::BTreeSet<_> = tracked(repo)?.into_iter().collect();
-    if let Some(head) = &head {
-        head.walk(git2::TreeWalkMode::PreOrder, |prefix, entry| {
-            if entry.kind() == Some(git2::ObjectType::Blob) {
-                match entry.name() {
-                    Ok(name) => {
-                        paths.insert(Path::new(prefix).join(name));
-                    }
-                    Err(_) => return git2::TreeWalkResult::Abort,
-                }
+    if head.is_some() {
+        // git2 cannot walk a tree holding a name that is not UTF-8.
+        let mut listing = Vec::new();
+        for record in git(repo, &["ls-tree", "-r", "-z", "HEAD"])?.split(|b| *b == 0) {
+            let mut parts = record.splitn(2, |b| *b == b'\t');
+            if let (Some(header), Some(path)) = (parts.next(), parts.next())
+                && header.split(|b| *b == b' ').nth(1) == Some(b"blob")
+            {
+                listing.extend_from_slice(path);
+                listing.push(0);
             }
-            git2::TreeWalkResult::Ok
-        })?;
+        }
+        paths.extend(utf8_paths(repo, &listing)?);
     }
     let paths: Vec<_> = paths.into_iter().collect();
     let effective = attribute_map(repo, &paths, None)?;

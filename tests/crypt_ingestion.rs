@@ -491,3 +491,37 @@ fn a_late_ingestion_failure_restores_original_input_inodes_and_access_metadata()
     );
     assert!(!root.path().join("ov/a").exists());
 }
+
+#[cfg(target_os = "linux")]
+#[rstest::rstest]
+#[case::unrelated(None, true)]
+#[case::covered_by_a_policy(Some("bad* filter=over"), false)]
+fn a_name_that_is_not_utf8_only_blocks_crypt_when_a_policy_covers_it(
+    #[case] attributes: Option<&str>,
+    #[case] allowed: bool,
+) {
+    use std::os::unix::ffi::OsStrExt;
+
+    let (root, _identities) = repository();
+    let root = root.path();
+    std::fs::write(root.join("secret"), "value").unwrap();
+    assert!(over(root, &["crypt", "add", "secret"]).status.success());
+    std::fs::write(root.join(std::ffi::OsStr::from_bytes(b"bad\xff")), "x").unwrap();
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "-qm", "names"]);
+    if let Some(attributes) = attributes {
+        let file = root.join(".gitattributes");
+        let current = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(file, format!("{current}{attributes}\n")).unwrap();
+    }
+
+    for command in [&["crypt", "list"][..], &["crypt", "add", "secret"]] {
+        let output = over(root, command);
+        assert_eq!(
+            output.status.success(),
+            allowed,
+            "{command:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
