@@ -1,8 +1,5 @@
-use std::path::PathBuf;
-
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use clap::Args;
-use dirs::home_dir;
 
 use crate::cli::CLI;
 use crate::doctor::{self, Finding, OverlayHealth, Report};
@@ -12,15 +9,8 @@ use crate::ui::{emojis, style};
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
@@ -53,11 +43,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
 
     let opts = doctor::Options {
         root,
@@ -258,6 +244,7 @@ mod tests {
     use assert_fs::prelude::*;
     use clap::Parser;
     use std::fs;
+    use std::path::PathBuf;
 
     #[test]
     fn overlay_health_uses_semantic_colors_and_only_nonzero_severities() {
@@ -323,7 +310,7 @@ mod tests {
 
     fn params(root: PathBuf, fix: bool) -> Params {
         Params {
-            root: Some(root),
+            target: crate::cli::common::TargetRoot { root: Some(root) },
             no_uses: false,
             fix,
             rebase_base: None,

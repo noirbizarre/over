@@ -1,8 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use clap::Args;
-use dirs::home_dir;
 
 use crate::actions::git::diff::View;
 use crate::cli::CLI;
@@ -20,15 +19,8 @@ pub struct Params {
     )]
     name: Vec<String>,
 
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
@@ -65,11 +57,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
 
     let (names, paths) = crate::reporting::operands(&repo, &args.name)?;
     anyhow::ensure!(
@@ -131,7 +119,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 continue;
             }
         };
-        let root = match super::common::overlay_root(args.root.as_deref(), &overlay, &root) {
+        let root = match super::common::overlay_root(args.target.root.as_deref(), &overlay, &root) {
             Ok(root) => root,
             Err(error) => {
                 ui::warn(format!("Overlay {}: {error:#}", overlay.name));

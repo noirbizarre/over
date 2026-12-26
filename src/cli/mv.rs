@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use clap::Args;
-use dirs::home_dir;
 
 use crate::cli::CLI;
 use crate::exec::Context;
@@ -30,15 +29,8 @@ pub struct Params {
     )]
     overlay: Option<String>,
 
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(short = 'n', long, help = "Show the moves without applying them")]
     dry_run: bool,
@@ -65,12 +57,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .debug(cli.debug)
         .verbose(cli.verbose)
         .force(args.force)
-        .root(
-            args.root
-                .clone()
-                .or_else(home_dir)
-                .ok_or_else(|| anyhow!("could not determine home directory"))?,
-        )
+        .root(args.target.resolve()?)
         .repository(repository)
         .build();
 

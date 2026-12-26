@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 use clap::Args;
-use dirs::home_dir;
 
 use crate::cli::CLI;
 use crate::desired::{DesiredEntry, Provenance};
@@ -29,15 +28,8 @@ pub struct Params {
     )]
     name: Vec<String>,
 
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
@@ -99,11 +91,7 @@ fn execute_blocking(
     let _pause = args.short.then(ui::progress::pause).transpose()?;
     // Schema diagnostics belong to lint/doctor; status still propagates load errors.
     let repo = Repository::new(home).collecting_warnings().scoped_loading();
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
 
     let (names, paths) = crate::reporting::operands(&repo, &args.name)?;
     anyhow::ensure!(
@@ -184,7 +172,8 @@ fn execute_blocking(
             .map_err(|error| anyhow!("{error}"))
             .and_then(|overlay| {
                 let path_only = !paths.is_empty() && !names.contains(&overlay.name);
-                let root = super::common::overlay_root(args.root.as_deref(), overlay, &root)?;
+                let root =
+                    super::common::overlay_root(args.target.root.as_deref(), overlay, &root)?;
                 OverlayReport::inspect_mode_scoped(
                     &repo,
                     &root,
@@ -985,7 +974,7 @@ mod tests {
     fn params(name: Option<&str>, root: PathBuf) -> Params {
         Params {
             name: name.into_iter().map(String::from).collect(),
-            root: Some(root),
+            target: crate::cli::common::TargetRoot { root: Some(root) },
             no_uses: false,
             all: false,
             short: false,

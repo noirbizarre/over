@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use clap::Args;
-use dirs::home_dir;
 
 use crate::actions::git::source_sync::SourceRepository;
 use crate::cli::CLI;
@@ -21,15 +20,8 @@ pub struct Params {
     )]
     names: Vec<String>,
 
-    #[arg(
-        short = 'r',
-        long = "target",
-        value_name = "TARGET",
-        env = "OVER_TARGET",
-        value_parser = crate::cli::common::path_argument,
-        help = "Set the target directory (defaults to ~)"
-    )]
-    root: Option<PathBuf>,
+    #[command(flatten)]
+    target: crate::cli::common::TargetRoot,
 
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
@@ -152,11 +144,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let source = SourceRepository::discover(home.clone()).await?;
     let repo = Repository::new(home);
     let remote = args.source_options(repo.sync_config()?);
-    let root = args
-        .root
-        .clone()
-        .or_else(home_dir)
-        .ok_or_else(|| anyhow!("could not determine home directory"))?;
+    let root = args.target.resolve()?;
     // Reject absent/ambiguous intent before an optional pull mutates the source repository.
     let opts = args.options();
     let (selection, picked) =
@@ -566,7 +554,7 @@ mod tests {
     fn params(name: Option<&str>, root: PathBuf) -> Params {
         Params {
             names: name.map(String::from).into_iter().collect(),
-            root: Some(root),
+            target: crate::cli::common::TargetRoot { root: Some(root) },
             no_uses: false,
             all: false,
             pull: false,
