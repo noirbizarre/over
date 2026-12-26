@@ -4585,3 +4585,42 @@ fn doctor_reports_a_conflict_below_an_overlay_that_is_not_applied_yet(
     assert_eq!(output.contains("x:"), conflict, "{output}");
     Ok(())
 }
+
+/// `status` calls a link through another spelling of the repository a conflict, so the Git
+/// view must not call it managed.
+#[cfg(unix)]
+#[rstest]
+#[case::exact_source("repo", true)]
+#[case::through_an_alias("alias", false)]
+fn git_status_counts_only_links_that_name_the_overlay_source(
+    #[case] via: &str,
+    #[case] managed: bool,
+) -> TestResult {
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    let project = temp.path().join("home/project");
+    fs::create_dir_all(repository.join("ov"))?;
+    fs::create_dir_all(&project)?;
+    fs::write(repository.join("ov/over.toml"), "target = '~/project'")?;
+    fs::write(repository.join("ov/file"), "content")?;
+    std::os::unix::fs::symlink(&repository, temp.path().join("alias"))?;
+    std::os::unix::fs::symlink(temp.path().join(via).join("ov/file"), project.join("file"))?;
+    git2::Repository::init(&project)?
+        .config()?
+        .set_str("over.overlay", "ov")?;
+
+    let assert = Command::cargo_bin("over")?
+        .current_dir(&project)
+        .arg("--home")
+        .arg(&repository)
+        .args(["git", "status", "--target"])
+        .arg(temp.path().join("home"))
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .assert()
+        .success();
+    let printed = assert.get_output();
+    let output = String::from_utf8([&printed.stdout[..], &printed.stderr[..]].concat())?;
+    assert_eq!(output.contains("Managed files"), managed, "{output}");
+    assert_eq!(output.contains("not applied"), !managed, "{output}");
+    Ok(())
+}
