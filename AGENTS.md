@@ -18,7 +18,7 @@ src/
 ├── actions/        filesystem, symlink and git side effects
 ├── applied.rs      cached list of applied overlays and the probe for unlisted ones (ADR-034)
 ├── cli/            argument types for the CLI (cli/git/ is the `over git` group, cli/shell/ the shell integration)
-├── commit/         `over commit` recording virtual-checkout changes back to the source repository
+├── commit/         `over commit` recording virtual-checkout changes on the host branch
 ├── crypt/          repository-scoped encryption shared by git filters and native secrets
 ├── desired/        the DesiredTree/DesiredEntry desired-state model
 ├── diff/           Git-aware command comparisons; legacy reconciliation reports and partial-block rendering
@@ -36,7 +36,7 @@ src/
 ├── restore/        `over restore` of explicit owned checkout paths
 ├── secrets/        repository-scoped secrets and the shared Age passphrase lifecycle
 ├── selection/      read-only overlay selection from configured ownership and invocation paths
-├── stage/          staging virtual-checkout content in the source index (moves.rs is `over mv`)
+├── stage/          staging virtual-checkout content (moves.rs is `over mv`)
 ├── status/         `over status` desired-state classification
 ├── sync/           `over sync` bidirectional checkout synchronization
 ├── target_fs/      invocation-scoped privileged effects on targets

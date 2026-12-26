@@ -1,7 +1,7 @@
 //! Local virtual-checkout reconciliation.
 //!
 //! Overlay-declared Git repositories have independent, user-managed lifecycles
-//! (#231). Provisioning remains in [`crate::materialize::CheckoutMaterializer`];
+//! (#231), apart from drifted remote URLs, which [`remotes`] reconciles. Provisioning remains in [`crate::materialize::CheckoutMaterializer`];
 //! source-repository remote synchronization is orchestrated separately by the CLI.
 
 mod merge;
@@ -1494,7 +1494,7 @@ mod tests {
         }
         let error = result.unwrap_err();
         assert!(
-            error.to_string().contains("HEAD or index changed"),
+            error.to_string().contains("source repository changed"),
             "{error:#}"
         );
         assert_eq!(repo.head().unwrap().target(), head);

@@ -1,4 +1,5 @@
-//! Stage virtual-checkout content in the source index without moving targets.
+//! Stage virtual-checkout content without moving targets or touching the source index
+//! (ADR-040). Only `over add --crypt` stages in the source index itself.
 
 pub(crate) mod moves;
 pub(crate) mod nested;

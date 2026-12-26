@@ -1,5 +1,5 @@
-//! `over commit`: record staged virtual-checkout snapshots in the overlay's
-//! own source repository, preserving unstaged target and unrelated index changes.
+//! `over commit`: record staged virtual-checkout snapshots on the host
+//! branch of the overlay's own source repository, preserving unstaged target and unrelated index changes.
 //! The standalone CLI can additionally supply checked current-content snapshots
 //! for explicit operands and reverse patches for rendered literals; sync's reusable
 //! staged-only entry points do not select those edits.
@@ -303,7 +303,7 @@ pub(crate) async fn commit_entries_prepared(
         if let Some(expected) = &expected {
             anyhow::ensure!(
                 &snapshot(&entries)? == expected,
-                "source HEAD or index changed while preparing the commit; retry the command"
+                "source repository changed while preparing the commit; retry the command"
             );
         }
         if let Some(reverse) = &reverse {
@@ -314,7 +314,7 @@ pub(crate) async fn commit_entries_prepared(
     .await??;
     for (target, record) in persist {
         state::persist(&target, record).await.with_context(|| {
-            format!("{outcome}; commit/source update succeeded but checkpoint persistence failed at '{}'; inspect HEAD and checkout status before retrying", target.display())
+            format!("{outcome}; commit succeeded but checkpoint persistence failed at '{}'; inspect the host branch and checkout status before retrying", target.display())
         })?;
     }
     Ok(outcome)
@@ -573,7 +573,7 @@ fn commit_blocking(
             if let Some(expected) = expected {
                 anyhow::ensure!(
                     &snapshot(entries)? == expected,
-                    "source HEAD or index changed while preparing the commit; retry the command"
+                    "source repository changed while preparing the commit; retry the command"
                 );
             }
             reverse.verify()?;
@@ -583,7 +583,7 @@ fn commit_blocking(
             if let Some(expected) = expected {
                 anyhow::ensure!(
                     &snapshot(entries)? == expected,
-                    "source HEAD or index changed while journaling the commit; retry the command"
+                    "source repository changed while journaling the commit; retry the command"
                 );
             }
             Ok(())
@@ -671,7 +671,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            error.to_string().contains("HEAD or index changed"),
+            error.to_string().contains("source repository changed"),
             "{error:#}"
         );
         assert_eq!(repo.head().unwrap().target(), head);
@@ -877,7 +877,7 @@ mod tests {
         // Restore before asserting so failure cannot strand read-only fixtures.
         fs::set_permissions(&state_dir, permissions).unwrap();
         let error = result.unwrap_err().to_string();
-        assert!(error.contains("commit/source update succeeded"), "{error}");
+        assert!(error.contains("commit succeeded"), "{error}");
         let tip = crate::materialize::virtual_checkout::host::tip(&repo)
             .unwrap()
             .id();

@@ -75,7 +75,6 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         units.push(unit(cli, args, &ctx, selection).await?);
     }
     let prepared = prepare(args, units, whole_overlay).await?;
-    // Committing replaces these source edits, so nothing is written before the user agrees.
     let outcome = finish(args, prepared).await?;
 
     if outcome.needs_attention() {
@@ -300,7 +299,7 @@ async fn prepare(args: &Params, units: Vec<Unit>, whole_overlay: bool) -> Result
                 .collect::<Vec<_>>();
             anyhow::ensure!(
                 commit::snapshot(&entries)? == snapshot,
-                "source HEAD or index changed while preparing the commit; retry the command"
+                "source repository changed while preparing the commit; retry the command"
             );
             Ok((units, pending_paths, conflicts, snapshot, reverse))
         })

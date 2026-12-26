@@ -452,7 +452,7 @@ pub(crate) fn recover(entries: &[DesiredEntry]) -> Result<()> {
             .to_string();
         ensure!(
             head == pending.parent || head == pending.source_commit,
-            "source HEAD changed during interrupted reverse commit; inspect HEAD before retrying"
+            "host branch changed during interrupted reverse commit; inspect it before retrying"
         );
         let reference = repo.refname_to_id(&generated.reference)?.to_string();
         ensure!(
@@ -494,7 +494,7 @@ pub(crate) fn recover(entries: &[DesiredEntry]) -> Result<()> {
                     )?
                     .to_string()
                         == pending.index_before,
-                "reverse commit interrupted before HEAD publication; inspect the source index before recovery"
+                "reverse commit interrupted before publication; inspect the source index before recovery"
             );
             for (path, expected) in &pending.sources_before {
                 validate_relative_ancestors(
@@ -506,7 +506,7 @@ pub(crate) fn recover(entries: &[DesiredEntry]) -> Result<()> {
                         && git2::Oid::hash_object(git2::ObjectType::Blob, &fs::read(path)?)?
                             .to_string()
                             == *expected,
-                    "reverse commit interrupted before HEAD publication; inspect source template '{}' before recovery",
+                    "reverse commit interrupted before publication; inspect source template '{}' before recovery",
                     path.display()
                 );
             }

@@ -80,7 +80,7 @@ pub struct Params {
     #[arg(
         long,
         conflicts_with = "pull_only",
-        help = "Only record virtual-checkout changes in the local source"
+        help = "Only record checkout changes and fast-forward the source to them"
     )]
     push_only: bool,
 

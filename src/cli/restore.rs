@@ -10,7 +10,7 @@ use crate::restore::{self, RestoreOptions};
 
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Discard selected changes permanently. By default, restore the worktree from the index.\nWith --staged, default to HEAD. With --source REV, default to worktree only;\nhistorical recovery remains unstaged unless --staged is requested.\nPaths are literal files, including deleted tracked files; directories and globs are not expanded.\nNaming only an overlay restores every owned tracked file of that overlay; prefix a path with ./ if it shares an overlay's name."
+    after_help = "Discard selected changes permanently. By default, restore the worktree from the index.\nWith --staged, unstage the selected files; the default source is then the last commit:\nHEAD, or the host branch while it has commits that are not synced. With --source REV, default to worktree only;\nhistorical recovery remains unstaged unless --staged is requested.\nPaths are literal files, including deleted tracked files; directories and globs are not expanded.\nNaming only an overlay restores every owned tracked file of that overlay; prefix a path with ./ if it shares an overlay's name."
 )]
 pub struct Params {
     #[arg(
@@ -41,7 +41,7 @@ pub struct Params {
     source: Option<String>,
     #[arg(
         long,
-        help = "Restore the source repository index (default source: HEAD)"
+        help = "Restore what is staged (default source: the last commit)"
     )]
     staged: bool,
     #[arg(long, help = "Restore materialized working-tree files")]
@@ -164,7 +164,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             "Restore {subject} under {} from {} to {} (selected changes may be lost and files deleted)?",
             crate::ui::style::path(overlay.resolve_target(&inspect_ctx)?.display()).for_stderr(),
             args.source.as_deref().unwrap_or(if args.staged {
-                "HEAD"
+                "the last commit"
             } else {
                 "index (recorded snapshot for generated files)"
             }),

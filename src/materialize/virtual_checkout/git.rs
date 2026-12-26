@@ -264,7 +264,8 @@ impl std::error::Error for MissingBaseCommit {
 
 /// The tree to materialize/compare against: the commit at `base_oid` if
 /// one is already recorded (an existing virtual checkout), else the
-/// source repository's current `HEAD` (first-time materialization).
+/// host branch tip, which is `HEAD` when no commit is waiting for `over sync`
+/// (first-time materialization).
 pub(crate) fn base_tree<'repo>(
     repo: &'repo Repository,
     base_oid: Option<&str>,
@@ -851,7 +852,7 @@ pub(crate) fn diff_canonical_target(
 }
 
 /// The content a target is expected to hold before any local edit: the checkout's
-/// base commit, plus only the changes the user staged in the source index.
+/// base commit, plus only the changes the user staged.
 ///
 /// Source commits made after the base are in the index but not yet in the target,
 /// so comparing the target with the raw index would report each new source file as
@@ -960,7 +961,7 @@ pub(crate) fn entry_changes(
 
 /// Number of commits reachable from `to` but not from `from` — used to
 /// report how far behind a virtual checkout's recorded `base_oid` is from
-/// the source repository's current `HEAD` (mirrors `status::git::ahead_behind`'s
+/// the host branch tip (mirrors `status::git::ahead_behind`'s
 /// own `repo.graph_ahead_behind`, but that API compares two branch tips;
 /// here `from` is an arbitrary historical commit, not a ref, so a
 /// `Revwalk` is used instead).
