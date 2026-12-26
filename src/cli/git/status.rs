@@ -126,7 +126,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
     let ctx = ctx.resolve_data()?;
     let routing = overlay.resolve_mappings(&ctx)?;
-    let desired = crate::desired::DesiredTree::build_own(&ctx, &overlay)?;
+    let desired = {
+        let (ctx, overlay) = (ctx.clone(), overlay.clone());
+        tokio::task::spawn_blocking(move || crate::desired::DesiredTree::build_own(&ctx, &overlay))
+            .await??
+    };
     let checkout_entries: Vec<_> = desired
         .entries()
         .iter()

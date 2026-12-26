@@ -38,10 +38,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .repository(repo)
         .root(root)
         .build();
-    let result = match &args.overlay {
-        Some(name) => lint_overlay_with_context(&ctx, name, !args.no_uses)?,
-        None => lint_repository_with_context(&ctx),
-    };
+    let (overlay, include_uses) = (args.overlay.clone(), !args.no_uses);
+    let result = tokio::task::spawn_blocking(move || {
+        Ok::<_, anyhow::Error>(match &overlay {
+            Some(name) => lint_overlay_with_context(&ctx, name, include_uses)?,
+            None => lint_repository_with_context(&ctx),
+        })
+    })
+    .await??;
 
     if args.json {
         ui::json::print_json(&JsonReport {

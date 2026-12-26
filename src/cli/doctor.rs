@@ -56,7 +56,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             && std::io::IsTerminal::is_terminal(&std::io::stderr()),
         refresh: args.refresh,
     };
-    let report = doctor::check(&repo, &opts).await?;
+    // Doctor inspects the filesystem and Git synchronously between its awaits.
+    let report = {
+        let (repo, runtime) = (repo.clone(), tokio::runtime::Handle::current());
+        tokio::task::spawn_blocking(move || runtime.block_on(doctor::check(&repo, &opts))).await??
+    };
 
     ui::literal(format!("{}", style::heading("Context")))?;
     for line in render_context(&report.context).lines() {

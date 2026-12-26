@@ -225,9 +225,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     // Targets are built from the host branch, so it has to include `HEAD` first.
     if opts.pull && !args.dry_run {
-        crate::materialize::virtual_checkout::host::rebase_all(
-            overlays.iter().map(|overlay| overlay.root.as_path()),
-        )?;
+        let roots: Vec<PathBuf> = overlays
+            .iter()
+            .map(|overlay| overlay.root.clone())
+            .collect();
+        tokio::task::spawn_blocking(move || {
+            crate::materialize::virtual_checkout::host::rebase_all(
+                roots.iter().map(PathBuf::as_path),
+            )
+        })
+        .await??;
     }
 
     // A renamed overlay is followed before its tree is built: building reads the
@@ -256,13 +263,19 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
     // Remote URLs are settled first: the questions come before any file is refreshed, and a
     // repository shared by several overlays is asked about once.
-    let mut remote_outcomes = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for tree in &desired {
-        remote_outcomes.push(sync::remotes::sync_remote_urls(
-            &repo, tree, &opts, &mut seen,
-        )?);
-    }
+    let (desired, remote_outcomes) = {
+        let (repo, opts) = (repo.clone(), opts.clone());
+        // It can prompt and writes files, so the trees are moved there and handed back.
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let mut seen = std::collections::BTreeSet::new();
+            let outcomes = desired
+                .iter()
+                .map(|tree| sync::remotes::sync_remote_urls(&repo, tree, &opts, &mut seen))
+                .collect::<Result<Vec<_>>>()?;
+            Ok((desired, outcomes))
+        })
+        .await??
+    };
     // Preflight every root before publication while retaining its resolved template context.
     let mut outcomes = sync::sync_local_many(&desired, &opts).await?;
     for (outcomes, remote_outcomes) in outcomes.iter_mut().zip(remote_outcomes) {
@@ -277,9 +290,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         if args.dry_run {
             ui::info("Would fast-forward the source repository to the host branch.");
         } else {
-            crate::materialize::virtual_checkout::host::integrate_all(
-                overlays.iter().map(|overlay| overlay.root.as_path()),
-            )?;
+            let roots: Vec<PathBuf> = overlays
+                .iter()
+                .map(|overlay| overlay.root.clone())
+                .collect();
+            tokio::task::spawn_blocking(move || {
+                crate::materialize::virtual_checkout::host::integrate_all(
+                    roots.iter().map(PathBuf::as_path),
+                )
+            })
+            .await??;
         }
     }
     if needs_attention {
