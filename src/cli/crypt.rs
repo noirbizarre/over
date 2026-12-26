@@ -116,7 +116,7 @@ pub enum UserCommands {
     /// Manage a repository user's named access keys
     #[command(subcommand)]
     Key(UserKeyCommands),
-    /// List repository users and their access keys
+    /// List repository users (use --json to include their access keys)
     List {
         /// Print public user and key metadata as JSON
         #[arg(long)]
