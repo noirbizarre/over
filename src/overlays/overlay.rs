@@ -881,10 +881,6 @@ impl Overlay {
         Ok(())
     }
 
-    pub async fn add_file(&self, ctx: &Ctx, file: &PathBuf) -> Result<()> {
-        self.add_files(ctx, std::slice::from_ref(file)).await
-    }
-
     pub async fn add_files(&self, ctx: &Ctx, files: &[PathBuf]) -> Result<()> {
         let ingestion = crate::stage::add(ctx, self, files).await?;
         for file in ingestion.copied {
@@ -1090,7 +1086,9 @@ mod tests {
 
         let overlay = repo.get("ov_add").unwrap();
         let c = ctx(td.path().to_path_buf(), repo.clone(), Some(overlay.clone()));
-        let result = overlay.add_file(&c, &original_file).await;
+        let result = overlay
+            .add_files(&c, std::slice::from_ref(&original_file))
+            .await;
         assert!(result.is_ok(), "add_file should succeed");
 
         let moved_path = overlay.root.join("my.txt");
@@ -1125,7 +1123,9 @@ mod tests {
         let outside_file = outside.path().join("ext.txt");
         fs::write(&outside_file, "external").unwrap();
 
-        let result = overlay.add_file(&c, &outside_file).await;
+        let result = overlay
+            .add_files(&c, std::slice::from_ref(&outside_file))
+            .await;
         assert!(
             result.is_err(),
             "adding file outside target root should error"

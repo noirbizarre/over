@@ -65,11 +65,9 @@ never compared or enforced this way — see the regression test
   `chmod` is needed. `status` reports it as `Modified`; `diff` reuses the
   existing line-diff renderer for a trivial `644 -> 600` text diff, exactly
   like the symlink-target-path case already does — no new `Change` variant.
-- Materialization is a plain `fs::set_permissions` (`actions::fs::
-  SetPermissions`, `#[cfg(unix)]`-gated; a no-op on non-unix, where
-  permission bits aren't a meaningful concept to enforce), applied either
-  by `materialize::partial::reconcile_partials` after it writes new or updated
-  blocks, or alone when only the mode drifted.
+- `materialize::partial::reconcile_partials` sets the mode after it writes new
+  or updated blocks, or alone when only the mode drifted. The mode is not
+  applied on non-unix platforms, where permission bits have no equivalent.
 
 ## Consequences
 
