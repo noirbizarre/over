@@ -139,7 +139,7 @@ legacy records that name no source repository, do not make an overlay expected.
 
 Doctor exits nonzero for errors: broken deployments, content/ownership conflicts,
 failed inspection, malformed exclusion markers, lint errors or global errors.
-Missing/permission-modified/locked entries, ahead/behind/diverged checkouts, missing or
+Missing/permission-modified/locked entries, checkouts behind their source, missing or
 incorrect Git settings, missing effective exclusions, tracked conflicts and stale
 bookkeeping are warnings. Warning-only reports exit successfully, as lint does.
 Status reports the same runtime findings, but successfully inspected attention
