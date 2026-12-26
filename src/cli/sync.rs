@@ -591,7 +591,7 @@ mod tests {
 
     #[tokio::test]
     async fn several_explicit_overlays_are_each_selected_in_the_order_given() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -617,7 +617,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_repeated_overlay_name_is_selected_once() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -641,7 +641,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_name_among_several_fails_the_whole_command() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -795,7 +795,7 @@ mod tests {
 
     #[test]
     fn summarize_colors_successes_green_and_failures_red() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         // Isolate console's global color switch from concurrently rendered tests.
@@ -826,7 +826,7 @@ mod tests {
 
     #[test]
     fn a_blocked_line_shows_no_backticks_and_styles_commands() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         // Isolate console's global color switch from concurrently rendered tests.

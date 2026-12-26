@@ -1002,7 +1002,7 @@ mod tests {
     /// create the block as a side effect; a reported finding is a successful check.
     #[tokio::test]
     async fn status_reports_a_missing_exclude_block_successfully_without_writing() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();

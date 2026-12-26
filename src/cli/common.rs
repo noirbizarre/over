@@ -205,37 +205,11 @@ pub fn select_overlay(ctx: &exec::Context, name: Option<&str>) -> Result<Overlay
     super::selection::select(ctx, name, &[])
 }
 
-/// Re-run a cwd-sensitive test alone, including when libtest runs tests in parallel.
-#[cfg(test)]
-pub(crate) fn run_in_isolated_process() -> bool {
-    const CHILD: &str = "OVER_CLI_ISOLATED_TEST";
-    let thread = std::thread::current();
-    let name = thread.name().expect("test thread has a name");
-    if std::env::var(CHILD).as_deref() == Ok(name) {
-        return false;
-    }
-    let temp = assert_fs::TempDir::new().unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture", "--test-threads=1"])
-        .env(CHILD, name)
-        // Set process-global inputs before any child runtime threads start.
-        .env("XDG_STATE_HOME", temp.path().join("state"))
-        .current_dir(temp.path())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name}:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::overlays::Repository;
+    use crate::test_support::run_in_isolated_process;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use rstest::rstest;

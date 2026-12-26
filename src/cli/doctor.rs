@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn overlay_health_uses_semantic_colors_and_only_nonzero_severities() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         // Isolate console's global color switch from concurrently rendered tests.

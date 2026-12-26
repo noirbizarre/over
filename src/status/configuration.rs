@@ -592,7 +592,7 @@ mod tests {
 
     #[test]
     fn git_findings_use_common_overlay_repository_path_key_and_severity_colors() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         console::set_colors_enabled(true);

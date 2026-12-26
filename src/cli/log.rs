@@ -1008,7 +1008,7 @@ mod tests {
         #[case] error: &str,
         #[values(false, true)] infer: bool,
     ) {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -1050,7 +1050,7 @@ mod tests {
 
     #[tokio::test]
     async fn log_named_non_checkout_overlay_errors() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -1067,7 +1067,7 @@ mod tests {
 
     #[tokio::test]
     async fn log_named_checkout_overlay_lists_commits() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -1090,7 +1090,7 @@ mod tests {
 
     #[tokio::test]
     async fn log_no_name_falls_back_to_whole_repository() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -1153,7 +1153,7 @@ mod tests {
 
     #[tokio::test]
     async fn log_limit_flag_is_honored_end_to_end() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
@@ -1174,7 +1174,7 @@ mod tests {
 
     #[tokio::test]
     async fn log_no_name_guesses_the_overlay_from_the_current_directory() {
-        if crate::cli::common::run_in_isolated_process() {
+        if crate::test_support::run_in_isolated_process() {
             return;
         }
         let tmp = TempDir::new().unwrap();
