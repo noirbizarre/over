@@ -78,9 +78,15 @@ Warnings do not prevent application. Invalid values for recognized settings,
 missing required fields, and malformed descriptors remain errors. Arbitrary
 consumer keys inside `data`, `host`, and supported Git configuration namespaces are allowed.
 
-Structured `permissions` and `rules[].permissions` objects are an exception to
-unknown-key warnings: they accept only `mode`, `owner`, and `group`. An unknown
-field in either permissions object prevents descriptor loading.
+Some objects are exceptions to unknown-key warnings: an unknown field in them
+prevents descriptor loading. These are:
+
+- structured `permissions` and `rules[].permissions` objects, which accept only
+  `mode`, `owner`, and `group`;
+- the `git_config` object;
+- Flatpak package and remote entries in builtin hooks.
+
+A root-only setting declared below the root is ignored with a warning.
 
 ## Targets and templates
 

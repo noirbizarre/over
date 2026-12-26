@@ -7,7 +7,7 @@ The repository defaults to `~/.dotfiles`; select another with `--home` or
 
 | Scope | Available in |
 | --- | --- |
-| Root | The repository-root descriptor only |
+| Root | The repository-root descriptor only; ignored with a warning elsewhere |
 | Overlay | Intermediate and overlay-local descriptors only |
 | Both | Root, intermediate, and overlay-local descriptors |
 
