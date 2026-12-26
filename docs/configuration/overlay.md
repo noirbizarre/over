@@ -811,7 +811,7 @@ diagnostics on stderr. Terminal output is pretty-printed; piped or redirected
 output is compact and uncolored:
 
 ```sh
-over data                # Configured default context
+over data                # Active context, then the configured host
 over data apps/editor    # Editor-local data, its dependencies, and host overrides
 over data | jq -r '.data.hostname'
 ```
