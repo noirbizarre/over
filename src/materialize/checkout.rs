@@ -114,10 +114,6 @@ impl CheckoutMaterializer {
 
 #[async_trait(?Send)]
 impl Materializer for CheckoutMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        matches!(intent, MaterializationIntent::Checkout)
-    }
-
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         if let Some(operation) = Self::classify_layout(entry)? {
             return Ok(operation);
@@ -227,17 +223,6 @@ mod tests {
     fn init_committed_repo(path: &std::path::Path) {
         std::fs::write(path.join("README.md"), "# Test").unwrap();
         crate::test_support::init_committed_repo(path);
-    }
-
-    #[test]
-    fn handles_only_checkout_intent() {
-        let m = CheckoutMaterializer;
-        assert!(m.handles(&MaterializationIntent::Checkout));
-        assert!(!m.handles(&MaterializationIntent::Directory));
-        assert!(!m.handles(&MaterializationIntent::SymlinkFile {
-            source: PathBuf::from("/src"),
-            link_type: crate::actions::symlink::LinkType::Soft,
-        }));
     }
 
     #[test]

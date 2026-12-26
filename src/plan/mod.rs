@@ -34,7 +34,7 @@
 //!
 //! Neither `Plan::build` nor `Plan::execute` know about concrete
 //! `actions::fs`/`actions::symlink` types, or about Git: both ask a
-//! [`crate::materialize::MaterializerRegistry`] for the backend that owns
+//! [`crate::materialize::materializer`] for the backend that owns
 //! each entry's `MaterializationIntent` (#108).
 //!
 //! ## What's deliberately *not* here

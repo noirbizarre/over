@@ -226,10 +226,6 @@ pub(crate) struct EphemeralMaterializer;
 
 #[async_trait(?Send)]
 impl Materializer for EphemeralMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        matches!(intent, MaterializationIntent::EphemeralFile(_))
-    }
-
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         let MaterializationIntent::EphemeralFile(file) = &entry.intent else {
             unreachable!("this materializer is only selected for EphemeralFile entries")

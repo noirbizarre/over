@@ -1,6 +1,10 @@
 # ADR-012: Materializer backend registry, amending ADR-011
 
-**Status:** accepted
+**Status:** accepted, amended: `MaterializerRegistry` and
+`Materializer::handles` were replaced by the `materialize::materializer`
+function. Every intent has exactly one backend, so an exhaustive `match` lets the
+compiler check that a new intent has one. The text below describes the original
+decision.
 
 ## Context
 

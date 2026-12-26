@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result};
 
 use crate::desired::{DesiredEntry, DesiredTree, MaterializationIntent};
 use crate::exec::Ctx;
-use crate::materialize::{Materializer, MaterializerRegistry};
+use crate::materialize::{Materializer, materializer};
 use crate::ui::style;
 
 use super::step::{Operation, PlanStep};
@@ -150,15 +150,8 @@ fn is_actionable(operation: &Operation) -> bool {
     }
 }
 
-fn classify(
-    desired: &DesiredTree,
-    entry: &DesiredEntry,
-    registry: &MaterializerRegistry,
-) -> Result<Operation> {
-    let operation = match registry.find(&entry.intent) {
-        Some(materializer) => materializer.classify(entry)?,
-        None => Operation::Deferred,
-    };
+fn classify(desired: &DesiredTree, entry: &DesiredEntry) -> Result<Operation> {
+    let operation = materializer(&entry.intent).classify(entry)?;
     classify_layout(desired, entry, operation)
 }
 
@@ -286,7 +279,6 @@ impl Plan {
     pub(crate) fn classify_for_reporting(
         desired: &DesiredTree,
         entry: &DesiredEntry,
-        registry: &MaterializerRegistry,
     ) -> Result<Operation> {
         if desired.blocking_scaffold(&entry.target)?.is_some() {
             return Ok(Operation::Deferred);
@@ -303,11 +295,10 @@ impl Plan {
                 .unwrap_or(Operation::Noop);
             return classify_layout(desired, entry, operation);
         }
-        classify(desired, entry, registry)
+        classify(desired, entry)
     }
 
     fn build_executable(desired: &DesiredTree) -> Result<Self> {
-        let registry = MaterializerRegistry::default();
         let mut steps = Vec::with_capacity(desired.len());
         let mut blocked_by = Vec::with_capacity(desired.len());
         for entry in desired.entries() {
@@ -321,7 +312,7 @@ impl Plan {
                 });
                 continue;
             }
-            let operation = classify(desired, entry, &registry)?;
+            let operation = classify(desired, entry)?;
             steps.push(PlanStep {
                 entry: entry.clone(),
                 operation,
@@ -440,7 +431,6 @@ impl Plan {
             return Ok(());
         }
 
-        let registry = MaterializerRegistry::default();
         let mut guards = self.guards.clone();
         for guard in guards.iter().flatten() {
             guard.verify()?;
@@ -476,14 +466,14 @@ impl Plan {
                 // full classifier so checkout ownership/migration boundaries still apply.
                 refreshed = PlanStep {
                     entry: step.entry.clone(),
-                    operation: classify(&self.desired, &step.entry, &registry)?,
+                    operation: classify(&self.desired, &step.entry)?,
                 };
                 validate_boundary(&refreshed)?;
                 &refreshed
             } else if matches!(step.operation, Operation::NeedsUnlock) && !ctx.dry_run {
                 refreshed = PlanStep {
                     entry: step.entry.clone(),
-                    operation: classify(&self.desired, &step.entry, &registry)?,
+                    operation: classify(&self.desired, &step.entry)?,
                 };
                 &refreshed
             } else {
@@ -531,11 +521,11 @@ impl Plan {
                     for (guard, _) in &repairs {
                         guard.verify()?;
                     }
-                    let materializer = registry
-                        .find(&step.entry.intent)
-                        .context("missing metadata materializer")?;
                     anyhow::ensure!(
-                        matches!(materializer.classify(&step.entry)?, Operation::Noop),
+                        matches!(
+                            materializer(&step.entry.intent).classify(&step.entry)?,
+                            Operation::Noop
+                        ),
                         "target ownership changed since metadata planning; rerun to re-evaluate"
                     );
                     // Recheck encrypted link restrictions as well as materializer ownership.
@@ -579,12 +569,7 @@ impl Plan {
                 continue;
             }
 
-            let materializer = registry.find(&step.entry.intent).with_context(|| {
-                format!(
-                    "no materializer registered for '{}'",
-                    step.entry.target.display()
-                )
-            })?;
+            let backend = materializer(&step.entry.intent);
             let mut publication_step = step.clone();
             if publication_step.entry.intent.is_virtual_checkout() {
                 let mut scope = publication_step.entry.intent.checkout_scope();
@@ -624,7 +609,7 @@ impl Plan {
             } else {
                 None
             };
-            let publication = materializer
+            let publication = backend
                 .materialize(ctx.clone(), &publication_step)
                 .await
                 .with_context(|| format!("failed to reconcile '{}'", step.entry.target.display()));
@@ -663,7 +648,7 @@ impl Plan {
                 && !step.entry.intent.is_virtual_checkout()
                 && step.entry.access.has_metadata()
                 && matches!(
-                    materializer.classify(&step.entry)?,
+                    materializer(&step.entry.intent).classify(&step.entry)?,
                     Operation::Noop | Operation::Repair { .. }
                 )
             {

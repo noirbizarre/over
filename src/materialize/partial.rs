@@ -62,10 +62,6 @@ pub struct PartialFileMaterializer;
 
 #[async_trait(?Send)]
 impl Materializer for PartialFileMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        matches!(intent, MaterializationIntent::PartialFile { .. })
-    }
-
     /// Reads the target's content (when it's a plain file) to compare the
     /// managed block, not just its `symlink_metadata` — the one
     /// materializer backend for which "actual state" must mean more than
@@ -73,7 +69,7 @@ impl Materializer for PartialFileMaterializer {
     /// legitimately share the same target file (distinct `marker`s).
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         let MaterializationIntent::PartialFile { content, marker } = &entry.intent else {
-            unreachable!("MaterializerRegistry only calls classify() after handles() passed")
+            unreachable!("materializer() routes only this intent here")
         };
         crate::actions::partial::validate_block(marker, content)?;
         match actual::inspect_with(&entry.target, &entry.access.fs)? {
@@ -293,17 +289,6 @@ mod tests {
             permissions: Some(FileMode::parse(mode).unwrap()),
             ..entry(target, content, marker)
         }
-    }
-
-    #[test]
-    fn handles_only_partial_file_intent() {
-        let m = PartialFileMaterializer;
-        assert!(m.handles(&MaterializationIntent::PartialFile {
-            content: "x".to_string(),
-            marker: "m".to_string(),
-        }));
-        assert!(!m.handles(&MaterializationIntent::Directory));
-        assert!(!m.handles(&MaterializationIntent::Checkout));
     }
 
     #[rstest::rstest]

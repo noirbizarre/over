@@ -27,19 +27,6 @@ pub struct SymlinkMaterializer;
 
 #[async_trait(?Send)]
 impl Materializer for SymlinkMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        !matches!(
-            intent,
-            MaterializationIntent::Checkout
-                | MaterializationIntent::EphemeralFile(_)
-                | MaterializationIntent::RenderedFile(_)
-                | MaterializationIntent::EncryptedFile(_)
-                | MaterializationIntent::VirtualCheckout
-                | MaterializationIntent::ScopedVirtualCheckout(_)
-                | MaterializationIntent::PartialFile { .. }
-        )
-    }
-
     /// Classify a single entry against current filesystem state. Read-only.
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         match &entry.intent {
@@ -147,7 +134,7 @@ impl Materializer for SymlinkMaterializer {
             | MaterializationIntent::VirtualCheckout
             | MaterializationIntent::ScopedVirtualCheckout(_)
             | MaterializationIntent::PartialFile { .. } => {
-                unreachable!("MaterializerRegistry only calls classify() after handles() passed")
+                unreachable!("materializer() routes only this intent here")
             }
         }
     }
@@ -676,35 +663,6 @@ mod tests {
     fn init_committed_repo(path: &std::path::Path) {
         std::fs::write(path.join("README.md"), "# Test").unwrap();
         crate::test_support::init_committed_repo(path);
-    }
-
-    #[test]
-    fn handles_returns_false_for_checkout() {
-        let m = SymlinkMaterializer;
-        assert!(!m.handles(&MaterializationIntent::Checkout));
-    }
-
-    #[test]
-    fn handles_returns_false_for_partial_file() {
-        let m = SymlinkMaterializer;
-        assert!(!m.handles(&MaterializationIntent::PartialFile {
-            content: "x".to_string(),
-            marker: "m".to_string(),
-        }));
-    }
-
-    #[test]
-    fn handles_returns_true_for_directory_and_symlinks() {
-        let m = SymlinkMaterializer;
-        assert!(m.handles(&MaterializationIntent::Directory));
-        assert!(m.handles(&MaterializationIntent::SymlinkFile {
-            source: PathBuf::from("/src"),
-            link_type: LinkType::Soft,
-        }));
-        assert!(m.handles(&MaterializationIntent::SymlinkDirectory {
-            source: PathBuf::from("/src"),
-            link_type: LinkType::Soft,
-        }));
     }
 
     #[test]

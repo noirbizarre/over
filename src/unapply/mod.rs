@@ -550,12 +550,7 @@ async fn dematerialize(entry: &DesiredEntry) -> Result<()> {
     if entry.access.fs.is_privileged() && !entry.intent.is_virtual_checkout() {
         let entry = entry.clone();
         return tokio::task::spawn_blocking(move || -> Result<()> {
-            use crate::materialize::MaterializerRegistry;
-            let registry = MaterializerRegistry::default();
-            let operation = registry
-                .find(&entry.intent)
-                .context("missing removal materializer")?
-                .classify(&entry)?;
+            let operation = crate::materialize::materializer(&entry.intent).classify(&entry)?;
             if !matches!(operation, Operation::Noop | Operation::Repair { .. }) {
                 return Ok(());
             }

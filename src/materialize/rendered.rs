@@ -109,10 +109,6 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8], _mode: u32) -> Result<()> 
 
 #[async_trait(?Send)]
 impl Materializer for RenderedMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        matches!(intent, MaterializationIntent::RenderedFile(_))
-    }
-
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         let MaterializationIntent::RenderedFile(file) = &entry.intent else {
             unreachable!("this materializer is only selected for RenderedFile entries")

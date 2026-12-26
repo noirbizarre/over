@@ -2,8 +2,7 @@
 //!
 //! [`crate::plan::Plan`] classifies and executes each
 //! [`DesiredEntry`](crate::desired::DesiredEntry) by asking exactly one
-//! registered [`Materializer`] backend: the one that
-//! [`Materializer::handles`] the entry's
+//! [`Materializer`] backend, chosen by [`materializer`] from the entry's
 //! [`MaterializationIntent`](crate::desired::MaterializationIntent). `Plan`
 //! itself never knows about concrete `actions::fs`/`actions::symlink` types,
 //! nor (eventually) about Git — that lives entirely in the backends here.
@@ -11,15 +10,15 @@
 //! ```text
 //! DesiredEntry (intent)
 //!       ↓
-//! MaterializerRegistry::find  — routes by intent to one backend
+//! materializer()              — routes by intent to one backend
 //!       ↓
 //! Materializer::classify      — read-only actual-state inspection
 //!       ↓
 //! Materializer::materialize   — concrete filesystem/Git changes
 //! ```
 //!
-//! [`MaterializerRegistry`] also registers an encrypted whole-file backend (#62),
-//! whose intent holds only a ciphertext recipe. Other backends are [`PartialFileMaterializer`]
+//! There is an encrypted whole-file backend (#62), whose intent holds only a
+//! ciphertext recipe. Other backends are [`PartialFileMaterializer`]
 //! (#66, [`MaterializationIntent::PartialFile`](crate::desired::MaterializationIntent::PartialFile)),
 //! [`SymlinkMaterializer`] (directory scaffolds and ordinary file/directory links),
 //! the specialized rendered and ephemeral file backends, and
@@ -38,10 +37,9 @@
 //! checkouts with `over sync`/`over commit` (`crate::sync`, `crate::commit`),
 //! separate, explicit operations — see
 //! [ADR-014](https://github.com/noirbizarre/over/blob/main/docs/adr/014-bidirectional-checkout-synchronization.md).
-//! #113's rule-migration semantics are a later extension of the same
-//! registry.
 
 mod checkout;
+pub(crate) mod disposal;
 pub(crate) mod encrypted;
 pub(crate) mod ephemeral;
 pub(crate) mod partial;
@@ -71,12 +69,6 @@ pub use virtual_checkout::VirtualCheckoutMaterializer;
 /// spawned onto another task.
 #[async_trait(?Send)]
 pub trait Materializer: Send + Sync {
-    /// Does this backend own the given intent? Used by
-    /// [`MaterializerRegistry::find`] to route each entry to exactly one
-    /// materializer. An intent no backend claims is treated as
-    /// `Operation::Deferred` by `Plan::build`.
-    fn handles(&self, intent: &MaterializationIntent) -> bool;
-
     /// Inspect actual state and classify a single entry. Read-only — never
     /// mutates the filesystem (or any other backing store).
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation>;
@@ -90,98 +82,20 @@ pub trait Materializer: Send + Sync {
     async fn materialize(&self, ctx: Ctx, step: &PlanStep) -> Result<()>;
 }
 
-/// The set of registered [`Materializer`] backends, consulted by
-/// [`crate::plan::Plan`] to classify and execute every
-/// [`DesiredEntry`].
-pub struct MaterializerRegistry {
-    backends: Vec<Box<dyn Materializer>>,
-}
-
-impl Default for MaterializerRegistry {
-    fn default() -> Self {
-        Self {
-            backends: vec![
-                Box::new(ephemeral::EphemeralMaterializer),
-                Box::new(rendered::RenderedMaterializer),
-                Box::new(encrypted::EncryptedFileMaterializer),
-                // Must come before `SymlinkMaterializer`: `PartialFile` is
-                // a distinct intent, but registration order matters for
-                // any future intent whose `handles()` might overlap.
-                Box::new(PartialFileMaterializer),
-                Box::new(SymlinkMaterializer),
-                Box::new(CheckoutMaterializer),
-                Box::new(VirtualCheckoutMaterializer),
-            ],
+/// The backend that owns `intent`.
+///
+/// The match is exhaustive, so a new intent cannot compile without a backend.
+pub fn materializer(intent: &MaterializationIntent) -> &'static dyn Materializer {
+    use MaterializationIntent as Intent;
+    match intent {
+        Intent::Directory | Intent::SymlinkFile { .. } | Intent::SymlinkDirectory { .. } => {
+            &SymlinkMaterializer
         }
+        Intent::PartialFile { .. } => &PartialFileMaterializer,
+        Intent::EphemeralFile(_) => &ephemeral::EphemeralMaterializer,
+        Intent::RenderedFile(_) => &rendered::RenderedMaterializer,
+        Intent::EncryptedFile(_) => &encrypted::EncryptedFileMaterializer,
+        Intent::Checkout => &CheckoutMaterializer,
+        Intent::VirtualCheckout | Intent::ScopedVirtualCheckout(_) => &VirtualCheckoutMaterializer,
     }
 }
-
-impl MaterializerRegistry {
-    /// The backend that owns `intent`, if any is registered for it.
-    pub fn find(&self, intent: &MaterializationIntent) -> Option<&dyn Materializer> {
-        self.backends
-            .iter()
-            .find(|m| m.handles(intent))
-            .map(|b| b.as_ref())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::desired::Provenance;
-    use std::path::PathBuf;
-
-    fn entry(intent: MaterializationIntent) -> DesiredEntry {
-        DesiredEntry {
-            access: Default::default(),
-            target: PathBuf::from("/tmp/does-not-matter"),
-            provenance: Provenance::Overlay {
-                overlay: "ov".to_string(),
-                source: PathBuf::from("/repo/ov"),
-            },
-            intent,
-            permissions: None,
-        }
-    }
-
-    #[test]
-    fn registry_finds_symlink_materializer_for_directory() {
-        let registry = MaterializerRegistry::default();
-        assert!(registry.find(&MaterializationIntent::Directory).is_some());
-    }
-
-    #[test]
-    fn registry_finds_symlink_materializer_for_symlink_file() {
-        let registry = MaterializerRegistry::default();
-        let intent = MaterializationIntent::SymlinkFile {
-            source: PathBuf::from("/repo/ov/file.txt"),
-            link_type: crate::actions::symlink::LinkType::Soft,
-        };
-        assert!(registry.find(&intent).is_some());
-    }
-
-    #[test]
-    fn registry_finds_checkout_materializer_for_checkout() {
-        let registry = MaterializerRegistry::default();
-        assert!(registry.find(&MaterializationIntent::Checkout).is_some());
-    }
-
-    #[test]
-    fn registry_finds_partial_file_materializer_for_partial_file() {
-        let registry = MaterializerRegistry::default();
-        let intent = MaterializationIntent::PartialFile {
-            content: "alias x=y".to_string(),
-            marker: "m".to_string(),
-        };
-        assert!(registry.find(&intent).is_some());
-    }
-
-    #[test]
-    fn registry_find_uses_entry_intent() {
-        let registry = MaterializerRegistry::default();
-        let e = entry(MaterializationIntent::Directory);
-        assert!(registry.find(&e.intent).is_some());
-    }
-}
-pub(crate) mod disposal;

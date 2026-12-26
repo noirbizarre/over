@@ -348,7 +348,6 @@ impl Report {
         configuration: bool,
         mut inspect: impl FnMut(&DesiredEntry) -> Result<(Status, Option<Reason>)>,
     ) -> Result<Self> {
-        let registry = crate::materialize::MaterializerRegistry::default();
         let mut report = Self::default();
         let mut inspectable = vec![false; desired.len()];
         let mut protection_complete = true;
@@ -358,7 +357,7 @@ impl Report {
                 report.fail_with(Some(entry), InspectionDetail::from_error(&error));
                 continue;
             }
-            let operation = match Plan::classify_for_reporting(desired, entry, &registry) {
+            let operation = match Plan::classify_for_reporting(desired, entry) {
                 Ok(operation) => operation,
                 Err(error) => {
                     protection_complete = false;

@@ -73,10 +73,6 @@ fn reconstruct_symlink_intent(points_to: &Path) -> MaterializationIntent {
 
 #[async_trait(?Send)]
 impl Materializer for VirtualCheckoutMaterializer {
-    fn handles(&self, intent: &MaterializationIntent) -> bool {
-        intent.is_virtual_checkout()
-    }
-
     fn classify(&self, entry: &DesiredEntry) -> Result<Operation> {
         if entry.intent.checkout_scope().rendered.is_some() {
             return generated::classify(entry);
@@ -331,14 +327,6 @@ mod tests {
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,
         }
-    }
-
-    #[test]
-    fn handles_only_virtual_checkout_intent() {
-        let m = VirtualCheckoutMaterializer;
-        assert!(m.handles(&MaterializationIntent::VirtualCheckout));
-        assert!(!m.handles(&MaterializationIntent::Checkout));
-        assert!(!m.handles(&MaterializationIntent::Directory));
     }
 
     #[test]
