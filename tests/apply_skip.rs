@@ -330,3 +330,23 @@ fn excluded_authoritative_selection_is_a_noop_without_host_fallback(#[case] cont
     assert!(!fixture.0.child("target/host").path().exists());
     assert!(!fixture.0.child("target/selected/file").path().exists());
 }
+
+#[test]
+fn a_failure_with_skipped_overlays_still_names_what_was_being_applied() {
+    let fixture = Fixture::new();
+    fixture.write("over.toml", "");
+    fixture.write("one/over.toml", "target = '~/target'");
+    fixture.write("one/file", "content");
+    fixture
+        .0
+        .child("target/target/file")
+        .write_str("unmanaged")
+        .unwrap();
+
+    fixture
+        .command()
+        .args(["one", "--skip", "none"])
+        .assert()
+        .failure()
+        .stderr(contains("Failed to apply overlays"));
+}

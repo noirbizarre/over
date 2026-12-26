@@ -162,6 +162,16 @@ async fn recover_missing_bases(
     Ok(())
 }
 
+fn named_overlay(ctx: &Context, name: &str) -> Result<Overlay> {
+    ctx.repository.get(name).with_context(|| {
+        format!(
+            "could not select overlay {} from {}",
+            style::overlay(name).for_stderr(),
+            style::repository(ctx.repository.root.display()).for_stderr()
+        )
+    })
+}
+
 pub async fn execute(
     cli: &CLI,
     args: &Params,
@@ -214,7 +224,8 @@ pub async fn execute(
     let exclusions = (!args.skip.is_empty())
         .then(|| Exclusions::new(&args.skip))
         .transpose()?;
-    if let Some(mut exclusions) = exclusions {
+    // Both selection paths only choose the overlays; everything after is shared.
+    let (overlays, ctx) = if let Some(mut exclusions) = exclusions {
         let prepared = tokio::task::spawn_blocking(move || {
             let result = (|| -> Result<_> {
                 let overlays = if names.is_empty() {
@@ -230,14 +241,7 @@ pub async fn execute(
                     for name in names {
                         let canonical = execution_ctx.repository.canonical_name(&name)?;
                         if !exclusions.excludes(&canonical) {
-                            overlays.push(execution_ctx.repository.get(&name).with_context(
-                                || {
-                                    format!(
-                                        "could not select overlay {}",
-                                        style::overlay(&name).for_stderr()
-                                    )
-                                },
-                            )?);
+                            overlays.push(named_overlay(&execution_ctx, &name)?);
                         }
                     }
                     overlays
@@ -254,38 +258,29 @@ pub async fn execute(
             result
         })
         .await??;
-        if let Some((overlays, ctx)) = prepared {
-            if let Some(log) = diagnostic {
-                log.event(&format!("apply execution overlays={}", overlays.len()))?;
+        let Some(prepared) = prepared else {
+            ui::info("No overlays to apply after exclusions");
+            return Ok(());
+        };
+        prepared
+    } else {
+        let overlays = tokio::task::spawn_blocking(move || -> Result<Vec<Overlay>> {
+            if names.is_empty() {
+                return Ok(vec![super::selection::apply(
+                    &selection_ctx,
+                    &execution_ctx,
+                )?]);
             }
-            follow_renamed_overlays(args, ctx.repository.clone()).await?;
-            recover_missing_bases(args, ctx.repository.clone(), &overlays).await?;
-            return Overlay::apply_many(&overlays, &ctx).await;
-        }
-        ui::info("No overlays to apply after exclusions");
-        return Ok(());
-    }
-    let overlays = tokio::task::spawn_blocking(move || -> Result<Vec<Overlay>> {
-        if names.is_empty() {
-            return Ok(vec![super::selection::apply(
-                &selection_ctx,
-                &execution_ctx,
-            )?]);
-        }
-        names
-            .iter()
-            .map(|name| {
-                execution_ctx.repository.get(name).with_context(|| {
-                    format!(
-                        "could not select overlay {} from {}",
-                        style::overlay(name).for_stderr(),
-                        style::repository(execution_ctx.repository.root.display()).for_stderr()
-                    )
-                })
-            })
-            .collect()
-    })
-    .await??;
+            names
+                .iter()
+                .map(|name| named_overlay(&execution_ctx, name))
+                .collect()
+        })
+        .await??;
+        let ctx = ctx.resolve_data_many(&overlays)?;
+        (overlays, ctx)
+    };
+
     // Not guarded by --debug: the diagnostic file records debug events regardless.
     let names = overlays
         .iter()
@@ -293,8 +288,6 @@ pub async fn execute(
         .collect::<Vec<_>>()
         .join(", ");
     tracing::debug!(overlays = %names, "resolved overlays");
-
-    let ctx = ctx.resolve_data_many(&overlays)?;
 
     if let Some(log) = diagnostic {
         log.event(&format!("apply execution overlays={}", overlays.len()))?;
