@@ -113,7 +113,10 @@ impl Repository {
         Ok(directory.join(format!("{BASENAME}.{}", format.extension())))
     }
 
-    fn descriptor_in(directory: &std::path::Path, scope: &str) -> Result<Option<PathBuf>> {
+    pub(crate) fn descriptor_in(
+        directory: &std::path::Path,
+        scope: &str,
+    ) -> Result<Option<PathBuf>> {
         let mut descriptors = Vec::new();
         for ext in EXTENSIONS {
             let path = directory.join(format!("{BASENAME}.{ext}"));
