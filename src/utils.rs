@@ -85,20 +85,6 @@ pub fn detect_linux_distro_name() -> Option<String> {
         .clone()
 }
 
-// Find the longest common suffix between two strings
-// Returns an empty string if no common suffix is found
-#[allow(dead_code)]
-pub fn longest_common_suffix<'a>(a: &'a str, b: &'a str) -> String {
-    let reversed = a
-        .chars()
-        .rev()
-        .zip(b.chars().rev())
-        .take_while(|(a, b)| a == b)
-        .map(|(a, _)| a)
-        .collect::<String>();
-    reversed.chars().rev().collect::<String>()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,27 +157,6 @@ mod tests {
     #[case::outside_home("/tmp", "/tmp")]
     fn short_path_replaces_home_directory_with_tilde(#[case] path: &str, #[case] expected: &str) {
         assert_eq!(short_path(path), expected.to_string());
-    }
-
-    #[rstest]
-    #[case::empty("", "", "")]
-    #[case::no_common_suffix("hello", "world", "")]
-    #[case::common_suffix(
-        "~/.dotfiles/path/to/overlay",
-        "somewhere/path/to/overlay",
-        "/path/to/overlay"
-    )]
-    #[case::common_unicode_suffix(
-        "~/.dötfiles/päth/tö/ovërlay",
-        "sömewhere/päth/tö/ovërlay",
-        "/päth/tö/ovërlay"
-    )]
-    fn longest_common_suffix_finds_shared_trailing_path_segments(
-        #[case] a: &str,
-        #[case] b: &str,
-        #[case] expected: &str,
-    ) {
-        assert_eq!(longest_common_suffix(a, b), expected);
     }
 
     #[test]

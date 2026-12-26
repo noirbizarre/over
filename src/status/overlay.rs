@@ -202,16 +202,6 @@ impl OverlayReport {
             .map_err(|_| anyhow!("cannot inspect overlay '{}'", overlay.name))
     }
 
-    pub fn inspect(ctx: Ctx, overlay: &Overlay) -> Result<Self> {
-        Self::inspect_with_cache(
-            ctx,
-            overlay,
-            &mut InspectionCache::default(),
-            InspectionMode::Full,
-            None,
-        )
-    }
-
     fn inspect_with_cache(
         ctx: Ctx,
         overlay: &Overlay,

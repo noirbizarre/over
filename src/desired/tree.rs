@@ -108,15 +108,11 @@ impl DesiredTree {
         })
     }
 
-    /// Compose explicit roots as one flat union, deduplicating shared dependencies.
-    pub fn build_many(ctx: &exec::Context, overlays: &[Overlay]) -> Result<Self> {
-        Self::build_roots(ctx, overlays, EntryPurpose::Deployment)
-    }
-
     pub(crate) fn build_apply(ctx: &exec::Context, overlays: &[Overlay]) -> Result<Self> {
         Self::build_roots(ctx, overlays, EntryPurpose::Apply)
     }
 
+    /// Compose explicit roots as one flat union, deduplicating shared dependencies.
     fn build_roots(
         ctx: &exec::Context,
         overlays: &[Overlay],
