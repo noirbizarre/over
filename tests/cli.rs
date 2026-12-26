@@ -4376,7 +4376,9 @@ fn over_git_commands_resolve_targets_under_the_selected_root(#[case] flag: bool)
     git2::Repository::init(&repo)?;
 
     // `HOME` points elsewhere, so only the selected root can contain the repository.
-    for verb in [&["mount", "--overlay", "ov"][..], &["status"]] {
+    // `git mount` is not run: it asks about whatever Git settings the machine provides,
+    // such as `core.autocrlf` on Windows.
+    let status = || -> Result<(), Box<dyn Error>> {
         let mut command = Command::cargo_bin("over")?;
         command
             .env("HOME", tmp.path().join("home"))
@@ -4385,16 +4387,21 @@ fn over_git_commands_resolve_targets_under_the_selected_root(#[case] flag: bool)
             .current_dir(&repo)
             .arg("--home")
             .arg(&source)
-            .arg("git")
-            .args(verb);
+            .args(["git", "status"]);
         if flag {
             command.arg("--target").arg(&root);
         } else {
             command.env("OVER_TARGET", &root);
         }
         command.assert().success();
-    }
-    Ok(())
+        Ok(())
+    };
+    // Inferred first, then read from the association.
+    status()?;
+    git2::Repository::open(&repo)?
+        .config()?
+        .set_str("over.overlay", "ov")?;
+    status()
 }
 
 #[test]
