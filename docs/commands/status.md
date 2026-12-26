@@ -194,8 +194,8 @@ content diffs.
 
 ## Changes
 
-One ✏️ **Changes** section appears last, after the reconciliation reports, Git
-configuration findings and any overall summary. Files are grouped by owning overlay;
+When at least one file has changed, one ✏️ **Changes** section appears last, after the reconciliation reports, Git
+configuration findings and any overall summary. Without changes, the section is not shown. Files are grouped by owning overlay;
 paths show their deployment destination when known. A descriptor, shared input,
 or file without a reliable destination shows its source path.
 Each change is labeled `(staged)` or `(unstaged)`; a source path is labeled
