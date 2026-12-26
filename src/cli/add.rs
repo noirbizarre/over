@@ -441,23 +441,13 @@ fn validate_symlink_ingestion(
     crate::actions::ingest::validate_symlink(overlay, symlink_path, ctx)
 }
 
-fn add_symlink(
-    overlay: &crate::overlays::Overlay,
-    symlink_path: &Path,
-    ctx: &crate::exec::Context,
-) -> Result<()> {
-    let rel_path = validate_symlink_ingestion(overlay, symlink_path, ctx)?;
-    if ctx.dry_run {
-        return Ok(());
-    }
-    let default_target = imported_symlink_target(symlink_path, &overlay.root, ctx)?;
-
+fn ask_symlink_target(symlink_path: &Path, default_target: String) -> Result<String> {
     let question = format!(
         "Target for {}",
         style::path(symlink_path.display()).for_stderr()
     );
     let prompts = Prompts::for_question(&question);
-    let target: String = prompts
+    prompts
         .input()
         .default(default_target)
         .display_text(&|role, value| match role {
@@ -470,7 +460,26 @@ fn add_symlink(
             ..Default::default()
         })
         .interact_text()
-        .map_err(|e| anyhow!("target input cancelled: {}", e))?;
+        .map_err(|e| anyhow!("target input cancelled: {}", e))
+}
+
+fn add_symlink(
+    overlay: &crate::overlays::Overlay,
+    symlink_path: &Path,
+    ctx: &crate::exec::Context,
+) -> Result<()> {
+    let rel_path = validate_symlink_ingestion(overlay, symlink_path, ctx)?;
+    if ctx.dry_run {
+        return Ok(());
+    }
+    let default_target = imported_symlink_target(symlink_path, &overlay.root, ctx)?;
+
+    // `--force` and a missing terminal both keep the link's own destination.
+    let target = if ctx.force || !crate::actions::git::layout::can_prompt(ctx) {
+        default_target
+    } else {
+        ask_symlink_target(symlink_path, default_target)?
+    };
 
     let config_path = crate::actions::ingest::publish_symlink(overlay, &rel_path, target)?;
 

@@ -37,6 +37,8 @@ with `--force`.
 Omitted `PATH` and `TARGET` values are requested interactively. Enter accepts the
 displayed target default; typing supplies a replacement. Escape or Ctrl+C cancels
 the text prompt before the descriptor or selected files are published.
+Without a terminal, `PATH` is required, `TARGET` takes its default, and no files
+are absorbed.
 
 Relative `TARGET` paths resolve from the new overlay's descriptor directory,
 just as they do during apply, rather than from the invocation's working

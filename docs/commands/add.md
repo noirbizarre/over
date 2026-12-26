@@ -35,6 +35,10 @@ For symlink materialization, files are moved into the overlay and replaced
 in place by a symlink pointing back at the overlay copy — the same
 mechanism `over apply` uses in reverse.
 
+Adding a path that is already a symlink records its destination in a
+`.link.toml` sidecar. Over asks for the destination to record, and keeps the
+link's current one with `--force` or without a terminal.
+
 ## Mapped directories
 
 Inputs are reverse-routed through the overlay's

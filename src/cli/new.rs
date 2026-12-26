@@ -43,6 +43,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let home = cli.resolve_home()?;
     let repo = Repository::new(home.clone());
     let prompts = Prompts::default();
+    let can_prompt = crate::actions::git::layout::terminal_available(false);
 
     // Resolve format: --format flag > root config preference > default (toml)
     let format = args
@@ -53,6 +54,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // Resolve overlay path (prompt if not provided)
     let path = match &args.path {
         Some(p) => p.clone(),
+        None if !can_prompt => bail!("an overlay path is required: over new PATH [TARGET]"),
         None => prompts
             .input()
             .with_prompt("Overlay path")
@@ -64,6 +66,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // Resolve target (prompt with default if not provided)
     let target_str = match &args.target {
         Some(t) => t.clone(),
+        None if !can_prompt => DEFAULT_TARGET.to_string(),
         None => prompts
             .input()
             .with_prompt("Target directory")
@@ -111,7 +114,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let mut git_entries: HashMap<String, String> = HashMap::new();
     let mut files_to_absorb: Vec<PathBuf> = Vec::new();
 
-    if resolved_target.is_dir() && !args.force {
+    // Absorbing moves files, so it only ever follows an explicit choice.
+    if resolved_target.is_dir() && !args.force && can_prompt {
         discover_and_prompt_absorb(
             &resolved_target,
             &prompts,

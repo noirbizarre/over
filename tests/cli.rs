@@ -4624,3 +4624,25 @@ fn git_status_counts_only_links_that_name_the_overlay_source(
     assert_eq!(output.contains("not applied"), !managed, "{output}");
     Ok(())
 }
+
+#[test]
+fn a_new_overlay_takes_no_files_from_its_target_without_a_terminal() {
+    let home = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    std::fs::write(target.path().join("file"), "kept").unwrap();
+
+    assert_cmd::Command::cargo_bin("over")
+        .unwrap()
+        .arg("--home")
+        .arg(home.path())
+        .args(["new", "app"])
+        .arg(target.path())
+        .assert()
+        .success();
+
+    assert_eq!(
+        std::fs::read_to_string(target.path().join("file")).unwrap(),
+        "kept"
+    );
+    assert!(!home.path().join("app/file").exists());
+}
