@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 
-use crate::actions::fs::{EnsureDirLink, remove_target};
+use crate::actions::fs::remove_target;
 use crate::actions::symlink::LinkType;
 use crate::actions::{EnsureDir, EnsureLink, EnsureSymlink};
 use crate::desired::{DesiredEntry, MaterializationIntent, Provenance};
@@ -569,7 +569,7 @@ fn same_link_transition_intent(
 ///
 /// Dispatches on `provenance`, not just `intent`, because two different
 /// existing actions handle symlinks with different link capabilities:
-/// regular per-file overlay entries go through `EnsureLink`/`EnsureDirLink`
+/// regular per-file overlay entries go through `EnsureLink`
 /// (interactive skip/overwrite/absorb/diff resolution, ADR-006), while
 /// `.link.*` sidecar entries go through `EnsureSymlink` (which also supports
 /// hard links). Both honor the same conflict authorization policy.
@@ -599,7 +599,7 @@ fn build_action(ctx: Ctx, entry: &DesiredEntry) -> Box<dyn Action> {
                     true,
                 ))
             } else {
-                Box::new(EnsureDirLink::new(
+                Box::new(EnsureLink::directory(
                     ctx,
                     source.clone(),
                     entry.target.clone(),

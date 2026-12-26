@@ -818,7 +818,7 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
         }
 
         let move_action = MoveFile::new(ctx.clone(), source_path.clone(), target.clone());
-        let link_action = EnsureDirLink::new(ctx.clone(), target, source_path);
+        let link_action = EnsureLink::directory(ctx.clone(), target, source_path);
 
         if ctx.verbose || ctx.dry_run {
             ui::info(format!("{}", move_action));
@@ -1007,10 +1007,13 @@ pub async fn add_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
     }
 }
 
+/// Link an overlay file, or a whole overlay directory, at its target.
 pub struct EnsureLink {
     pub ctx: Ctx,
     pub source: PathBuf,
     pub target: PathBuf,
+    /// Windows creates file and directory links differently, and conflicts name which one it is.
+    pub is_dir: bool,
 }
 
 impl EnsureLink {
@@ -1019,7 +1022,19 @@ impl EnsureLink {
             ctx,
             source,
             target,
+            is_dir: false,
         }
+    }
+
+    pub fn directory(ctx: Ctx, source: PathBuf, target: PathBuf) -> Self {
+        Self {
+            is_dir: true,
+            ..Self::new(ctx, source, target)
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        if self.is_dir { "link dir:" } else { "link:" }
     }
 }
 
@@ -1040,7 +1055,7 @@ impl fmt::Display for EnsureLink {
                 f,
                 "{} {} {}{} {} {}{}{}",
                 emojis::LINK,
-                style::white("link:"),
+                style::white(self.label()),
                 style::white("{"),
                 short_path(&overlay.root.to_string_lossy()),
                 style::white("->"),
@@ -1053,7 +1068,7 @@ impl fmt::Display for EnsureLink {
             f,
             "{} {} {} -> {}",
             emojis::LINK,
-            style::white("link:"),
+            style::white(self.label()),
             self.source.display(),
             self.target.display(),
         )
@@ -1069,6 +1084,7 @@ impl Action for EnsureLink {
         let source = self.source.clone();
         let target = self.target.clone();
         let ctx2 = ctx.clone();
+        let is_dir = self.is_dir;
         tokio::task::spawn_blocking(move || {
             if target.exists() || target.is_symlink() {
                 if target.is_symlink() {
@@ -1079,14 +1095,23 @@ impl Action for EnsureLink {
                     }
                 }
                 // Conflict: target exists and is not the correct symlink
-                if !resolve_file_conflict(&ctx2, &source, &target)? {
+                let replace = if is_dir {
+                    resolve_dir_conflict(&ctx2, &source, &target)?
+                } else {
+                    resolve_file_conflict(&ctx2, &source, &target)?
+                };
+                if !replace {
                     return Ok(()); // Skipped
                 }
             }
             if let Some(parent) = target.parent() {
                 create_dir_all(parent)?;
             }
-            symlink_file(source.as_path(), target.as_path())?;
+            if is_dir {
+                symlink_dir(source.as_path(), target.as_path())?;
+            } else {
+                symlink_file(source.as_path(), target.as_path())?;
+            }
             Ok(())
         })
         .await?
@@ -1151,92 +1176,6 @@ impl Action for EnsureDir {
             .await??;
         }
         Ok(())
-    }
-}
-
-pub struct EnsureDirLink {
-    pub ctx: Ctx,
-    pub source: PathBuf,
-    pub target: PathBuf,
-}
-
-impl EnsureDirLink {
-    pub fn new(ctx: Ctx, source: PathBuf, target: PathBuf) -> Self {
-        Self {
-            ctx,
-            source,
-            target,
-        }
-    }
-}
-
-impl fmt::Display for EnsureDirLink {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(overlay) = self.ctx.overlay.as_ref()
-            && !overlay.has_target_rules()
-            && let Ok(rel_path) = self.source.strip_prefix(&overlay.root)
-        {
-            let rel_str = rel_path.to_string_lossy();
-            let target_root = self
-                .target
-                .to_string_lossy()
-                .strip_suffix(rel_str.as_ref())
-                .unwrap_or(&self.target.to_string_lossy())
-                .to_string();
-            return write!(
-                f,
-                "{} {} {}{} {} {}{}{}",
-                emojis::LINK,
-                style::white("link dir:"),
-                style::white("{"),
-                short_path(&overlay.root.to_string_lossy()),
-                style::white("->"),
-                short_path(&target_root),
-                style::white("}"),
-                rel_str,
-            );
-        }
-        write!(
-            f,
-            "{} {} {} -> {}",
-            emojis::LINK,
-            style::white("link dir:"),
-            self.source.display(),
-            self.target.display(),
-        )
-    }
-}
-
-#[async_trait]
-impl Action for EnsureDirLink {
-    async fn execute(&self, ctx: Ctx) -> Result<()> {
-        if ctx.dry_run {
-            return Ok(());
-        }
-        let source = self.source.clone();
-        let target = self.target.clone();
-        let ctx2 = ctx.clone();
-        tokio::task::spawn_blocking(move || {
-            if target.exists() || target.is_symlink() {
-                if target.is_symlink() {
-                    let linked_source = fs::read_link(target.as_path())?;
-                    if linked_source == source {
-                        // Already correctly linked, no conflict
-                        return Ok(());
-                    }
-                }
-                // Conflict: target exists and is not the correct symlink
-                if !resolve_dir_conflict(&ctx2, &source, &target)? {
-                    return Ok(()); // Skipped
-                }
-            }
-            if let Some(parent) = target.parent() {
-                create_dir_all(parent)?;
-            }
-            symlink_dir(source.as_path(), target.as_path())?;
-            Ok(())
-        })
-        .await?
     }
 }
 
@@ -2342,7 +2281,7 @@ mod tests {
             .root(PathBuf::from("/tmp"))
             .repository(repo)
             .build();
-        let action = EnsureDirLink::new(
+        let action = EnsureLink::directory(
             c,
             PathBuf::from("/overlay/mydir"),
             PathBuf::from("/target/mydir"),
@@ -2407,7 +2346,7 @@ mod tests {
 
         let source = overlay.root.join("mydir");
         let target = td.path().join("mydir");
-        let action = EnsureDirLink::new(c, source, target);
+        let action = EnsureLink::directory(c, source, target);
         let display = format!("{}", action);
         assert!(display.contains("link dir:"));
         assert!(display.contains("mydir"));
@@ -2504,7 +2443,7 @@ mod tests {
         assert!(!target.exists(), "dry_run should not create symlink");
     }
 
-    // ── EnsureDirLink dry_run doesn't create symlink ───────────────────
+    // ── Directory link: dry_run doesn't create symlink ───────────────────
 
     #[tokio::test]
     async fn ensure_dir_link_dry_run_no_op() {
@@ -2527,7 +2466,7 @@ mod tests {
         fs::create_dir_all(&src_dir).unwrap();
         let target = td.path().join("dry_dir");
 
-        let action = EnsureDirLink::new(c.clone(), src_dir, target.clone());
+        let action = EnsureLink::directory(c.clone(), src_dir, target.clone());
         action.execute(c.clone()).await.unwrap();
         assert!(!target.exists(), "dry_run should not create dir symlink");
     }
@@ -2581,7 +2520,7 @@ mod tests {
         assert_eq!(fs::read_link(&target).unwrap(), src_file);
     }
 
-    // ── EnsureDirLink conflict with force ───────────────────────────────
+    // ── Directory link: conflict with force ───────────────────────────────
 
     #[tokio::test]
     async fn ensure_dir_link_conflict_with_force_replaces() {
@@ -2601,13 +2540,13 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("existing.txt"), "data").unwrap();
 
-        let action = EnsureDirLink::new(c.clone(), src_dir.clone(), target.clone());
+        let action = EnsureLink::directory(c.clone(), src_dir.clone(), target.clone());
         action.execute(c.clone()).await.unwrap();
         assert!(target.is_symlink());
         assert_eq!(fs::read_link(&target).unwrap(), src_dir);
     }
 
-    // ── EnsureDirLink idempotent ────────────────────────────────────────
+    // ── Directory link: idempotent ────────────────────────────────────────
 
     #[tokio::test]
     async fn ensure_dir_link_idempotent_same_target() {
@@ -2625,12 +2564,12 @@ mod tests {
         fs::create_dir_all(&src_dir).unwrap();
         let target = td.path().join("idem_dir");
 
-        let action = EnsureDirLink::new(c.clone(), src_dir.clone(), target.clone());
+        let action = EnsureLink::directory(c.clone(), src_dir.clone(), target.clone());
         action.execute(c.clone()).await.unwrap();
         assert!(target.is_symlink());
 
         // Second call should be idempotent
-        let action2 = EnsureDirLink::new(c.clone(), src_dir.clone(), target.clone());
+        let action2 = EnsureLink::directory(c.clone(), src_dir.clone(), target.clone());
         action2.execute(c.clone()).await.unwrap();
         assert!(target.is_symlink());
         assert_eq!(fs::read_link(&target).unwrap(), src_dir);
@@ -2654,7 +2593,7 @@ mod tests {
         fs::write(src_dir.join("file.txt"), "hello").unwrap();
 
         let target = td.path().join("linked_dir");
-        let action = EnsureDirLink::new(c.clone(), src_dir.clone(), target.clone());
+        let action = EnsureLink::directory(c.clone(), src_dir.clone(), target.clone());
         action.execute(c.clone()).await.unwrap();
 
         assert!(target.is_symlink(), "target should be a symlink");

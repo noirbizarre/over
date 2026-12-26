@@ -2,7 +2,7 @@
 //!
 //! `over` used to apply overlays directly: `Overlay::apply` walked the
 //! overlay tree once, building and immediately executing `EnsureDir`/
-//! `EnsureLink`/`EnsureDirLink`/`EnsureSymlink` actions as it went. Under
+//! `EnsureLink`/`EnsureSymlink` actions as it went. Under
 //! `--dry-run` this walked the *exact same* mutating code path with each
 //! `Action::execute` short-circuiting before touching disk — which meant
 //! dry-run could never actually tell "already applied" from "about to
