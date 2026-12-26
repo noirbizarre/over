@@ -37,7 +37,7 @@ semantics, use the [configuration reference](../configuration.md) and
 | [005](005-async-is-scoped-to-io-concurrency.md) | Async is scoped to I/O concurrency, not a scheduled execution plan |
 | [006](006-symlink-first-apply-with-escape-hatches.md) | Symlink-first apply, with two explicit widening escape hatches |
 | [007](007-git2-is-not-confined-to-actions-git.md) | `git2` is a direct dependency of the CLI layer, not confined to `actions::git` |
-| [008](008-uses-composition-is-a-flat-union.md) | `uses` composition is a flat union of independent trees, not a layered override |
+| [008](008-uses-composition-is-a-flat-union.md) | `uses` composition is a flat union of independent trees, not a layered override (package union superseded by ADR-027) |
 | [009](009-lint-is-a-separate-tolerant-pass.md) | `over lint` is a separate, tolerant, pre-deserialization static-analysis pass |
 | [010](010-templating-is-scoped-to-path-strings.md) | Historical path-only templating scope; superseded by ADR-030 |
 | [011](011-plan-then-execute-reconciliation.md) | Plan-then-execute reconciliation, amending ADR-005 and ADR-006 |

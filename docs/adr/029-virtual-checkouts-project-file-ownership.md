@@ -3,7 +3,9 @@
 ## Status
 
 Accepted. Amends ADR-022 and ADR-025 for fresh deployments; existing associations
-retain their recorded exclusive ownership.
+retain their recorded exclusive ownership. Amended by
+[ADR-039](039-one-overlay-inference-and-a-named-file-can-be-acquired.md) on who can
+acquire an unowned file.
 
 ## Context
 

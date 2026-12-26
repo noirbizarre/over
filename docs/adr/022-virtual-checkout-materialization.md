@@ -6,6 +6,10 @@
 
 **Status:** accepted
 
+Where `over commit` records is amended by
+[ADR-041](041-over-commit-records-on-a-host-branch.md): commits go to a
+`host/<hostname>` branch and `HEAD` advances only on `over sync`.
+
 The ownership and automatic-recording decisions below are amended by
 [ADR-025](025-directory-mappings-and-checkout-staging.md): mappings partition
 checkouts, and `over add` stages snapshots before a staged-only `over commit`.
