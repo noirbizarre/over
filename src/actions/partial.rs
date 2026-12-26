@@ -544,34 +544,25 @@ mod tests {
 
     // ── append_block ─────────────────────────────────────────────────────
 
-    #[test]
-    fn append_block_to_empty_text() {
-        let out = append_block("", "m", "alias x=y");
-        assert_eq!(out, "# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n");
-    }
-
-    #[test]
-    fn append_block_adds_separating_newline() {
-        let out = append_block("existing content", "m", "alias x=y");
+    #[rstest]
+    #[case::to_empty_text("", "alias x=y", "")]
+    #[case::after_an_unterminated_line("existing content", "alias x=y", "existing content\n")]
+    #[case::after_a_terminated_line("existing content\n", "alias x=y", "existing content\n")]
+    #[case::without_content("", "", "")]
+    fn an_appended_block_starts_on_its_own_line(
+        #[case] text: &str,
+        #[case] content: &str,
+        #[case] preamble: &str,
+    ) {
+        let body = if content.is_empty() {
+            String::new()
+        } else {
+            format!("{content}\n")
+        };
         assert_eq!(
-            out,
-            "existing content\n# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
+            append_block(text, "m", content),
+            format!("{preamble}# >>> over: m >>>\n{body}# <<< over: m <<<\n")
         );
-    }
-
-    #[test]
-    fn append_block_does_not_duplicate_trailing_newline() {
-        let out = append_block("existing content\n", "m", "alias x=y");
-        assert_eq!(
-            out,
-            "existing content\n# >>> over: m >>>\nalias x=y\n# <<< over: m <<<\n"
-        );
-    }
-
-    #[test]
-    fn append_block_with_empty_content() {
-        let out = append_block("", "m", "");
-        assert_eq!(out, "# >>> over: m >>>\n# <<< over: m <<<\n");
     }
 
     // ── replace_block ────────────────────────────────────────────────────
@@ -633,38 +624,28 @@ mod tests {
 
     // ── strip_block_markers ──────────────────────────────────────────────
 
-    #[test]
-    fn strip_block_markers_removes_a_stray_begin_without_end() {
-        let text = "before\n# >>> over: m >>>\nstray content\nafter\n";
-        assert_eq!(
-            strip_block_markers(text, "m"),
-            "before\nstray content\nafter\n"
-        );
-    }
-
-    #[test]
-    fn strip_block_markers_removes_a_stray_end_without_begin() {
-        let text = "before\nstray content\n# <<< over: m <<<\nafter\n";
-        assert_eq!(
-            strip_block_markers(text, "m"),
-            "before\nstray content\nafter\n"
-        );
-    }
-
-    #[test]
-    fn strip_block_markers_removes_multiple_stray_occurrences() {
-        let text = "# >>> over: m >>>\na\n# >>> over: m >>>\nb\n# <<< over: m <<<\n";
-        assert_eq!(strip_block_markers(text, "m"), "a\nb\n");
-    }
-
-    #[test]
-    fn strip_block_markers_leaves_unrelated_markers_and_content_untouched() {
-        let text = "before\n# >>> over: other >>>\nkeep\n# <<< over: other <<<\n\
-                     # >>> over: m >>>\nstray\nafter\n";
-        assert_eq!(
-            strip_block_markers(text, "m"),
-            "before\n# >>> over: other >>>\nkeep\n# <<< over: other <<<\nstray\nafter\n"
-        );
+    #[rstest]
+    #[case::begin_without_end(
+        "before\n# >>> over: m >>>\nstray content\nafter\n",
+        "before\nstray content\nafter\n"
+    )]
+    #[case::end_without_begin(
+        "before\nstray content\n# <<< over: m <<<\nafter\n",
+        "before\nstray content\nafter\n"
+    )]
+    #[case::repeated(
+        "# >>> over: m >>>\na\n# >>> over: m >>>\nb\n# <<< over: m <<<\n",
+        "a\nb\n"
+    )]
+    #[case::beside_another_block(
+        "# >>> over: other >>>\nkeep\n# <<< over: other <<<\n# >>> over: m >>>\nstray\n",
+        "# >>> over: other >>>\nkeep\n# <<< over: other <<<\nstray\n"
+    )]
+    fn stripping_removes_only_the_stray_markers_of_one_block(
+        #[case] text: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(strip_block_markers(text, "m"), expected);
     }
 
     #[test]

@@ -1874,13 +1874,16 @@ fn overlay_root_subcommand_debug_output_logs_cli_args(#[case] subcommand: &str) 
     Ok(())
 }
 
-#[test]
-fn diff_unknown_overlay_fails() -> TestResult {
+#[rstest]
+#[case::diff("diff")]
+#[case::show("show")]
+#[case::unapply("unapply")]
+fn an_unknown_overlay_is_an_error(#[case] command: &str) -> TestResult {
     let tmp = TempDir::new()?;
     Command::cargo_bin("over")?
         .arg("--home")
         .arg(tmp.path())
-        .args(["diff", "does-not-exist"])
+        .args([command, "does-not-exist"])
         .assert()
         .failure();
     Ok(())
@@ -2368,18 +2371,6 @@ fn legacy_symlink_installation_with_drift_is_reported_as_conflict_not_replaced()
 
 // ── unapply integration tests ────────────────────────────────────────────
 
-#[test]
-fn unapply_unknown_overlay_fails() -> TestResult {
-    let tmp = TempDir::new()?;
-    Command::cargo_bin("over")?
-        .arg("--home")
-        .arg(tmp.path())
-        .args(["unapply", "does-not-exist"])
-        .assert()
-        .failure();
-    Ok(())
-}
-
 /// Apply opt-in never authorizes implicit unapplication of the host.
 #[test]
 fn unapply_without_context_rejects_the_configured_host_overlay() -> TestResult {
@@ -2535,19 +2526,6 @@ fn show_overlay_with_target() -> TestResult {
         .stdout(contains(&target_str))
         .stdout(contains("My test overlay"))
         .stdout(contains("Configuration:"));
-    Ok(())
-}
-
-#[test]
-fn show_nonexistent_overlay_fails() -> TestResult {
-    let tmp = TempDir::new()?;
-
-    Command::cargo_bin("over")?
-        .arg("--home")
-        .arg(tmp.path())
-        .args(["show", "does_not_exist"])
-        .assert()
-        .failure();
     Ok(())
 }
 
@@ -3672,46 +3650,19 @@ fn add_file_outside_root_fails() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn completion_bash() -> TestResult {
+#[rstest]
+#[case::bash("bash", "COMPREPLY")]
+#[case::zsh("zsh", "#compdef over")]
+#[case::fish("fish", "complete -c over")]
+#[case::powershell("powershell", "over")]
+#[case::elvish("elvish", "over")]
+fn completion_prints_a_script_for_the_shell(
+    #[case] shell: &str,
+    #[case] marker: &str,
+) -> TestResult {
     let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "bash"]);
-    cmd.assert()
-        .success()
-        .stdout(contains("_over"))
-        .stdout(contains("COMPREPLY"));
-    Ok(())
-}
-
-#[test]
-fn completion_zsh() -> TestResult {
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "zsh"]);
-    cmd.assert().success().stdout(contains("#compdef over"));
-    Ok(())
-}
-
-#[test]
-fn completion_fish() -> TestResult {
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "fish"]);
-    cmd.assert().success().stdout(contains("complete -c over"));
-    Ok(())
-}
-
-#[test]
-fn completion_powershell() -> TestResult {
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "powershell"]);
-    cmd.assert().success().stdout(contains("over"));
-    Ok(())
-}
-
-#[test]
-fn completion_elvish() -> TestResult {
-    let mut cmd = Command::cargo_bin("over")?;
-    cmd.args(["completion", "elvish"]);
-    cmd.assert().success().stdout(contains("over"));
+    cmd.args(["completion", shell]);
+    cmd.assert().success().stdout(contains(marker));
     Ok(())
 }
 

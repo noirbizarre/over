@@ -520,6 +520,7 @@ fn compute_default_target(link_target: &Path, overlay_root: &Path, home: &Path) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[cfg(unix)]
     #[rstest::rstest]
@@ -617,48 +618,28 @@ mod tests {
         assert_eq!(std::fs::read_dir(&overlay.root).unwrap().count(), 1);
     }
 
-    #[test]
-    fn compute_default_target_inside_overlay() {
-        let overlay_root = PathBuf::from("/home/user/.over/myoverlay");
-        let home = PathBuf::from("/home/user");
-        let link_target = PathBuf::from("/home/user/.over/myoverlay/subdir/file.txt");
-        let result = compute_default_target(&link_target, &overlay_root, &home);
-        assert_eq!(result, "subdir/file.txt");
-    }
+    const OVERLAY: &str = "/home/user/.over/myoverlay";
 
-    #[test]
-    fn compute_default_target_inside_home() {
-        let overlay_root = PathBuf::from("/home/user/.over/myoverlay");
-        let home = PathBuf::from("/home/user");
-        let link_target = PathBuf::from("/home/user/.config/nvim");
-        let result = compute_default_target(&link_target, &overlay_root, &home);
-        assert_eq!(result, "~/.config/nvim");
-    }
-
-    #[test]
-    fn compute_default_target_outside_home() {
-        let overlay_root = PathBuf::from("/home/user/.over/myoverlay");
-        let home = PathBuf::from("/home/user");
-        let link_target = PathBuf::from("/opt/nvim/bin/nvim");
-        let result = compute_default_target(&link_target, &overlay_root, &home);
-        assert_eq!(result, "/opt/nvim/bin/nvim");
-    }
-
-    #[test]
-    fn compute_default_target_overlay_root_same_as_home() {
-        let overlay_root = PathBuf::from("/home/user");
-        let home = PathBuf::from("/home/user");
-        let link_target = PathBuf::from("/home/user/.config/nvim");
-        let result = compute_default_target(&link_target, &overlay_root, &home);
-        assert_eq!(result, ".config/nvim");
-    }
-
-    #[test]
-    fn compute_default_target_link_target_is_overlay_root() {
-        let overlay_root = PathBuf::from("/home/user/.over/myoverlay");
-        let home = PathBuf::from("/home/user");
-        let link_target = PathBuf::from("/home/user/.over/myoverlay");
-        let result = compute_default_target(&link_target, &overlay_root, &home);
-        assert_eq!(result, "");
+    #[rstest]
+    #[case::inside_overlay(
+        OVERLAY,
+        "/home/user/.over/myoverlay/subdir/file.txt",
+        "subdir/file.txt"
+    )]
+    #[case::inside_home(OVERLAY, "/home/user/.config/nvim", "~/.config/nvim")]
+    #[case::outside_home(OVERLAY, "/opt/nvim/bin/nvim", "/opt/nvim/bin/nvim")]
+    #[case::overlay_is_home("/home/user", "/home/user/.config/nvim", ".config/nvim")]
+    #[case::link_to_the_overlay_root(OVERLAY, OVERLAY, "")]
+    fn default_targets_are_relative_to_the_overlay_then_to_home(
+        #[case] overlay_root: &str,
+        #[case] link_target: &str,
+        #[case] expected: &str,
+    ) {
+        let result = compute_default_target(
+            Path::new(link_target),
+            Path::new(overlay_root),
+            Path::new("/home/user"),
+        );
+        assert_eq!(result, expected);
     }
 }
