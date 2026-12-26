@@ -21,7 +21,8 @@ commands discover the current Git repository, falling back to the usual Over hom
 canonical source; mixed or ambiguous ownership is rejected.
 
 All subcommands accept global `-d`/`--debug`, `-v`/`--verbose`, and `--help`.
-There are no overlay/target options, `--dry-run`, or JSON output options.
+Only `add` and `remove` accept `--target` and `--sudo`. There is no overlay option,
+`--dry-run`, or JSON output.
 
 The Git-invoked helpers use Git's repository environment and current directory
 instead of this policy-command selection; `--home` does not redirect them.
