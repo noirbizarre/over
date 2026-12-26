@@ -86,6 +86,8 @@ fn add_takes_a_file_from_the_root_a_checkout_was_applied_under() {
     fixture.over(&["status", "app"]).assert().success();
 }
 
+// Windows looks the home directory up without reading these variables.
+#[cfg(unix)]
 #[rstest]
 #[case::status(&["status", "~/config"])]
 #[case::diff(&["diff", "~/config"])]
