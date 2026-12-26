@@ -269,7 +269,9 @@ impl Fixture {
             .with_overlay(overlay.clone())
             .resolve_data()?;
         let chooser = script.map(|script| script as &mut dyn over::cli::add::Choose);
-        over::cli::add::add_selection(&ctx, &overlay, selections, chooser, false).await
+        over::cli::add::add_selection(&ctx, &overlay, selections, chooser, false)
+            .await
+            .map(drop)
     }
 
     fn descriptor(&self) -> String {
@@ -426,4 +428,23 @@ async fn a_bare_repository_workspace_offers_the_files_beside_its_worktrees() {
     );
     assert!(fixture.source_index_lists("ws/project/.config/mise.toml"));
     assert!(fixture.source_index_lists("ws/project/notes.md"));
+}
+
+#[test]
+fn git_add_reports_the_nested_repositories_it_skips() {
+    let fixture = Fixture::new(false);
+    let other = fixture.undeclared_repository();
+
+    Command::cargo_bin("over")
+        .unwrap()
+        .env("XDG_STATE_HOME", fixture.temp.path().join("state"))
+        .current_dir(&other)
+        .arg("--home")
+        .arg(&fixture.source)
+        .args(["git", "add", "--overlay", "ws", "--target"])
+        .arg(&fixture.root)
+        .arg(&fixture.root)
+        .assert()
+        .success()
+        .stderr(contains("skipped nested repository"));
 }

@@ -185,15 +185,25 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .await?;
     }
 
-    let interactive =
-        !args.dry_run && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    add_from_terminal(&ctx, &overlay, resolved, args.dry_run).await?;
+    Ok(())
+}
+
+/// [`add_selection`], asking about nested repositories only when a user can answer.
+pub(crate) async fn add_from_terminal(
+    ctx: &crate::exec::Ctx,
+    overlay: &crate::overlays::Overlay,
+    selections: Vec<PathBuf>,
+    dry_run: bool,
+) -> Result<Added> {
+    let interactive = !dry_run && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let mut terminal = Terminal;
     let chooser: Option<&mut dyn Choose> = if interactive {
         Some(&mut terminal)
     } else {
         None
     };
-    add_selection(&ctx, &overlay, resolved, chooser, args.dry_run).await
+    add_selection(ctx, overlay, selections, chooser, dry_run).await
 }
 
 /// Asks which of several items to keep. `defaults` are the pre-checked positions.
@@ -233,7 +243,7 @@ pub async fn add_selection(
     selections: Vec<PathBuf>,
     chooser: Option<&mut dyn Choose>,
     dry_run: bool,
-) -> Result<()> {
+) -> Result<Added> {
     let nested = resolve_nested_repositories(ctx, overlay, selections, chooser).await?;
     ingest(&nested.overlay, &nested.ctx, &nested.selections).await?;
     if nested.touched && !dry_run {
@@ -241,14 +251,15 @@ pub async fn add_selection(
         let desired = crate::desired::DesiredTree::build_own(&nested.ctx, &nested.overlay)?;
         crate::git_exclude::reconcile_desired(&desired)?;
     }
-    Ok(())
+    Ok(nested)
 }
 
-/// The selection, overlay and context once nested repositories have been decided.
-struct NestedOutcome {
-    selections: Vec<PathBuf>,
-    overlay: crate::overlays::Overlay,
-    ctx: crate::exec::Ctx,
+/// The selection, overlay and context once nested repositories have been decided. Mounting a
+/// repository rewrites the descriptor, so later steps must use these, not the ones passed in.
+pub struct Added {
+    pub(crate) selections: Vec<PathBuf>,
+    pub(crate) overlay: crate::overlays::Overlay,
+    pub(crate) ctx: crate::exec::Ctx,
     /// Whether files inside a nested repository were selected.
     touched: bool,
 }
@@ -261,8 +272,8 @@ async fn resolve_nested_repositories(
     overlay: &crate::overlays::Overlay,
     selections: Vec<PathBuf>,
     chooser: Option<&mut dyn Choose>,
-) -> Result<NestedOutcome> {
-    let unchanged = |selections| NestedOutcome {
+) -> Result<Added> {
+    let unchanged = |selections| Added {
         selections,
         overlay: overlay.clone(),
         ctx: ctx.clone(),
@@ -388,7 +399,7 @@ async fn resolve_nested_repositories(
         )?;
         selections.extend(picked.into_iter().map(|index| candidates[index].clone()));
     }
-    Ok(NestedOutcome {
+    Ok(Added {
         selections,
         overlay,
         ctx,
