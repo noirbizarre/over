@@ -473,8 +473,14 @@ pub(crate) async fn mount_repository(
             let overlay_root = overlay.root.clone();
             let rel_path_owned = rel_path_str.to_string();
             let git_repo_config_owned = git_repo_config.clone();
+            let preferred = over_repo.preferred_format().unwrap_or_default();
             tokio::task::spawn_blocking(move || {
-                update_overlay_descriptor(&overlay_root, &rel_path_owned, &git_repo_config_owned)
+                update_overlay_descriptor(
+                    &overlay_root,
+                    &rel_path_owned,
+                    &git_repo_config_owned,
+                    preferred,
+                )
             })
             .await??;
 
@@ -618,17 +624,20 @@ fn is_exported_git_field(key: &str) -> bool {
 
 /// Read-modify-write the overlay descriptor to add/merge a git entry.
 ///
-/// The existing descriptor keeps its format; an overlay with several is refused,
-/// as `over edit` refuses it, rather than changing whichever comes first.
+/// The existing descriptor keeps its format, and a new one is written in `preferred`, as
+/// `over new` and `over edit` do. An overlay with several is refused, as `over edit`
+/// refuses it, rather than changing whichever comes first.
 fn update_overlay_descriptor(
     overlay_root: &Path,
     rel_path: &str,
     config: &GitRepoConfig,
+    preferred: Format,
 ) -> Result<()> {
     let existing = Repository::descriptor_in(overlay_root, "overlay")?;
     let creating = existing.is_none();
-    let descriptor_path =
-        existing.unwrap_or_else(|| overlay_root.join(format!("{}.yaml", overlays::BASENAME)));
+    let descriptor_path = existing.unwrap_or_else(|| {
+        overlay_root.join(format!("{}.{}", overlays::BASENAME, preferred.extension()))
+    });
     let format = match descriptor_path.extension() {
         Some(extension) if extension == "toml" => Format::Toml,
         _ => Format::Yaml,
@@ -797,7 +806,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::a_new_descriptor("over.yaml", None, &["# $schema: https://"])]
+    #[case::a_new_yaml_descriptor("over.yaml", None, &["# $schema: https://"])]
+    #[case::a_new_toml_descriptor("over.toml", None, &["schema"])]
     #[case::a_header_only_yaml("over.yaml", Some("# $schema: ./o.json\n"), &["# $schema: ./o.json"])]
     #[case::an_existing_yaml(
         "over.yml",
@@ -820,8 +830,14 @@ mod tests {
             fs::write(&descriptor, existing).unwrap();
         }
         let declared = config("{url: 'https://example.com/r.git', branch: main}");
+        // Only a new descriptor takes the preferred format.
+        let preferred = if existing.is_none() && name.ends_with(".yaml") {
+            Format::Yaml
+        } else {
+            Format::Toml
+        };
 
-        update_overlay_descriptor(td.path(), "my/repo", &declared).unwrap();
+        update_overlay_descriptor(td.path(), "my/repo", &declared, preferred).unwrap();
         let content = fs::read_to_string(&descriptor).unwrap();
         for kept in preserved
             .iter()
@@ -830,7 +846,7 @@ mod tests {
             assert!(content.contains(kept), "{kept} is missing from {content}");
         }
         // Writing the same entry again changes nothing.
-        update_overlay_descriptor(td.path(), "my/repo", &declared).unwrap();
+        update_overlay_descriptor(td.path(), "my/repo", &declared, preferred).unwrap();
         assert_eq!(fs::read_to_string(&descriptor).unwrap(), content);
     }
 
@@ -844,7 +860,9 @@ mod tests {
             fs::write(td.path().join(name), content).unwrap();
         }
 
-        assert!(update_overlay_descriptor(td.path(), "r", &config("url: u")).is_err());
+        assert!(
+            update_overlay_descriptor(td.path(), "r", &config("url: u"), Format::Toml).is_err()
+        );
 
         for (name, content) in files {
             assert_eq!(fs::read_to_string(td.path().join(name)).unwrap(), *content);
