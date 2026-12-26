@@ -403,17 +403,9 @@ mod tests {
         worktrees: Option<HashMap<String, crate::actions::git::config::WorktreeEntry>>,
     ) -> GitRepoConfig {
         GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree,
-            per_worktree_config: false,
             worktrees,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         }
     }
 

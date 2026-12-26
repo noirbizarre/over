@@ -636,16 +636,9 @@ mod tests {
     ) -> GitRepoConfig {
         GitRepoConfig {
             url: url.to_owned(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree,
-            per_worktree_config: false,
             worktrees,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         }
     }
 

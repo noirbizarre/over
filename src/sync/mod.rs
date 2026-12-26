@@ -1165,17 +1165,8 @@ mod tests {
 
     fn git_config(worktree: bool) -> GitRepoConfig {
         GitRepoConfig {
-            url: String::new(),
-            branch: None,
-            tag: None,
-            rev: None,
-            recurse_submodules: false,
             worktree,
-            per_worktree_config: false,
-            worktrees: None,
-            remotes: None,
-            config: None,
-            worktree_config: None,
+            ..Default::default()
         }
     }
 
