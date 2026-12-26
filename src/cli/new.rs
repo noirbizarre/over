@@ -141,7 +141,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
     ui::info(format!(
         "{} {} {}",
-        style::heading("Created overlay directory"),
+        style::heading(if args.dry_run {
+            "Would create overlay directory"
+        } else {
+            "Created overlay directory"
+        }),
         style::path(&path),
         style::white_b(&format!("({})", format)),
     ));
@@ -178,7 +182,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         "{} {} {} {}{}",
         style::heading("Overlay"),
         style::overlay(repo.canonical_name(&path)?),
-        style::white_b("created targeting"),
+        style::white_b(if args.dry_run {
+            "would be created targeting"
+        } else {
+            "created targeting"
+        }),
         style::path(resolved_target.display()),
         if files_to_absorb.is_empty() {
             String::new()
@@ -186,7 +194,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             format!(
                 " ({} {})",
                 files_to_absorb.len(),
-                if files_to_absorb.len() == 1 {
+                if args.dry_run {
+                    "to absorb"
+                } else if files_to_absorb.len() == 1 {
                     "path absorbed"
                 } else {
                     "paths absorbed"
