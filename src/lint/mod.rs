@@ -300,7 +300,7 @@ fn check_multiple_descriptors(dir: &Path, overlay_name: &str) -> Vec<Diagnostic>
                 overlay_name,
                 format!("multiple descriptor files found: {}", files.join(", ")),
             )
-            .with_hint("use a single format to avoid unexpected config merging"),
+            .with_hint("only one of them is read; keep a single format"),
         ]
     } else {
         Vec::new()
