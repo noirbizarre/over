@@ -127,3 +127,15 @@ pub fn commit_all(repo: &git2::Repository, message: &str) {
     )
     .unwrap();
 }
+
+/// Fail with everything the command printed unless it succeeded.
+#[allow(dead_code)]
+pub fn checked(output: std::process::Output) -> std::process::Output {
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}

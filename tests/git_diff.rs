@@ -75,7 +75,7 @@ fn multiple_overlays_in_one_repository_produce_one_combined_diff() {
     fs::write(fixture.source.join("second/file"), "second after\n").unwrap();
     let mut command = common::over_command();
     fixture.environment(&mut command);
-    let output = checked(
+    let output = common::checked(
         command
             .current_dir(fixture.temp.path())
             .arg("--home")
@@ -110,7 +110,7 @@ fn reporting_accepts_paths_through_a_directory_alias(#[case] checkout: bool) {
     for subcommand in ["status", "diff"] {
         let mut command = common::over_command();
         fixture.environment(&mut command);
-        let output = checked(
+        let output = common::checked(
             command
                 .current_dir(fixture.temp.path())
                 .arg("--home")
@@ -142,7 +142,7 @@ fn a_checkout_file_selection_ignores_an_unrelated_unsafe_sibling(#[case] command
     .unwrap();
     let mut process = common::over_command();
     fixture.environment(&mut process);
-    let output = checked(
+    let output = common::checked(
         process
             .current_dir(fixture.temp.path())
             .arg("--home")
@@ -200,7 +200,7 @@ fn a_generated_checkout_selection_ignores_an_unrelated_unsafe_sibling(#[case] co
     .unwrap();
     let mut process = common::over_command();
     fixture.environment(&mut process);
-    let output = checked(
+    let output = common::checked(
         process
             .current_dir(fixture.temp.path())
             .arg("--home")
@@ -242,7 +242,7 @@ fn file_operands_scope_status_and_diff_for_links_and_checkouts(#[case] checkout:
         for selected in [fixture.target.join("file"), fixture.source.join("ov/file")] {
             let mut command = common::over_command();
             fixture.environment(&mut command);
-            let output = checked(
+            let output = common::checked(
                 command
                     .current_dir(fixture.temp.path())
                     .arg("--home")
@@ -280,7 +280,7 @@ fn clean_and_deleted_checkout_paths_remain_selectable(#[case] checkout: bool) {
         for path in [fixture.target.join("file"), fixture.target.join("deleted")] {
             let mut command = common::over_command();
             fixture.environment(&mut command);
-            checked(
+            common::checked(
                 command
                     .current_dir(fixture.temp.path())
                     .arg("--home")
@@ -320,7 +320,7 @@ fn staged_diff_paths_do_not_include_other_staged_files(#[case] checkout: bool) {
     fixture.git(&["add", "ov/file", "ov/deleted"]);
     let mut command = common::over_command();
     fixture.environment(&mut command);
-    let output = checked(
+    let output = common::checked(
         command
             .current_dir(fixture.temp.path())
             .arg("--home")
@@ -463,7 +463,7 @@ impl Fixture {
         command.current_dir(&self.source).args(args);
         self.environment(&mut command);
         common::read_staged(&mut command, &self.source, args);
-        checked(command.output().unwrap())
+        common::checked(command.output().unwrap())
     }
 
     /// A source-repository patch as `over diff` prints it for a checkout: the
@@ -516,13 +516,13 @@ impl Fixture {
     }
 
     fn over(&self, subcommand: &str, args: &[&str]) -> Output {
-        checked(self.command(subcommand, args).output().unwrap())
+        common::checked(self.command(subcommand, args).output().unwrap())
     }
 
     fn add_target(&self, name: &str) {
         let mut command = common::over_command();
         self.environment(&mut command);
-        checked(
+        common::checked(
             command
                 .arg("--home")
                 .arg(&self.source)
@@ -557,15 +557,6 @@ impl Fixture {
         );
         fs::write(path, toml::to_string(&document).unwrap()).unwrap();
     }
-}
-
-fn checked(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
 }
 
 // Content inventories also detect unexpected new objects/refs/locks, unlike a
@@ -624,7 +615,7 @@ fn encrypted_views_use_the_installed_driver_without_mutating_comparison_inputs(
     let mut enroll = common::over_command();
     enroll.current_dir(&fixture.source);
     fixture.environment(&mut enroll);
-    checked(
+    common::checked(
         enroll
             .arg("--home")
             .arg(&fixture.source)
@@ -636,7 +627,7 @@ fn encrypted_views_use_the_installed_driver_without_mutating_comparison_inputs(
     let mut protect = common::over_command();
     protect.current_dir(&fixture.source);
     fixture.environment(&mut protect);
-    checked(
+    common::checked(
         protect
             .arg("--home")
             .arg(&fixture.source)
@@ -765,7 +756,7 @@ fn staged_and_unstaged_views_match_git_and_leave_all_inputs_unchanged(#[case] ch
         fs::remove_file(oracle.join("ov/deleted")).unwrap();
         let mut command = common::git_command();
         fixture.environment(&mut command);
-        let expected = checked(
+        let expected = common::checked(
             command
                 .current_dir(oracle)
                 .args(["diff", "--", "ov/file", "ov/deleted"])
@@ -1122,7 +1113,7 @@ fn pager_diff_overrides_core_pager_in_an_interactive_terminal() {
     let mut command = Command::new("script");
     fixture.environment(&mut command);
     command.env_remove("GIT_PAGER").env("TERM", "xterm");
-    let output = checked(
+    let output = common::checked(
         command
             .args(["-q", "-e", "-c", &shell, "/dev/null"])
             .output()
@@ -1208,7 +1199,7 @@ fn read_only_sources_can_be_diffed_without_repository_or_target_writes(#[case] c
     for (path, mode) in permissions {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
-    let output = checked(output.unwrap());
+    let output = common::checked(output.unwrap());
     assert_eq!(read_only_before, read_only_after);
     assert!(String::from_utf8_lossy(&output.stdout).contains("+edited content"));
     assert_eq!(before, inventory(&fixture.source));
@@ -1319,7 +1310,7 @@ fn selecting_all_overlays_diffs_shared_symlink_dependencies_once() {
     // `--all` conflicts with an explicit overlay name, so construct that selector.
     let mut all = common::over_command();
     fixture.environment(&mut all);
-    let output = checked(
+    let output = common::checked(
         all.arg("--home")
             .arg(&fixture.source)
             .args(["diff", "--all", "--target"])
@@ -1333,7 +1324,7 @@ fn selecting_all_overlays_diffs_shared_symlink_dependencies_once() {
             .count(),
         1
     );
-    let no_uses = checked(command.arg("--no-uses").output().unwrap());
+    let no_uses = common::checked(command.arg("--no-uses").output().unwrap());
     assert!(no_uses.stdout.is_empty());
 }
 
@@ -1387,7 +1378,7 @@ fn adding_a_checkout_directory_stages_untracked_files_but_not_nested_repositorie
 
     let mut command = common::over_command();
     fixture.environment(&mut command);
-    let output = checked(
+    let output = common::checked(
         command
             .arg("--home")
             .arg(&fixture.source)

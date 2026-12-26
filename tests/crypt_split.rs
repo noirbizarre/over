@@ -33,13 +33,13 @@ fn renaming_a_secret_preserves_its_value_in_one_isolated_commit(
         if ignore_case { "true" } else { "false" },
     ]);
     let value = b"rename-value\0\xff\n";
-    success(fixture.secret(old, value, false));
-    success(fixture.secret("unrelated", b"untouched", false));
+    common::checked(fixture.secret(old, value, false));
+    common::checked(fixture.secret("unrelated", b"untouched", false));
     let unrelated = fs::read(fixture.root.join(".over/secrets/unrelated")).unwrap();
     fs::write(fixture.root.join("staged"), b"unrelated staged work").unwrap();
     fixture.git(&["add", "staged"]);
     let before_count = fixture.git(&["rev-list", "--count", "HEAD"]);
-    let output = success(fixture.over(&["secret", "rename", old, new]));
+    let output = common::checked(fixture.over(&["secret", "rename", old, new]));
     assert!(output.stdout.is_empty());
     assert_eq!(fixture.value(new), value);
     assert!(!fixture.over(&["secret", "get", old]).status.success());
@@ -86,13 +86,13 @@ fn renaming_a_secret_preserves_its_value_in_one_isolated_commit(
 #[test]
 fn rename_no_ops_authenticate_and_collisions_leave_the_store_unchanged() {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"original", false));
-    success(fixture.secret("occupied", b"destination", false));
+    common::checked(fixture.secret("token", b"original", false));
+    common::checked(fixture.secret("occupied", b"destination", false));
     let head = fixture.git(&["rev-parse", "HEAD"]);
     let index = fs::read(fixture.root.join(".git/index")).unwrap();
     let path = fixture.root.join(".over/secrets/token");
     let original = fs::read(&path).unwrap();
-    success(fixture.over(&["secret", "rename", "token", "token"]));
+    common::checked(fixture.over(&["secret", "rename", "token", "token"]));
     for (old, new) in [
         ("token", "occupied"),
         ("token", "Occupied"),
@@ -118,7 +118,7 @@ fn rename_no_ops_authenticate_and_collisions_leave_the_store_unchanged() {
             .success()
     );
     fs::write(&path, original).unwrap();
-    success(fixture.over(&["lock"]));
+    common::checked(fixture.over(&["lock"]));
     assert!(
         !fixture
             .over(&["secret", "rename", "token", "token"])
@@ -138,7 +138,7 @@ fn rejected_rename_publication_restores_the_original_spelling_and_index(
     #[case] new: &str,
 ) {
     let fixture = Fixture::new();
-    success(fixture.secret(old, b"original", false));
+    common::checked(fixture.secret(old, b"original", false));
     let head = fixture.git(&["rev-parse", "HEAD"]);
     let index = fs::read(fixture.root.join(".git/index")).unwrap();
     let original = fs::read(fixture.root.join(".over/secrets").join(old)).unwrap();
@@ -188,14 +188,14 @@ fn renaming_an_aggregate_entry_migrates_in_the_same_commit(
     fixture.git(&["add", path]);
     fixture.git(&["commit", "-qm", "historical aggregate"]);
     let head = fixture.git(&["rev-parse", "HEAD"]);
-    success(fixture.over(&["secret", "rename", "token", "token"]));
+    common::checked(fixture.over(&["secret", "rename", "token", "token"]));
     assert_eq!(fs::read(fixture.root.join(path)).unwrap(), original);
     assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
-    success(fixture.over(&["secret", "rename", "token", "Token"]));
+    common::checked(fixture.over(&["secret", "rename", "token", "Token"]));
     assert_eq!(fixture.git(&["rev-parse", "HEAD^"]), head);
     assert_eq!(fixture.value("Token"), value);
     assert!(!fixture.over(&["secret", "get", "token"]).status.success());
-    success(fixture.over(&["secret", "rename", "Token", "renamed"]));
+    common::checked(fixture.over(&["secret", "rename", "Token", "renamed"]));
     assert_eq!(fixture.value("renamed"), value);
 }
 
@@ -206,8 +206,8 @@ fn rename_messages_are_configurable_without_rewriting_secret_references() {
     fs::write(fixture.root.join("over.toml"), descriptor).unwrap();
     fixture.git(&["add", "over.toml"]);
     fixture.git(&["commit", "-qm", "configure rename"]);
-    success(fixture.secret("token", b"original", false));
-    success(fixture.over(&["secret", "rename", "token", "renamed"]));
+    common::checked(fixture.secret("token", b"original", false));
+    common::checked(fixture.over(&["secret", "rename", "token", "renamed"]));
     assert_eq!(
         fixture.git(&["log", "-1", "--format=%s"]),
         b"chore: token -> renamed\n"
@@ -227,12 +227,12 @@ fn rename_messages_are_configurable_without_rewriting_secret_references() {
 #[case(true)]
 fn dirty_secret_sources_cannot_be_folded_into_a_rename(#[case] staged: bool) {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"original", false));
+    common::checked(fixture.secret("token", b"original", false));
     let path = fixture.root.join(".over/secrets/token");
     let original = fs::read(&path).unwrap();
     // A separately created valid ciphertext keeps authentication from being the
     // reason this fails: the publisher must reject the pending source edit.
-    success(fixture.secret("token", b"pending", true));
+    common::checked(fixture.secret("token", b"pending", true));
     let pending = fs::read(&path).unwrap();
     fixture.git(&["reset", "--hard", "HEAD^"]);
     fs::write(&path, &pending).unwrap();
@@ -286,7 +286,7 @@ impl Fixture {
     }
 
     fn git(&self, arguments: &[&str]) -> Vec<u8> {
-        success(
+        common::checked(
             self.command(Path::new("git"))
                 .args(arguments)
                 .output()
@@ -305,7 +305,7 @@ impl Fixture {
 
     fn enroll(&self, name: &str) {
         let identity = self.temp.path().join(format!("{name}.age"));
-        success(self.over(&[
+        common::checked(self.over(&[
             "user",
             "add",
             name,
@@ -332,7 +332,7 @@ impl Fixture {
     }
 
     fn value(&self, name: &str) -> Vec<u8> {
-        success(self.over(&["secret", "get", name])).stdout
+        common::checked(self.over(&["secret", "get", name])).stdout
     }
 
     fn changed(&self) -> Vec<u8> {
@@ -391,7 +391,7 @@ impl Fixture {
             vec!["user", "key", "add", user, name, "--passphrase"]
         };
         let answer = format!("{password}\n");
-        success(self.terminal(
+        common::checked(self.terminal(
             &self.root,
             &args,
             &[
@@ -428,26 +428,17 @@ impl Fixture {
     }
 }
 
-fn success(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 #[rstest::rstest]
 #[case(false)]
 #[case(true)]
 fn json_batches_are_exact_atomic_and_read_only(#[case] bare: bool) {
     let fixture = Fixture::new();
     let text = "héllo 🌍\n\0\"\\\n";
-    success(fixture.secret("first", text.as_bytes(), false));
-    success(fixture.secret("second", b"another\n", false));
-    success(fixture.secret("binary", b"\xff", false));
+    common::checked(fixture.secret("first", text.as_bytes(), false));
+    common::checked(fixture.secret("second", b"another\n", false));
+    common::checked(fixture.secret("binary", b"\xff", false));
     if !bare {
-        success(fixture.over(&["lock"]));
+        common::checked(fixture.over(&["lock"]));
     }
     fixture.commit_raw_blob(".over/secrets/corrupt", b"invalid ciphertext");
     let root = if bare {
@@ -483,17 +474,17 @@ fn json_batches_are_exact_atomic_and_read_only(#[case] bare: bool) {
             .output()
             .unwrap()
     };
-    let output = success(read(&["second", "first", "second"], true));
+    let output = common::checked(read(&["second", "first", "second"], true));
     let mapping: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         mapping,
         serde_json::json!({"first": text, "second": "another\n"})
     );
     assert_eq!(
-        success(read(&["first"], true)).stdout,
+        common::checked(read(&["first"], true)).stdout,
         serde_json::to_vec(&serde_json::json!({"first": text})).unwrap()
     );
-    assert_eq!(success(read(&["binary"], false)).stdout, b"\xff");
+    assert_eq!(common::checked(read(&["binary"], false)).stdout, b"\xff");
     let missing_names = read(&[], true);
     assert!(!missing_names.status.success());
     assert!(missing_names.stdout.is_empty());
@@ -526,19 +517,19 @@ fn json_batches_are_exact_atomic_and_read_only(#[case] bare: bool) {
 fn a_json_batch_uses_one_hidden_acquisition_and_never_falls_back(#[case] bare: bool) {
     let fixture = Fixture::new();
     fixture.passphrase("alice", "install", "batch-password", false);
-    success(fixture.secret("first", b"one", false));
-    success(fixture.secret("second", b"two", false));
+    common::checked(fixture.secret("first", b"one", false));
+    common::checked(fixture.secret("second", b"two", false));
     let root = if bare {
         fixture.bare_clone()
     } else {
-        success(fixture.over(&["lock"]));
+        common::checked(fixture.over(&["lock"]));
         fixture.root.clone()
     };
     let before = inventory(fixture.temp.path());
     let args = [
         "secret", "get", "first", "second", "--json", "--user", "alice",
     ];
-    let output = success(fixture.terminal(
+    let output = common::checked(fixture.terminal(
         &root,
         &args,
         &[
@@ -581,7 +572,8 @@ fn aggregate_json_batches_preserve_empty_values_without_migrating() {
         .unwrap();
     fixture.commit_raw_blob(".over/secrets.yaml", &ciphertext);
     let before = inventory(fixture.temp.path());
-    let output = success(fixture.over(&["secret", "get", "empty", "text", "empty", "--json"]));
+    let output =
+        common::checked(fixture.over(&["secret", "get", "empty", "text", "empty", "--json"]));
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
         serde_json::json!({"empty": "", "text": "value\n"})
@@ -624,7 +616,7 @@ fn assert_inventory_unchanged(
 fn a_fresh_locked_clone_reads_binary_secrets_without_creating_any_artifacts() {
     let fixture = Fixture::new();
     let value: Vec<u8> = (0..=255).collect();
-    success(fixture.secret("token", &value, false));
+    common::checked(fixture.secret("token", &value, false));
     let clone = fixture.temp.path().join("clone");
     fixture.git(&[
         "clone",
@@ -636,7 +628,7 @@ fn a_fresh_locked_clone_reads_binary_secrets_without_creating_any_artifacts() {
     let identity = fixture.temp.path().join("alice.age");
     let before = inventory(fixture.temp.path());
     for _ in 0..2 {
-        let output = success(
+        let output = common::checked(
             fixture
                 .command(&cargo_bin("over"))
                 .args([
@@ -665,7 +657,7 @@ fn a_fresh_locked_clone_reads_binary_secrets_without_creating_any_artifacts() {
 fn bare_reads_use_the_selected_head_without_creating_any_artifacts(#[case] detached: bool) {
     let fixture = Fixture::new();
     let value: Vec<u8> = (0..=255).collect();
-    success(fixture.secret("token", &value, false));
+    common::checked(fixture.secret("token", &value, false));
     let bare = fixture.bare_clone();
     let repo = git2::Repository::open_bare(&bare).unwrap();
     if detached {
@@ -673,7 +665,7 @@ fn bare_reads_use_the_selected_head_without_creating_any_artifacts(#[case] detac
             .unwrap();
     }
     // The invoking working tree has a different HEAD, so accidental CWD selection is observable.
-    success(fixture.secret("token", b"different working repository", true));
+    common::checked(fixture.secret("token", b"different working repository", true));
     let identity = fixture.temp.path().join("alice.age");
     let before = inventory(fixture.temp.path());
     let listing = |args: &[&str]| {
@@ -685,9 +677,13 @@ fn bare_reads_use_the_selected_head_without_creating_any_artifacts(#[case] detac
             .output()
             .unwrap()
     };
-    assert_eq!(success(listing(&["user", "list"])).stdout, b"alice\n");
+    assert_eq!(
+        common::checked(listing(&["user", "list"])).stdout,
+        b"alice\n"
+    );
     let metadata: serde_json::Value =
-        serde_json::from_slice(&success(listing(&["user", "list", "--json"])).stdout).unwrap();
+        serde_json::from_slice(&common::checked(listing(&["user", "list", "--json"])).stdout)
+            .unwrap();
     assert_eq!(metadata["users"][0]["name"], "alice");
     assert_eq!(metadata["users"][0]["keys"][0]["name"], "default");
     assert_eq!(metadata["users"][0]["keys"][0]["kind"], "recipient");
@@ -700,7 +696,8 @@ fn bare_reads_use_the_selected_head_without_creating_any_artifacts(#[case] detac
         vec!["user", "key", "list", "alice", "--json"],
     ] {
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&success(listing(&args)).stdout).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&common::checked(listing(&args)).stdout)
+                .unwrap(),
             metadata
         );
     }
@@ -709,7 +706,7 @@ fn bare_reads_use_the_selected_head_without_creating_any_artifacts(#[case] detac
     assert!(unknown.stdout.is_empty());
     for _ in 0..2 {
         assert_eq!(
-            success(listing(&[
+            common::checked(listing(&[
                 "secret",
                 "get",
                 "token",
@@ -731,7 +728,7 @@ fn bare_reads_use_the_selected_head_without_creating_any_artifacts(#[case] detac
         .arg(&identity)
         .output()
         .unwrap();
-    assert_eq!(success(output).stdout, value);
+    assert_eq!(common::checked(output).stdout, value);
     assert!(repo.workdir().is_none());
     assert_inventory_unchanged(fixture.temp.path(), &before);
 }
@@ -742,7 +739,7 @@ fn bare_reads_use_the_selected_head_without_creating_any_artifacts(#[case] detac
 fn public_json_filters_users_and_preserves_users_without_keys(#[case] bare: bool) {
     let fixture = Fixture::new();
     fixture.enroll("bob");
-    success(fixture.over(&["user", "key", "detach", "bob", "default", "--yes"]));
+    common::checked(fixture.over(&["user", "key", "detach", "bob", "default", "--yes"]));
     let root = if bare {
         fixture.bare_clone()
     } else {
@@ -750,7 +747,7 @@ fn public_json_filters_users_and_preserves_users_without_keys(#[case] bare: bool
     };
     let before = inventory(fixture.temp.path());
     let listing = |args: &[&str]| {
-        let output = success(
+        let output = common::checked(
             fixture
                 .command(&cargo_bin("over"))
                 .arg("--home")
@@ -799,7 +796,7 @@ fn public_json_filters_users_and_preserves_users_without_keys(#[case] bare: bool
 #[case("renamed")]
 fn invalid_bare_reads_fail_without_plaintext_or_artifacts(#[case] failure: &str) {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"never-print-this", false));
+    common::checked(fixture.secret("token", b"never-print-this", false));
     let mut name = "token";
     let mut identity = fixture.temp.path().join("alice.age");
     match failure {
@@ -841,7 +838,7 @@ fn invalid_bare_reads_fail_without_plaintext_or_artifacts(#[case] failure: &str)
 #[case("no-store")]
 fn incomplete_bare_snapshots_never_fall_back_to_filesystem_secrets(#[case] failure: &str) {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"private", false));
+    common::checked(fixture.secret("token", b"private", false));
     if matches!(failure, "no-metadata" | "no-store") {
         let path = if failure == "no-metadata" {
             ".over/crypt.json"
@@ -917,7 +914,7 @@ fn interactive_filters_choose_only_the_intended_bare_key(
     let fixture = Fixture::new();
     fixture.passphrase("alice", "recovery", "alice-password", false);
     fixture.passphrase("bob", "recovery", "bob-password", true);
-    success(fixture.secret("token", b"binary\0\xff\n\n", false));
+    common::checked(fixture.secret("token", b"binary\0\xff\n\n", false));
     let bare = fixture.bare_clone();
     let mut steps = Vec::new();
     if menu {
@@ -945,7 +942,7 @@ fn interactive_filters_choose_only_the_intended_bare_key(
     let mut args = vec!["secret", "get", "token"];
     args.extend_from_slice(selectors);
     let before = inventory(fixture.temp.path());
-    let public = success(
+    let public = common::checked(
         fixture
             .command(&cargo_bin("over"))
             .arg("--home")
@@ -958,7 +955,7 @@ fn interactive_filters_choose_only_the_intended_bare_key(
         serde_json::from_slice::<serde_json::Value>(&public.stdout).unwrap(),
         serde_json::json!({"users": [{"name": "bob", "keys": [{"name": "recovery", "kind": "passphrase", "recipient": null}]}]})
     );
-    let output = success(fixture.terminal(&bare, &args, &steps));
+    let output = common::checked(fixture.terminal(&bare, &args, &steps));
     assert_eq!(output.stdout, b"binary\0\xff\n\n");
     let diagnostics = String::from_utf8_lossy(&output.stderr);
     let diagnostics = console::strip_ansi_codes(&diagnostics);
@@ -998,7 +995,7 @@ fn committed_historical_reads_identify_the_secret_in_both_password_prompts() {
     fixture.git(&["commit", "-qm", "historical secret"]);
     let bare = fixture.bare_clone();
     let before = inventory(fixture.temp.path());
-    let output = success(fixture.terminal(
+    let output = common::checked(fixture.terminal(
         &bare,
         &["secret", "get", "token"],
         &[
@@ -1029,7 +1026,7 @@ fn failed_interactive_selection_never_tries_another_bare_key(#[case] failure: &s
     let fixture = Fixture::empty();
     fixture.passphrase("alice", "recovery", "alice-password", true);
     fixture.passphrase("bob", "recovery", "bob-password", true);
-    success(fixture.secret("token", b"never-print-this", false));
+    common::checked(fixture.secret("token", b"never-print-this", false));
     let bare = fixture.bare_clone();
     let mut args = vec!["secret", "get", "token"];
     let steps = match failure {
@@ -1063,8 +1060,8 @@ fn failed_interactive_selection_never_tries_another_bare_key(#[case] failure: &s
 #[test]
 fn a_locked_noninteractive_read_fails_closed_without_an_available_identity() {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"never-print-this", false));
-    success(fixture.over(&["lock"]));
+    common::checked(fixture.secret("token", b"never-print-this", false));
+    common::checked(fixture.over(&["lock"]));
     fs::remove_dir_all(fixture.root.join(".git/over-crypt")).unwrap();
     let before = inventory(fixture.temp.path());
     let failed = fixture.over(&["secret", "get", "token"]);
@@ -1081,8 +1078,8 @@ fn a_locked_noninteractive_read_fails_closed_without_an_available_identity() {
 #[test]
 fn native_reads_ignore_staged_and_unstaged_changes_and_use_the_local_key_first() {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"committed", false));
-    success(fixture.secret("second", b"also committed", false));
+    common::checked(fixture.secret("token", b"committed", false));
+    common::checked(fixture.secret("second", b"also committed", false));
     fs::write(
         fixture.root.join(".over/secrets/token"),
         b"staged corruption",
@@ -1100,10 +1097,15 @@ fn native_reads_ignore_staged_and_unstaged_changes_and_use_the_local_key_first()
     )
     .unwrap();
     let before = inventory(fixture.temp.path());
-    let output =
-        success(fixture.over(&["secret", "get", "token", "--identity", "/missing/identity"]));
+    let output = common::checked(fixture.over(&[
+        "secret",
+        "get",
+        "token",
+        "--identity",
+        "/missing/identity",
+    ]));
     assert_eq!(output.stdout, b"committed");
-    let output = success(fixture.over(&[
+    let output = common::checked(fixture.over(&[
         "secret",
         "get",
         "token",
@@ -1126,8 +1128,8 @@ fn native_reads_ignore_staged_and_unstaged_changes_and_use_the_local_key_first()
 #[test]
 fn invalid_committed_access_metadata_is_rejected_without_artifacts_or_plaintext() {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"never-print-this", false));
-    success(fixture.over(&["lock"]));
+    common::checked(fixture.secret("token", b"never-print-this", false));
+    common::checked(fixture.over(&["lock"]));
     fs::write(fixture.root.join(".over/crypt.json"), b"invalid").unwrap();
     fixture.commit_raw_blob(".over/crypt.json", b"invalid");
     let before = inventory(fixture.temp.path());
@@ -1143,7 +1145,7 @@ fn invalid_committed_access_metadata_is_rejected_without_artifacts_or_plaintext(
 fn unsafe_local_keys_are_not_hidden_by_one_shot_acquisition() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"private", false));
+    common::checked(fixture.secret("token", b"private", false));
     fs::set_permissions(
         fixture.root.join(".git/over-crypt/key"),
         fs::Permissions::from_mode(0o644),
@@ -1164,11 +1166,11 @@ fn unsafe_local_keys_are_not_hidden_by_one_shot_acquisition() {
 #[test]
 fn interactive_identity_selection_keeps_prompts_off_binary_stdout() {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"binary\0\xff\n\n", false));
-    success(fixture.over(&["lock"]));
+    common::checked(fixture.secret("token", b"binary\0\xff\n\n", false));
+    common::checked(fixture.over(&["lock"]));
     fs::remove_dir_all(fixture.root.join(".git/over-crypt")).unwrap();
     // Tool-manager shims may initialize Python state; measure the command, not harness setup.
-    success(
+    common::checked(
         fixture
             .command(Path::new("python3"))
             .args(["-c", "pass"])
@@ -1180,7 +1182,7 @@ fn interactive_identity_selection_keeps_prompts_off_binary_stdout() {
         "Age identity file",
         format!("{}\n", fixture.temp.path().join("alice.age").display())
     ]]);
-    let output = success(
+    let output = common::checked(
         fixture
             .command(Path::new("python3"))
             .env("OVER_TEST_PTY_SPLIT_STDOUT", "1")
@@ -1221,8 +1223,8 @@ fn one_shot_reads_work_with_nonwritable_repository_identity_and_temporary_storag
         eprintln!("permission enforcement requires an unprivileged runner");
         return;
     }
-    success(fixture.secret("token", b"read-only\0\xff", false));
-    success(fixture.over(&["lock"]));
+    common::checked(fixture.secret("token", b"read-only\0\xff", false));
+    common::checked(fixture.over(&["lock"]));
     fs::remove_dir_all(fixture.root.join(".git/over-crypt")).unwrap();
     let before = inventory(fixture.temp.path());
     let permissions: Vec<_> = std::iter::once(fixture.temp.path().to_path_buf())
@@ -1252,14 +1254,14 @@ fn one_shot_reads_work_with_nonwritable_repository_identity_and_temporary_storag
     for (path, mode) in permissions {
         fs::set_permissions(path, mode).unwrap();
     }
-    assert_eq!(success(output.unwrap()).stdout, b"read-only\0\xff");
+    assert_eq!(common::checked(output.unwrap()).stdout, b"read-only\0\xff");
     assert_inventory_unchanged(fixture.temp.path(), &before);
 }
 
 #[test]
 fn legacy_native_entries_migrate_only_when_rewritten_and_diff_as_values() {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"initial\n", false));
+    common::checked(fixture.secret("token", b"initial\n", false));
     let repo = git2::Repository::open(&fixture.root).unwrap();
     let key = over::crypt::access::local_key(&repo).unwrap();
     let json = br#"{"version":1,"name":"token","value":[111,108,100,10]}"#;
@@ -1269,19 +1271,19 @@ fn legacy_native_entries_migrate_only_when_rewritten_and_diff_as_values() {
     fixture.git(&["commit", "-qm", "legacy entry"]);
     let head = fixture.git(&["rev-parse", "HEAD"]);
     assert_eq!(fixture.value("token"), b"old\n");
-    success(fixture.secret("token", b"old\n", true));
+    common::checked(fixture.secret("token", b"old\n", true));
     assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
     assert_eq!(
         fs::read(fixture.root.join(".over/secrets/token")).unwrap(),
         legacy
     );
-    success(fixture.secret("other", b"independent", false));
+    common::checked(fixture.secret("other", b"independent", false));
     assert_eq!(fixture.value("token"), b"old\n");
     assert_eq!(
         fs::read(fixture.root.join(".over/secrets/token")).unwrap(),
         legacy
     );
-    success(fixture.secret("token", b"new\n", true));
+    common::checked(fixture.secret("token", b"new\n", true));
     let patch = fixture.git(&[
         "diff",
         "--ext-diff",
@@ -1304,7 +1306,7 @@ fn legacy_native_entries_migrate_only_when_rewritten_and_diff_as_values() {
     fs::write(attributes, old_attributes).unwrap();
     fixture.git(&["add", ".over/secrets/token", ".over/.gitattributes"]);
     fixture.git(&["commit", "-qm", "legacy format and driver"]);
-    success(fixture.over(&["key", "rotate"]));
+    common::checked(fixture.over(&["key", "rotate"]));
     assert_eq!(fixture.value("token"), b"old\n");
     assert_eq!(
         fs::read(fixture.root.join(".over/secrets/token")).unwrap()[9],
@@ -1321,7 +1323,7 @@ fn binary_native_entries_round_trip_without_wrappers_and_reject_swapped_names() 
     let fixture = Fixture::new();
     fixture.git(&["config", "--unset", "diff.over-secret.command"]);
     let value: Vec<u8> = (0..=255).collect();
-    success(fixture.secret("token", &value, false));
+    common::checked(fixture.secret("token", &value, false));
     assert!(
         !fixture
             .git(&["config", "--get", "diff.over-secret.command"])
@@ -1340,8 +1342,8 @@ fn binary_native_entries_round_trip_without_wrappers_and_reject_swapped_names() 
         fs::read(fixture.root.join(".over/secrets/token")).unwrap(),
         bytes
     );
-    success(fixture.over(&["lock"]));
-    success(fixture.over(&["unlock"]));
+    common::checked(fixture.over(&["lock"]));
+    common::checked(fixture.over(&["unlock"]));
     assert_eq!(fixture.value("token"), value);
     fixture.commit_raw_blob(".over/secrets/other", &bytes);
     let failed = fixture.over(&["secret", "get", "other"]);
@@ -1352,8 +1354,8 @@ fn binary_native_entries_round_trip_without_wrappers_and_reject_swapped_names() 
 #[test]
 fn native_secret_diff_renames_authenticate_each_side_under_its_own_name() {
     let fixture = Fixture::new();
-    success(fixture.secret("old", b"same-value\n", false));
-    success(fixture.secret("new", b"same-value\n", false));
+    common::checked(fixture.secret("old", b"same-value\n", false));
+    common::checked(fixture.secret("new", b"same-value\n", false));
     let invoke = |new_file| {
         fixture.over(&[
             "crypt",
@@ -1370,7 +1372,7 @@ fn native_secret_diff_renames_authenticate_each_side_under_its_own_name() {
             "rename",
         ])
     };
-    let valid = success(invoke(".over/secrets/new"));
+    let valid = common::checked(invoke(".over/secrets/new"));
     assert!(String::from_utf8_lossy(&valid.stdout).contains("rename to .over/secrets/new"));
     let swapped = invoke(".over/secrets/old");
     assert!(!swapped.status.success());
@@ -1395,8 +1397,8 @@ fn native_secret_diff_renames_authenticate_each_side_under_its_own_name() {
 #[test]
 fn native_secret_git_diffs_authenticate_both_sides_before_displaying_values() {
     let fixture = Fixture::new();
-    success(fixture.secret("token", b"first-value\n", false));
-    success(fixture.secret("token", b"second-value\n", true));
+    common::checked(fixture.secret("token", b"first-value\n", false));
+    common::checked(fixture.secret("token", b"second-value\n", true));
     let patch = fixture.git(&[
         "diff",
         "--ext-diff",
@@ -1433,7 +1435,7 @@ fn native_secret_git_diffs_authenticate_both_sides_before_displaying_values() {
         !patch.contains("index "),
         "plaintext-derived object IDs must not be displayed"
     );
-    let from_subdirectory = success(
+    let from_subdirectory = common::checked(
         fixture
             .command(Path::new("git"))
             .current_dir(fixture.root.join(".over"))
@@ -1450,7 +1452,7 @@ fn native_secret_git_diffs_authenticate_both_sides_before_displaying_values() {
             .unwrap(),
     );
     assert!(String::from_utf8_lossy(&from_subdirectory.stdout).contains("+second-value\n"));
-    success(fixture.over(&["lock"]));
+    common::checked(fixture.over(&["lock"]));
     let locked = fixture.git(&[
         "diff",
         "--ext-diff",
@@ -1462,7 +1464,7 @@ fn native_secret_git_diffs_authenticate_both_sides_before_displaying_values() {
     ]);
     assert!(String::from_utf8_lossy(&locked).contains("Binary files"));
     assert!(!String::from_utf8_lossy(&locked).contains("second-value"));
-    success(fixture.over(&["unlock"]));
+    common::checked(fixture.over(&["unlock"]));
     let mut corrupt = fs::read(fixture.root.join(".over/secrets/token")).unwrap();
     *corrupt.last_mut().unwrap() ^= 1;
     fs::write(fixture.root.join(".over/secrets/token"), corrupt).unwrap();
@@ -1513,10 +1515,10 @@ fn access_and_secret_mutations_commit_only_their_independent_files() {
         fs::read(fixture.root.join(".over/users/alice/default")).unwrap(),
         alice
     );
-    success(fixture.secret("A", b"first\0\xff", false));
-    success(fixture.secret("B", b"second", false));
+    common::checked(fixture.secret("A", b"first\0\xff", false));
+    common::checked(fixture.secret("B", b"second", false));
     let other = fs::read(fixture.root.join(".over/secrets/B")).unwrap();
-    success(fixture.secret("A", b"updated\0\xff", true));
+    common::checked(fixture.secret("A", b"updated\0\xff", true));
     assert_eq!(fixture.changed(), b".over/secrets/A\n");
     assert_eq!(fixture.value("A"), b"updated\0\xff");
     assert_eq!(
@@ -1528,22 +1530,22 @@ fn access_and_secret_mutations_commit_only_their_independent_files() {
         fixture.git(&["diff", "--cached", "--name-only"]),
         b"unrelated\n"
     );
-    success(fixture.over(&["user", "key", "detach", "bob", "default", "--yes"]));
+    common::checked(fixture.over(&["user", "key", "detach", "bob", "default", "--yes"]));
     assert!(fixture.root.join(".over/users/bob/user.json").is_file());
-    success(fixture.over(&["user", "delete", "bob", "--yes"]));
+    common::checked(fixture.over(&["user", "delete", "bob", "--yes"]));
     assert_eq!(fixture.changed(), b".over/users/bob/user.json\n");
 }
 
 #[test]
 fn independent_secret_changes_merge_without_rewriting_other_paths() {
     let fixture = Fixture::new();
-    success(fixture.secret("A", b"base A", false));
-    success(fixture.secret("B", b"base B", false));
+    common::checked(fixture.secret("A", b"base A", false));
+    common::checked(fixture.secret("B", b"base B", false));
     fixture.git(&["branch", "right"]);
     fixture.git(&["checkout", "-qb", "left"]);
-    success(fixture.secret("A", b"left A", true));
+    common::checked(fixture.secret("A", b"left A", true));
     fixture.git(&["checkout", "-q", "right"]);
-    success(fixture.secret("B", b"right B", true));
+    common::checked(fixture.secret("B", b"right B", true));
     fixture.git(&["merge", "--no-edit", "left"]);
     assert_eq!(fixture.value("A"), b"left A");
     assert_eq!(fixture.value("B"), b"right B");
@@ -1571,7 +1573,7 @@ fn independent_user_enrollments_merge_without_changing_the_header() {
 #[test]
 fn native_filter_errors_identify_the_operation_and_logical_path_without_diff_advice() {
     let fixture = Fixture::new();
-    success(fixture.secret("TOKEN", b"do-not-display-this-value", false));
+    common::checked(fixture.secret("TOKEN", b"do-not-display-this-value", false));
     // Supply ciphertext directly: a malformed logical path must never bypass name binding.
     let mut child = fixture
         .command(&cargo_bin("over"))
@@ -1611,7 +1613,7 @@ fn native_git_filters_accept_absolute_worktree_paths(
     #[values(false, true)] linked: bool,
 ) {
     let mut fixture = Fixture::new();
-    success(fixture.secret("TOKEN", b"synthetic secret\0\xff", false));
+    common::checked(fixture.secret("TOKEN", b"synthetic secret\0\xff", false));
     if linked {
         let root = fixture.temp.path().join("linked");
         fixture.git(&["worktree", "add", "-qb", "linked", root.to_str().unwrap()]);
@@ -1643,7 +1645,7 @@ fn native_git_filters_accept_absolute_worktree_paths(
         child.stdin.take().unwrap().write_all(&ciphertext).unwrap();
     }
     drop(child.stdin.take());
-    let output = success(child.wait_with_output().unwrap());
+    let output = common::checked(child.wait_with_output().unwrap());
     assert!(
         output.stderr.is_empty(),
         "{}",
@@ -1681,7 +1683,7 @@ fn adding_a_secret_with_an_absolute_home_emits_no_filter_errors(#[case] outside:
         .unwrap()
         .write_all(b"synthetic secret")
         .unwrap();
-    let output = success(child.wait_with_output().unwrap());
+    let output = common::checked(child.wait_with_output().unwrap());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!error.contains("filter failed"), "{error}");
     assert_eq!(fixture.value("provisioning-key"), b"synthetic secret");
@@ -1695,7 +1697,7 @@ fn adding_a_secret_with_an_absolute_home_emits_no_filter_errors(#[case] outside:
         ]),
         b".over/secrets/provisioning-key\n"
     );
-    let status = success(
+    let status = common::checked(
         fixture
             .command(Path::new("git"))
             .args(["status", "--porcelain"])
@@ -1714,7 +1716,7 @@ fn adding_a_secret_with_an_absolute_home_emits_no_filter_errors(#[case] outside:
 fn revocation_authenticates_native_paths_from_any_invocation_directory() {
     let fixture = Fixture::new();
     for name in ["ONE", "TWO", "THREE", "FOUR"] {
-        success(fixture.secret(name, name.as_bytes(), false));
+        common::checked(fixture.secret(name, name.as_bytes(), false));
     }
     fixture.git(&["config", "diff.relative", "true"]);
     for cwd in [
@@ -1723,7 +1725,7 @@ fn revocation_authenticates_native_paths_from_any_invocation_directory() {
         fixture.temp.path().to_path_buf(),
     ] {
         fixture.enroll("bob");
-        let output = success(
+        let output = common::checked(
             fixture
                 .command(&cargo_bin("over"))
                 .current_dir(cwd)
@@ -1741,7 +1743,7 @@ fn revocation_authenticates_native_paths_from_any_invocation_directory() {
         for name in ["ONE", "TWO", "THREE", "FOUR"] {
             assert_eq!(fixture.value(name), name.as_bytes());
         }
-        success(fixture.over(&["user", "delete", "bob", "--yes"]));
+        common::checked(fixture.over(&["user", "delete", "bob", "--yes"]));
         fs::remove_file(fixture.temp.path().join("bob.age")).unwrap();
     }
 }
@@ -1749,11 +1751,11 @@ fn revocation_authenticates_native_paths_from_any_invocation_directory() {
 #[test]
 fn rotation_commits_ciphertext_and_preserves_unrelated_staging() {
     let fixture = Fixture::new();
-    success(fixture.secret("TOKEN", b"value\0\xff", false));
+    common::checked(fixture.secret("TOKEN", b"value\0\xff", false));
     let before = fs::read(fixture.root.join(".over/secrets/TOKEN")).unwrap();
     fs::write(fixture.root.join("unrelated"), b"pending").unwrap();
     fixture.git(&["add", "unrelated"]);
-    success(fixture.over(&["key", "rotate"]));
+    common::checked(fixture.over(&["key", "rotate"]));
     let after = fs::read(fixture.root.join(".over/secrets/TOKEN")).unwrap();
     assert_ne!(before, after);
     assert_eq!(fixture.value("TOKEN"), b"value\0\xff");
@@ -1761,10 +1763,10 @@ fn rotation_commits_ciphertext_and_preserves_unrelated_staging() {
         fixture.git(&["diff", "--cached", "--name-only"]),
         b"unrelated\n"
     );
-    success(fixture.over(&["lock"]));
+    common::checked(fixture.over(&["lock"]));
     assert_eq!(fixture.value("TOKEN"), b"value\0\xff");
     assert!(!fixture.over(&["secret", "list"]).status.success());
-    success(fixture.over(&[
+    common::checked(fixture.over(&[
         "unlock",
         "--identity",
         fixture.temp.path().join("alice.age").to_str().unwrap(),
@@ -1779,8 +1781,8 @@ fn rotation_commits_ciphertext_and_preserves_unrelated_staging() {
 #[test]
 fn corrupting_another_entry_does_not_prevent_reading_a_valid_secret() {
     let fixture = Fixture::new();
-    success(fixture.secret("A", b"valid", false));
-    success(fixture.secret("B", b"other", false));
+    common::checked(fixture.secret("A", b"valid", false));
+    common::checked(fixture.secret("B", b"other", false));
     fs::write(fixture.root.join(".over/secrets/B"), b"corrupt").unwrap();
     assert_eq!(fixture.value("B"), b"other");
     fixture.commit_raw_blob(".over/secrets/B", b"corrupt");
@@ -1814,7 +1816,7 @@ fn access_and_secret_migrations_are_triggered_independently() {
     let before = fixture.git(&["rev-parse", "HEAD"]);
     assert_eq!(fixture.value("TOKEN"), b"legacy\0\xff");
     assert_eq!(fixture.git(&["rev-parse", "HEAD"]), before);
-    success(fixture.secret("OTHER", b"new", false));
+    common::checked(fixture.secret("OTHER", b"new", false));
     assert!(fixture.root.join(".over/crypt/access.json").is_file());
     assert!(fixture.root.join(".over/secrets/TOKEN").is_file());
     let secret = fs::read(fixture.root.join(".over/secrets/TOKEN")).unwrap();
@@ -1940,7 +1942,7 @@ fn rejected_aggregate_migration_restores_the_original_file_shape() {
 #[test]
 fn rotation_commits_only_the_initiating_branch_and_stages_linked_transitions() {
     let fixture = Fixture::new();
-    success(fixture.secret("TOKEN", b"shared value", false));
+    common::checked(fixture.secret("TOKEN", b"shared value", false));
     let sibling = fixture.temp.path().join("linked");
     fixture.git(&[
         "worktree",
@@ -1950,9 +1952,9 @@ fn rotation_commits_only_the_initiating_branch_and_stages_linked_transitions() {
         sibling.to_str().unwrap(),
     ]);
     let old = fixture.git(&["rev-parse", "linked"]);
-    success(fixture.over(&["key", "rotate"]));
+    common::checked(fixture.over(&["key", "rotate"]));
     assert_eq!(fixture.git(&["rev-parse", "linked"]), old);
-    let staged = success(
+    let staged = common::checked(
         fixture
             .command(Path::new("git"))
             .arg("-C")
@@ -1974,14 +1976,14 @@ fn rotation_commits_only_the_initiating_branch_and_stages_linked_transitions() {
         ])
         .output()
         .unwrap();
-    assert_eq!(success(output).stdout, b"shared value");
+    assert_eq!(common::checked(output).stdout, b"shared value");
 }
 
 #[test]
 fn staged_protected_edits_block_rotation_without_committing_them() {
     let fixture = Fixture::new();
     fs::write(fixture.root.join("protected"), b"original").unwrap();
-    success(fixture.over(&["crypt", "add", "protected"]));
+    common::checked(fixture.over(&["crypt", "add", "protected"]));
     fixture.git(&["commit", "-qm", "protected file"]);
     fs::write(fixture.root.join("protected"), b"pending edit").unwrap();
     fixture.git(&["add", "protected"]);
@@ -2004,7 +2006,7 @@ fn interrupted_published_enrollment_or_rotation_finalizes_the_pending_key(#[case
     let fixture = Fixture::empty();
     if rotating {
         fixture.enroll("alice");
-        success(fixture.secret("TOKEN", b"retained", false));
+        common::checked(fixture.secret("TOKEN", b"retained", false));
     }
     // Kill only this fixture's Over parent after Git has made HEAD authoritative.
     hook(
@@ -2027,7 +2029,7 @@ fn interrupted_published_enrollment_or_rotation_finalizes_the_pending_key(#[case
     assert!(!output.status.success());
     assert!(fixture.root.join(".git/over-crypt/mutation.json").is_file());
     fs::remove_file(fixture.root.join(".git/hooks/reference-transaction")).unwrap();
-    success(fixture.over(&["crypt", "recover"]));
+    common::checked(fixture.over(&["crypt", "recover"]));
     over::crypt::access::local_key(&git2::Repository::open(&fixture.root).unwrap()).unwrap();
     assert!(!fixture.root.join(".git/over-crypt/mutation.json").exists());
     assert!(!fixture.root.join(".git/over-crypt/mutation-key").exists());
@@ -2069,7 +2071,7 @@ fn recovery_preserves_unknown_children_added_after_an_interrupted_split() {
         b"preserve this edit"
     );
     fs::remove_file(fixture.root.join(".over/secrets/independent")).unwrap();
-    success(fixture.over(&["crypt", "recover"]));
+    common::checked(fixture.over(&["crypt", "recover"]));
     assert_eq!(
         fs::read(fixture.root.join(".over/secrets")).unwrap(),
         original
@@ -2125,7 +2127,7 @@ fn independent_keys_for_one_user_merge_and_preserve_existing_record_bytes() {
     fixture.git(&["branch", "right"]);
     fixture.git(&["checkout", "-qb", "left"]);
     let left = age::x25519::Identity::generate().to_public().to_string();
-    success(fixture.over(&[
+    common::checked(fixture.over(&[
         "user",
         "key",
         "add",
@@ -2137,7 +2139,7 @@ fn independent_keys_for_one_user_merge_and_preserve_existing_record_bytes() {
     assert_eq!(fixture.changed(), b".over/users/alice/laptop\n");
     fixture.git(&["checkout", "-q", "right"]);
     let right = age::x25519::Identity::generate().to_public().to_string();
-    success(fixture.over(&[
+    common::checked(fixture.over(&[
         "user",
         "key",
         "add",
@@ -2170,10 +2172,10 @@ fn rotating_an_unlocked_ordinary_file_keeps_plaintext_out_of_git_objects() {
     let fixture = Fixture::new();
     let plaintext = b"ordinary plaintext rotation sentinel";
     fs::write(fixture.root.join("protected"), plaintext).unwrap();
-    success(fixture.over(&["crypt", "add", "protected"]));
+    common::checked(fixture.over(&["crypt", "add", "protected"]));
     fixture.git(&["commit", "-qm", "protected file"]);
     let before = fixture.git(&["show", "HEAD:protected"]);
-    success(fixture.over(&["key", "rotate"]));
+    common::checked(fixture.over(&["key", "rotate"]));
     assert_eq!(fs::read(fixture.root.join("protected")).unwrap(), plaintext);
     assert_ne!(fixture.git(&["show", "HEAD:protected"]), before);
     let status = fixture.git(&["status", "--porcelain"]);
@@ -2198,7 +2200,7 @@ fn initial_enrollment_honors_real_ssh_commit_signing() {
 #[cfg(unix)]
 fn enable_ssh_signing(fixture: &Fixture) {
     let key = fixture.temp.path().join("signing-key");
-    success(
+    common::checked(
         Command::new("ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", "", "-f"])
             .arg(&key)
@@ -2264,9 +2266,9 @@ fn secret_add_tolerates_refreshes_but_preserves_concurrent_staging(#[case] stage
         assert_eq!(fixture.git(&["show", ":unrelated"]), b"concurrent");
         assert!(!fixture.root.join(".git/index.lock").exists());
         fs::remove_file(hook).unwrap();
-        success(fixture.secret("install-password", b"dummy password", false));
+        common::checked(fixture.secret("install-password", b"dummy password", false));
     } else {
-        success(output);
+        common::checked(output);
         assert_eq!(fixture.git(&["show", ":unrelated"]), b"staged work");
     }
     assert_eq!(fixture.git(&["rev-parse", "HEAD^"]), head);
@@ -2316,8 +2318,8 @@ fn nested_split_metadata_is_read_without_migration_then_moved_in_one_commit(
 ) {
     let fixture = Fixture::new();
     fixture.enroll("empty");
-    success(fixture.over(&["user", "key", "detach", "empty", "default", "--yes"]));
-    success(fixture.secret("TOKEN", b"preserve ciphertext", false));
+    common::checked(fixture.over(&["user", "key", "detach", "empty", "default", "--yes"]));
+    common::checked(fixture.secret("TOKEN", b"preserve ciphertext", false));
     use_nested_layout(&fixture);
     let header = fs::read(fixture.root.join(".over/crypt/repository.json")).unwrap();
     let marker = fs::read(fixture.root.join(".over/crypt/users/alice/.user")).unwrap();
@@ -2325,9 +2327,9 @@ fn nested_split_metadata_is_read_without_migration_then_moved_in_one_commit(
     let secret = fs::read(fixture.root.join(".over/secrets/TOKEN")).unwrap();
     let attributes = fs::read(fixture.root.join(".over/.gitattributes")).unwrap();
     let head = fixture.git(&["rev-parse", "HEAD"]);
-    success(fixture.over(&["user", "list"]));
-    success(fixture.over(&["lock"]));
-    success(fixture.over(&[
+    common::checked(fixture.over(&["user", "list"]));
+    common::checked(fixture.over(&["lock"]));
+    common::checked(fixture.over(&[
         "unlock",
         "--identity",
         fixture.temp.path().join("alice.age").to_str().unwrap(),
@@ -2343,7 +2345,7 @@ fn nested_split_metadata_is_read_without_migration_then_moved_in_one_commit(
     fixture.git(&["add", "unrelated"]);
     let count = fixture.git(&["rev-list", "--count", "HEAD"]);
     if explicit {
-        success(fixture.over(&["crypt", "migrate"]));
+        common::checked(fixture.over(&["crypt", "migrate"]));
     } else {
         fixture.enroll("bob");
     }
@@ -2402,9 +2404,9 @@ fn initial_linked_checkout_reads_all_access_records_before_users_are_materialize
 ) {
     let fixture = Fixture::new();
     fs::write(fixture.root.join(".env"), b"early protected checkout").unwrap();
-    success(fixture.over(&["crypt", "add", ".env"]));
+    common::checked(fixture.over(&["crypt", "add", ".env"]));
     fixture.git(&["commit", "-qm", "protected before bootstrap paths"]);
-    success(fixture.secret("TOKEN", b"late native entry", false));
+    common::checked(fixture.secret("TOKEN", b"late native entry", false));
     if !process {
         fixture.git(&["config", "--unset", "filter.over.process"]);
     }
@@ -2483,7 +2485,7 @@ fn rejected_layout_migration_restores_nested_metadata_and_attributes() {
 #[test]
 fn rotation_compares_logical_access_across_flat_and_nested_worktrees() {
     let fixture = Fixture::new();
-    success(fixture.secret("TOKEN", b"same logical access", false));
+    common::checked(fixture.secret("TOKEN", b"same logical access", false));
     let sibling = fixture.temp.path().join("flat-sibling");
     fixture.git(&[
         "worktree",
@@ -2494,7 +2496,7 @@ fn rotation_compares_logical_access_across_flat_and_nested_worktrees() {
     ]);
     let sibling_head = fixture.git(&["rev-parse", "flat-sibling"]);
     use_nested_layout(&fixture);
-    success(fixture.over(&["key", "rotate"]));
+    common::checked(fixture.over(&["key", "rotate"]));
     assert!(fixture.root.join(".over/crypt.json").is_file());
     assert!(!fixture.root.join(".over/crypt/repository.json").exists());
     assert_eq!(fixture.value("TOKEN"), b"same logical access");
@@ -2518,7 +2520,7 @@ fn migration_upgrades_bootstrap_exclusions_under_a_broad_encryption_rule() {
     .unwrap();
     fixture.git(&["add", ".gitattributes"]);
     fixture.git(&["commit", "-qm", "broad encryption policy"]);
-    success(fixture.over(&["crypt", "migrate"]));
+    common::checked(fixture.over(&["crypt", "migrate"]));
     for path in [
         ".over/crypt.json",
         ".over/users/alice/user.json",
@@ -2552,7 +2554,7 @@ fn flattened_bootstrap_files_cannot_be_selected_for_encryption() {
         ".over/crypt.json filter=over diff=over\n.over/users/** filter=over diff=over\n",
     )
     .unwrap();
-    let findings = success(fixture.over(&["crypt", "list"]));
+    let findings = common::checked(fixture.over(&["crypt", "list"]));
     assert!(String::from_utf8_lossy(&findings.stdout).contains("bootstrap metadata"));
 }
 
@@ -2564,9 +2566,9 @@ fn clean_crlf_attributes_allow_secret_creation_and_rotation() {
     let attributes = fs::read_to_string(&path).unwrap().replace('\n', "\r\n");
     fs::write(&path, attributes).unwrap();
     assert!(fixture.git(&["status", "--porcelain"]).is_empty());
-    success(fixture.secret("TOKEN", b"line endings are not edits", false));
+    common::checked(fixture.secret("TOKEN", b"line endings are not edits", false));
     assert!(fixture.git(&["status", "--porcelain"]).is_empty());
-    success(fixture.over(&["key", "rotate"]));
+    common::checked(fixture.over(&["key", "rotate"]));
     assert_eq!(fixture.value("TOKEN"), b"line endings are not edits");
     assert!(fixture.git(&["status", "--porcelain"]).is_empty());
     let attributes = fs::read(&path).unwrap();
@@ -2608,7 +2610,7 @@ fn unlock_cannot_install_a_key_for_an_unpublished_enrollment() {
     assert!(!unlock.status.success());
     assert!(String::from_utf8_lossy(&unlock.stderr).contains("recover"));
     assert!(!fixture.root.join(".git/over-crypt/key").exists());
-    success(fixture.over(&["crypt", "recover"]));
+    common::checked(fixture.over(&["crypt", "recover"]));
     assert!(!fixture.root.join(".over/crypt.json").exists());
     assert!(!fixture.root.join(".git/over-crypt/key").exists());
     fixture.enroll("bob");
@@ -2692,8 +2694,8 @@ fn access_mutations_preserve_unrelated_non_utf8_git_names_and_staging() {
     fs::write(fixture.root.join("pending"), b"leave staged").unwrap();
     fixture.git(&["add", "pending"]);
     fixture.enroll("bob");
-    success(fixture.over(&["user", "key", "detach", "bob", "default", "--yes"]));
-    success(fixture.secret("TOKEN", b"independent secret", false));
+    common::checked(fixture.over(&["user", "key", "detach", "bob", "default", "--yes"]));
+    common::checked(fixture.secret("TOKEN", b"independent secret", false));
     let after = repo.head().unwrap().peel_to_tree().unwrap();
     for (path, blob) in names.iter().zip(blobs) {
         assert_eq!(after.get_path(path).unwrap().id(), blob);
