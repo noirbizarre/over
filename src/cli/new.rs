@@ -32,7 +32,10 @@ pub struct Params {
     #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[arg(long, help = "Overwrite without prompting")]
+    #[arg(
+        long,
+        help = "Overwrite an existing descriptor, without offering to absorb files"
+    )]
     force: bool,
 }
 
@@ -322,6 +325,11 @@ fn discover_and_prompt_absorb(
             // Extract remote origin URL via git2
             if let Some((name, url)) = extract_git_remote(&path) {
                 git_entries.insert(name, url);
+            } else {
+                ui::warn(format!(
+                    "not declaring repository {}: it has no `origin` remote URL to clone from",
+                    style::path(path.display()).for_stderr()
+                ));
             }
         } else {
             files_to_absorb.push(path);
