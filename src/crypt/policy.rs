@@ -1008,10 +1008,6 @@ fn validate_bootstrap_policy(
     Ok(())
 }
 
-pub fn update(repo: &git2::Repository, patterns: &[String], add: bool) -> Result<()> {
-    update_inputs(repo, patterns, add, &BTreeMap::new())
-}
-
 pub fn update_inputs(
     repo: &git2::Repository,
     patterns: &[String],
@@ -1665,19 +1661,6 @@ impl Refresh {
         }
         Ok(())
     }
-}
-
-/// One guarded credential-to-worktree transition; filters never participate in authentication.
-pub fn unlock(
-    repo: &git2::Repository,
-    identity: Option<&Path>,
-    passphrase: Option<age::secrecy::SecretString>,
-    user: Option<&str>,
-    name: Option<&str>,
-) -> Result<()> {
-    unlock_with(repo, |repo| {
-        access::unwrap_key(repo, identity, passphrase, user, name)
-    })
 }
 
 /// Authenticate once under lifecycle ownership, then publish the existing refresh transaction.

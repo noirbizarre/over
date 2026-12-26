@@ -11,10 +11,6 @@ use zeroize::Zeroizing;
 use super::buffer::reserve_secret;
 use super::{access, format};
 
-pub fn transform(repo: &git2::Repository, clean: bool, input: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-    transform_path(repo, clean, input, None)
-}
-
 pub fn transform_path(
     repo: &git2::Repository,
     clean: bool,
@@ -143,10 +139,6 @@ fn transform_with_registry(
         );
         Ok(Zeroizing::new(input.to_vec()))
     }
-}
-
-pub fn once(clean: bool) -> Result<()> {
-    once_path(clean, None)
 }
 
 pub fn once_path(clean: bool, path: Option<&std::path::Path>) -> Result<()> {
@@ -656,8 +648,8 @@ mod tests {
                 .as_slice(),
             b"secret"
         );
-        assert!(transform(&repo, false, &encrypted).is_err());
-        assert!(transform(&repo, true, b"plaintext").is_err());
+        assert!(transform_path(&repo, false, &encrypted, None).is_err());
+        assert!(transform_path(&repo, true, b"plaintext", None).is_err());
         let native = key.encrypt(b"native secret", 1).unwrap();
         assert_eq!(
             transform_with_registry(&repo, false, &native, Some(&registry), None)
@@ -744,14 +736,18 @@ mod tests {
         let (_unlocked_directory, unlocked, _) = repository(true);
         let encrypted = key.encrypt(b"secret\0\xff\n", domain).unwrap();
         assert_eq!(
-            transform(&locked, false, &encrypted).unwrap().as_slice(),
+            transform_path(&locked, false, &encrypted, None)
+                .unwrap()
+                .as_slice(),
             encrypted
         );
         assert_eq!(
-            transform(&unlocked, true, &encrypted).unwrap().as_slice(),
+            transform_path(&unlocked, true, &encrypted, None)
+                .unwrap()
+                .as_slice(),
             encrypted
         );
-        let smudged = transform(&unlocked, false, &encrypted).unwrap();
+        let smudged = transform_path(&unlocked, false, &encrypted, None).unwrap();
         assert_eq!(
             smudged.as_slice(),
             if domain == 0 {
@@ -764,16 +760,18 @@ mod tests {
             let mut tampered = encrypted.clone();
             tampered[offset] ^= 1;
             assert_eq!(
-                transform(&locked, false, &tampered).unwrap().as_slice(),
+                transform_path(&locked, false, &tampered, None)
+                    .unwrap()
+                    .as_slice(),
                 tampered
             );
             for clean in [false, true] {
-                assert!(transform(&unlocked, clean, &tampered).is_err());
+                assert!(transform_path(&unlocked, clean, &tampered, None).is_err());
             }
-            assert!(transform(&locked, true, &tampered).is_err());
+            assert!(transform_path(&locked, true, &tampered, None).is_err());
         }
         for length in 1..format::HEADER_LEN + 16 {
-            assert!(transform(&locked, false, &encrypted[..length]).is_err());
+            assert!(transform_path(&locked, false, &encrypted[..length], None).is_err());
         }
     }
 
@@ -782,10 +780,12 @@ mod tests {
         let (_directory, repo, _) = repository(false);
         let plaintext = b"historical\0\xff\n";
         assert_eq!(
-            transform(&repo, false, plaintext).unwrap().as_slice(),
+            transform_path(&repo, false, plaintext, None)
+                .unwrap()
+                .as_slice(),
             plaintext
         );
-        assert!(transform(&repo, true, plaintext).is_err());
+        assert!(transform_path(&repo, true, plaintext, None).is_err());
     }
 
     #[test]
