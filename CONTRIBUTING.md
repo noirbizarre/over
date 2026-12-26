@@ -166,7 +166,7 @@ profile/target options.
 | `mise docker:build` | Build the native binary and package the runtime image |
 | `mise schemas:generate` | Regenerate the published configuration schemas |
 | `mise schemas:validate` | Validate generated configuration schemas and descriptor shapes |
-| `mise demo` | Regenerate the README demo GIF |
+| `mise demo` | Regenerate the README demo GIF (needs `ffmpeg` and `gifsicle` installed) |
 | `mise tpl:update` | Bring the rendered template ref up to date |
 | `mise tpl:diff` | Show what merging the template would change |
 | `mise tpl:merge` | Merge the updated rendered template |
