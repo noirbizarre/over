@@ -4522,3 +4522,25 @@ fn status_without_operands_reports_an_applied_overlay_that_discovery_omits(
         .stdout(contains(format!("─→ {name}\n")));
     Ok(())
 }
+
+/// Git's directory holds no overlay, although it is a directory in the repository.
+#[rstest]
+#[case::apply("apply")]
+#[case::status("status")]
+#[case::show("show")]
+fn the_git_directory_is_not_an_overlay(#[case] command: &str) -> TestResult {
+    let temp = TempDir::new()?;
+    let repository = temp.path().join("repo");
+    fs::create_dir_all(repository.join(".git/hooks"))?;
+
+    Command::cargo_bin("over")?
+        .current_dir(temp.path())
+        .arg("--home")
+        .arg(&repository)
+        .args([command, ".git"])
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .assert()
+        .failure()
+        .stderr(contains("not an overlay"));
+    Ok(())
+}
