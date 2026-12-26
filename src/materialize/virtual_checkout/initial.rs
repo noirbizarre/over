@@ -1009,12 +1009,14 @@ fn safe_comparison_label(path: &Path) -> bool {
 }
 
 fn validate_source(initial: &Initial, source: &Path, group: &Group) -> Result<()> {
+    // The base is the host branch tip, which is ahead of `HEAD` until `over sync`.
     ensure!(
-        initial.repo.head()?.peel_to_commit()?.id() == initial.base,
-        "source HEAD changed during virtual checkout initialization"
+        super::host::tip(&initial.repo)?.id() == initial.base,
+        "source repository changed during virtual checkout initialization"
     );
-    let mut index = initial.repo.index()?;
-    index.read(true)?;
+    // Reopened rather than re-read: the staged view is held in memory while the host
+    // branch is ahead, and an in-memory index cannot be read from disk.
+    let index = git::discover_source(source)?.0.index()?;
     let head = git::base_tree(&initial.repo, Some(&initial.base.to_string()))?;
     let head = git::tracked_entries(&head)?;
     let mut paths = std::collections::BTreeSet::new();
@@ -1038,8 +1040,17 @@ fn validate_source(initial: &Initial, source: &Path, group: &Group) -> Result<()
             paths.insert(path);
         }
     }
+    let integrated = initial.repo.head()?.peel_to_tree()?;
+    let integrated = git::tracked_entries(&integrated)?;
     for path in paths {
         let expected = head.get(&path).copied();
+        // The source files still hold `HEAD`, so writing this one would drop the pending commit.
+        ensure!(
+            integrated.get(&path).copied() == expected,
+            "cannot absorb '{}' while '{}' has commits that change it; run over sync first",
+            source.join(path.strip_prefix(&initial.managed)?).display(),
+            super::host::branch()
+        );
         let indexed = index
             .get_path(&path, 0)
             .map(|entry| (entry.id, entry.mode as i32));
@@ -1755,6 +1766,61 @@ mod tests {
         assert_eq!(
             fs::read_to_string(fixture.source.join("z-conflict")).unwrap(),
             "source edit"
+        );
+    }
+
+    /// What `over commit` leaves behind until the next `over sync`: a commit on the host
+    /// branch that neither `HEAD` nor the source files have.
+    fn commit_on_host_branch(repo: &Repository, path: &str, content: &[u8]) {
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut update = git2::build::TreeUpdateBuilder::new();
+        update.upsert(path, repo.blob(content).unwrap(), git2::FileMode::Blob);
+        let tree = update.create_updated(repo, &head.tree().unwrap()).unwrap();
+        let tree = repo.find_tree(tree).unwrap();
+        let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+        repo.commit(
+            Some(&super::super::host::reference()),
+            &signature,
+            &signature,
+            "pending",
+            &tree,
+            &[&head],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn absorb_works_while_the_host_branch_has_unsynced_commits() {
+        let fixture = Fixture::new(&[("file", "committed"), ("other", "old")]);
+        let repo = Repository::open(fixture.home.path()).unwrap();
+        commit_on_host_branch(&repo, "ov/other", b"pending");
+        fs::write(fixture.target.path().join("file"), "local").unwrap();
+
+        fixture.run(ConflictChoice::Absorb).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(fixture.source.join("file")).unwrap(),
+            "local"
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.target.path().join("other")).unwrap(),
+            "pending"
+        );
+    }
+
+    #[test]
+    fn absorb_refuses_a_file_that_the_host_branch_already_changes() {
+        let fixture = Fixture::new(&[("file", "committed")]);
+        let repo = Repository::open(fixture.home.path()).unwrap();
+        commit_on_host_branch(&repo, "ov/file", b"pending");
+        fs::write(fixture.target.path().join("file"), "local").unwrap();
+
+        let error = fixture.run(ConflictChoice::Absorb).unwrap_err();
+
+        assert!(error.to_string().contains("run over sync first"), "{error}");
+        assert_eq!(
+            fs::read_to_string(fixture.source.join("file")).unwrap(),
+            "committed"
         );
     }
 
