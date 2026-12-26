@@ -271,6 +271,7 @@ impl Drop for Snapshot {
     }
 }
 
+#[cfg(test)]
 fn begin(
     repo: &git2::Repository,
     key: &format::RepositoryKey,
@@ -280,6 +281,7 @@ fn begin(
     begin_commit(repo, key, files, None, expected)
 }
 
+#[cfg(test)]
 pub(crate) fn begin_commit(
     repo: &git2::Repository,
     key: &format::RepositoryKey,
@@ -2124,223 +2126,6 @@ fn rotate_blob(
     }
 }
 
-pub fn rotate(
-    repo: &git2::Repository,
-    revoke: Option<(&str, Option<&str>)>,
-    password: impl FnMut(&str) -> Result<age::secrecy::SecretString>,
-) -> Result<()> {
-    rotate_with(repo, revoke, password, age::NoCallbacks)
-}
-
-pub fn rotate_with<C: age::Callbacks>(
-    repo: &git2::Repository,
-    revoke: Option<(&str, Option<&str>)>,
-    mut password: impl FnMut(&str) -> Result<age::secrecy::SecretString>,
-    callbacks: C,
-) -> Result<()> {
-    for worktree in access::worktrees(repo)? {
-        if matches!(
-            super::access_storage::layout(&super::access_storage::worktree(&worktree)?)?,
-            Some(super::access_storage::Layout::Split(_))
-        ) {
-            // A legacy caller must not serialize an aggregate into a linked
-            // worktree's v2 header; mixed layouts use the inventory-based path.
-            return rotate_committed_with(repo, revoke, password, callbacks);
-        }
-    }
-    let _ownership =
-        crate::materialize::virtual_checkout::generated_history::ownership_guard(repo)?;
-    let _guard = access::guard(repo, true)?;
-    crate::materialize::virtual_checkout::generated_history::rotation_preflight(repo)?;
-    let old = access::local_key(repo)?;
-    access::configure_filters(repo)?;
-    let mut new = format::RepositoryKey::generate()?;
-    new.repository = old.repository;
-    let mut registry = access::load(repo)?;
-    let original_registry = serde_json::to_vec(&registry)?;
-    if let Some((user, name)) = revoke {
-        let keys = registry.users.get_mut(user).context("unknown user")?;
-        if let Some(name) = name {
-            ensure!(keys.remove(name).is_some(), "unknown key");
-        } else {
-            keys.clear();
-        }
-    }
-    ensure!(
-        registry.users.values().any(|keys| !keys.is_empty()),
-        "cannot revoke the only recovery key; add a trusted recovery key first"
-    );
-    for (user, keys) in &mut registry.users {
-        for (name, key) in keys {
-            let passphrase = if key.recipient.is_none() {
-                Some(password(&format!(
-                    "Passphrase for retained key {user}/{name}"
-                ))?)
-            } else {
-                None
-            };
-            if let Some(passphrase) = &passphrase {
-                access::verify_passphrase(key, passphrase.clone(), &old)?;
-            }
-            *key = access::envelope_with(
-                &new,
-                key.recipient.as_deref(),
-                passphrase,
-                callbacks.clone(),
-            )?;
-        }
-    }
-    registry.generation = new.generation;
-    let mut updates = Vec::new();
-    let mut observations = BTreeMap::new();
-    let mut observed_heads = BTreeMap::new();
-    let mut indices = Vec::new();
-    let worktrees = access::worktrees(repo)?;
-    for worktree in &worktrees {
-        let repo = worktree;
-        ensure!(
-            serde_json::to_vec(&access::load(repo)?)? == original_registry,
-            "linked worktrees have divergent access metadata; reconcile it before rotation"
-        );
-        let lock = crate::actions::git::index::IndexLock::acquire(&repo.path().join("index"))?;
-        let root = access::root(repo)?;
-        observed_heads.insert(repo.path().to_path_buf(), head_value(repo));
-        let mut index = repo.index()?;
-        ensure!(
-            !index.has_conflicts(),
-            "resolve index conflicts before rotation"
-        );
-        let mut protected_paths = tracked(repo)?;
-        if !crate::secrets::layout::native_paths(root)?.is_empty() {
-            let relative = Path::new(super::access_storage::ATTRIBUTES);
-            let path = root.join(relative);
-            let before = super::buffer::read_file(&path)?;
-            let after = super::access_storage::native_attributes(&before);
-            if before.as_slice() != after {
-                let staged = index
-                    .get_path(relative, 0)
-                    .context("commit native secret attributes before rotation")?;
-                let head = repo.head()?.peel_to_tree()?;
-                ensure!(
-                    head.get_path(relative)?.id() == staged.id
-                        && bootstrap_equal(relative, repo.find_blob(staged.id)?.content(), &before),
-                    "commit native secret attribute edits before rotation"
-                );
-                // A legacy access layout can still contain per-entry secrets needing this upgrade.
-                stage_blob(&mut index, repo, relative, &after)?;
-                observations.insert(path.clone(), before);
-                updates.push((path, after));
-            }
-        }
-        for path in [
-            crate::secrets::layout::PATH,
-            crate::secrets::layout::OLD_PATH,
-        ] {
-            if root.join(path).is_file() && !protected_paths.contains(&PathBuf::from(path)) {
-                protected_paths.push(PathBuf::from(path));
-            }
-        }
-        for path in protected_paths {
-            let selected = protected(repo, &path)?;
-            let stored_ciphertext = index
-                .get_path(&path, 0)
-                .map(|entry| repo.find_blob(entry.id))
-                .transpose()?
-                .is_some_and(|blob| format::recognized(blob.content()));
-            ensure!(
-                selected || !stored_ciphertext,
-                "effective attributes disable an encrypted index path; resolve policy overrides before rotation"
-            );
-            if !selected {
-                continue;
-            }
-            let physical = root.join(&path);
-            crate::materialize::disposal::validate_relative_ancestors(root, &physical)?;
-            let metadata = fs::symlink_metadata(&physical)?;
-            ensure!(
-                metadata.is_file() && !metadata.is_symlink() && !metadata.permissions().readonly(),
-                "rotation requires writable regular protected files"
-            );
-            let stored = if let Some(entry) = index.get_path(&path, 0) {
-                repo.find_blob(entry.id)?.content().to_vec()
-            } else {
-                fs::read(root.join(&path))?
-            };
-            let domain = format::file_domain(&stored)?;
-            let plaintext = context::decrypt(&old, &stored, &path)?;
-            let current = zeroize::Zeroizing::new(fs::read(&physical)?);
-            ensure!(
-                current.as_slice() == stored || current.as_slice() == plaintext.as_slice(),
-                "stage protected edits before rotation"
-            );
-            let ciphertext = rotate_blob(&old, &new, &stored, &path)?;
-            stage_blob(&mut index, repo, &path, &ciphertext)?;
-            if domain != 0 || current.as_slice() == stored {
-                observations.insert(physical.clone(), current);
-                updates.push((physical, ciphertext));
-            }
-        }
-        let metadata = serde_json::to_vec_pretty(&registry)?;
-        stage_blob(
-            &mut index,
-            repo,
-            Path::new(".over/crypt/access.json"),
-            &metadata,
-        )?;
-        let path = access::metadata_path(repo)?;
-        ensure!(
-            !fs::metadata(&path)?.permissions().readonly(),
-            "rotation access metadata is read-only"
-        );
-        observations.insert(path.clone(), zeroize::Zeroizing::new(fs::read(&path)?));
-        updates.push((path, metadata));
-        indices.push((repo, index_bytes(repo, &index)?, lock));
-    }
-    let mut snapshots: Vec<_> = updates.iter().map(|(path, _)| path.clone()).collect();
-    snapshots.extend(indices.iter().map(|(repo, _, _)| repo.path().join("index")));
-    let mut expected: BTreeMap<_, _> = updates
-        .iter()
-        .map(|(path, bytes)| (path.clone(), Some(bytes.clone())))
-        .collect();
-    expected.extend(
-        indices
-            .iter()
-            .map(|(repo, bytes, _)| (repo.path().join("index"), Some(bytes.clone()))),
-    );
-    for (path, bytes) in &observations {
-        ensure!(
-            zeroize::Zeroizing::new(fs::read(path)?) == *bytes,
-            "protected file changed during rotation preparation"
-        );
-    }
-    for (directory, expected) in &observed_heads {
-        ensure!(
-            head_value(&git2::Repository::open(directory)?) == *expected,
-            "worktree HEAD changed during rotation preparation"
-        );
-    }
-    begin(repo, &old, &snapshots, expected)?;
-    for (path, bytes) in updates {
-        ensure!(
-            observations.get(&path).is_some_and(|old| fs::read(&path)
-                .map(zeroize::Zeroizing::new)
-                .is_ok_and(|current| current == *old)),
-            "protected file changed before rotation publication"
-        );
-        super::transaction::worktree_write(&path, &bytes, None)?;
-    }
-    for (repo, bytes, mut lock) in indices {
-        lock.publish(&repo.path().join("index"), &bytes)?;
-    }
-    finish(repo)?;
-    // A crash here leaves a stale local key, recoverable through the new Age envelopes.
-    access::install(repo, &new)?;
-    eprintln!(
-        "Rotation protects new state only. Old commits, clones, backups and copied plaintext remain accessible with old keys."
-    );
-    Ok(())
-}
-
 /// Rotate committed snapshots, preserving unrelated staging and unlocked representations.
 pub fn rotate_committed_with<C: age::Callbacks>(
     repo: &git2::Repository,
@@ -3317,7 +3102,13 @@ mod tests {
         }
         let before = fs::read(access::metadata_path(&repo).unwrap()).unwrap();
         let key = access::local_key(&repo).unwrap().encode();
-        let error = rotate(&repo, None, |_| Ok("wrong credential".into())).unwrap_err();
+        let error = rotate_committed_with(
+            &repo,
+            None,
+            |_| Ok("wrong credential".into()),
+            age::NoCallbacks,
+        )
+        .unwrap_err();
         let message = format!("{error:#}");
         assert!(
             message.contains(if excessive_work {
@@ -3336,14 +3127,10 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(false, "owner", Some("first"))]
-    #[case(false, "other", Some("first"))]
-    #[case(false, "other", None)]
-    #[case(true, "owner", Some("first"))]
-    #[case(true, "other", Some("first"))]
-    #[case(true, "other", None)]
+    #[case("owner", Some("first"))]
+    #[case("other", Some("first"))]
+    #[case("other", None)]
     fn revocation_removes_the_selected_envelope_even_when_a_retained_passphrase_is_shared(
-        #[case] committed: bool,
         #[case] retained_user: &str,
         #[case] revoked_key: Option<&str>,
     ) {
@@ -3402,17 +3189,13 @@ mod tests {
         )
         .unwrap();
         let revoke = Some(("owner", revoked_key));
-        if committed {
-            rotate_committed_with(
-                &repo,
-                revoke,
-                |_| Ok("shared credential".into()),
-                age::NoCallbacks,
-            )
-            .unwrap();
-        } else {
-            rotate(&repo, revoke, |_| Ok("shared credential".into())).unwrap();
-        }
+        rotate_committed_with(
+            &repo,
+            revoke,
+            |_| Ok("shared credential".into()),
+            age::NoCallbacks,
+        )
+        .unwrap();
         let registry = access::load(&repo).unwrap();
         assert!(!registry.users["owner"].contains_key("first"));
         let new = access::local_key(&repo).unwrap();
