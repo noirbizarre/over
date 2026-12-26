@@ -1253,8 +1253,16 @@ mod tests {
             None => lint_repository(&repo),
         };
         assert_eq!(result.error_count(), 1, "{:?}", result.diagnostics);
-        assert_eq!(result.warning_count(), 1, "{:?}", result.diagnostics);
-        assert!(result.diagnostics.iter().all(|d| d.overlay.is_empty()));
+        // The root's unmatched glob, and the child's declaration having no effect.
+        assert_eq!(result.warning_count(), 2, "{:?}", result.diagnostics);
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .filter(|d| !d.overlay.is_empty())
+                .count(),
+            1
+        );
         assert!(
             !result
                 .diagnostics

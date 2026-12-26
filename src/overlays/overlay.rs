@@ -191,6 +191,11 @@ impl Overlay {
             })?;
             let directory = directories[directories.len() - 1 - index];
             let descriptor = super::schema::descriptor_path(&values, directory)?;
+            if directory != repository.root {
+                repository
+                    .warnings
+                    .report(super::schema::root_only(&values, &descriptor));
+            }
             repository
                 .warnings
                 .report(super::schema::normalize(&mut values, &descriptor));

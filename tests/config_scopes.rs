@@ -368,3 +368,23 @@ fn absolute_exclusions_select_the_same_source_as_scoped_relative_paths() {
     assert!(overlay.is_excluded(Path::new("secret/file")));
     assert!(!overlay.is_excluded(Path::new("secrets/file")));
 }
+
+#[test]
+fn lint_warns_about_a_root_setting_declared_in_an_overlay() {
+    let temp = TempDir::new().unwrap();
+    write(temp.path(), "over.yaml", "sync: {default_to_host: false}\n");
+    write(
+        temp.path(),
+        "ov/over.yaml",
+        "sync: {default_to_host: true}\n",
+    );
+
+    Command::cargo_bin("over")
+        .unwrap()
+        .arg("--home")
+        .arg(temp.path())
+        .args(["lint", "ov"])
+        .assert()
+        .success()
+        .stdout(contains("root-only key"));
+}
