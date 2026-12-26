@@ -396,7 +396,7 @@ fn short_failures(report: &Report) -> Vec<String> {
             // Short diagnostics identify the claim without exposing its source path.
             Some(entry) => format!(
                 "{}: {detail}",
-                diagnostic_style(style::overlay(claim_owner(entry)), true)
+                diagnostic_style(style::overlay(entry.provenance.overlay()), true)
             ),
             None => detail,
         });
@@ -492,15 +492,6 @@ fn render_inspection_detail(detail: &InspectionDetail, short: bool) -> String {
         InspectionDetail::Filesystem { path, reason, .. } => {
             format!("Could not inspect {:?}: {reason}", path)
         }
-    }
-}
-
-fn claim_owner(entry: &DesiredEntry) -> &str {
-    match &entry.provenance {
-        Provenance::Overlay { overlay, .. }
-        | Provenance::Git { overlay, .. }
-        | Provenance::PartialSidecar { overlay, .. }
-        | Provenance::SymlinkSidecar { overlay, .. } => overlay,
     }
 }
 
@@ -770,7 +761,7 @@ fn render_consolidated(
 /// line each. Without them the user learns that a conflict exists but not where.
 fn conflict_lines(entry: &DesiredEntry, changes: &BTreeSet<AttributedChange>) -> Vec<String> {
     use crate::status::changes::FileState;
-    let owner = claim_owner(entry);
+    let owner = entry.provenance.overlay();
     let mut lines = Vec::new();
     for row in changes {
         let Some(destination) = &row.destination else {

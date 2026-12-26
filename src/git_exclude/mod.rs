@@ -73,20 +73,6 @@ pub struct ExcludeReport {
     pub malformed: Vec<PathBuf>,
 }
 
-/// The name of the overlay that produced `provenance`.
-///
-/// Every [`Provenance`] variant carries an `overlay` field of the same
-/// type, so a single or-pattern extracts it without needing a method on
-/// `Provenance` itself for just this one caller.
-fn overlay_name(provenance: &Provenance) -> &str {
-    match provenance {
-        Provenance::Overlay { overlay, .. }
-        | Provenance::SymlinkSidecar { overlay, .. }
-        | Provenance::Git { overlay, .. }
-        | Provenance::PartialSidecar { overlay, .. } => overlay,
-    }
-}
-
 /// Filter `desired`'s entries down to the ones this module is responsible
 /// for excluding — the "narrowest-path rule" from #146.
 ///
@@ -117,7 +103,7 @@ pub fn managed_targets(desired: &DesiredTree) -> Result<Vec<ManagedTarget>> {
         })
         .map(|entry| ManagedTarget {
             target: entry.target.clone(),
-            overlay: overlay_name(&entry.provenance).to_string(),
+            overlay: entry.provenance.overlay().to_string(),
         })
         .collect();
     for entry in desired.entries() {
@@ -129,7 +115,7 @@ pub fn managed_targets(desired: &DesiredTree) -> Result<Vec<ManagedTarget>> {
                 {
                     targets.push(ManagedTarget {
                         target: entry.target.join(path),
-                        overlay: overlay_name(&entry.provenance).to_string(),
+                        overlay: entry.provenance.overlay().to_string(),
                     });
                 }
                 continue;
@@ -183,7 +169,7 @@ pub fn managed_targets(desired: &DesiredTree) -> Result<Vec<ManagedTarget>> {
             for path in paths {
                 targets.push(ManagedTarget {
                     target: entry.target.join(path),
-                    overlay: overlay_name(&entry.provenance).to_string(),
+                    overlay: entry.provenance.overlay().to_string(),
                 });
             }
         }
@@ -423,7 +409,7 @@ pub(crate) fn protect_sensitive_target(entry: &crate::desired::DesiredEntry) -> 
         .strip_prefix(&workdir)
         .context("encrypted destination is outside its host Git repository")?;
     let pattern = to_gitignore_pattern(relative)?;
-    let marker = exclude_marker(&repo, overlay_name(&entry.provenance))?;
+    let marker = exclude_marker(&repo, entry.provenance.overlay())?;
     let path = repo.commondir().join("info/exclude");
     let current = match fs::read_to_string(&path) {
         Ok(current) => current,
@@ -625,7 +611,7 @@ fn discover_desired_groups(desired: &DesiredTree) -> Result<DiscoveredGroups> {
         if let Some(repo) = repo {
             let key = repo.path().to_path_buf();
             groups
-                .entry((key.clone(), overlay_name(&entry.provenance).to_string()))
+                .entry((key.clone(), entry.provenance.overlay().to_string()))
                 .or_default();
             repos.entry(key).or_insert(repo);
         }
@@ -646,7 +632,7 @@ impl<'a> AccessIndex<'a> {
         let mut by_target: HashMap<_, Vec<_>> = HashMap::new();
         for entry in desired.entries() {
             by_target
-                .entry((overlay_name(&entry.provenance), entry.target.as_path()))
+                .entry((entry.provenance.overlay(), entry.target.as_path()))
                 .or_default()
                 .push(entry);
         }
@@ -1164,7 +1150,7 @@ mod tests {
             .entries()
             .iter()
             .filter(|entry| {
-                overlay_name(&entry.provenance) == overlay
+                entry.provenance.overlay() == overlay
                     && (entry.target == target
                         || (entry.intent.is_virtual_checkout()
                             && target.starts_with(&entry.target)))
