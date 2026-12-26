@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, ensure};
 
 use crate::desired::{DesiredEntry, MaterializationIntent, Provenance};
+use crate::exec::Context;
 use crate::overlays::{Overlay, Repository, mapping};
 
 fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
@@ -220,6 +221,46 @@ impl Paths {
         }
         result.into_iter().collect()
     }
+}
+
+/// The overlays a report covers: the owners of the given paths plus the named ones, else the
+/// named ones, else all of them, else the active or host overlay, else all of them.
+///
+/// The flag is true when the report covers the whole collection. `sanitize` rewrites the errors
+/// of selecting without any operand, for reports that must not print their causes.
+pub(crate) fn overlays(
+    repo: &Repository,
+    root: &Path,
+    names: &BTreeSet<String>,
+    paths: &Paths,
+    all: bool,
+    sudo: bool,
+    sanitize: fn(anyhow::Error) -> anyhow::Error,
+) -> Result<(Vec<Result<Overlay>>, bool)> {
+    if !paths.is_empty() {
+        let mut selected = paths.owners(repo, root, sudo)?;
+        for name in names {
+            if !selected.iter().any(|overlay| &overlay.name == name) {
+                selected.push(repo.get(name)?);
+            }
+        }
+        return Ok((selected.into_iter().map(Ok).collect(), false));
+    }
+    if !names.is_empty() {
+        return Ok((names.iter().map(|name| repo.get(name)).collect(), false));
+    }
+    if !all {
+        let ctx = Context::builder()
+            .read_only(true)
+            .privileged_inspection(sudo)
+            .root(root.to_path_buf())
+            .repository(repo.clone())
+            .build();
+        if let Some(overlay) = crate::selection::infer_or_host(&ctx).map_err(sanitize)? {
+            return Ok((vec![Ok(overlay)], false));
+        }
+    }
+    Ok((repo.inspect_overlays().map_err(sanitize)?, true))
 }
 
 pub(crate) fn operands(

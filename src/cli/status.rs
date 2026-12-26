@@ -9,7 +9,6 @@ use clap::Args;
 
 use crate::cli::CLI;
 use crate::desired::{DesiredEntry, Provenance};
-use crate::exec::Context;
 #[cfg(test)]
 use crate::overlays::Overlay;
 use crate::overlays::Repository;
@@ -98,46 +97,13 @@ fn execute_blocking(
         !args.all || names.is_empty(),
         "--all cannot be combined with overlay names"
     );
+    // Drop secret-bearing parser/template causes while preserving diagnostic context.
+    let (overlays, whole_collection) =
+        crate::reporting::overlays(&repo, &root, &names, &paths, args.all, args.sudo, |error| {
+            anyhow!("{error}")
+        })?;
     // Only a listing of the whole collection is narrowed to applied overlays: a name
     // or path asks for exactly what it names, and a host overlay is one overlay.
-    let mut whole_collection = false;
-    let overlays = match (args.name.is_empty(), args.all) {
-        (false, _) if !paths.is_empty() => {
-            let mut selected = paths.owners(&repo, &root, args.sudo)?;
-            for name in &names {
-                if !selected.iter().any(|overlay| &overlay.name == name) {
-                    selected.push(repo.get(name)?);
-                }
-            }
-            selected.into_iter().map(Ok).collect()
-        }
-        (false, _) => names
-            .iter()
-            .map(|name| repo.get(name).map_err(|error| anyhow!("{error}")))
-            .collect(),
-        (true, true) => {
-            whole_collection = true;
-            repo.inspect_overlays()
-                .map_err(|error| anyhow!("{error}"))?
-        }
-        (true, false) => {
-            let ctx = Context::builder()
-                .read_only(true)
-                .privileged_inspection(args.sudo)
-                .root(root.clone())
-                .repository(repo.clone())
-                .build();
-            // Drop secret-bearing parser/template causes while preserving diagnostic context.
-            match crate::selection::infer_or_host(&ctx).map_err(|error| anyhow!("{error}"))? {
-                Some(overlay) => vec![Ok(overlay)],
-                None => {
-                    whole_collection = true;
-                    repo.inspect_overlays()
-                        .map_err(|error| anyhow!("{error}"))?
-                }
-            }
-        }
-    };
     let (overlays, not_applied) = if whole_collection {
         applied_only(&repo, &root, overlays, args.no_uses)
     } else {

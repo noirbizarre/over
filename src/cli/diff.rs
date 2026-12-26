@@ -64,33 +64,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         !args.all || names.is_empty(),
         "--all cannot be combined with overlay names"
     );
-    let overlays = match (args.name.is_empty(), args.all) {
-        (false, _) if !paths.is_empty() => {
-            let mut selected = paths.owners(&repo, &root, args.sudo)?;
-            for name in &names {
-                if !selected.iter().any(|overlay| &overlay.name == name) {
-                    selected.push(repo.get(name)?);
-                }
-            }
-            selected.into_iter().map(Ok).collect()
-        }
-        (false, _) => names.iter().map(|name| repo.get(name)).collect(),
-        (true, true) => repo.inspect_overlays()?,
-        (true, false) => {
-            let ctx = Context::builder()
-                .read_only(true)
-                .privileged_inspection(args.sudo)
-                .root(root.clone())
-                .repository(repo.clone())
-                .build();
-            match tokio::task::spawn_blocking(move || crate::selection::infer_or_host(&ctx))
-                .await??
-            {
-                Some(overlay) => vec![Ok(overlay)],
-                None => repo.inspect_overlays()?,
-            }
-        }
-    };
+    let (overlays, _) = tokio::task::spawn_blocking({
+        let (repo, root, names, paths) = (repo.clone(), root.clone(), names.clone(), paths.clone());
+        let (all, sudo) = (args.all, args.sudo);
+        move || crate::reporting::overlays(&repo, &root, &names, &paths, all, sudo, |error| error)
+    })
+    .await??;
 
     if overlays.is_empty() {
         paths.check()?;
