@@ -271,7 +271,8 @@ errors. See [Examples](../examples.md#compose-a-host) for a complete layout.
 
 ## Excludes and ignore files
 
-`exclude` selects source paths using globs relative to the declaring descriptor:
+`exclude` selects source paths using globs relative to the declaring descriptor.
+A pattern without `/`, such as `notes.txt`, also matches at every depth below it:
 
 ```yaml
 # ~/.dotfiles/apps/editor/over.yaml

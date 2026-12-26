@@ -38,7 +38,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 | `description` | Both | String | None | Human-readable overlay description. |
 | `target` | Both | String | `~` | Base destination path; supports destination templates. |
 | `uses` | Both | List of strings | No dependencies | Literal repository-relative overlay identifiers, composed in order. |
-| `exclude` | Both | String or list of strings | No exclusions | Source exclusion globs relative to the declaring descriptor. |
+| `exclude` | Both | String or list of strings | No exclusions | Source exclusion globs relative to the declaring descriptor; a pattern without `/` matches at every depth. |
 | `mode` | Both | [Materialization mode](#materialization-mode) | `symlink` | Materialization baseline for this scope. |
 | `permissions` | Both | [Octal string or object](#permissions) | No explicit assignment | Mode and ownership policy for managed destinations. |
 | `sudo` | Both | Boolean | `false` | Use elevated target-filesystem access; rules can override it. |
