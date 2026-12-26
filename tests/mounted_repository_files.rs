@@ -64,6 +64,7 @@ impl Fixture {
         .unwrap();
         fs::write(source.join("ws/top.txt"), "top\n").unwrap();
         let repo = git2::Repository::init(&source).unwrap();
+        common::integrate_on_commit(&source);
         commit_all(&repo, &[]);
         let fixture = Self {
             temp,

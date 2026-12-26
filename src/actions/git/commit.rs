@@ -13,6 +13,8 @@ pub(crate) struct PreparedCommit {
     head: Vec<u8>,
     parent: Option<Oid>,
     index: IndexSnapshot,
+    /// A branch other than the checked-out one, and what it pointed to.
+    branch: Option<(String, Option<Oid>)>,
 }
 
 /// Keep the canonical Git context for conditional config and branch-sensitive
@@ -63,6 +65,21 @@ impl PreparedCommit {
         message: &str,
         expected_parent: Option<Oid>,
     ) -> Result<Self> {
+        Self::prepare_on(repo, tree, message, expected_parent, None)
+    }
+
+    /// Like [`Self::prepare`], but for `branch`, which no worktree has checked out.
+    /// `expected_parent` is then taken as given: it may be `HEAD` ahead of the branch.
+    pub(crate) fn prepare_on(
+        repo: &Repository,
+        tree: Oid,
+        message: &str,
+        expected_parent: Option<Oid>,
+        branch: Option<&str>,
+    ) -> Result<Self> {
+        let branch = branch
+            .map(|name| -> Result<_> { Ok((name.to_owned(), current(repo, name)?)) })
+            .transpose()?;
         let head = fs::read(repo.path().join("HEAD")).with_context(|| {
             format!(
                 "cannot read {}",
@@ -76,10 +93,15 @@ impl PreparedCommit {
         };
         // The tree belongs to the caller's original parent, not a newer tip
         // observed after tree construction; adopting it would revert unrelated changes.
-        ensure!(
-            parent == expected_parent,
-            "branch changed before commit preparation"
-        );
+        let parent = if branch.is_some() {
+            expected_parent
+        } else {
+            ensure!(
+                parent == expected_parent,
+                "branch changed before commit preparation"
+            );
+            parent
+        };
         let index = IndexSnapshot::read(&repo.path().join("index"))?;
         let temporary = tempfile::tempdir_in(repo.path())?;
         let objects = temporary.path().join("objects");
@@ -204,6 +226,7 @@ impl PreparedCommit {
             head,
             parent,
             index,
+            branch,
         };
         prepared.validate(repo)?;
         let bytes = checked(private()?.args(["cat-file", "commit", &oid.to_string()]))?.stdout;
@@ -223,10 +246,11 @@ impl PreparedCommit {
             ))? == self.head,
             "HEAD changed while preparing commit"
         );
-        ensure!(
-            repo.head().ok().and_then(|head| head.target()) == self.parent,
-            "branch changed while preparing commit"
-        );
+        let unchanged = match &self.branch {
+            Some((name, previous)) => current(repo, name)? == *previous,
+            None => repo.head().ok().and_then(|head| head.target()) == self.parent,
+        };
+        ensure!(unchanged, "branch changed while preparing commit");
         ensure!(
             IndexSnapshot::read(&repo.path().join("index"))? == self.index,
             "index changed while preparing commit"
@@ -243,10 +267,16 @@ impl PreparedCommit {
             ))? == self.head,
             "HEAD changed before commit publication"
         );
-        let reference = std::str::from_utf8(&self.head)?
-            .trim()
-            .strip_prefix("ref: ")
-            .unwrap_or("HEAD");
+        let (reference, previous) = match &self.branch {
+            Some((name, previous)) => (name.as_str(), *previous),
+            None => (
+                std::str::from_utf8(&self.head)?
+                    .trim()
+                    .strip_prefix("ref: ")
+                    .unwrap_or("HEAD"),
+                self.parent,
+            ),
+        };
         let published = checked(
             command(repo)?
                 .env("OVER_COMMIT_REPOSITORY", repo.commondir().canonicalize()?)
@@ -256,7 +286,7 @@ impl PreparedCommit {
                     "over commit",
                     reference,
                     &self.oid.to_string(),
-                    &self.parent.unwrap_or(Oid::ZERO_SHA1).to_string(),
+                    &previous.unwrap_or(Oid::ZERO_SHA1).to_string(),
                 ]),
         );
         if let Err(error) = published {
@@ -283,6 +313,14 @@ impl PreparedCommit {
             );
         }
         Ok(self.oid)
+    }
+}
+
+fn current(repo: &Repository, name: &str) -> Result<Option<Oid>> {
+    match repo.refname_to_id(name) {
+        Ok(oid) => Ok(Some(oid)),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 

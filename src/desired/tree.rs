@@ -214,7 +214,7 @@ impl DesiredTree {
     fn build_checkout_inventory(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
         let (repo, managed) =
             crate::materialize::virtual_checkout::git::discover_source(&overlay.root)?;
-        let head = repo.head()?.peel_to_tree()?;
+        let head = crate::materialize::virtual_checkout::host::tip(&repo)?.tree()?;
         let mut paths = std::collections::BTreeSet::new();
         let mut control_candidates = std::collections::BTreeSet::new();
         head.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
@@ -791,7 +791,7 @@ fn attach_rendered_checkouts(
             continue;
         };
         let (repo, managed) = git::discover_source(source)?;
-        let source_commit = repo.head()?.peel_to_commit()?;
+        let source_commit = crate::materialize::virtual_checkout::host::tip(&repo)?;
         let head = source_commit.tree()?;
         let mut scope = entry.intent.checkout_scope();
         // Source selection precedes destination projection, which rendering may rename.

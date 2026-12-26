@@ -230,10 +230,8 @@ pub(crate) struct File {
     pub path: PathBuf,
     pub mode: u32,
     pub indexed: Vec<u8>,
-    pub worktree: Vec<u8>,
     pub rendered: Vec<u8>,
     pub rendered_mode: i32,
-    pub expected: (git2::Oid, i32),
     pub local: Vec<u8>,
     stored_rendered: Vec<u8>,
     stored_local: Vec<u8>,
@@ -349,7 +347,9 @@ impl Prepared {
                 &[&parent, &observed_parent],
             )?;
             generated.reverse_pending = Some(ReversePublication {
-                parent: repo.head()?.peel_to_commit()?.id().to_string(),
+                parent: crate::materialize::virtual_checkout::host::tip(repo)?
+                    .id()
+                    .to_string(),
                 source_commit: source_commit.to_string(),
                 generated_commit: generated_commit.to_string(),
                 destinations: files.iter().map(|file| file.destination.clone()).collect(),
@@ -358,26 +358,10 @@ impl Prepared {
                     .filter(|file| file.local != file.rendered)
                     .map(|file| (file.destination.clone(), observed_commit.to_string()))
                     .collect(),
-                index_before: git2::Oid::hash_object(
-                    git2::ObjectType::Blob,
-                    &fs::read(repo.path().join("index"))?,
-                )?
-                .to_string(),
-                sources_before: files
-                    .iter()
-                    .map(|file| {
-                        let before = self
-                            .checks
-                            .iter()
-                            .find(|check| check.path == file.source)
-                            .context("missing source snapshot")?;
-                        Ok((
-                            file.source.clone(),
-                            git2::Oid::hash_object(git2::ObjectType::Blob, &before.bytes)?
-                                .to_string(),
-                        ))
-                    })
-                    .collect::<Result<_>>()?,
+                // Nothing in the source worktree is written before publication; older
+                // versions did, and `recover` still checks what they recorded.
+                index_before: String::new(),
+                sources_before: Default::default(),
             });
             generated::persist(entry, &record)?;
         }
@@ -463,7 +447,9 @@ pub(crate) fn recover(entries: &[DesiredEntry]) -> Result<()> {
             continue;
         };
         let (repo, _) = git::discover_source(source)?;
-        let head = repo.head()?.peel_to_commit()?.id().to_string();
+        let head = crate::materialize::virtual_checkout::host::tip(&repo)?
+            .id()
+            .to_string();
         ensure!(
             head == pending.parent || head == pending.source_commit,
             "source HEAD changed during interrupted reverse commit; inspect HEAD before retrying"
@@ -501,12 +487,13 @@ pub(crate) fn recover(entries: &[DesiredEntry]) -> Result<()> {
             // Pre-HEAD crashes are not whole-command rollback. Never silently bless
             // an index/source write left behind by an interrupted transaction.
             ensure!(
-                git2::Oid::hash_object(
-                    git2::ObjectType::Blob,
-                    &fs::read(repo.path().join("index"))?
-                )?
-                .to_string()
-                    == pending.index_before,
+                pending.index_before.is_empty()
+                    || git2::Oid::hash_object(
+                        git2::ObjectType::Blob,
+                        &fs::read(repo.path().join("index"))?
+                    )?
+                    .to_string()
+                        == pending.index_before,
                 "reverse commit interrupted before HEAD publication; inspect the source index before recovery"
             );
             for (path, expected) in &pending.sources_before {
@@ -694,31 +681,12 @@ pub(crate) fn prepare(
                 );
                 let indexed_blob =
                     protection.decode(&repo, repo.find_blob(indexed.id)?.content())?;
-                let canonical =
-                    crate::materialize::virtual_checkout::snapshot::canonical_source_entry(
-                        &repo, &path,
-                    )?
-                    .context("source template is missing")?;
-                // The comparison helper's scratch ODB is ephemeral; read cleaned bytes in our own scratch.
-                let scratch = crate::actions::git::diff::Scratch::new(&repo)?;
-                let cleaned = scratch.target_blob(&repo, &path, &physical)?;
-                ensure!(
-                    cleaned == canonical.0,
-                    "source clean filter produced inconsistent content"
-                );
-                let canonical_blob =
-                    protection.decode(&repo, scratch.repo.find_blob(cleaned)?.content())?;
-                ensure!(
-                    canonical.1 == indexed.mode as i32,
-                    "source template mode has unstaged changes"
-                );
                 ensure!(
                     ![
                         old.as_slice(),
                         base.as_ref(),
                         &local,
-                        indexed_blob.as_slice(),
-                        canonical_blob.as_slice()
+                        indexed_blob.as_slice()
                     ]
                     .iter()
                     .any(|bytes| bytes.contains(&0)),
@@ -766,12 +734,14 @@ pub(crate) fn prepare(
                     candidate_render.bytes.as_ref() == local,
                     "translated patch does not reproduce the edited rendering"
                 );
-                let head = repo.head()?.peel_to_tree()?.get_path(&path)?.id();
+                let head = crate::materialize::virtual_checkout::host::tip(&repo)?
+                    .tree()?
+                    .get_path(&path)?
+                    .id();
                 // Check each independently selected layer, rather than accidentally staging worktree edits.
                 let head_blob = protection.decode(&repo, repo.find_blob(head)?.content())?;
                 merge(text(&old)?, text(&head_blob)?, &translated)?;
                 let indexed_text = merge(text(&old)?, text(&indexed_blob)?, &translated)?;
-                let worktree_text = merge(text(&old)?, text(&canonical_blob)?, &translated)?;
                 let (_, rendered) = crate::desired::content::transform(
                     ctx,
                     overlay,
@@ -779,10 +749,6 @@ pub(crate) fn prepare(
                     indexed_text.as_bytes(),
                     indexed.mode as i32,
                 )?;
-                let worktree_stored = protection.encode(&repo, worktree_text.as_bytes())?;
-                let worktree_id = scratch.repo.blob(&worktree_stored)?;
-                let worktree =
-                    git::source_worktree_blob_in(&repo, &path, worktree_id, Some(&scratch))?;
                 // Journal callbacks execute under exclusive crypto ownership: encode before entering it.
                 let stored_rendered = protection.encode(&repo, &rendered.bytes)?;
                 let stored_local = protection.encode(&repo, &local)?;
@@ -799,10 +765,8 @@ pub(crate) fn prepare(
                     path,
                     mode: indexed.mode,
                     indexed: stored_indexed,
-                    worktree,
                     rendered: rendered.bytes.to_vec(),
                     rendered_mode: rendered.mode,
-                    expected: canonical,
                     local,
                     stored_rendered,
                     stored_local,

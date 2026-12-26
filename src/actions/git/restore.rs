@@ -77,7 +77,7 @@ pub(crate) fn restore_paths(
                 _ => staging::write_view(&repo, &copy)?,
             }
             let index = git2::Index::open(&copy)?;
-            let head = repo.head()?.peel_to_tree()?.id();
+            let head = crate::materialize::virtual_checkout::host::tip(&repo)?.tree_id();
             let tree = if let Some(revision) = &options.source {
                 Some(
                     repo.revparse_single(revision)

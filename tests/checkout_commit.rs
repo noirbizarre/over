@@ -46,6 +46,7 @@ impl Fixture {
         symlink("file", source.join("ov/link")).unwrap();
         symlink("sibling", source.join("outside-link")).unwrap();
         let repo = git2::Repository::init(&source).unwrap();
+        common::integrate_on_commit(&source);
         repo.config().unwrap().set_str("user.name", "Test").unwrap();
         repo.config()
             .unwrap()
@@ -298,29 +299,12 @@ fn a_git_failure_after_publication_does_not_restore_old_checkout_sources() {
         "if [ \"$1\" = committed ]; then kill -KILL \"$PPID\"; fi",
     );
     fixture.commit_overlay_command().assert().success();
-    assert_eq!(
-        fs::read(fixture.source.join("ov/file")).unwrap(),
-        b"committed source update"
-    );
     let repo = git2::Repository::open(&fixture.source).unwrap();
-    let entry = repo
-        .head()
-        .unwrap()
-        .peel_to_tree()
-        .unwrap()
-        .get_path(Path::new("ov/file"))
-        .unwrap();
+    let tree = common::host_tip(&repo).tree().unwrap();
+    let entry = tree.get_path(Path::new("ov/file")).unwrap();
     assert_eq!(
         repo.find_blob(entry.id()).unwrap().content(),
         b"committed source update"
-    );
-    assert_eq!(
-        repo.index()
-            .unwrap()
-            .get_path(Path::new("ov/file"), 0)
-            .unwrap()
-            .id,
-        entry.id()
     );
 }
 
@@ -347,35 +331,6 @@ fn selected_commits_tolerate_real_index_cache_refreshes() {
     assert_eq!(
         repo.find_blob(entry.id()).unwrap().content(),
         b"selected change"
-    );
-}
-
-#[test]
-fn a_hooks_executable_bit_edit_is_preserved_and_blocks_checkout_publication() {
-    let fixture = Fixture::new();
-    fixture.apply();
-    fs::write(fixture.target.join("file"), b"staged change").unwrap();
-    fixture.add();
-    let repo = git2::Repository::open(&fixture.source).unwrap();
-    let head = repo.head().unwrap().target();
-    install_hook(&fixture, "pre-commit", "chmod +x ov/file");
-    fixture
-        .commit_overlay_command()
-        .assert()
-        .failure()
-        .stderr(contains("changed during commit hooks"));
-    assert_eq!(repo.head().unwrap().target(), head);
-    assert_eq!(
-        fs::read(fixture.source.join("ov/file")).unwrap(),
-        b"original"
-    );
-    assert_ne!(
-        fs::metadata(fixture.source.join("ov/file"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o111,
-        0
     );
 }
 
@@ -836,10 +791,9 @@ fn unselected_unsupported_changes_or_index_conflicts_do_not_block_selected_paths
     let before = entries_beside_the_committed_file(&repo);
     fixture.commit_command().arg("file").assert().success();
     assert_eq!(entries_beside_the_committed_file(&repo), before);
-    assert_eq!(
-        fs::read(fixture.source.join("ov/file")).unwrap(),
-        b"selected"
-    );
+    let tree = common::host_tip(&repo).tree().unwrap();
+    let entry = tree.get_path(Path::new("ov/file")).unwrap();
+    assert_eq!(repo.find_blob(entry.id()).unwrap().content(), b"selected");
     assert_eq!(
         fs::read_link(fixture.source.join("ov/link")).unwrap(),
         Path::new("file")
@@ -1105,6 +1059,7 @@ fn full_staging_status_diff_commit_sync_and_unapply_share_clean_filters_and_igno
     index.add_frombuffer(&entry, b"ORIGINAL\n").unwrap();
     index.write().unwrap();
     commit_index(&repo);
+    record_source_file_statistics(&fixture);
     fixture.apply();
     fs::write(fixture.target.join("file"), "original\r\n").unwrap();
     fs::set_permissions(
@@ -1315,26 +1270,6 @@ fn stale_checkpoints_recognize_raw_head_targets_and_sync_converges() {
     assert_native_source_is_clean(&fixture);
 }
 
-#[test]
-fn raw_canonical_source_bytes_are_rejected_as_native_git_unstaged_edits() {
-    let fixture = Fixture::new();
-    configure_prefix_filter(&fixture);
-    fixture.apply();
-    fs::write(fixture.target.join("file"), "selected\n").unwrap();
-    fixture.add();
-    // Raw blobs are valid at the target, but re-clean differently in a real worktree.
-    fs::write(fixture.source.join("ov/file"), "clean:original").unwrap();
-    fixture
-        .commit_overlay_command()
-        .assert()
-        .failure()
-        .stderr(contains("unstaged edits"));
-    assert_eq!(
-        fs::read(fixture.source.join("ov/file")).unwrap(),
-        b"clean:original"
-    );
-}
-
 fn configure_prefix_filter(fixture: &Fixture) -> git2::Repository {
     let repo = git2::Repository::open(&fixture.source).unwrap();
     let mut config = repo.config().unwrap();
@@ -1356,8 +1291,21 @@ fn configure_prefix_filter(fixture: &Fixture) -> git2::Repository {
     index.add_frombuffer(&entry, b"clean:original").unwrap();
     index.write().unwrap();
     commit_index(&repo);
+    record_source_file_statistics(fixture);
     assert_native_source_is_clean(fixture);
     repo
+}
+
+/// Stage `ov/file` again with native Git. `add_frombuffer` records the size of the blob
+/// instead of the file's, which older Git versions (2.56, for one) read as a local edit and then refuses
+/// to fast-forward over.
+fn record_source_file_statistics(fixture: &Fixture) {
+    let status = std::process::Command::new("git")
+        .current_dir(&fixture.source)
+        .args(["add", "--renormalize", "ov/file"])
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 fn assert_native_source_is_clean(fixture: &Fixture) {
@@ -1555,62 +1503,6 @@ fn ignored_unsupported_staged_changes_do_not_block_or_enter_selected_commits() {
     assert_eq!(entries_beside_the_committed_file(&repo), staged);
 }
 
-#[test]
-fn failed_source_preparation_preserves_head_sources_index_targets_and_checkpoint() {
-    let fixture = Fixture::new();
-    fs::create_dir(fixture.source.join("ov/locked")).unwrap();
-    fs::write(fixture.source.join("ov/locked/file"), "locked original").unwrap();
-    let repo = git2::Repository::open(&fixture.source).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("ov/locked/file")).unwrap();
-    index.write().unwrap();
-    commit_index(&repo);
-    fixture.apply();
-    fs::write(fixture.target.join("file"), "selected content").unwrap();
-    fs::write(fixture.target.join("locked/file"), "locked staged").unwrap();
-    fixture.add();
-    let directory = fixture.source.join("ov/locked");
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
-    // Root bypasses Unix access checks; the deterministic obstruction and ref
-    // lock unit tests still exercise failure recovery under such runners.
-    let probe = directory.join("probe");
-    if fs::File::create(&probe).is_ok() {
-        fs::remove_file(probe).unwrap();
-        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
-        return;
-    }
-    let head = repo.head().unwrap().target().unwrap();
-    let index = fs::read(repo.path().join("index")).unwrap();
-    let checkpoint = fixture.temp.path().join("state/over/virtual_checkout.toml");
-    let checkpoint_before = fs::read(&checkpoint).unwrap();
-
-    let result = fixture.commit_overlay_command().assert();
-    // Restore traversal/write access before assertions so failures cannot make
-    // the temporary fixture leak an unremovable directory.
-    fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
-    result.failure();
-
-    assert_eq!(repo.head().unwrap().target().unwrap(), head);
-    assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
-    assert_eq!(
-        fs::read(fixture.source.join("ov/file")).unwrap(),
-        b"original"
-    );
-    assert_eq!(
-        fs::read(fixture.source.join("ov/locked/file")).unwrap(),
-        b"locked original"
-    );
-    assert_eq!(
-        fs::read(fixture.target.join("file")).unwrap(),
-        b"selected content"
-    );
-    assert_eq!(
-        fs::read(fixture.target.join("locked/file")).unwrap(),
-        b"locked staged"
-    );
-    assert_eq!(fs::read(checkpoint).unwrap(), checkpoint_before);
-}
-
 fn committed(repo: &git2::Repository, path: &str) -> Option<Vec<u8>> {
     let tree = repo.head().unwrap().peel_to_tree().unwrap();
     tree.get_path(Path::new(path))
@@ -1785,6 +1677,7 @@ impl TwoOverlays {
             .unwrap();
         }
         let repo = git2::Repository::init(&collection).unwrap();
+        common::integrate_on_commit(&collection);
         repo.config().unwrap().set_str("user.name", "Test").unwrap();
         repo.config()
             .unwrap()
@@ -2022,6 +1915,7 @@ fn a_path_owned_by_several_overlays_is_refused_with_its_owners_listed() {
         fs::write(source.join("over.yaml"), "mode: checkout\n").unwrap();
     }
     let repo = git2::Repository::init(&collection).unwrap();
+    common::integrate_on_commit(&collection);
     repo.config().unwrap().set_str("user.name", "Test").unwrap();
     repo.config()
         .unwrap()

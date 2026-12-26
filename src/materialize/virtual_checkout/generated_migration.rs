@@ -463,7 +463,7 @@ fn source_history(repo: &Repository, record: &state::VirtualCheckoutRecord) -> R
         .as_ref()
         .context("missing generated provenance")?;
     let mut roots = BTreeSet::new();
-    roots.insert(repo.head()?.peel_to_commit()?.id());
+    roots.insert(super::host::tip(repo)?.id());
     for revision in
         std::iter::once(&generated.source_revision).chain(generated.source_revisions.values())
     {

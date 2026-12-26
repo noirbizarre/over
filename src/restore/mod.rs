@@ -161,7 +161,7 @@ fn overlay_files(tree: &DesiredTree, options: &RestoreOptions) -> Result<Vec<Pat
         if options.source.is_some() {
             let scope = entry.intent.checkout_scope();
             let (repo, managed) = git::discover_source(source)?;
-            let head = repo.head()?.peel_to_tree()?;
+            let head = crate::materialize::virtual_checkout::host::tip(&repo)?.tree()?;
             relatives.extend(git::scoped_entries(&repo, &head, &managed, &scope)?.into_keys());
             // Files staged but not yet committed are tracked by the index only.
             for (indexed, _) in git::index_entries(&repo)?.iter() {

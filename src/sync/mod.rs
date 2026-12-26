@@ -1209,6 +1209,7 @@ mod tests {
 
     fn init_committed_repo(path: &std::path::Path) {
         let repo = Repository::init(path).unwrap();
+        crate::materialize::virtual_checkout::host::testing::integrate_on_commit(path);
         let mut cfg = repo.config().unwrap();
         cfg.set_str("user.name", "Test").unwrap();
         cfg.set_str("user.email", "test@test.com").unwrap();

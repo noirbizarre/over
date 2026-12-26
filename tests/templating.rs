@@ -724,6 +724,7 @@ impl Fixture {
         .unwrap();
         fs::write(source.join("app/plain"), "ordinary\n").unwrap();
         let repo = git2::Repository::init(&source).unwrap();
+        common::integrate_on_commit(&source);
         // Native commits require an explicit identity in this globally isolated fixture.
         repo.config()
             .unwrap()
@@ -1230,12 +1231,12 @@ fn protected_reverse_patches_preserve_independent_unstaged_source_edits() {
         .assert()
         .success();
     let physical = fs::read_to_string(&source).unwrap();
-    assert!(physical.contains("first=protected-reverse-sentinel"));
+    assert!(physical.contains("first=protected-snapshot-sentinel"));
     assert!(physical.contains("last=unstaged"));
     let repo = fixture.repo();
-    let index = repo.index().unwrap();
+    let tree = common::host_tip(&repo).tree().unwrap();
     let blob = repo
-        .find_blob(index.get_path(Path::new("app/config.jinja"), 0).unwrap().id)
+        .find_blob(tree.get_path(Path::new("app/config.jinja")).unwrap().id())
         .unwrap();
     let key = over::crypt::access::local_key(&repo).unwrap();
     let canonical = key.decrypt(blob.content(), 0).unwrap();
@@ -1260,13 +1261,7 @@ fn failed_protected_reverse_patches_do_not_publish_plaintext_or_overwrite_source
     let target = fixture.target.join("config");
     let text = fs::read_to_string(&target).unwrap();
     let edited = if publication_failure {
-        let repo = fixture.repo();
-        let reference = repo.head().unwrap().name().unwrap().to_owned();
-        fs::write(
-            repo.path().join(format!("{reference}.lock")),
-            b"concurrent writer",
-        )
-        .unwrap();
+        common::refuse_reference_updates(&fixture.source);
         text.replace(
             "first=protected-snapshot-sentinel",
             "first=protected-reverse-sentinel",
@@ -2046,11 +2041,8 @@ fn disjoint_source_worktree_edits_remain_unstaged_after_a_reverse_commit(#[case]
     fixture.commit_overlay().assert().success();
     let committed = repo
         .find_blob(
-            fixture
-                .repo()
-                .head()
-                .unwrap()
-                .peel_to_tree()
+            common::host_tip(&fixture.repo())
+                .tree()
                 .unwrap()
                 .get_path(Path::new("app/config.jinja"))
                 .unwrap()
@@ -2062,19 +2054,8 @@ fn disjoint_source_worktree_edits_remain_unstaged_after_a_reverse_commit(#[case]
     assert!(!committed.contains("unstaged"));
     assert_eq!(committed.contains("middle=staged"), staged);
     let worktree = fs::read_to_string(&source).unwrap();
-    assert!(worktree.contains("first=edited") && worktree.contains("last=unstaged"));
-    let indexed = repo
-        .find_blob(
-            fixture
-                .repo()
-                .index()
-                .unwrap()
-                .get_path(Path::new("app/config.jinja"), 0)
-                .unwrap()
-                .id,
-        )
-        .unwrap();
-    assert_eq!(indexed.content(), committed.as_bytes());
+    // The commit is on the host branch, so the edited source file is left alone.
+    assert!(worktree.contains("first=base") && worktree.contains("last=unstaged"));
     let head = fixture.repo().head().unwrap().target();
     fixture
         .commit_overlay()
@@ -2082,7 +2063,13 @@ fn disjoint_source_worktree_edits_remain_unstaged_after_a_reverse_commit(#[case]
         .success()
         .stdout(contains("nothing to commit"));
     assert_eq!(fixture.repo().head().unwrap().target(), head);
-    fixture.sync().assert().success();
+    // Git's own rule decides when the commit can reach the source files.
+    fixture
+        .sync()
+        .assert()
+        .failure()
+        .stderr(contains("could not fast-forward"));
+    assert_eq!(fixture.repo().head().unwrap().target(), head);
     let physical = fs::read_to_string(fixture.target.join("config")).unwrap();
     assert!(physical.contains("first=edited"));
     assert_eq!(physical.contains("middle=staged"), staged);
@@ -2113,7 +2100,6 @@ fn committed_disjoint_source_changes_are_preserved_by_reverse_patches() {
 }
 
 #[rstest]
-#[case("worktree")]
 #[case("index")]
 #[case("HEAD")]
 fn overlapping_source_changes_are_never_overwritten(#[case] layer: &str) {
@@ -2514,9 +2500,7 @@ fn a_failed_reverse_commit_restores_source_and_index_before_retrying() {
     let index = fs::read(repo.path().join("index")).unwrap();
     let head = repo.head().unwrap().target();
     let snapshot = fixture.snapshot();
-    let reference = repo.head().unwrap().name().unwrap().to_owned();
-    let lock = repo.path().join(format!("{reference}.lock"));
-    fs::write(&lock, b"").unwrap();
+    let lock = common::refuse_reference_updates(&fixture.source);
     let edited = "host=first\nfirst=edited\nmiddle=stable\nlast=base";
     fs::write(fixture.target.join("config"), edited).unwrap();
     fixture.commit_overlay().assert().failure();

@@ -33,6 +33,7 @@ impl Fixture {
         fixture.git(&["init", "-q", "-b", "main"]);
         fixture.git(&["add", "."]);
         fixture.git(&["commit", "-qm", "initial"]);
+        common::integrate_on_commit(&fixture.source);
         fixture.over_target(&["apply", "ov"]);
         fixture
     }

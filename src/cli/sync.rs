@@ -234,6 +234,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ui::info("No overlays found.");
     }
 
+    // Targets are built from the host branch, so it has to include `HEAD` first.
+    if opts.pull && !args.dry_run {
+        crate::materialize::virtual_checkout::host::rebase_all(
+            overlays.iter().map(|overlay| overlay.root.as_path()),
+        )?;
+    }
+
     // A renamed overlay is followed before its tree is built: building reads the
     // checkout records, which still name the old overlay until they are rewritten.
     let followed = {
@@ -274,6 +281,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let mut needs_attention = false;
     for ((overlay, target), outcomes) in overlays.iter().zip(&targets).zip(&outcomes) {
         needs_attention |= report_sync_overlay(cli, overlay, target, outcomes)?;
+    }
+    // Before reporting trouble: commits already made are not held back by another file.
+    if opts.push {
+        if args.dry_run {
+            ui::info("Would fast-forward the source repository to the host branch.");
+        } else {
+            crate::materialize::virtual_checkout::host::integrate_all(
+                overlays.iter().map(|overlay| overlay.root.as_path()),
+            )?;
+        }
     }
     if needs_attention {
         // The report above already says what needs attention; repeating it as an error would duplicate it.

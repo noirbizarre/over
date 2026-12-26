@@ -161,7 +161,7 @@ pub(crate) fn snapshot(entries: &[DesiredEntry]) -> Result<Snapshot> {
         snapshots.insert(
             index_path.clone(),
             (
-                repo.head()?.peel_to_commit()?.id(),
+                crate::materialize::virtual_checkout::host::tip(&repo)?.id(),
                 IndexSnapshot::read(&index_path)?,
                 staging::revision(&repo)?,
             ),
@@ -491,7 +491,7 @@ fn commit_blocking(
         .unwrap_or_else(|| default_message(&changes));
     if crate::crypt::access::configured(&repo)? {
         let index = repo.index()?;
-        let head = repo.head()?.peel_to_tree()?;
+        let head = crate::materialize::virtual_checkout::host::tip(&repo)?.tree()?;
         let current = crate::crypt::access_storage::index(&repo, &index)?;
         let committed = crate::crypt::access_storage::tree(&repo, &head)?;
         let bootstrap: std::collections::BTreeSet<_> = current
@@ -558,9 +558,7 @@ fn commit_blocking(
                     file.path.clone(),
                     git::SourceUpdate {
                         indexed: file.indexed.clone(),
-                        worktree: file.worktree.clone(),
                         mode: file.mode,
-                        expected: file.expected,
                     },
                 )
             })
@@ -702,6 +700,7 @@ mod tests {
 
     fn init_committed_repo(path: &std::path::Path) -> git2::Repository {
         let repo = git2::Repository::init(path).unwrap();
+        crate::materialize::virtual_checkout::host::testing::integrate_on_commit(path);
         let mut cfg = repo.config().unwrap();
         cfg.set_str("user.name", "Test").unwrap();
         cfg.set_str("user.email", "test@test.com").unwrap();
@@ -879,12 +878,11 @@ mod tests {
         fs::set_permissions(&state_dir, permissions).unwrap();
         let error = result.unwrap_err().to_string();
         assert!(error.contains("commit/source update succeeded"), "{error}");
-        assert!(error.contains(&repo.head().unwrap().target().unwrap().to_string()[..10]));
-        assert_ne!(repo.head().unwrap().target(), before);
-        assert_eq!(
-            fs::read_to_string(td.path().join("a.txt")).unwrap(),
-            "edited"
-        );
+        let tip = crate::materialize::virtual_checkout::host::tip(&repo)
+            .unwrap()
+            .id();
+        assert!(error.contains(&tip.to_string()[..10]));
+        assert_ne!(Some(tip), before);
     }
 
     #[tokio::test]
@@ -1000,214 +998,6 @@ mod tests {
             fs::read_to_string(target.path().join("a.txt")).unwrap(),
             "local edit"
         );
-    }
-
-    fn stage_bytes(repo: &git2::Repository, path: &str, bytes: &[u8]) {
-        let mut index = repo.index().unwrap();
-        let indexed = index.get_path(std::path::Path::new(path), 0).unwrap();
-        index.add_frombuffer(&indexed, bytes).unwrap();
-        index.write().unwrap();
-    }
-
-    #[cfg(unix)]
-    #[rstest::rstest]
-    #[case(0o600)]
-    #[case(0o700)]
-    #[tokio::test]
-    async fn committing_private_source_files_preserves_their_access_bits(#[case] mode: u32) {
-        use std::os::unix::fs::PermissionsExt;
-
-        let _xdg = isolate_xdg_state();
-        let source = TempDir::new().unwrap();
-        source.child("secret").write_str("original").unwrap();
-        fs::set_permissions(
-            source.path().join("secret"),
-            fs::Permissions::from_mode(mode),
-        )
-        .unwrap();
-        let repo = init_committed_repo(source.path());
-        let target = TempDir::new().unwrap();
-        materialize_and_record(source.path(), target.path()).await;
-        fs::write(target.path().join("secret"), "staged").unwrap();
-        stage_bytes(&repo, "secret", b"staged");
-        let e = entry(target.path().to_path_buf(), source.path().to_path_buf());
-
-        let outcome = commit(&e, &CommitOptions::default()).await.unwrap();
-
-        assert!(matches!(outcome, CommitOutcome::Committed { .. }));
-        assert_eq!(fs::read(source.path().join("secret")).unwrap(), b"staged");
-        assert_eq!(
-            fs::metadata(source.path().join("secret"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            mode
-        );
-        let record = state::record_for_blocking(target.path()).unwrap().unwrap();
-        assert_eq!(
-            record.base_oid,
-            repo.head().unwrap().target().unwrap().to_string()
-        );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn source_chmod_after_staging_is_rejected_without_mutation() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let _xdg = isolate_xdg_state();
-        let source = TempDir::new().unwrap();
-        source.child("secret").write_str("original").unwrap();
-        fs::set_permissions(
-            source.path().join("secret"),
-            fs::Permissions::from_mode(0o600),
-        )
-        .unwrap();
-        let repo = init_committed_repo(source.path());
-        let target = TempDir::new().unwrap();
-        materialize_and_record(source.path(), target.path()).await;
-        stage_bytes(&repo, "secret", b"staged");
-        fs::write(target.path().join("secret"), "later target edit").unwrap();
-        fs::set_permissions(
-            source.path().join("secret"),
-            fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
-        let head = repo.head().unwrap().target().unwrap();
-        let index = fs::read(repo.path().join("index")).unwrap();
-        let record = state::record_for_blocking(target.path()).unwrap().unwrap();
-        let e = entry(target.path().to_path_buf(), source.path().to_path_buf());
-
-        let error = commit(&e, &CommitOptions::default()).await.unwrap_err();
-
-        assert!(error.to_string().contains("unstaged edits"));
-        assert_eq!(repo.head().unwrap().target().unwrap(), head);
-        assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
-        assert_eq!(fs::read(source.path().join("secret")).unwrap(), b"original");
-        assert_eq!(
-            fs::metadata(source.path().join("secret"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
-        assert_eq!(
-            fs::read(target.path().join("secret")).unwrap(),
-            b"later target edit"
-        );
-        let after = state::record_for_blocking(target.path()).unwrap().unwrap();
-        assert_eq!(after.base_oid, record.base_oid);
-        assert_eq!(after.last_commit_at, record.last_commit_at);
-    }
-
-    #[rstest::rstest]
-    #[case(false)]
-    #[case(true)]
-    #[tokio::test]
-    async fn source_obstructions_and_commit_failures_preserve_all_checkout_state(
-        #[case] lock_head: bool,
-    ) {
-        let _xdg = isolate_xdg_state();
-        let source = TempDir::new().unwrap();
-        source.child("a").write_str("original a").unwrap();
-        source.child("b").write_str("original b").unwrap();
-        source
-            .child("unrelated")
-            .write_str("unrelated original")
-            .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(source.path().join("a"), fs::Permissions::from_mode(0o600))
-                .unwrap();
-            fs::set_permissions(source.path().join("b"), fs::Permissions::from_mode(0o700))
-                .unwrap();
-        }
-        let repo = init_committed_repo(source.path());
-        let target = TempDir::new().unwrap();
-        materialize_and_record(source.path(), target.path()).await;
-        for path in ["a", "b"] {
-            stage_bytes(&repo, path, b"staged");
-            fs::write(target.path().join(path), "later target edit").unwrap();
-        }
-        // Metadata is outside the checkout's commit selection, so this staged
-        // entry proves a failed transaction doesn't reset the whole index.
-        source
-            .child("over.toml")
-            .write_str("unrelated staged")
-            .unwrap();
-        let mut index = repo.index().unwrap();
-        index.add_path(std::path::Path::new("over.toml")).unwrap();
-        index.write().unwrap();
-        fs::write(source.path().join("unrelated"), "unrelated worktree edit").unwrap();
-        if lock_head {
-            // A ref lock makes libgit2 fail after source writes were applied,
-            // exercising rollback rather than just the preflight guard.
-            let reference = repo.head().unwrap();
-            let lock = repo
-                .path()
-                .join(format!("{}.lock", reference.name().unwrap()));
-            fs::write(lock, "occupied").unwrap();
-        } else {
-            fs::remove_file(source.path().join("b")).unwrap();
-            fs::create_dir(source.path().join("b")).unwrap();
-            fs::write(source.path().join("b/keep"), "obstruction").unwrap();
-        }
-        let head = repo.head().unwrap().target().unwrap();
-        let index = fs::read(repo.path().join("index")).unwrap();
-        let record = state::record_for_blocking(target.path()).unwrap().unwrap();
-        let e = entry(target.path().to_path_buf(), source.path().to_path_buf());
-
-        assert!(commit(&e, &CommitOptions::default()).await.is_err());
-
-        assert_eq!(repo.head().unwrap().target().unwrap(), head);
-        assert_eq!(fs::read(repo.path().join("index")).unwrap(), index);
-        assert_eq!(fs::read(source.path().join("a")).unwrap(), b"original a");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(source.path().join("a"))
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o777,
-                0o600
-            );
-            if lock_head {
-                assert_eq!(
-                    fs::metadata(source.path().join("b"))
-                        .unwrap()
-                        .permissions()
-                        .mode()
-                        & 0o777,
-                    0o700
-                );
-            }
-        }
-        if lock_head {
-            assert_eq!(fs::read(source.path().join("b")).unwrap(), b"original b");
-        } else {
-            assert_eq!(
-                fs::read(source.path().join("b/keep")).unwrap(),
-                b"obstruction"
-            );
-        }
-        for path in ["a", "b"] {
-            assert_eq!(
-                fs::read(target.path().join(path)).unwrap(),
-                b"later target edit"
-            );
-        }
-        assert_eq!(
-            fs::read(source.path().join("unrelated")).unwrap(),
-            b"unrelated worktree edit"
-        );
-        let after = state::record_for_blocking(target.path()).unwrap().unwrap();
-        assert_eq!(after.base_oid, record.base_oid);
-        assert_eq!(after.last_commit_at, record.last_commit_at);
     }
 
     #[test]

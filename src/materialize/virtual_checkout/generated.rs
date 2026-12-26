@@ -232,7 +232,7 @@ fn desired(entry: &DesiredEntry, repo: &Repository, managed: &Path) -> Result<Re
                 crate::crypt::protection::Protection::for_path(repo, &managed.join(&path))?;
             let file = RenderedFile {
                 protection,
-                source_revision: Some(repo.head()?.peel_to_commit()?.id().to_string()),
+                source_revision: Some(super::host::tip(repo)?.id().to_string()),
                 source: root.join(&path),
                 bytes: protection
                     .decode(repo, repo.find_blob(id)?.content())?
@@ -907,7 +907,7 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
             .checkout_scope()
             .rendered
             .map(|rendered| rendered.source_revision.clone())
-            .unwrap_or(repo.head()?.peel_to_commit()?.id().to_string());
+            .unwrap_or(super::host::tip(&repo)?.id().to_string());
     }
     let before_ref = ref_target(&repo, &reference)?;
     ensure!(

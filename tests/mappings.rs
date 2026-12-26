@@ -210,6 +210,7 @@ impl Fixture {
             if checkout { "mode: checkout\n" } else { "" }, etc.to_string_lossy()
         )).unwrap();
         let repo = git2::Repository::init(&source).unwrap();
+        common::integrate_on_commit(&source);
         repo.config().unwrap().set_str("user.name", "Test").unwrap();
         repo.config()
             .unwrap()

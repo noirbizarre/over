@@ -330,6 +330,7 @@ fn checkout_workflows_preserve_newly_ignored_files_and_staged_changes(
     write(&fixture.source, "ov/app/file", "original");
     write(&fixture.source, "ov/app/secret", "original secret");
     let repo = git2::Repository::init(&fixture.source).unwrap();
+    common::integrate_on_commit(&fixture.source);
     repo.config().unwrap().set_str("user.name", "Test").unwrap();
     repo.config()
         .unwrap()
