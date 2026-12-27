@@ -52,7 +52,8 @@ applied or not, so use `over status NAME` to see why an overlay is not applied.
 
 Status finds applied overlays from the list that `over apply` and `over unapply`
 keep, and checks every overlay that is not on the list for signs of a deployment: a
-virtual checkout record, or an existing target that is not a plain directory. A list
+virtual checkout record, an existing target that is not a plain directory, or a
+malformed exclude block. A list
 that is missing, unreadable or out of date therefore makes status slower, not
 wrong. Status never writes the list; `over doctor --refresh` rebuilds it. See
 [ADR-034](../adr/034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md).
@@ -93,7 +94,8 @@ host layout used here.
 ## Resolved configuration
 
 Each overlay has separate **Configuration** and **Reconciliation** sections.
-Default configuration shows source, target, mode and composition. Verbose
+Default configuration shows the description, source, target, mode, composition and,
+when it differs from the target, the effective root. Verbose
 configuration includes the source root, resolved target and its origin,
 dependencies in composition order, target rules with resolved destinations,
 materialization baseline and rule count, declared Git destinations, and
@@ -127,7 +129,8 @@ Headings and keys are bold white. Other text uses the default foreground, with
 dimmed scope annotations. Tree connectors and repeated-branch labels are dimmed;
 overlay names retain their semantic color at every nesting level.
 The reconciliation heading includes its summary on the same line. Issue groups
-use a red cross and yellow label; applied entries use a green check. The summary
+have a red cross for errors or a yellow warning sign for warnings, with a yellow
+label; applied entries use a green check. The summary
 uses a green check for applied counts, a yellow warning for warnings, and a red
 cross for errors, with one icon for adjacent counts of the same severity. An
 empty reconciliation summary reads `no entries`.
@@ -306,6 +309,7 @@ desired-state selection but presents Git changes independently of health:
 | `Broken` | A dangling soft symlink, or a checkout path that isn't a valid git repo. |
 | `Conflict` | Target exists and doesn't match desired intent, or a declared repository's pinned revision differs. |
 | `Behind` | An ordinary virtual checkout has source updates to apply; associations containing generated state use `Modified`. |
+| `Diverged` | A virtual checkout has local edits and the source has updates that do not conflict with them. |
 | `Locked` | Encrypted content requires unlocking before it can be verified. |
 
 Without `--verbose`, only entries other than `Applied` are printed; pass
@@ -367,6 +371,7 @@ last synchronized, or to what you staged.
 |--------|---------|
 | `Applied` | No pending content or managed-metadata reconciliation; ordinary local/staged edits may still appear in Changes. A target already converged to the last commit also needs no content reconciliation. |
 | `Behind` | Ordinary checkout source updates still need synchronization. `over sync` advances non-conflicting source paths while preserving independent local/index edits. |
+| `Diverged` | The target has local edits and the source has updates, and they do not conflict. The counts are the files changed in the target ("ahead") and the source commits since the last sync ("behind"). |
 | `Modified` | Managed metadata needs repair, or an association containing generated state has desired-content updates, including source, render-context, or generated permission changes. |
 | `Conflict` | The *same* file changed both locally and in the source repository, to different content — resolve manually, then re-run. |
 | `Missing` / `Broken` | Target or recorded association is missing. Apply can create a missing target; see lost-association guidance below for existing files. |
