@@ -17,6 +17,7 @@
 
 use std::fs;
 use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::path::PathBuf;
 // `std::fs::File::lock`/`lock_shared`/`unlock` (stable since Rust 1.89) give
 // us advisory `flock`/`LockFileEx` locking natively, so no extra dependency
@@ -186,7 +187,7 @@ where
         }
     }
 
-    /// Serializes `value` and atomically replaces `path`: write to a sibling
+    /// Serializes `value` and atomically replaces `path`: write and flush a sibling
     /// temp file in the same directory (so `rename` stays on one
     /// filesystem), then rename over the target.
     fn write_atomic(path: &std::path::Path, value: &T) -> Result<()> {
@@ -204,20 +205,24 @@ where
         let contents = toml::to_string_pretty(&envelope)
             .context("failed to serialize state document to TOML")?;
 
-        let tmp_path = parent.join(format!(
-            ".{}.tmp-{}",
-            path.file_name().and_then(|n| n.to_str()).unwrap_or("state"),
-            std::process::id()
-        ));
-        fs::write(&tmp_path, contents)
-            .with_context(|| format!("failed to write {}", tmp_path.display()))?;
-        fs::rename(&tmp_path, path).with_context(|| {
-            format!(
-                "failed to atomically replace {} with {}",
-                path.display(),
-                tmp_path.display()
-            )
-        })?;
+        // Removed on drop, so a failed write leaves no temporary file behind.
+        let mut file = tempfile::Builder::new()
+            .prefix(".state.tmp-")
+            .tempfile_in(parent)
+            .with_context(|| {
+                format!("failed to create a temporary file in {}", parent.display())
+            })?;
+        file.write_all(contents.as_bytes())
+            .and_then(|()| file.as_file().sync_all())
+            .with_context(|| format!("failed to write {}", file.path().display()))?;
+        file.persist(path)
+            .map_err(|error| error.error)
+            .with_context(|| format!("failed to atomically replace {}", path.display()))?;
+        // The rename itself is lost in a power cut unless the directory is flushed too.
+        #[cfg(unix)]
+        fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .with_context(|| format!("failed to flush {}", parent.display()))?;
         Ok(())
     }
 }
