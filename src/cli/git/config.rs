@@ -180,6 +180,11 @@ fn run(home: PathBuf, command: Commands) -> Result<()> {
             )?;
         }
         Commands::Set(args) => {
+            // These select which settings to read; `set` names its one key.
+            ensure!(
+                target.exclude.is_empty() && !target.no_ignore,
+                "--exclude and --no-ignore do not apply to over git config set"
+            );
             let key = normalized_key(&args.key);
             snapshot.check_editable(&key)?;
             let value = if args.append {
