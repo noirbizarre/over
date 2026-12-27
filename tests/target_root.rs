@@ -135,3 +135,17 @@ fn mv_accepts_the_resolved_spelling_of_a_target_reached_through_a_symlink(#[case
         .assert()
         .success();
 }
+
+#[test]
+fn git_config_uses_the_root_a_checkout_was_applied_under() {
+    let fixture = Fixture::new();
+    // `over git` runs inside a repository; this one sits below the applied target.
+    git2::Repository::init(fixture.target.join("repository")).unwrap();
+
+    fixture
+        .over(&["git", "config", "diff", "--overlay", "app"])
+        .current_dir(fixture.target.join("repository"))
+        .assert()
+        // Reaching the declaration check means the repository was located under the root.
+        .stderr(predicates::str::contains("no Git declaration"));
+}

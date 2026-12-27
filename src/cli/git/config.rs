@@ -149,6 +149,8 @@ fn run(home: PathBuf, command: Commands) -> Result<()> {
     let root = target.root.resolve()?;
     let overlay =
         super::select_overlay(&over, &repo, target.overlay.as_deref(), &root, inspection)?;
+    // Selection may run under the default root; the work runs where the overlay was applied.
+    let root = crate::cli::common::overlay_root(target.root.root.as_deref(), &overlay, &root)?;
     let logical = super::repo_relative_path(
         &over,
         &overlay,
