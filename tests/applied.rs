@@ -278,6 +278,23 @@ fn doctor_still_errors_for_a_host_overlay_that_is_not_applied_when_the_list_name
 }
 
 #[test]
+fn doctor_names_an_unapplied_overlay_whose_configuration_fails_it() {
+    let fixture = Fixture::new(None);
+    fixture.apply(&["beta"]);
+    fs::write(
+        fixture.source.join("gamma/over.yaml"),
+        "target: '~'\nmode: symlink\nuses: [absent]\n",
+    )
+    .unwrap();
+
+    fixture
+        .command("doctor")
+        .assert()
+        .failure()
+        .stdout(contains("gamma: ✘ 1 error(s)"));
+}
+
+#[test]
 fn doctor_without_a_list_reports_the_same_overlays_as_with_one() {
     let fixture = Fixture::new(Some("alpha"));
     fixture.apply(&["beta"]);
