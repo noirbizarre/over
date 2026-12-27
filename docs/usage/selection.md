@@ -81,7 +81,7 @@ over sync --sudo
 ```
 
 `add`, `apply`, `data`, `diff`, `mv`, `restore`, `status`, `sync`, `unapply`,
-`git add`, `git config`, `git mount`, `crypt add` and `crypt remove` accept `--sudo`.
+`git add`, `git config`, `git mount`, `git status`, `crypt add` and `crypt remove` accept `--sudo`.
 `commit` and `log` infer without reading targets.
 
 `--sudo` also covers what a command only reads: the whole preview of a `--dry-run`,

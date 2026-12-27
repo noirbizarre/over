@@ -37,7 +37,7 @@ fn confirm_removal_with(
     );
     ensure!(
         yes || prompt()?,
-        "removal cancelled; use --yes to explicitly approve"
+        "cancelled; use --yes to explicitly approve"
     );
     Ok(())
 }

@@ -16,7 +16,7 @@ Arguments:
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
-      --overlay <OVERLAY>  Select an overlay explicitly, interpreting the positional argument as a revision
+  -o, --overlay <OVERLAY>  Select an overlay explicitly, interpreting the positional argument as a revision
   -d, --debug              Toggle debug traces
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -n, --limit <LIMIT>      Maximum number of commits to show [default: 20]

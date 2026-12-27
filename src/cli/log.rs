@@ -24,6 +24,7 @@ pub struct Params {
     name: Option<String>,
 
     #[arg(
+        short,
         long,
         help = "Select an overlay explicitly, interpreting the positional argument as a revision"
     )]
