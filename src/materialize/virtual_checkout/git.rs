@@ -1402,6 +1402,7 @@ pub(crate) fn commit_selected_prepared(
     before_publish: &mut dyn FnMut(Oid) -> Result<()>,
 ) -> Result<Oid> {
     super::host::ensure_not_checked_out(repo)?;
+    repo.ensure_safe_to_record()?;
     super::staging::begin(repo)?;
     let index_path = super::staging::path(repo);
     // Pair the validation baseline with the actual replacement input; a cached

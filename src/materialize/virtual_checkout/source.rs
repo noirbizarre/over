@@ -166,6 +166,22 @@ impl Source {
         Ok(())
     }
 
+    /// Refuse to write checkout content into the object database when the tracked branch
+    /// protects files differently: the rules in force are the checked-out ones, so a file
+    /// only the tracked branch protects would be recorded as plaintext.
+    pub(crate) fn ensure_safe_to_record(&self) -> Result<()> {
+        if self.follows_head() {
+            return Ok(());
+        }
+        self.ensure_same_encryption_rules(&self.upstream()?.tree()?)
+            .with_context(|| {
+                format!(
+                    "cannot record changes for branch '{}'; check it out in the source repository first",
+                    self.tracked().unwrap_or("HEAD")
+                )
+            })
+    }
+
     /// Fix the owner of `host/<hostname>` while it holds commits, before anything can make
     /// another branch look like the one they were made for.
     pub(crate) fn record_host_owner_if_pending(&self) -> Result<()> {

@@ -445,3 +445,33 @@ fn a_branch_with_other_encryption_rules_is_refused() {
     assert!(printed.contains("encryption rules differ"), "{printed}");
     assert_eq!(fixture.target("a"), "main\n");
 }
+
+#[rstest]
+#[case::add(&["add", "file"])]
+#[case::mv(&["mv", "file", "moved"])]
+#[case::commit(&["commit", "a", "file", "-m", "leak", "--no-prompt"])]
+fn content_is_not_recorded_when_the_tracked_branch_protects_more(#[case] args: &[&str]) {
+    let fixture = Fixture::with_feature();
+    fixture.ok(&["switch", "feature", "a"]);
+    // The rules change after the switch, so `over switch` never compared them.
+    fixture.git(&["switch", "-q", "feature"]);
+    fs::create_dir_all(fixture.source.join(".over")).unwrap();
+    fs::write(fixture.source.join(".over/users"), "someone\n").unwrap();
+    fs::write(
+        fixture.source.join(".gitattributes"),
+        "a/file filter=over\n",
+    )
+    .unwrap();
+    fixture.git(&["add", ".over", ".gitattributes"]);
+    fixture.git(&["commit", "-qm", "protect"]);
+    fixture.git(&["switch", "-q", "main"]);
+    fs::write(fixture.home.join("a/file"), "secret\n").unwrap();
+
+    let (success, printed) = fixture.over_in(&fixture.home.join("a"), args);
+
+    assert!(!success, "{printed}");
+    assert!(printed.contains("encryption rules differ"), "{printed}");
+    let plaintext = git2::Oid::hash_object(git2::ObjectType::Blob, b"secret\n").unwrap();
+    let source = git2::Repository::open(&fixture.source).unwrap();
+    assert!(!source.odb().unwrap().exists(plaintext));
+}

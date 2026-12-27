@@ -84,3 +84,8 @@ they are refused for an overlay that tracks another branch:
 The overlay's descriptor and settings are read from the checked-out source files.
 A change to `mode` or to mappings on another branch applies once that branch is
 checked out.
+
+The rules can also start to differ after the switch, for example when you commit a
+new protection rule on the tracked branch. `over add`, `over mv` and `over commit`
+then refuse to record changes until you check that branch out in the source
+repository.
