@@ -51,8 +51,8 @@ impl From<lint::Severity> for Severity {
     }
 }
 
-/// One doctor finding — see the module doc for why `line` is a fully
-/// rendered string rather than structured fields.
+/// One doctor finding. `line` is already rendered because each source of findings has its
+/// own layout, which doctor shows unchanged.
 #[derive(Debug, Clone)]
 pub struct Finding {
     pub severity: Severity,
