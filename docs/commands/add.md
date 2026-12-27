@@ -31,6 +31,9 @@ stderr; otherwise select an overlay explicitly. Conflicting operand ownership an
 ambiguous mappings within an overlay remain errors. `host_overlay` does not select
 an ingestion destination.
 
+An operand that names an existing file is used as written, even when it contains
+`[`, `*` or `?`. Other operands containing those characters are glob patterns.
+
 For symlink materialization, files are moved into the overlay and replaced
 in place by a symlink pointing back at the overlay copy — the same
 mechanism `over apply` uses in reverse.
