@@ -50,8 +50,8 @@ destinations use the [recorded generated snapshot](#generated-checkout-files).
 
 The index is the [checkout index](add.md#virtual-checkout-staging), shared with
 [`over add`](add.md) and [`over commit`](commit.md). Each linked source worktree
-has its own. `--staged` also unstages the selected paths in the source repository's
-Git index. The worktree destination is the materialized target, not the
+has its own. When the overlay tracks the checked-out branch, `--staged` also unstages
+the selected paths in the source repository's Git index. The worktree destination is the materialized target, not the
 source repository's working-tree files.
 
 | Options | Read from | Restore to |

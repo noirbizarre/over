@@ -80,8 +80,11 @@ Over keeps this staging in a checkout index of its own, not in the source reposi
 Git index, so `git status` in the source repository stays clean. `git diff --cached`
 and `git commit` there do not see it: use [`over diff --staged`](diff.md) and
 [`over commit`](commit.md). The checkout index is stored under
-`refs/worktree/over/staged` in the source repository. Entries you stage with `git add`
-in the source repository are also part of it. See
+`refs/worktree/over/staged` in the source repository, or
+`refs/worktree/over/staged-on/<branch>` for a tracked branch with its own
+[host branch](sync.md#the-host-branch). While the overlay tracks the checked-out
+branch, entries you stage with `git add` in the source repository are also part of it.
+See
 [ADR-040](../adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md).
 `over add --crypt` is the exception: it stages in the source repository's index.
 

@@ -28,7 +28,7 @@ stateDiagram-v2
 
 | Step | Where the content is stored | Source |
 | --- | --- | --- |
-| `over add` | `refs/worktree/over/staged`, so `git status` in the source repository stays clean | [ADR-040](../adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md) |
+| `over add` | `refs/worktree/over/staged` (`staged-on/<branch>` for other tracked branches), so `git status` in the source repository stays clean | [ADR-040](../adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md) |
 | `over commit` | The local branch `host/<hostname>`, which is not checked out | [ADR-041](../adr/041-over-commit-records-on-a-host-branch.md) |
 | `over sync` | The branch the overlay [tracks](../commands/branch.md#the-branch-an-overlay-tracks) | [`over sync`](../commands/sync.md#the-host-branch) |
 
