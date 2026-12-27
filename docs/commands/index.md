@@ -158,5 +158,5 @@ root descriptor; an explicit operand opens only that overlay's own descriptor.
 It never uses contextual selection or host fallback.
 
 For concepts and your first successful apply, start with
-[Getting started](../usage/index.md). For supported modes and the
+[Getting started](../index.md#getting-started). For supported modes and the
 checkout lifecycle, see [Materialization](../configuration/materialization.md).
