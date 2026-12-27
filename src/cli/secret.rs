@@ -74,7 +74,7 @@ pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
                         .context("could not read secret from stdin")?;
                 }
                 if input.is_empty() {
-                    let value = zeroize::Zeroizing::new(crate::secrets::crypto::hidden_input(
+                    let value = zeroize::Zeroizing::new(crate::secrets::crypto::hidden_value(
                         &format!("Secret value for {}", name.as_str()),
                     )?);
                     input.extend_from_slice(value.as_bytes());
