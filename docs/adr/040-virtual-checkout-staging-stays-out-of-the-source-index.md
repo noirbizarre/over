@@ -5,6 +5,9 @@
 Accepted. Amends [ADR-025](025-directory-mappings-and-checkout-staging.md), which had
 `over add` stage snapshots in the source repository's Git index.
 
+Amended by [ADR-042](042-each-virtual-checkout-tracks-its-own-source-branch.md) on
+which branch staging is kept for.
+
 ## Context
 
 `over add` in a virtual checkout wrote the staged content to the source repository's

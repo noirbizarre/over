@@ -5,6 +5,9 @@
 Accepted. Amends [ADR-022](022-virtual-checkout-materialization.md), which had
 `over commit` advance the source repository's `HEAD` and write the committed files.
 
+Amended by [ADR-042](042-each-virtual-checkout-tracks-its-own-source-branch.md) on
+which branch host commits build on and are brought into.
+
 ## Context
 
 `over commit` in a virtual checkout created a commit on the source repository's
