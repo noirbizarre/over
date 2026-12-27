@@ -135,12 +135,6 @@ tools = { rumdl = "0.3.2" }
 # The shared rumdl config excludes the generated root CHANGELOG.md.
 run = "rumdl check ."
 
-[tasks.snapshots]
-description = "Review and update insta snapshots interactively"
-# cargo-insta is declared here as only used once by this task
-tools = { "cargo:cargo-insta" = "latest" }
-run = "cargo insta review"
-
 [tasks.check]
 description = "Run every check that does not modify the working tree"
 depends = ["format:check", "lint", "lint:actions", "lint:md", "spell", "test"]
