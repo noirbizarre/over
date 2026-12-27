@@ -592,9 +592,5 @@ only `mode`, `owner`, and `group` are accepted. Unknown fields in these objects
 are errors rather than ignored warnings. The `git_config` object is also strict:
 only `ignore` is accepted. So are Flatpak package and remote entries in builtin hooks.
 
-Removed attributes `install`, `default`, `defaults`, `materialization`, and
-`link_dirs` are unsupported. Use `hooks.install`, `host_overlay`, scalar
-`mode`/`permissions`, and `rules` as appropriate. Old permission-rule arrays
-are also unsupported; use octal strings and `rules[].permissions`.
 Runtime fields such as overlay name, source root, scopes, and assignment origins
 are not descriptor attributes.

@@ -52,3 +52,8 @@ secret-safe diagnostics, exit-status propagation, and recursion prevention. An
 install failure stops remaining events and leaves any deployed files and completed
 command effects in place; retry starts hook execution again. Repository commands
 remain arbitrary executable code, so `--install` requires trusting that code.
+
+## Amendment (2026-12-27): no migration hints for removed settings
+
+A top-level `install` key no longer gets a migration diagnostic. It gets the same
+unknown-key warning as any other unrecognized key.

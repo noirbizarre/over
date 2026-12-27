@@ -52,3 +52,8 @@ interactive choice is retained and reloaded without prompting again after a pull
 
 [ADR-034](034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md)
 limits `status` without an active or host context to applied overlays.
+
+## Amendment (2026-12-27): no migration hints for removed settings
+
+The `default_overlay` key no longer gets a migration hint. It gets the same
+unknown-key warning as any other unrecognized key.

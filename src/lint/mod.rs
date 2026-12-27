@@ -2129,14 +2129,15 @@ mod tests {
     }
 
     #[rstest]
-    fn internal_name_and_root_keys_remain_tolerated() {
+    fn name_and_root_keys_are_reported_as_unknown() {
         let td = TempDir::new().unwrap();
-        // A TOML file with internal keys `name` and `root` alongside valid keys
+        // Over sets both itself, so a declared value has no effect and must be reported.
         td.child("over.toml")
             .write_str("name = \"test\"\nroot = \"/tmp\"\ntarget = \"~\"")
             .unwrap();
         let result = lint_overlay(&Repository::new(td.path().into()), ".", false).unwrap();
-        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        assert_eq!(result.warning_count(), 2, "{:?}", result.diagnostics);
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::env::consts::{ARCH, OS};
 use std::{path::PathBuf, sync::Arc};
 
 use gethostname::gethostname;
-use serde::{Serialize, ser::SerializeStruct};
+use serde::Serialize;
 
 use crate::overlays::{DataMap, Overlay, Repository};
 use crate::utils;
@@ -11,7 +11,7 @@ use crate::utils;
 /// Machine facts exposed to templates as `{{ machine.* }}` (OS, arch,
 /// hostname, username, Linux distro), enabling conditional overlay behavior
 /// per machine.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct MachineInfo {
     pub os: String,
     pub arch: String,
@@ -21,21 +21,6 @@ pub struct MachineInfo {
     pub distro: Option<String>,
     /// Human-readable distribution name (for example, `Ubuntu`).
     pub distro_name: Option<String>,
-}
-
-impl Serialize for MachineInfo {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut machine = serializer.serialize_struct("MachineInfo", 7)?;
-        machine.serialize_field("os", &self.os)?;
-        machine.serialize_field("arch", &self.arch)?;
-        machine.serialize_field("hostname", &self.hostname)?;
-        machine.serialize_field("username", &self.username)?;
-        machine.serialize_field("distro", &self.distro)?;
-        machine.serialize_field("distro_name", &self.distro_name)?;
-        // Synthesize the deprecated alias so injected machine facts cannot make it disagree.
-        machine.serialize_field("distro_id", &self.distro)?;
-        machine.end()
-    }
 }
 
 impl MachineInfo {
