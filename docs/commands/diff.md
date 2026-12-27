@@ -114,7 +114,7 @@ Both views use the staged content of the branch the overlay
 and paths, not Git revisions.
 
 The recorded base is the revision saved when the virtual checkout was created
-or synchronized. If source `HEAD` has advanced, the staged view intentionally
+or synchronized. If the tracked branch has advanced, the staged view intentionally
 shows changes since that **recorded revision**, even when `git diff --cached`
 in the source would be empty. The comparison header, when printed, identifies that
 baseline.

@@ -255,7 +255,7 @@ impl std::error::Error for MissingBaseCommit {
 
 /// The tree to materialize/compare against: the commit at `base_oid` if
 /// one is already recorded (an existing virtual checkout), else the
-/// host branch tip, which is `HEAD` when no commit is waiting for `over sync`
+/// host branch tip, which is the tracked branch's when no commit is waiting for `over sync`
 /// (first-time materialization).
 pub(crate) fn base_tree<'repo>(repo: &'repo Source, base_oid: Option<&str>) -> Result<Tree<'repo>> {
     match base_oid {

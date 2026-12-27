@@ -30,7 +30,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | `over add` | `refs/worktree/over/staged`, so `git status` in the source repository stays clean | [ADR-040](../adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md) |
 | `over commit` | The local branch `host/<hostname>`, which is not checked out | [ADR-041](../adr/041-over-commit-records-on-a-host-branch.md) |
-| `over sync` | The branch checked out in the source repository | [`over sync`](../commands/sync.md#the-host-branch) |
+| `over sync` | The branch the overlay [tracks](../commands/branch.md#the-branch-an-overlay-tracks) | [`over sync`](../commands/sync.md#the-host-branch) |
 
 `over add --crypt` is an exception: it stages in the Git index of the source
 repository.
@@ -43,14 +43,14 @@ sequenceDiagram
     participant CLI as over sync
     participant Target
     participant Host as host/hostname
-    participant Branch as Checked-out branch
+    participant Branch as Tracked branch
     participant Remote
 
     You->>CLI: over sync --pull --push
     CLI->>CLI: select overlays and run pre-sync hooks
     CLI->>Remote: fetch
     CLI->>Branch: rebase local commits on the fetched commits
-    CLI->>Host: rebase on the checked-out branch
+    CLI->>Host: rebase on the tracked branch
     CLI->>Target: refresh files that changed only in the source
     opt you staged edits and accept to commit them
         Target->>Host: commit the edits
@@ -80,7 +80,7 @@ See [`over sync`](../commands/sync.md) for every option.
 | Same, with `--merge` or `--mergetool` | Merges the file, and records the files you still have to settle ([ADR-037](../adr/037-a-merge-records-the-files-the-user-still-has-to-settle.md)) |
 
 If a file is blocked or in conflict, the commits already recorded are still
-brought into the checked-out branch, but post-sync hooks and the push do not
+brought into the tracked branch, but post-sync hooks and the push do not
 run.
 
 ## Related behavior

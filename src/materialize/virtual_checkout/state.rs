@@ -4,7 +4,7 @@
 //! Safety checks combine this association with source git objects and target
 //! content (`super::git`, `crate::status::virtual_checkout`). Losing it leaves
 //! target files intact but loses their recorded base and ownership scope.
-//! Reapplying can initialize an existing directory against current source HEAD,
+//! Reapplying can initialize an existing directory against the current last commit,
 //! resolving collisions, but cannot reconstruct its previous base. Restore
 //! matching state from backup when recovering that historical association.
 //!

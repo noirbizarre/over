@@ -37,7 +37,7 @@ Options:
 
 Discard selected changes permanently. By default, restore the worktree from the index.
 With --staged, unstage the selected files; the default source is then the last commit:
-HEAD, or the host branch while it has commits that are not synced. With --source REV, default to worktree only;
+the tip of the tracked branch, or of its host branch while that has commits that are not synced. With --source REV, default to worktree only;
 historical recovery remains unstaged unless --staged is requested.
 Paths are literal files, including deleted tracked files; directories and globs are not expanded.
 Naming only an overlay restores every owned tracked file of that overlay; prefix a path with ./ if it shares an overlay's name.
@@ -105,8 +105,7 @@ writing starts can leave partial content. On Linux, shared hard links are detach
 through a metadata-preserving replacement. Generated restore refuses shared-file
 updates on other platforms. Metadata that cannot be preserved causes refusal.
 
-The last commit is `HEAD`, or the [host branch](sync.md#the-host-branch) while
-it has commits that `over sync` has not yet brought into `HEAD`.
+The default source of `--staged` is the [last commit](branch.md#the-last-commit) of the overlay.
 
 ## Select files and an overlay
 

@@ -148,7 +148,7 @@ These values are accepted by both `mode` and `rules[].mode`:
 | --- | --- | --- |
 | `symlink` | Both | Recurse into directories and link individual files; the implicit default. |
 | `symlink-directory` | Both | Link child directories as whole units; the overlay root remains scaffolding. |
-| `checkout` | Both | Expose tracked source content in editable virtual checkouts, initially from committed source `HEAD`. |
+| `checkout` | Both | Expose tracked source content in editable virtual checkouts, initially from the [last commit](../commands/branch.md#the-last-commit). |
 
 Whole-directory links and checkouts are atomic reconciliation boundaries;
 descendant mode assignments cannot split them. Fresh checkout projections own

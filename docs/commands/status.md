@@ -221,8 +221,7 @@ Each row has four tab-separated columns and ends with a newline:
 XY<TAB>JSON(worktree)<TAB>JSON(path)<TAB>JSON(target-or-null)
 ```
 
-- For ordinary paths, `X` compares the last commit (`HEAD`, or the [host branch](sync.md#the-host-branch)
-  while it has commits that are not synced) to the index (staged); `Y` compares index to
+- For ordinary paths, `X` compares the [last commit](branch.md#the-last-commit) to the index (staged); `Y` compares index to
   working content (unstaged). Working content is the materialized target for a
   virtual checkout. Generated destinations instead compare physical content to
   the recorded generated snapshot, not template text in the source index;
@@ -366,7 +365,7 @@ last synchronized, or to what you staged.
 
 | Status | Meaning |
 |--------|---------|
-| `Applied` | No pending content or managed-metadata reconciliation; ordinary local/staged edits may still appear in Changes. A target already converged to source HEAD also needs no content reconciliation. |
+| `Applied` | No pending content or managed-metadata reconciliation; ordinary local/staged edits may still appear in Changes. A target already converged to the last commit also needs no content reconciliation. |
 | `Behind` | Ordinary checkout source updates still need synchronization. `over sync` advances non-conflicting source paths while preserving independent local/index edits. |
 | `Modified` | Managed metadata needs repair, or an association containing generated state has desired-content updates, including source, render-context, or generated permission changes. |
 | `Conflict` | The *same* file changed both locally and in the source repository, to different content — resolve manually, then re-run. |

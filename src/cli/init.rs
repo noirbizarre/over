@@ -115,7 +115,7 @@ fn setup_configuration(
                 .item_with_description(
                     SetupMode::Checkout,
                     "Virtual checkout (recommended)",
-                    "Use ordinary target files from committed source HEAD",
+                    "Use ordinary target files from the last source commit",
                 )
                 .item_with_description(
                     SetupMode::Symlink,

@@ -78,7 +78,8 @@ For each tracked branch:
 1. When that branch has moved, for example after a pull, sync rebases the host
    branch onto it. Your files and both branches stay as they were if the two
    changed the same lines; the message names the files. Resolve with
-   `git rebase HEAD host/<hostname>`, switch back to your branch, and rerun
+   the `git rebase` command that the message prints, which names the tracked branch
+   and its host branch, switch back to your branch, and rerun
    `over sync`. `--push-only` skips the rebase.
 2. After reconciling the checkouts, sync fast-forwards your branch to the host
    branch, which updates the source files. `--pull-only` skips this step.
@@ -329,8 +330,7 @@ See [Safety and recovery](../usage/safety.md) and
 
 Checkouts containing [file templates](../configuration/overlay.md#file-templates)
 use a generated desired snapshot rather than raw template text as their base.
-Source template contents come from the last commit (`HEAD`, or the [host branch](#the-host-branch) while
-it has commits that are not synced); newly resolved context data
+Source template contents come from the [last commit](branch.md#the-last-commit); newly resolved context data
 can change the desired render without a source commit.
 
 Sync compares three versions: the previous generated snapshot, the physical local

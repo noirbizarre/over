@@ -5,7 +5,8 @@ Show the git history behind a
 overlay — including commits made via [`over commit`](commit.md) — without
 needing to `cd` into the overlay's source repository and run `git log`
 yourself. A commit made by `over commit` appears after
-[`over sync`](sync.md#the-host-branch) has brought it into `HEAD`.
+[`over sync`](sync.md#the-host-branch) has brought it into the branch the overlay
+[tracks](branch.md#the-branch-an-overlay-tracks).
 
 ```text
 Usage: over log [OPTIONS] [NAME_OR_REVISION]
@@ -62,7 +63,7 @@ over log v1.0..HEAD               # Changes since a tag
 over log HEAD~5..HEAD             # The last five commits on a linear history
 over log main...feature           # Commits unique to either side
 over log --overlay dotfiles main..HEAD
-over log dotfiles                # All HEAD history touching this overlay
+over log dotfiles                # All tracked-branch history touching this overlay
 ```
 
 Without a revision, history starts at the branch the overlay

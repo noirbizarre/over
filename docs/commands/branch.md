@@ -39,3 +39,11 @@ Until you run `over switch`, an overlay tracks:
 2. Otherwise, the branch checked out in the source repository.
 
 Overlays can track different branches, and several can track the same one.
+
+## The last commit
+
+The last commit of a virtual checkout is the tip of the branch its overlay tracks.
+While the [host branch](sync.md#the-host-branch) holds commits that `over sync`
+has not yet brought into the tracked branch, it is the tip of the host branch
+instead. `over status`, `over diff`, `over restore` and `over commit` all compare
+with or build on this commit.
