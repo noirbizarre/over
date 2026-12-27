@@ -197,7 +197,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
 
     if report.needs_attention() {
-        bail!("one or more entries were left untouched — see `skip:` lines above");
+        bail!(
+            "one or more entries were left untouched — see the `skip:` and `locked:` lines above"
+        );
     }
 
     Ok(())
