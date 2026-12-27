@@ -302,15 +302,16 @@ fn materialize_privileged(ctx: Ctx, step: &PlanStep) -> Result<()> {
                 ConflictChoice::Diff => {
                     let before = target_fs.read(&entry.target)?;
                     let after = fs::read(source)?;
-                    let diff = crate::diff::ContentDiff::from_texts(
-                        std::str::from_utf8(&before)?,
-                        std::str::from_utf8(&after)?,
-                    );
-                    crate::ui::literal(if diff.has_diff() {
-                        diff.to_string()
-                    } else {
-                        "No differences".to_string()
-                    })?;
+                    // A binary file has no line diff; say so and keep offering the choices.
+                    let diff = match (std::str::from_utf8(&before), std::str::from_utf8(&after)) {
+                        (Ok(before), Ok(after)) => {
+                            Some(crate::diff::ContentDiff::from_texts(before, after))
+                                .filter(crate::diff::ContentDiff::has_diff)
+                                .map(|diff| diff.to_string())
+                        }
+                        _ => (before[..] != after[..]).then(|| "Binary files differ".to_string()),
+                    };
+                    crate::ui::literal(diff.unwrap_or_else(|| "No differences".to_string()))?;
                 }
                 ConflictChoice::Absorb => {
                     anyhow::ensure!(
