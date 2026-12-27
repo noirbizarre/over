@@ -48,7 +48,6 @@ from `/etc/os-release`; unavailable values are **null**, not undefined.
 | `username` | String | `"alice"` | `USER`, then `USERNAME`, falling back to `"unknown"` |
 | `distro` | String or null | `"ubuntu"` | Distribution ID (`ID`), suitable for conditions |
 | `distro_name` | String or null | `"Ubuntu"` | Human-readable distribution name (`NAME`) |
-| `distro_id` | String or null | `"ubuntu"` | **Deprecated** alias of `distro`; will be removed in a future release |
 
 Use the canonical ID in new conditions:
 
@@ -57,8 +56,7 @@ when: machine.os == "linux" and machine.distro in ["debian", "ubuntu"]
 ```
 
 **Migration:** `machine.distro` previously contained the human-readable name.
-Use `machine.distro_name` for that value. Existing `machine.distro_id`
-expressions continue working, but should migrate to `machine.distro`.
+Use `machine.distro_name` for that value.
 
 ### `env`
 

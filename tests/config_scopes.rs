@@ -321,38 +321,6 @@ fn root_and_overlay_rule_paths_share_the_same_normalized_source_identity() {
     );
 }
 
-#[rstest]
-#[case(
-    "rules: [{path: config, materialization: checkout}]\n",
-    "replace it with `mode`"
-)]
-#[case(
-    "permissions: [{path: config, mode: '600'}]\n",
-    "move permission overrides into `rules`"
-)]
-fn lint_retains_migration_guidance_for_removed_nested_syntax(
-    #[case] config: &str,
-    #[case] hint: &str,
-) {
-    let temp = TempDir::new().unwrap();
-    write(temp.path(), "over.yaml", config);
-    write(temp.path(), "ov/over.yaml", "mode: symlink\n");
-    let result =
-        over::lint::lint_overlay(&Repository::new(temp.path().into()), "ov", false).unwrap();
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains(hint)
-                || diagnostic
-                    .hint
-                    .as_deref()
-                    .is_some_and(|value| value.contains(hint))),
-        "{:?}",
-        result.diagnostics
-    );
-}
-
 #[test]
 fn absolute_exclusions_select_the_same_source_as_scoped_relative_paths() {
     let temp = TempDir::new().unwrap();

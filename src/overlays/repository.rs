@@ -1020,11 +1020,7 @@ mod tests {
     #[rstest::rstest]
     #[case("hostname", "laptop")]
     #[case("distro", "ubuntu")]
-    #[case("distro_id", "ubuntu")]
-    fn host_overlay_selection_accepts_machine_facts_and_the_deprecated_alias(
-        #[case] attribute: &str,
-        #[case] value: &str,
-    ) {
+    fn host_overlay_selection_accepts_machine_facts(#[case] attribute: &str, #[case] value: &str) {
         let tmp = TempDir::new().unwrap();
         fs::write(
             tmp.path().join("over.toml"),

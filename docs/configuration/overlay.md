@@ -68,13 +68,11 @@ other's files; overlapping ownership is a conflict.
 | `hooks` | Overlay-local install, post-apply, pre-sync and post-sync commands | Never inherited |
 
 Root-only preferences are documented in [Root configuration](root.md). Runtime
-fields such as the overlay's name and source root are not descriptor settings. For
-compatibility, top-level `name` and `root` keys are ignored without a warning.
+fields such as the overlay's name and source root are not descriptor settings.
 
 Unknown keys are ignored with a warning identifying the declaring descriptor.
 This includes extra fields in rules, Git repository/worktree objects,
-and hooks. Removed settings such as `install`, `default`, `defaults`,
-`materialization`, and `link_dirs` also warn and are ignored, with migration hints.
+and hooks.
 Warnings do not prevent application. Invalid values for recognized settings,
 missing required fields, and malformed descriptors remain errors. Arbitrary
 consumer keys inside `data`, `host`, and supported Git configuration namespaces are allowed.
@@ -692,8 +690,7 @@ compare them, or edit both sides together.
 
 Declare installation commands under `hooks.install`, executed only with
 `over apply --install`, after reconciliation and before post-apply hooks.
-The former top-level `install` field is ignored with a migration warning; see
-[Install hooks](../install-config.md) for examples and migration guidance.
+See [Install hooks](../install-config.md) for examples.
 
 ## Overlay hooks
 

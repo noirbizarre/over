@@ -342,8 +342,8 @@ and scripts before running them. See [Safety and recovery](usage/safety.md).
 ## Migrate legacy installation configuration
 
 The top-level `install` key and its package-manager/platform tables are removed.
-Descriptors using them warn with migration guidance and ignore those declarations,
-including inherited ancestor descriptors. Replace them with explicit
+Over ignores those declarations with an unknown-key warning, including in
+inherited ancestor descriptors. Replace them with explicit
 `hooks.install` builtins, commands, or scripts:
 
 ```yaml

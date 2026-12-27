@@ -245,15 +245,6 @@ Enable it to use the host for bare `over sync` when no active context exists.
 Neither option affects unapply, commit, restore, or add. Both options require
 literal booleans; strings and numbers are rejected.
 
-### Migrate from `default_overlay`
-
-The removed `default_overlay` key is ignored with a migration warning. Rename it
-to `host_overlay`; enable `apply.default_to_host` separately only if you want
-the host deployed by bare apply. Enable `sync.default_to_host` separately for
-bare sync. Other mutations infer active context or offer eligible interactive selection;
-name an overlay explicitly when prompting is unavailable. Use
-`over sync --all` to select every overlay.
-
 ## Overlay discovery
 
 Descriptors normally discover overlays. Use root `overlays` to add directories

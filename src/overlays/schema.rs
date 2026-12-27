@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use config::{Map, Value, ValueKind};
 
-use crate::ui::rich::{Rich, Span, command, config_key, rich};
+use crate::ui::rich::{Rich, Span, config_key, rich};
 
 pub(crate) const OVERLAY_KEYS: &[&str] = &[
     "$schema",
@@ -354,10 +354,7 @@ fn fields(
 ) {
     let mut ignored = 0;
     table.retain(|key, _| {
-        // Internal overrides are tolerated for compatibility, but are not suggested settings.
-        if valid.contains(&key.as_str())
-            || (location.is_empty() && matches!(key.as_str(), "name" | "root"))
-        {
+        if valid.contains(&key.as_str()) {
             return true;
         }
         ignored += 1;
@@ -374,45 +371,8 @@ fn fields(
         } else {
             rich!["unknown key ", config_key(key), format!(" ignored{suffix}")]
         };
-        let migration = match (location, key.as_str()) {
-            ("", "default_overlay") => Some(rich![
-                "rename ",
-                config_key("default_overlay"),
-                " to ",
-                config_key("host_overlay"),
-                "; set root ",
-                config_key("apply.default_to_host = true"),
-                " separately to opt into applying the host without a target"
-            ]),
-            ("", "install") => Some(rich![
-                "top-level ",
-                config_key("install"),
-                " is no longer supported; migrate to ",
-                config_key("hooks.install"),
-                " and run ",
-                command("over apply --install")
-            ]),
-            ("", "default" | "defaults" | "materialization" | "link_dirs") => Some(rich![
-                "use scalar ",
-                config_key("mode"),
-                "/",
-                config_key("permissions"),
-                " and ",
-                config_key("rules"),
-                "; directory links use mode: symlink-directory"
-            ]),
-            (_, "materialization") if location.starts_with("rules[") => Some(rich![
-                "removed ",
-                config_key("materialization"),
-                "; replace it with ",
-                config_key("mode")
-            ]),
-            _ => None,
-        };
         let hint = if redact {
             valid_keys_hint(valid)
-        } else if let Some(migration) = migration {
-            migration
         } else if let Some(suggestion) = suggest_key(key, valid) {
             rich!["did you mean ", config_key(suggestion), "?"]
         } else {
@@ -528,20 +488,28 @@ git:
     }
 
     #[rstest]
-    #[case("install: {old: value}")]
-    #[case("default: value")]
-    #[case("defaults: {old: value}")]
-    #[case("materialization: checkout")]
-    #[case("link_dirs: [config]")]
-    #[case("rules: [{path: config, mode: checkout, materialization: old}]")]
-    fn removed_keys_are_discarded_with_migration_hints(#[case] source: &str) {
+    #[case("name: injected", "`name`")]
+    #[case("root: /injected", "`root`")]
+    #[case("default_overlay: old", "`default_overlay`")]
+    #[case("install: {old: value}", "`install`")]
+    #[case("default: value", "`default`")]
+    #[case("defaults: {old: value}", "`defaults`")]
+    #[case("materialization: checkout", "`materialization`")]
+    #[case("link_dirs: [config]", "`link_dirs`")]
+    #[case(
+        "rules: [{path: config, mode: checkout, materialization: old}]",
+        "`materialization`"
+    )]
+    fn settings_over_does_not_accept_are_discarded_as_unknown_keys(
+        #[case] source: &str,
+        #[case] key: &str,
+    ) {
         let mut values = File::from_str(source, FileFormat::Yaml).collect().unwrap();
         let warnings = normalize(&mut values, Path::new("over.yaml"));
         assert_eq!(warnings.len(), 1);
-        assert!(
-            warnings[0].hint.plain().contains("mode")
-                || warnings[0].hint.plain().contains("hooks.install")
-        );
+        let message = warnings[0].message.plain();
+        assert!(message.contains("unknown key"), "{message}");
+        assert!(message.contains(key), "{message}");
         assert!(normalize(&mut values, Path::new("over.yaml")).is_empty());
     }
 
@@ -556,19 +524,6 @@ git:
         reporter.report(vec![warning.clone()]);
         reporter.clone().report(vec![warning.clone()]);
         assert_eq!(reporter.warnings(), vec![warning]);
-    }
-
-    #[rstest]
-    #[case("default_overlay: old")]
-    #[case("default_overlay: [invalid, legacy, type]\nhost_overlay: current")]
-    fn the_removed_default_key_is_ignored_with_an_actionable_host_migration(#[case] source: &str) {
-        let mut values = File::from_str(source, FileFormat::Yaml).collect().unwrap();
-        let warnings = normalize(&mut values, Path::new("over.yaml"));
-        assert!(!values.contains_key("default_overlay"));
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].hint.plain().contains("host_overlay"));
-        assert!(warnings[0].hint.plain().contains("apply.default_to_host"));
-        assert!(normalize(&mut values, Path::new("over.yaml")).is_empty());
     }
 
     #[test]

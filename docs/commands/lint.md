@@ -60,7 +60,7 @@ over lint hosts/laptop --target /tmp/over-preview
 ```
 
 Both `lint` and `apply` inspect descriptor keys before deserialization. Unknown
-keys, including nested and removed settings, are ignored with warnings; a typo
+keys, including nested ones, are ignored with warnings; a typo
 such as `targt` can include a "did you mean `target`?" hint. Lint reports these
 warnings once per declaration and continues checking recognized settings, so a
 warning does not hide a genuine configuration error. It also continues past a
@@ -186,8 +186,8 @@ because [overlay selection](../usage/selection.md) ignores it there.
 
 ## Overlay rules
 
-Lint validates the shared `rules` list and reports obsolete configuration keys
-with migration hints. A rule must set at least one non-null assignment among
+Lint validates the shared `rules` list and reports unknown keys in
+rules as warnings. A rule must set at least one non-null assignment among
 `target`, `mode`, `permissions`, `sudo`, `template`, and `strip_extension`; explicit
 `false` counts as an assignment, including a rule setting only `sudo: false`. Literal
 paths select a path and its descendants, respecting component boundaries.

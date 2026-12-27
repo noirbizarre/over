@@ -218,18 +218,20 @@ impl Overlay {
             if let Some(value) = values.get("branch") {
                 super::branch::validate(value, &descriptor)?;
             }
-            if let Some(value) = values.get("permissions") {
-                anyhow::ensure!(
-                    !matches!(value.kind, config::ValueKind::Array(_)),
-                    "{}: `permissions` must now be an octal string; move permission overrides into `rules` with a `permissions` property",
-                    descriptor.display()
-                );
-            }
             let mode = values
                 .get("mode")
                 .map(|value| value.clone().try_deserialize())
                 .transpose()?;
-            let permissions = values.get("permissions").map(|value| value.clone().try_deserialize::<Permissions>()).transpose().with_context(|| format!("{}: `permissions` must be an octal string or a mode/owner/group object; move path overrides into `rules`", descriptor.display()))?;
+            let permissions = values
+                .get("permissions")
+                .map(|value| value.clone().try_deserialize::<Permissions>())
+                .transpose()
+                .with_context(|| {
+                    format!(
+                        "{}: `permissions` must be an octal string or a mode/owner/group object",
+                        descriptor.display()
+                    )
+                })?;
             let sudo = values
                 .get("sudo")
                 .map(|value| value.clone().try_deserialize::<bool>())
