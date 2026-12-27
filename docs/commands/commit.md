@@ -157,7 +157,7 @@ a failure in that hook does not undo the successful commit.
 Preparation remains bound to the original parent commit and checkout staging.
 Staged deletion of root `.gitattributes` requires an explicit Git commit; it is
 not included implicitly with a selected checkout change. The command is refused
-while the host branch is checked out in the source repository.
+while the host branch is checked out in any worktree of the source repository.
 
 Checkpoint persistence happens after the commit: it can fail after the host
 branch has advanced, and participating checkpoints may be only partly updated. That error
