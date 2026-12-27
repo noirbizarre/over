@@ -681,7 +681,7 @@ fn lint_dirs(
         Err(error) => {
             return LintResult {
                 diagnostics: vec![Diagnostic::error(
-                    ".",
+                    "",
                     format!("cannot resolve repository root: {error:#}"),
                 )],
             };
@@ -754,7 +754,7 @@ fn lint_dirs(
     if !visited.contains("")
         && let Err(error) = repo.canonical_repository()
     {
-        diagnostics.push(Diagnostic::error(".", format!("{error:#}")));
+        diagnostics.push(Diagnostic::error("", format!("{error:#}")));
     }
 
     // Cross-overlay checks: uses references
@@ -887,7 +887,7 @@ fn lint_dirs(
     } else {
         diagnostics.push(
             Diagnostic::error(
-                ".",
+                "",
                 "cannot resolve ownership: could not determine home directory",
             )
             .with_hint("supply an explicit target root with --target"),
