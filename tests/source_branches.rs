@@ -475,3 +475,22 @@ fn content_is_not_recorded_when_the_tracked_branch_protects_more(#[case] args: &
     let source = git2::Repository::open(&fixture.source).unwrap();
     assert!(!source.odb().unwrap().exists(plaintext));
 }
+
+#[test]
+fn switching_outside_any_overlay_never_switches_the_host_overlay() {
+    let fixture = Fixture::with_feature();
+    fs::write(
+        fixture.source.join("over.toml"),
+        "host_overlay = 'a'\n[sync]\ndefault_to_host = true\n",
+    )
+    .unwrap();
+
+    let (success, printed) = fixture.over(&["switch", "feature"]);
+
+    assert!(!success, "{printed}");
+    assert!(
+        printed.contains("cannot infer the current overlay"),
+        "{printed}"
+    );
+    assert_eq!(fixture.target("a"), "main\n");
+}

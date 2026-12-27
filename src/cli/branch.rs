@@ -35,7 +35,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let root = args.target.resolve()?;
     let create = args.create.clone();
     tokio::task::spawn_blocking(move || {
-        let current = current_overlay(&repo, &root)?;
+        let current = current_overlay(&repo, &root, true)?;
         match create {
             Some(name) => {
                 let overlay = current.context(
@@ -52,13 +52,18 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 }
 
 /// The overlay the working directory belongs to, if exactly one can be told.
-pub(super) fn current_overlay(repo: &Repository, root: &Path) -> Result<Option<Overlay>> {
+/// `fallback` says whether the host overlay may stand in when the directory names none.
+pub(super) fn current_overlay(
+    repo: &Repository,
+    root: &Path,
+    fallback: bool,
+) -> Result<Option<Overlay>> {
     let ctx = Context::builder()
         .read_only(true)
         .root(root.to_path_buf())
         .repository(repo.clone())
         .build();
-    let host = if ctx.repository.sync_config()?.default_to_host {
+    let host = if fallback && ctx.repository.sync_config()?.default_to_host {
         crate::selection::HostFallback::WhenAbsent
     } else {
         crate::selection::HostFallback::Never

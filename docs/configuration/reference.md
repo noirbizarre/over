@@ -79,7 +79,7 @@ overlays:
 
 | Attribute | Scope | Type | Default | Purpose |
 | --- | --- | --- | --- | --- |
-| `sync.default_to_host` | Root | Boolean | `false` | Allow sync to select the host when no explicit or active overlay exists; independent of apply. |
+| `sync.default_to_host` | Root | Boolean | `false` | Allow `sync` and `branch` to select the host when no explicit or active overlay exists; independent of apply. |
 | `sync.pull` | Root | Boolean | `false` | Fetch and rebase the source branch onto its upstream before fresh selection and local reconciliation. |
 | `sync.push` | Root | Boolean | `false` | Push existing source commits after successful reconciliation. |
 
@@ -90,7 +90,8 @@ pull = true
 push = false
 ```
 
-`sync.default_to_host` controls the fallback target of [`over sync`](../commands/sync.md).
+`sync.default_to_host` controls the fallback target of [`over sync`](../commands/sync.md)
+and [`over branch`](../commands/branch.md).
 The pull/push settings affect the repository containing `OVER_HOME`, not
 repositories declared under `git`. Neither remote operation stages
 nor commits changes. CLI pull/push flags override each remote setting independently;

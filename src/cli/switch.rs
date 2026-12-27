@@ -134,7 +134,8 @@ fn validate(
     create: bool,
 ) -> Result<Plan> {
     let current = if names.is_empty() || create {
-        current_overlay(repo, root)?
+        // No host fallback: it would switch an overlay the user did not name.
+        current_overlay(repo, root, false)?
     } else {
         None
     };

@@ -33,7 +33,8 @@ over switch main apps/ssh                         # go back
 ```
 
 - Without overlay names, `over switch` changes the
-  [current overlay](../usage/selection.md).
+  [current overlay](../usage/selection.md). The host overlay is never used as a
+  fallback, so name it to switch it.
 - With overlay names, it changes exactly those overlays. The current overlay is
   not added.
 - The source repository keeps its checked-out branch and its files.

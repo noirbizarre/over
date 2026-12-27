@@ -30,6 +30,9 @@ branch starts from the branch that overlay tracks. Commits still waiting on the
 [host branch](sync.md#the-host-branch) are not in the new branch, and the command
 says so. Run `over sync` first to include them.
 
+With root `sync.default_to_host` enabled, `over branch` uses the host overlay when
+the working directory belongs to none.
+
 ## The branch an overlay tracks
 
 Until you run `over switch`, an overlay tracks:

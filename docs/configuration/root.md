@@ -190,6 +190,8 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 | `apply` | Infer active context, then use the host only if `apply.default_to_host` is true; otherwise interactive selection or an explicit overlay |
 | `sync` | Infer active context, then use the host only if `sync.default_to_host` is true; otherwise interactive selection, an explicit overlay or `--all` |
 | `data` | Infer active context, then use the host, otherwise require an explicit overlay |
+| `branch` | Infer active context, then use the host only if `sync.default_to_host` is true; otherwise the Over home's repository |
+| `switch` | Infer active context, otherwise name the overlays; the host is never selected |
 | `status` | Infer active context, then use the host, otherwise all applied overlays; `--all` overrides selection |
 | `diff` | Infer active context, then use the host, otherwise all overlays; `--all` overrides selection |
 | `add`, `git add`, `git mount`, `mv`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |

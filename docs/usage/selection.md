@@ -96,6 +96,8 @@ then read-only, so it refuses any write.
 | `sync` | Configured host only with root `sync.default_to_host` enabled (false by default), otherwise interactive selection, an explicit overlay or `--all` |
 | `data` | Configured host, otherwise require an explicit overlay |
 | `add`, `git add`, `git mount`, `mv`, `unapply`, `commit`, `restore` | Interactive selection or an explicit overlay |
+| `branch` | Configured host only with root `sync.default_to_host` enabled, otherwise the repository containing the configured Over home; `-c` then needs a current overlay |
+| `switch` | Name the overlays; the host is never selected |
 | `status` / `show` | Configured host, otherwise all applied overlays |
 | `diff` | Configured host, otherwise all overlays |
 | `log` | Whole history of the repository containing the configured Over home; also used for ambiguous context or an inferred non-checkout overlay |
