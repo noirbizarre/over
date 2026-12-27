@@ -89,6 +89,19 @@ These setup-only options preserve existing configuration. Nearer descriptors
 and rules still take precedence; choosing a default does not migrate deployed
 files. Descriptors without a mode retain the implicit symlink fallback.
 
+## Default source branch
+
+Virtual checkouts follow the remote's default branch unless you choose another one.
+To use a different branch on every machine, declare it in the repository root:
+
+```toml
+branch = "develop"
+```
+
+An overlay's own descriptor can declare a different `branch`, and
+[`over switch`](../commands/switch.md) overrides both on one machine. See
+[The branch an overlay tracks](../commands/branch.md#the-branch-an-overlay-tracks).
+
 ## Editor support
 
 Use the [repository-root schema](https://noirbizarre.github.io/over/schemas/config.json) for this descriptor.

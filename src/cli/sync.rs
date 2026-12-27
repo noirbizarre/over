@@ -326,7 +326,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         } else {
             tokio::task::spawn_blocking(move || {
                 crate::materialize::virtual_checkout::host::integrate_all(
-                    roots.iter().map(PathBuf::as_path),
+                    roots
+                        .iter()
+                        .map(|(path, branch)| (path.as_path(), branch.as_deref())),
                 )
             })
             .await??;
@@ -363,6 +365,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     Ok(())
 }
 
+/// An overlay directory and its `branch`, which together open its source.
+type SourceRoot = (PathBuf, Option<String>);
+
 /// Rebase the host branches the selected overlays read, and drop the overlays whose branch
 /// cannot be used. Returns the overlays left, their source roots, and whether any was dropped.
 fn prepare_branches(
@@ -372,7 +377,7 @@ fn prepare_branches(
     no_uses: bool,
     rebase: bool,
     (pull, push): (bool, bool),
-) -> Result<(Vec<Overlay>, Vec<PathBuf>, bool)> {
+) -> Result<(Vec<Overlay>, Vec<SourceRoot>, bool)> {
     use crate::materialize::virtual_checkout::{git, host};
 
     let ctx = Context::builder()
@@ -390,14 +395,14 @@ fn prepare_branches(
             .prepare_rendering_many(std::slice::from_ref(&overlay))
             .map(|prepared| prepared.application_overlays.to_vec())
             .unwrap_or_else(|_| vec![overlay.clone()]);
-        let own: Vec<PathBuf> = participants
+        let own: Vec<SourceRoot> = participants
             .iter()
-            .map(|participant| participant.root.clone())
+            .map(|participant| (participant.root.clone(), participant.branch.clone()))
             .collect();
         let prepared = (|| -> Result<()> {
-            for path in &own {
+            for (path, default_branch) in &own {
                 // An overlay outside Git has no branch; reconciliation reports it itself.
-                let Ok((source, _)) = git::discover_source(path) else {
+                let Ok((source, _)) = git::discover_source(path, default_branch.as_deref()) else {
                     continue;
                 };
                 if source.follows_head() {
@@ -423,7 +428,10 @@ fn prepare_branches(
                 }
             }
             if rebase {
-                host::rebase_all(own.iter().map(PathBuf::as_path))?;
+                host::rebase_all(
+                    own.iter()
+                        .map(|(path, branch)| (path.as_path(), branch.as_deref())),
+                )?;
             }
             Ok(())
         })();

@@ -102,7 +102,12 @@ pub(crate) fn run_blocking(
     // Everything is inspected through the entry that owns the sources, so a replaced checkout
     // root or a privileged path is read the way the rest of the checkout is.
     let entry = entries[owner].clone();
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!("only entries tracked in the overlay tree (Provenance::Overlay) get here")
     };
     let record = state::record_for_entry(&entry)?.with_context(|| {
@@ -115,7 +120,7 @@ pub(crate) fn run_blocking(
         !record.initializing,
         "checkout initialization was interrupted; rerun over apply before moving files"
     );
-    let (repo, managed) = git::discover_source(source)?;
+    let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
     repo.ensure_safe_to_record()?;
     if !ctx.dry_run {
         staging::begin(&repo)?;

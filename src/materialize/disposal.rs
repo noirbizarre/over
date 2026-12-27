@@ -181,7 +181,9 @@ pub(crate) fn assess(entry: &DesiredEntry) -> Result<Assessment> {
                 return forbidden("worktree containers require manual removal");
             }
         }
-        Provenance::Overlay { overlay, source } => {
+        Provenance::Overlay {
+            overlay, source, ..
+        } => {
             if associated.as_deref() != Some(overlay.as_str()) {
                 return forbidden(
                     "old checkout has no matching overlay association; restore its old declaration or move it aside",

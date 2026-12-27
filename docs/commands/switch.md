@@ -38,6 +38,8 @@ over switch main apps/ssh                         # go back
 - With overlay names, it changes exactly those overlays. The current overlay is
   not added.
 - The source repository keeps its checked-out branch and its files.
+- The choice takes precedence over `branch`. See
+  [The branch an overlay tracks](branch.md#the-branch-an-overlay-tracks).
 - The choice stays on this machine. To share the work, push the Git branch, then
   run `over switch` on the other machine.
 - An overlay pulled in with `uses` keeps its own branch. Name it to switch it.

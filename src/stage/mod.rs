@@ -515,12 +515,17 @@ fn stage_entries_with(
             !record.initializing,
             "checkout initialization was interrupted; rerun over apply before staging"
         );
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             unreachable!(
                 "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
             )
         };
-        let (repo, managed) = git::discover_source(source)?;
+        let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
         let key = repo.key();
         if !repositories.contains_key(&key) {
             repo.ensure_safe_to_record()?;

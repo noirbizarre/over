@@ -76,6 +76,9 @@ pub struct Overlay {
 
     pub description: Option<String>,
 
+    /// Source branch a virtual checkout tracks until `over switch` chooses one.
+    pub branch: Option<String>,
+
     /// Consumer-owned metadata declared by this overlay, never inherited.
     #[serde(default)]
     pub data: super::DataMap,
@@ -211,6 +214,9 @@ impl Overlay {
                         format!("invalid git_config policy in {}", descriptor.display())
                     })?;
                 crate::git_config::patterns(&policy.ignore)?;
+            }
+            if let Some(value) = values.get("branch") {
+                super::branch::validate(value, &descriptor)?;
             }
             if let Some(value) = values.get("permissions") {
                 anyhow::ensure!(

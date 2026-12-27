@@ -538,3 +538,180 @@ fn the_host_branch_is_not_rebased_while_a_worktree_has_it_checked_out(#[case] ar
     assert!(printed.contains("is checked out in"), "{printed}");
     assert_eq!(fixture.git(&["rev-parse", host.trim()]), before);
 }
+
+/// Declares `branch` in `overlay`'s descriptor, or the root's when empty.
+fn configure(fixture: &Fixture, overlay: &str, branch: &str) {
+    let path = fixture.source.join(overlay).join("over.toml");
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    fs::write(path, format!("{existing}\nbranch = '{branch}'\n")).unwrap();
+}
+
+#[test]
+fn a_configured_branch_is_tracked_instead_of_the_automatic_one() {
+    let fixture = Fixture::with_feature();
+    configure(&fixture, "", "feature");
+
+    fixture.ok(&["sync", "a", "--no-prompt"]);
+
+    assert_eq!(fixture.target("a"), "feature\n");
+    // The source repository keeps its own branch.
+    assert_eq!(fixture.git(&["branch", "--show-current"]), "main\n");
+}
+
+#[test]
+fn the_nearest_configured_branch_wins() {
+    let fixture = Fixture::with_feature();
+    configure(&fixture, "", "feature");
+    configure(&fixture, "a", "main");
+
+    fixture.ok(&["sync", "--all", "--no-prompt"]);
+
+    assert_eq!(fixture.target("a"), "main\n");
+    assert_eq!(fixture.target("b"), "feature\n");
+}
+
+#[test]
+fn an_explicit_switch_overrides_the_configured_branch() {
+    let fixture = Fixture::with_feature();
+    configure(&fixture, "", "feature");
+
+    fixture.ok(&["switch", "main", "a"]);
+    fixture.ok(&["sync", "a", "--no-prompt"]);
+
+    assert_eq!(fixture.target("a"), "main\n");
+}
+
+#[test]
+fn commits_are_recorded_for_the_configured_branch() {
+    let fixture = Fixture::with_feature();
+    configure(&fixture, "a", "feature");
+    fixture.ok(&["sync", "a", "--no-prompt"]);
+
+    fixture.commit_in("a", "edited\n");
+    fixture.ok(&["sync", "a", "--no-prompt"]);
+
+    assert_eq!(fixture.on("feature", "a/file"), "edited\n");
+    assert_eq!(fixture.on("main", "a/file"), "main\n");
+}
+
+#[test]
+fn a_yaml_descriptor_configures_the_branch_too() {
+    let fixture = Fixture::with_feature();
+    fs::write(fixture.source.join("over.yaml"), "branch: feature\n").unwrap();
+
+    fixture.ok(&["sync", "a", "--no-prompt"]);
+
+    assert_eq!(fixture.target("a"), "feature\n");
+}
+
+#[test]
+fn branches_outside_any_overlay_mark_the_root_default() {
+    let fixture = Fixture::with_feature();
+    configure(&fixture, "", "feature");
+
+    let listed = fixture.ok(&["branch"]);
+
+    assert!(listed.contains("* feature"), "{listed}");
+}
+
+#[rstest]
+#[case::missing("absent", "`branch`")]
+#[case::without_the_directory("bare", "has no directory 'a'")]
+fn an_unusable_configured_branch_changes_nothing(#[case] branch: &str, #[case] reason: &str) {
+    let fixture = Fixture::with_feature();
+    fixture.git(&["switch", "-q", "--orphan", "bare"]);
+    fixture.git(&["commit", "-qm", "empty", "--allow-empty"]);
+    fixture.git(&["switch", "-qf", "main"]);
+    configure(&fixture, "a", branch);
+
+    let (success, printed) = fixture.over(&["sync", "a", "--no-prompt"]);
+    assert!(!success, "{printed}");
+    assert!(printed.contains(reason), "{printed}");
+    let (success, printed) = fixture.over(&["apply", "a", "--no-prompt"]);
+    assert!(!success, "{printed}");
+    assert_eq!(fixture.target("a"), "main\n");
+
+    // Choosing a branch explicitly is the way out.
+    fixture.ok(&["switch", "main", "a"]);
+}
+
+#[rstest]
+#[case::number("7", "must be a branch name")]
+#[case::invalid("'a..b'", "not a valid branch name")]
+#[case::host("'host/laptop'", "cannot be a host/ branch")]
+fn an_invalid_configured_branch_is_rejected(#[case] value: &str, #[case] reason: &str) {
+    let fixture = Fixture::applied();
+    fs::write(
+        fixture.source.join("over.toml"),
+        format!("branch = {value}\n"),
+    )
+    .unwrap();
+
+    let (success, printed) = fixture.over(&["sync", "a", "--no-prompt"]);
+
+    assert!(!success);
+    assert!(printed.contains(reason), "{printed}");
+}
+
+#[test]
+fn a_first_apply_materializes_the_configured_branch() {
+    let fixture = Fixture::with_feature();
+    fixture.git(&["switch", "-q", "feature"]);
+    fs::write(fixture.source.join("a/extra"), "only on feature\n").unwrap();
+    fixture.git(&["add", "a/extra"]);
+    fixture.git(&["commit", "-qm", "extra"]);
+    fixture.git(&["switch", "-q", "main"]);
+    fs::remove_dir_all(fixture.home.join("a")).unwrap();
+    fs::remove_dir_all(fixture.temp.path().join("state")).unwrap();
+    configure(&fixture, "a", "feature");
+
+    fixture.ok(&["apply", "a", "--no-prompt"]);
+
+    assert_eq!(fixture.target("a"), "feature\n");
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("a/extra")).unwrap(),
+        "only on feature\n"
+    );
+}
+
+#[rstest]
+// The Over home is a directory of a larger Git repository.
+#[case::home_below_the_git_root("dotfiles", "dotfiles", "a")]
+// The Git repository is a directory of the Over home.
+#[case::home_above_the_git_root("", "..", "source/a")]
+fn the_configured_branch_is_found_wherever_the_git_root_is(
+    #[case] inside: &str,
+    #[case] home: &str,
+    #[case] name: &str,
+) {
+    let fixture = Fixture::with_feature();
+    if !inside.is_empty() {
+        for branch in ["feature", "main"] {
+            fixture.git(&["switch", "-q", branch]);
+            fs::create_dir_all(fixture.source.join(inside)).unwrap();
+            fixture.git(&["mv", "a", "dotfiles/a"]);
+            fixture.git(&["commit", "-qm", "nest"]);
+        }
+    }
+    let home = fixture.source.join(home);
+    fs::remove_dir_all(fixture.home.join("a")).unwrap();
+    fs::remove_dir_all(fixture.temp.path().join("state")).unwrap();
+    fs::write(home.join("over.toml"), "branch = 'feature'\n").unwrap();
+
+    let mut command = common::over_command();
+    fixture.environment(&mut command);
+    let output = command
+        .current_dir(fixture.temp.path())
+        .arg("--home")
+        .arg(&home)
+        .args(["apply", name, "--no-prompt"])
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fixture.target("a"), "feature\n");
+}

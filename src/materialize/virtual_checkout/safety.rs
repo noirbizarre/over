@@ -257,10 +257,15 @@ pub(crate) fn validate_entry_with_record_scoped(
     record: Option<&VirtualCheckoutRecord>,
     selection: Option<&crate::reporting::Paths>,
 ) -> Result<()> {
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         anyhow::bail!("virtual checkout lacks an overlay source");
     };
-    let (repo, managed) = match git::discover_source(source) {
+    let (repo, managed) = match git::discover_source(source, default_branch.as_deref()) {
         Ok(source) => source,
         // Desired ownership lint also works before repository initialization.
         // Materialization still requires discovery before any target mutation.

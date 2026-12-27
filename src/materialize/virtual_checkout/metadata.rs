@@ -35,7 +35,12 @@ fn typed_assignments(entry: &DesiredEntry) -> Result<BTreeMap<PathBuf, (Access, 
     // update to an otherwise unchanged deployed file. Container updates are
     // nonrecursive, so an ancestor home remains a valid metadata target.
     super::safety::validate_entry(entry)?;
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         return Ok(BTreeMap::new());
     };
     let scope = entry.intent.checkout_scope();
@@ -49,7 +54,7 @@ fn typed_assignments(entry: &DesiredEntry) -> Result<BTreeMap<PathBuf, (Access, 
             assignments.insert(entry.target.join(relative), (access, false));
         }
     } else {
-        let (repo, managed) = super::git::discover_source(source)?;
+        let (repo, managed) = super::git::discover_source(source, default_branch.as_deref())?;
         let tree = super::git::base_tree(&repo, None)?;
         for relative in super::git::scoped_entries(&repo, &tree, &managed, &scope)?.keys() {
             add_directories(entry, relative, relative, &mut assignments)?;
@@ -167,6 +172,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "first".into(),
                 source: temp.path().join("source"),
+                default_branch: None,
             },
             intent: MaterializationIntent::Directory,
             permissions: None,
@@ -237,6 +243,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source,
+                default_branch: None,
             },
             intent: MaterializationIntent::ScopedVirtualCheckout(CheckoutScope {
                 rendered: Some(Arc::new(RenderedCheckout {

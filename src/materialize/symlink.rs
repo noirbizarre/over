@@ -649,6 +649,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: PathBuf::from("/repo/ov"),
+                default_branch: None,
             },
             intent,
             permissions: None,
@@ -708,6 +709,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: PathBuf::from("/repo/ov"),
+                default_branch: None,
             },
             intent: MaterializationIntent::Directory,
             permissions: None,
@@ -838,6 +840,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: td.path().to_path_buf(),
+                default_branch: None,
             },
             ..entry(MaterializationIntent::SymlinkDirectory {
                 source: PathBuf::from("/repo/ov"),
@@ -870,6 +873,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: td.path().to_path_buf(),
+                default_branch: None,
             },
             ..entry(MaterializationIntent::SymlinkDirectory {
                 source: PathBuf::from("/repo/ov"),
@@ -904,6 +908,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: source.path().to_path_buf(),
+                default_branch: None,
             },
             intent: MaterializationIntent::Directory,
             permissions: None,
@@ -939,6 +944,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: PathBuf::from("/repo/ov/somewhere-else"),
+                default_branch: None,
             },
             intent: MaterializationIntent::Directory,
             permissions: None,
@@ -972,6 +978,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: source.path().to_path_buf(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: source.path().to_path_buf(),
@@ -1008,6 +1015,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: source.path().to_path_buf(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: source.path().to_path_buf(),
@@ -1036,6 +1044,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source,
@@ -1085,6 +1094,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source,
@@ -1171,6 +1181,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: source.path().to_path_buf(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: source.path().to_path_buf(),
@@ -1232,6 +1243,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: td.path().to_path_buf(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: source.path().to_path_buf(),
@@ -1301,6 +1313,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: td.path().to_path_buf(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: symlink_target.clone(),
@@ -1349,6 +1362,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: source.clone(),

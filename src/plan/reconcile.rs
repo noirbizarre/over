@@ -862,6 +862,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source,
@@ -898,6 +899,7 @@ mod tests {
         let provenance = Provenance::Overlay {
             overlay: "ov".into(),
             source: temp.path().into(),
+            default_branch: None,
         };
         let directory = |target| DesiredEntry {
             target,
@@ -1004,6 +1006,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source,
+                default_branch: None,
             },
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,
@@ -1126,6 +1129,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source,
+                default_branch: None,
             },
             intent,
             permissions: None,
@@ -1200,6 +1204,7 @@ mod tests {
                     provenance: Provenance::Overlay {
                         overlay: "ov".into(),
                         source: PathBuf::from("/source"),
+                        default_branch: None,
                     },
                     intent: MaterializationIntent::Directory,
                     permissions: None,
@@ -1385,6 +1390,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source: td.path().join("source"),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source: td.path().join("source"),
@@ -1705,6 +1711,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: PathBuf::from("/src"),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: PathBuf::from("/src"),
@@ -2071,6 +2078,7 @@ mod tests {
             provenance: crate::desired::Provenance::Overlay {
                 overlay: "private".into(),
                 source: temp.path().join("unused.age"),
+                default_branch: None,
             },
             intent: crate::desired::MaterializationIntent::EncryptedFile(
                 crate::secrets::EncryptedFile {

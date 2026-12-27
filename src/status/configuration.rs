@@ -633,6 +633,7 @@ mod tests {
                     provenance: Provenance::Overlay {
                         overlay: "workspaces/demo".into(),
                         source: root.join("source"),
+                        default_branch: None,
                     },
                     intent: MaterializationIntent::SymlinkFile {
                         source: root.join("source"),

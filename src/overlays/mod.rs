@@ -18,6 +18,7 @@ pub const CONFIG_SCHEMA_URL: &str = "https://noirbizarre.github.io/over/schemas/
 /// Published schema for intermediate and local overlay descriptors.
 pub const OVERLAY_SCHEMA_URL: &str = "https://noirbizarre.github.io/over/schemas/overlay.json";
 
+mod branch;
 pub mod data;
 pub mod discovery;
 pub(crate) mod exclusions;

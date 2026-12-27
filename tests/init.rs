@@ -734,3 +734,176 @@ fn initialization_neither_renders_templates_nor_applies_or_installs() {
     assert!(!target.exists());
     assert!(!sentinel.exists());
 }
+
+/// A source repository whose `develop` branch adds a `develop-only` file to `main`.
+fn source_with_develop(root: &Path, config: &str) -> Repository {
+    let repo = source(root, "over.toml", config);
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    let mut builder = repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+    builder
+        .insert("develop-only", repo.blob(b"develop\n").unwrap(), 0o100644)
+        .unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = Signature::now("Over tests", "over@example.invalid").unwrap();
+    repo.commit(
+        Some("refs/heads/develop"),
+        &signature,
+        &signature,
+        "develop",
+        &tree,
+        &[&head],
+    )
+    .unwrap();
+    // These borrow the repository that is returned.
+    drop((builder, tree, head));
+    repo
+}
+
+fn head(root: &Path) -> String {
+    Repository::open(root)
+        .unwrap()
+        .head()
+        .unwrap()
+        .name()
+        .unwrap()
+        .to_owned()
+}
+
+fn remote_default(root: &Path) -> String {
+    Repository::open(root)
+        .unwrap()
+        .find_reference("refs/remotes/origin/HEAD")
+        .unwrap()
+        .symbolic_target()
+        .unwrap()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn cloning_with_a_branch_checks_it_out_and_makes_it_the_remote_default() {
+    let tmp = TempDir::new().unwrap();
+    source_with_develop(&tmp.path().join("source"), "mode = 'checkout'\n");
+    let dest = tmp.path().join("dotfiles");
+
+    command(&dest)
+        .arg(tmp.path().join("source"))
+        .args(["--branch", "develop"])
+        .assert()
+        .success();
+
+    assert_eq!(head(&dest), "refs/heads/develop");
+    assert!(dest.join("develop-only").exists());
+    assert_eq!(remote_default(&dest), "refs/remotes/origin/develop");
+    // An existing descriptor is never rewritten. Git for Windows may check it out with
+    // CRLF line endings, so only the content is compared.
+    assert_eq!(
+        fs::read_to_string(dest.join("over.toml"))
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "mode = 'checkout'\n"
+    );
+}
+
+#[test]
+fn a_new_root_configuration_records_the_requested_branch() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("source");
+    let repo = source(&src, "readme.txt", "fixture");
+    let commit = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.branch("develop", &commit, false).unwrap();
+    let dest = tmp.path().join("dotfiles");
+
+    command(&dest)
+        .arg(&src)
+        .args(["--branch", "develop", "--mode", "checkout"])
+        .assert()
+        .success();
+
+    let written = fs::read_to_string(dest.join("over.toml")).unwrap();
+    assert!(written.contains("\nbranch = \"develop\"\n"), "{written}");
+}
+
+#[rstest]
+#[case::local_branch(true)]
+#[case::only_on_origin(false)]
+fn an_existing_checkout_switches_to_the_requested_branch(#[case] local: bool) {
+    let tmp = TempDir::new().unwrap();
+    source_with_develop(&tmp.path().join("source"), "");
+    let dest = tmp.path().join("dotfiles");
+    command(&dest)
+        .arg(tmp.path().join("source"))
+        .assert()
+        .success();
+    let repo = Repository::open(&dest).unwrap();
+    if local {
+        let commit = repo
+            .find_reference("refs/remotes/origin/develop")
+            .unwrap()
+            .peel_to_commit()
+            .unwrap();
+        repo.branch("develop", &commit, false).unwrap();
+    } else {
+        // As if the branch had been published after the clone.
+        repo.find_reference("refs/remotes/origin/develop")
+            .unwrap()
+            .delete()
+            .unwrap();
+    }
+
+    command(&dest)
+        .args(["--branch", "develop"])
+        .assert()
+        .success();
+
+    assert_eq!(head(&dest), "refs/heads/develop");
+    assert!(dest.join("develop-only").exists());
+    assert_eq!(remote_default(&dest), "refs/remotes/origin/develop");
+}
+
+#[test]
+fn switching_an_existing_checkout_never_overwrites_local_edits() {
+    let tmp = TempDir::new().unwrap();
+    source_with_develop(&tmp.path().join("source"), "");
+    let dest = tmp.path().join("dotfiles");
+    command(&dest)
+        .arg(tmp.path().join("source"))
+        .assert()
+        .success();
+    let before = head(&dest);
+    fs::write(dest.join("develop-only"), "local\n").unwrap();
+
+    command(&dest)
+        .args(["--branch", "develop"])
+        .assert()
+        .failure();
+
+    assert_eq!(head(&dest), before);
+    assert_eq!(
+        fs::read_to_string(dest.join("develop-only")).unwrap(),
+        "local\n"
+    );
+}
+
+#[rstest]
+#[case::missing("absent", "neither local nor on origin")]
+#[case::host("host/laptop", "is a host branch")]
+#[case::invalid("a..b", "not a valid branch name")]
+fn an_unusable_branch_leaves_the_checkout_alone(#[case] branch: &str, #[case] reason: &str) {
+    let tmp = TempDir::new().unwrap();
+    source_with_develop(&tmp.path().join("source"), "");
+    let dest = tmp.path().join("dotfiles");
+    command(&dest)
+        .arg(tmp.path().join("source"))
+        .assert()
+        .success();
+    let before = head(&dest);
+
+    command(&dest)
+        .args(["--branch", branch])
+        .assert()
+        .failure()
+        .stderr(contains(reason));
+
+    assert_eq!(head(&dest), before);
+}

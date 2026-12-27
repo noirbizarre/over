@@ -154,13 +154,20 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let checkout_files = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
         let mut files = Vec::new();
         for entry in &checkout_entries {
-            let crate::desired::Provenance::Overlay { source, .. } = &entry.provenance else {
+            let crate::desired::Provenance::Overlay {
+                source,
+                default_branch,
+                ..
+            } = &entry.provenance
+            else {
                 continue;
             };
             // Tracked paths that exist in the checkout are the applied ones; listing
             // the checkout would also read every repository nested inside it.
-            let (repo, managed) =
-                crate::materialize::virtual_checkout::git::discover_source(source)?;
+            let (repo, managed) = crate::materialize::virtual_checkout::git::discover_source(
+                source,
+                default_branch.as_deref(),
+            )?;
             let scope = entry.intent.checkout_scope();
             let head = crate::materialize::virtual_checkout::git::base_tree(&repo, None)?;
             for path in crate::materialize::virtual_checkout::git::scoped_entries(

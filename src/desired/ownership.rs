@@ -75,7 +75,9 @@ fn add_related_pairs(
 
 fn owner(entry: &DesiredEntry) -> (&str, String) {
     match &entry.provenance {
-        Provenance::Overlay { overlay, source } => (overlay, source.display().to_string()),
+        Provenance::Overlay {
+            overlay, source, ..
+        } => (overlay, source.display().to_string()),
         Provenance::SymlinkSidecar {
             overlay, config, ..
         }
@@ -684,6 +686,7 @@ mod tests {
                 provenance: Provenance::Overlay {
                     overlay: name.into(),
                     source: temp.path().join(name),
+                    default_branch: None,
                 },
                 intent: MaterializationIntent::Directory,
                 permissions: None,
@@ -1154,6 +1157,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "selected".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::ScopedVirtualCheckout(CheckoutScope {
                 source_policy: Some((source, policy)),
@@ -1167,6 +1171,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "dependency".into(),
                 source: temp.path().join("dependency"),
+                default_branch: None,
             },
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,

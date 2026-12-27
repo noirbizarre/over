@@ -164,7 +164,11 @@ impl Report {
                     if views.contains(&View::Unstaged) {
                         // Comparing an existing dotfile is useful even through foreign file/parent links;
                         // read-only inspection deliberately does not grant apply/unapply ownership.
-                        let (repo, _) = vc::discover_source(&file.source)?;
+                        let default_branch = match &entry.provenance {
+                            Provenance::Overlay { default_branch, .. } => default_branch.as_deref(),
+                            _ => None,
+                        };
+                        let (repo, _) = vc::discover_source(&file.source, default_branch)?;
                         let scratch = Scratch::new(&repo)?;
                         let path = PathBuf::from(
                             entry
@@ -246,7 +250,7 @@ impl Report {
                     report.link_diagnostic(&entry.target, source, link_type, &entry.access)?;
                     // Sidecars can refer to another repository, outside the overlay tree.
                     if matches!(entry.provenance, Provenance::SymlinkSidecar { .. }) {
-                        match vc::discover_source(source) {
+                        match vc::discover_source(source, None) {
                             Ok((repo, path)) => {
                                 // Git rejects an empty pathspec; a directory link
                                 // to the worktree root explicitly owns that root.
@@ -519,10 +523,15 @@ fn source_virtual_comparisons(
     views: &[View],
     selection: Option<&crate::reporting::Paths>,
 ) -> Result<Vec<Comparison>> {
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         anyhow::bail!("virtual checkout has no source");
     };
-    let (repo, managed) = vc::discover_source(source)?;
+    let (repo, managed) = vc::discover_source(source, default_branch.as_deref())?;
     let scope = entry.intent.checkout_scope();
     let mut generated_destinations: BTreeSet<_> = scope
         .rendered
@@ -709,12 +718,17 @@ fn generated_comparisons(
     if !views.contains(&View::Unstaged) {
         return Ok(Vec::new());
     }
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!(
             "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
         )
     };
-    let (repo, _) = vc::discover_source(source)?;
+    let (repo, _) = vc::discover_source(source, default_branch.as_deref())?;
     let analysis = crate::materialize::virtual_checkout::generated::analyze_scoped(
         entry,
         Some(record),
@@ -843,6 +857,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source: source.clone(),

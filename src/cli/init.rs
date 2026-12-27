@@ -14,6 +14,10 @@ pub struct Params {
     /// Clone from a Git URL or local repository path
     source: Option<String>,
 
+    /// Check out this branch and make it the one overlays track by default
+    #[arg(long)]
+    branch: Option<String>,
+
     /// Create a missing root configuration with this repository default
     #[arg(long, value_enum, conflicts_with = "no_config")]
     mode: Option<SetupMode>,
@@ -85,6 +89,15 @@ fn setup_configuration(
     no_config: bool,
 ) -> Result<()> {
     if let Some(path) = result.repository.root_descriptor()? {
+        if let Some(branch) = &result.branch
+            && let Some(configured) = result.repository.default_branch()?
+            && &configured != branch
+        {
+            ui::warn(format!(
+                "{} sets `branch` to '{configured}', which overlays keep tracking instead of '{branch}'",
+                path.display()
+            ));
+        }
         if mode.is_some() {
             ui::info(format!(
                 "Existing configuration {} preserved; --mode only creates missing configuration. Existing repository and overlay policy remains authoritative.",
@@ -235,8 +248,9 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
     let mode = params.mode;
     let no_config = params.no_config;
     let options = params.clone();
+    let branch = params.branch.clone();
     let mut result = tokio::task::spawn_blocking(move || {
-        let result = prepare_with(destination, source.as_deref(), |git, detection| {
+        let result = prepare_with(destination, source.as_deref(), branch.as_deref(), |git, detection| {
             if wants_unlock(&options, !detection.ciphertext_paths.is_empty())? {
                 let tree = detection.tree.context("encrypted repository has no committed tree")?;
                 let registry = crate::crypt::bootstrap::registry(git, tree)?;
@@ -349,7 +363,7 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
         ui::style::repository(result.destination.display())
     ));
     if params.source.is_some() && !result.cloned {
-        ui::info("Existing checkout reused; source was not cloned or fetched");
+        ui::info("Existing checkout reused; source was not cloned");
     }
     ui::info(format!(
         "origin: {}",

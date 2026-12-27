@@ -401,12 +401,17 @@ impl Prepared {
         }
         for (entry, record) in &self.records {
             state::verify(entry, record)?;
-            let Provenance::Overlay { source, .. } = &entry.provenance else {
+            let Provenance::Overlay {
+                source,
+                default_branch,
+                ..
+            } = &entry.provenance
+            else {
                 unreachable!(
                     "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
                 )
             };
-            let (repo, _) = git::discover_source(source)?;
+            let (repo, _) = git::discover_source(source, default_branch.as_deref())?;
             let generated = record
                 .generated
                 .as_ref()
@@ -434,10 +439,15 @@ pub(crate) fn recover(entries: &[DesiredEntry]) -> Result<()> {
             continue;
         };
         state::verify_live_target(entry)?;
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             continue;
         };
-        let (repo, _) = git::discover_source(source)?;
+        let (repo, _) = git::discover_source(source, default_branch.as_deref())?;
         let head = crate::materialize::virtual_checkout::host::tip(&repo)?
             .id()
             .to_string();
@@ -542,10 +552,15 @@ pub(crate) fn prepare(
             continue;
         };
         state::verify(entry, &record)?;
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             continue;
         };
-        let (repo, managed) = git::discover_source(source)?;
+        let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
         let workdir = repo.workdir().context("source has no worktree")?;
         let snapshot = repo
             .find_commit(git2::Oid::from_str(&generated.base)?)?

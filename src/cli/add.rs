@@ -121,7 +121,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             let ordinary =
                 crate::stage::preflight_crypt(&std::sync::Arc::new(preview), &overlay, &resolved)?;
             let (git, managed) =
-                crate::materialize::virtual_checkout::git::discover_source(&overlay.root)?;
+                crate::materialize::virtual_checkout::git::discover_source(
+                    &overlay.root,
+                    overlay.branch.as_deref(),
+                )?;
             let mut inputs = std::collections::BTreeMap::new();
             let mut moves = std::collections::BTreeMap::new();
             for physical in &resolved {

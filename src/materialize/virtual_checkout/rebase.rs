@@ -86,7 +86,7 @@ fn belongs_to(collection: &Collection, record: &VirtualCheckoutRecord) -> Option
         // itself, if it still resolves in this collection, tells where its source is.
         None => {
             let overlay = collection.get(&record.overlay).ok()?;
-            let (repo, _) = discover_source(&overlay.root).ok()?;
+            let (repo, _) = discover_source(&overlay.root, overlay.branch.as_deref()).ok()?;
             repo.workdir().map(Path::to_path_buf)
         }
     }

@@ -137,7 +137,16 @@ fn candidates(
     let recorded = crate::overlays::mapping::physical(repository)?;
     let mut found = Vec::new();
     for directory in collection.overlay_dirs(false)? {
-        let Ok((git, managed)) = discover_source(&directory) else {
+        let name = directory
+            .strip_prefix(&collection.root)?
+            .to_string_lossy()
+            .into_owned();
+        // A directory whose descriptor cannot be read is reported when it is selected.
+        let Ok(overlay) = collection.get(&name) else {
+            continue;
+        };
+        let default_branch = overlay.branch.as_deref();
+        let Ok((git, managed)) = discover_source(&directory, default_branch) else {
             continue;
         };
         // An overlay of another repository cannot be where this one moved.
@@ -153,12 +162,10 @@ fn candidates(
         {
             continue;
         }
-        let name = directory
-            .strip_prefix(&collection.root)?
-            .to_string_lossy()
-            .into_owned();
         // Compare on the branch the old overlay tracks, not the one the new directory would.
-        let old = Source::new(Git::open(git.path())?, &record.managed_path)?;
+        let old = Source::new(Git::open(git.path())?, &record.managed_path, default_branch)?;
+        // The old directory is expected to be gone, so its branch is not required to hold it.
+        let old = Source::tracking(Git::open(git.path())?, old.tracked().map(str::to_owned));
         if similarity(&old, record, &managed)?.is_some_and(|share| share >= MIN_SIMILARITY_PERCENT)
         {
             found.push((name, managed));

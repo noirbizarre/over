@@ -201,10 +201,15 @@ pub(crate) fn verify_scoped(
     record: &VirtualCheckoutRecord,
     paths: Option<&crate::reporting::Paths>,
 ) -> Result<()> {
-    let crate::desired::Provenance::Overlay { overlay, source } = &entry.provenance else {
+    let crate::desired::Provenance::Overlay {
+        overlay,
+        source,
+        default_branch,
+    } = &entry.provenance
+    else {
         anyhow::bail!("virtual checkout has no overlay source");
     };
-    let (repo, managed_path) = super::git::discover_source(source)?;
+    let (repo, managed_path) = super::git::discover_source(source, default_branch.as_deref())?;
     anyhow::ensure!(
         &record.overlay == overlay
             && record.managed_path == managed_path
@@ -238,7 +243,12 @@ pub(crate) fn verify_live_target_snapshot(
     state: &VirtualCheckoutState,
     entry: &crate::desired::DesiredEntry,
 ) -> Result<()> {
-    let crate::desired::Provenance::Overlay { overlay, source } = &entry.provenance else {
+    let crate::desired::Provenance::Overlay {
+        overlay,
+        source,
+        default_branch,
+    } = &entry.provenance
+    else {
         anyhow::bail!("virtual checkout has no overlay source");
     };
     let desired_key = key_with(&entry.target, &entry.access.fs)?;
@@ -252,7 +262,7 @@ pub(crate) fn verify_live_target_snapshot(
             Err(error) if crate::target_fs::is_not_found(&error) => continue,
             Err(error) => return Err(error),
         }
-        let (repo, managed_path) = super::git::discover_source(source)?;
+        let (repo, managed_path) = super::git::discover_source(source, default_branch.as_deref())?;
         // Old records lack repository identity; preserve their existing
         // overlay/path association rather than silently redeploying them.
         let same_repository = match (&record.source_repository, repo.workdir()) {
@@ -385,14 +395,21 @@ pub(crate) fn record_in_snapshot(
     state: &VirtualCheckoutState,
     entry: &crate::desired::DesiredEntry,
 ) -> Result<Option<VirtualCheckoutRecord>> {
-    let crate::desired::Provenance::Overlay { overlay, source } = &entry.provenance else {
+    let crate::desired::Provenance::Overlay {
+        overlay,
+        source,
+        default_branch,
+    } = &entry.provenance
+    else {
         return Ok(None);
     };
     // Opening the source repository is the same answer for every entry of an overlay.
     let source_identity = crate::memo::cached("source-identity", source, || {
-        Ok(super::git::discover_source(source)
-            .ok()
-            .map(|(repo, managed)| (repo.workdir().map(Path::to_path_buf), managed)))
+        Ok(
+            super::git::discover_source(source, default_branch.as_deref())
+                .ok()
+                .map(|(repo, managed)| (repo.workdir().map(Path::to_path_buf), managed)),
+        )
     })?;
     let source_identity = source_identity.as_ref().as_ref();
     // The entry's own key does not depend on the record being compared, and
@@ -490,6 +507,7 @@ pub(crate) fn validate_claims(
             target,
             provenance: crate::desired::Provenance::Overlay {
                 overlay: record.overlay.clone(),
+                default_branch: None,
                 source,
             },
             intent: crate::desired::MaterializationIntent::ScopedVirtualCheckout(
@@ -545,6 +563,7 @@ pub(crate) fn reserve_initial(target: &Path, mut record: VirtualCheckoutRecord) 
         target: target.to_path_buf(),
         provenance: crate::desired::Provenance::Overlay {
             overlay: record.overlay.clone(),
+            default_branch: None,
             source,
         },
         intent: crate::desired::MaterializationIntent::ScopedVirtualCheckout(record.scope.clone()),
@@ -591,7 +610,12 @@ fn resolve_projection_with_record(
     walk_source: bool,
     existing: Option<VirtualCheckoutRecord>,
 ) -> Result<()> {
-    let crate::desired::Provenance::Overlay { source, .. } = &entry.provenance else {
+    let crate::desired::Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         return Ok(());
     };
     if !entry.intent.is_virtual_checkout() {
@@ -637,7 +661,7 @@ fn resolve_projection_with_record(
             }
         }
     }
-    if let Ok((repo, managed)) = super::git::discover_source(source) {
+    if let Ok((repo, managed)) = super::git::discover_source(source, default_branch.as_deref()) {
         for oid in [
             None,
             existing.as_ref().map(|record| record.base_oid.as_str()),
@@ -736,6 +760,7 @@ fn publish(
             target,
             provenance: crate::desired::Provenance::Overlay {
                 overlay: record.overlay.clone(),
+                default_branch: None,
                 source: root.join(&record.managed_path),
             },
             intent: crate::desired::MaterializationIntent::ScopedVirtualCheckout(
@@ -801,6 +826,7 @@ mod tests {
             target: temp.path().join("new-target"),
             provenance: crate::desired::Provenance::Overlay {
                 overlay: "ov".to_string(),
+                default_branch: None,
                 source: source.clone(),
             },
             intent: crate::desired::MaterializationIntent::VirtualCheckout,

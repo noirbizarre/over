@@ -354,6 +354,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: PathBuf::from("/repo/ov/app"),
+                default_branch: None,
             },
             intent,
             permissions: None,

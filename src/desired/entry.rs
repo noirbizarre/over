@@ -210,7 +210,12 @@ impl MaterializationIntent {
 #[derive(Debug, Clone)]
 pub enum Provenance {
     /// A file/directory tracked directly in the overlay's own tree.
-    Overlay { overlay: String, source: PathBuf },
+    Overlay {
+        overlay: String,
+        source: PathBuf,
+        /// The overlay's `branch`, needed to open its source repository.
+        default_branch: Option<String>,
+    },
     /// A `*.link.{toml,yaml,yml}` sidecar declaring an arbitrary symlink.
     ///
     /// Carries both the raw (pre-render) template and its resolved result —
@@ -338,6 +343,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: PathBuf::from("/overlay/file.txt"),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source: PathBuf::from("/overlay/file.txt"),

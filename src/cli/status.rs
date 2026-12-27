@@ -497,9 +497,9 @@ fn render_inspection_detail(detail: &InspectionDetail, short: bool) -> String {
 
 fn claim_label(entry: &DesiredEntry) -> String {
     let (owner, source) = match &entry.provenance {
-        Provenance::Overlay { overlay, source } => {
-            (overlay, style::path(source.display()).to_string())
-        }
+        Provenance::Overlay {
+            overlay, source, ..
+        } => (overlay, style::path(source.display()).to_string()),
         Provenance::Git {
             overlay, repo_key, ..
         } => (overlay, format!("git[{repo_key}]")),

@@ -70,6 +70,7 @@ pub(crate) fn lower(
                             ),
                             provenance: Provenance::Overlay {
                                 overlay: overlay.name.clone(),
+                                default_branch: overlay.branch.clone(),
                                 source: overlay.root.join(original),
                             },
                             intent: MaterializationIntent::Directory,
@@ -82,6 +83,7 @@ pub(crate) fn lower(
                     access,
                     provenance: Provenance::Overlay {
                         overlay: overlay.name.clone(),
+                        default_branch: overlay.branch.clone(),
                         source: file.source.clone(),
                     },
                     intent: MaterializationIntent::EphemeralFile(Arc::new(file.clone())),
@@ -165,6 +167,7 @@ pub(crate) fn validate_entries(ctx: &Context, entries: &[DesiredEntry]) -> Resul
                 access: entry.access.clone(),
                 provenance: Provenance::Overlay {
                     overlay: record.overlay.clone(),
+                    default_branch: None,
                     source: record
                         .source_repository
                         .clone()
