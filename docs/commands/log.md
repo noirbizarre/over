@@ -97,7 +97,7 @@ commits report an error.
 ## Presentation
 
 The history heading uses cyan for an overlay or blue for a Git repository.
-Each compact commit line includes a neutral short SHA, emphasized subject,
+Each compact commit line includes a magenta short SHA, emphasized subject,
 branch/tag decorations when present, and quieter author and absolute date
 metadata. `HEAD -> branch`, detached `HEAD`, and `tag: NAME` labels remain readable
 without color. Dates use the commit's recorded timestamp and UTC offset.
