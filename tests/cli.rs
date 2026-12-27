@@ -4646,3 +4646,25 @@ fn a_new_overlay_takes_no_files_from_its_target_without_a_terminal() {
     );
     assert!(!home.path().join("app/file").exists());
 }
+
+#[rstest]
+#[case::toml_then_yaml("over.toml", "yaml")]
+#[case::yml_then_yaml("over.yml", "yaml")]
+#[case::yaml_then_toml("over.yaml", "toml")]
+fn new_never_adds_a_second_descriptor(#[case] existing: &str, #[case] format: &str) {
+    let home = tempfile::tempdir().unwrap();
+    let overlay = home.path().join("app");
+    std::fs::create_dir_all(&overlay).unwrap();
+    std::fs::write(overlay.join(existing), "").unwrap();
+
+    assert_cmd::Command::cargo_bin("over")
+        .unwrap()
+        .arg("--home")
+        .arg(home.path())
+        .args(["new", "app", "~", "--force", "--format", format])
+        .assert()
+        .failure()
+        .stderr(contains(existing));
+
+    assert_eq!(std::fs::read_dir(&overlay).unwrap().count(), 1);
+}
