@@ -351,8 +351,8 @@ An ordinary checkout's status is computed against its recorded base revision —
 not by inspecting a real git working tree, since there isn't one at the
 target:
 
-Only paths tracked in the overlay's recorded base, last source commit or source
-index are inspected. Status does not crawl the target for additions: unrelated
+Only paths tracked in the overlay's recorded base, last commit or [checkout index](add.md#virtual-checkout-staging)
+are inspected. Status does not crawl the target for additions: unrelated
 target files and mounted repositories' own files are ignored. Explicitly tracked
 overlay files inside a mounted repository are still checked. Use `over add` to
 select target additions for the overlay. `over sync`, `over diff`, `over commit`
@@ -400,7 +400,7 @@ adopts identical files without prompting. For actual path collisions it offers:
 File/directory collisions are resolved as one group; keeping an obstructing file
 also keeps it in place instead of creating files beneath it. Existing extra files
 in the selected checkout scope can be selected as additions with `over add`;
-they do not affect status until tracked in the source index. `--force` overwrites
+they do not affect status until tracked in the checkout index. `--force` overwrites
 eligible collisions; `--no-prompt` fails on unresolved collisions. Dry-run previews
 without prompting. Mapping holes and protected checkout boundaries remain protected.
 

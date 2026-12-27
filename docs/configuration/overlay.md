@@ -327,7 +327,7 @@ above its repository root, or symlinked `.overignore` files.
 Current source working-tree rules govern apply, status, diff, add, commit, sync,
 and unapply, including tracked checkout content. Newly ignored deployed files
 become unmanaged and stay in place; Over stops reporting, staging, committing,
-syncing, or removing them. Already staged ignored changes stay in the source
+syncing, or removing them. Already staged ignored changes stay in the checkout
 index. Removing the ignore brings paths back under normal conflict checks.
 
 A whole-directory link cannot hide ignored children or metadata and is rejected
