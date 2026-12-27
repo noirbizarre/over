@@ -11,7 +11,9 @@ Record selected current contents, staged changes, and compatible rendered-file e
 `host/<hostname>` branch of the overlay's source repository, as a normal Git
 commit. The tracked branch and the source files do not change until
 [`over sync`](sync.md#the-host-branch). An overlay that
-[tracks another branch](switch.md) records on `host/<hostname>@<branch>`. Overlays
+[tracks another branch](switch.md) records on `host/<hostname>@<branch>`. The unsuffixed
+name belongs to the branch that was checked out when Over first recorded a commit, and
+every other tracked branch gets the suffix. Overlays
 that track different branches are committed separately.
 
 ```text
