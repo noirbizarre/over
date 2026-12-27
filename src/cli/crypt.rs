@@ -610,15 +610,15 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
     )?;
     if names.len() > 1 {
         for name in names {
-            eprintln!("Added key {}/{name}", opt.user);
+            crate::ui::warn(format!("Added key {}/{name}", opt.user));
         }
     }
     if let Some((path, _, public)) = generated
         && access::remember_identity(repo, &public, path).is_err()
     {
         // Optional hint persistence happens after the complete user/key has been published.
-        eprintln!(
-            "User/key created, but its local identity hint could not be saved; supply --identity when unlocking."
+        crate::ui::warn(
+            "User/key created, but its local identity hint could not be saved; supply --identity when unlocking.",
         );
     }
     Ok(())
@@ -660,8 +660,8 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
         UserCommands::Key(UserKeyCommands::Add(opt)) => add_key(&repo, opt, false),
         UserCommands::Key(UserKeyCommands::Detach { user, key, yes }) => {
             let (user, key) = key_reference(user, key.as_deref())?;
-            eprintln!(
-                "Detaching only removes the current envelope; it does not revoke a learned key or historical access."
+            crate::ui::warn(
+                "Detaching only removes the current envelope; it does not revoke a learned key or historical access.",
             );
             super::common::confirm_removal(
                 &format!(
@@ -711,13 +711,13 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
             for (name, keys) in registry.users {
                 let selected = selected_user.is_none_or(|user| name == *user);
                 if selected {
-                    println!("{name}");
+                    crate::ui::literal(&name)?;
                     if !matches!(command, UserCommands::List { .. }) {
                         for (name, key) in keys {
-                            println!(
+                            crate::ui::literal(format!(
                                 "  {name}: {}",
                                 key.recipient.as_deref().unwrap_or("Age passphrase")
-                            );
+                            ))?;
                         }
                     }
                 }
@@ -842,8 +842,8 @@ fn remember_acquired_identity(repo: &git2::Repository, identity: Option<&(String
     if let Some((recipient, path)) = identity {
         // Credential convenience metadata cannot turn a completed unlock into failure.
         if access::remember_identity(repo, recipient, path).is_err() {
-            eprintln!(
-                "Repository unlocked, but the local identity hint could not be saved; supply --identity next time."
+            crate::ui::warn(
+                "Repository unlocked, but the local identity hint could not be saved; supply --identity next time.",
             );
         }
     }
@@ -919,9 +919,9 @@ pub(crate) fn acquire_repository_key_policy(
                 Ok(Some(path)) if !sources.contains(&path) => sources.push(path),
                 Ok(_) => (),
                 // Local hints are conveniences, not a reason to suppress recovery credentials.
-                Err(_) => {
-                    eprintln!("A local identity hint is unavailable; continuing without that hint.")
-                }
+                Err(_) => crate::ui::warn(
+                    "A local identity hint is unavailable; continuing without that hint.",
+                ),
             }
         }
     }
@@ -1002,8 +1002,8 @@ pub fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
             sudo,
         } => {
             let repo = policy_repository(cli, paths)?;
-            eprintln!(
-                "Removing crypt protection stages plaintext for future commits. Historical ciphertext/plaintext is unchanged."
+            crate::ui::warn(
+                "Removing crypt protection stages plaintext for future commits. Historical ciphertext/plaintext is unchanged.",
             );
             super::common::confirm_removal(
                 &format!(

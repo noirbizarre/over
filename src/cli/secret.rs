@@ -88,7 +88,7 @@ pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
             }
             Commands::List => {
                 for name in store.list()? {
-                    println!("{name}");
+                    crate::ui::literal(name.to_string())?;
                 }
             }
             Commands::Rename { old_name, new_name } => {
