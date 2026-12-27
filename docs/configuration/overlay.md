@@ -68,7 +68,8 @@ other's files; overlapping ownership is a conflict.
 | `hooks` | Overlay-local install, post-apply, pre-sync and post-sync commands | Never inherited |
 
 Root-only preferences are documented in [Root configuration](root.md). Runtime
-fields such as the overlay's name and source root are not descriptor settings.
+fields such as the overlay's name and source root are not descriptor settings. For
+compatibility, top-level `name` and `root` keys are ignored without a warning.
 
 Unknown keys are ignored with a warning identifying the declaring descriptor.
 This includes extra fields in rules, Git repository/worktree objects,
