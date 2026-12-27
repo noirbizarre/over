@@ -22,8 +22,8 @@ filters, and functions. Examples use a fictitious Ubuntu machine belonging to
 | Overlay hook `command`, `env` values, `cwd` | Shared objects bound to that participant, plus `secret()`. Textual templates render strings. |
 | Hook `when` | Hook context, evaluated as a bare expression without `{{ }}`. |
 | [Builtin hook inputs](../install-config.md#package-manager-builtins) accepting typed expressions | Hook context, producing native values rather than strings. For example, `packages: "{{ data.packages }}"`. Supported fields and types depend on the builtin. |
-| Root apply hooks, one distinct selected root | Selected overlay's context and resolved target. |
-| Root apply hooks, multiple distinct roots | `overlay` is null, `paths.target` is undefined, `data` is empty, `host` contains configured-host overrides, and `overlays` contains a union of roots and dependencies. |
+| Root apply and sync hooks, one distinct selected root | Selected overlay's context and resolved target. |
+| Root apply and sync hooks, multiple distinct roots | `overlay` is null, `paths.target` is undefined, `data` is empty, `host` contains configured-host overrides, and `overlays` contains a union of roots and dependencies. |
 | Init hooks | Machine, captured environment, repository, and available paths; no selected overlay, target, or child discovery. `data`, `host`, and `overlays` are empty. |
 | [`host_overlay` selection](root.md#host-overlay-context) | Bootstrap context before selected metadata: `overlay` is null, `paths.target` is undefined, and `data`, `host`, and `overlays` are empty. |
 | Secret/access commit messages | Only the [operation-specific inputs](#commit-message-contexts), with shared filters and globals; no shared objects or `secret()`. |
