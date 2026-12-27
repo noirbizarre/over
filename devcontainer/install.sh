@@ -5,8 +5,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 # Bundled GNU binaries require a compatible base, not another download method.
 # shellcheck disable=SC1091
 source /etc/os-release
-case "$ID" in
-    debian | ubuntu) ;;
+case "$ID:${VERSION_ID:-}" in
+    # Debian testing and unstable declare no version.
+    debian: | debian:1[2-9]* | debian:[2-9][0-9]*) ;;
+    ubuntu:2[4-9].* | ubuntu:[3-9][0-9].*) ;;
     *) echo "Use a Debian 12+ or Ubuntu 24.04+ base." >&2; exit 1 ;;
 esac
 
