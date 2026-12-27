@@ -492,6 +492,7 @@ mod unix {
             if self.retain {
                 return;
             }
+            // Best effort: most of these names never existed, and a drop cannot fail.
             for name in ["new", "old", "undo"] {
                 let _ = unlinkat(&self.stage, name, AtFlags::empty());
             }

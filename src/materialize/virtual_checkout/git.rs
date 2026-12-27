@@ -1203,7 +1203,7 @@ pub(crate) fn build_content_tree<'repo>(
 /// of these fixed values from `TreeEntry::filemode`, so a linear scan
 /// against the small, closed set is simplest.
 pub(crate) fn filemode_from_raw(raw: i32) -> Option<git2::FileMode> {
-    use git2::FileMode::*;
+    use git2::FileMode::{Blob, BlobExecutable, BlobGroupWritable, Commit, Link, Tree, Unreadable};
     [
         Unreadable,
         Tree,
