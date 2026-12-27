@@ -150,7 +150,7 @@ the requested destinations. For example, unstaging a newly added file removes
 its index entry but leaves its target content; adding `--worktree` removes both.
 
 Default index-source restore requires a path still present in the index. After a
-staged deletion, use `--source HEAD` to recover the file from the current commit.
+staged deletion, use `--staged --worktree` to recover the file from the last commit.
 
 Untracked files are not clean targets. Restore rejects untracked selections and
 refuses historical recovery over an unrelated untracked replacement. All paths
@@ -173,7 +173,7 @@ over restore --staged file.txt
 # Recover historical content as an unstaged change
 over restore --source abc123 file.txt
 
-# Discard staged and unstaged changes, restoring from HEAD
+# Discard staged and unstaged changes, restoring from the last commit
 over restore --staged --worktree file.txt
 
 # Restore historical content into both destinations
