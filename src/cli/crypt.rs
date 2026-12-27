@@ -215,6 +215,8 @@ pub fn policy_inputs(
             patterns
                 .iter()
                 .map(|pattern| {
+                    // Quoted operands reach us with their `~`, as in the branch below.
+                    let pattern = super::common::expand_tilde(pattern);
                     let absolute = crate::overlays::mapping::absolute(&cwd.join(pattern))?;
                     Ok(crate::overlays::mapping::location(&absolute)?
                         .strip_prefix(&root)?
@@ -324,7 +326,8 @@ fn policy_repository(cli: &super::CLI, paths: &[String]) -> Result<git2::Reposit
     let mut sources = std::collections::BTreeSet::new();
     let mut mapped = 0;
     for path in paths {
-        let physical = crate::overlays::mapping::location(&cwd.join(path))?;
+        let physical =
+            crate::overlays::mapping::location(&cwd.join(super::common::expand_tilde(path)))?;
         let mut owners = Vec::new();
         for (target, record) in &state.checkouts {
             let target = crate::overlays::mapping::physical(
