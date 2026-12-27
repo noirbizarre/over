@@ -47,7 +47,8 @@ hidden prompts repeat before the user or key is added.
 
 The first `user add` initializes repository encryption, installs Git drivers, and
 persists an unlocked key. Subsequent access changes need the unlocked repository
-key. Generated identities require an existing parent and nonexistent output path;
+key; adding a user or key first tries to unlock the repository.
+Generated identities require an existing parent and nonexistent output path;
 ordinary Git-working-tree storage is rejected. Keep private identities outside
 the working tree and back them up.
 Post-quantum generation and use require standard `age-keygen` and `age` version
