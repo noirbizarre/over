@@ -128,6 +128,12 @@ impl fmt::Display for Overlay {
     }
 }
 
+/// Discover the desired state off the runtime thread: it walks sources and targets.
+async fn build_apply_blocking(ctx: &Ctx, overlays: &[Overlay]) -> Result<DesiredTree> {
+    let (ctx, overlays) = (ctx.clone(), overlays.to_vec());
+    tokio::task::spawn_blocking(move || DesiredTree::build_apply(&ctx, &overlays)).await?
+}
+
 impl Overlay {
     /// Build an overlay from its own directory, cascading config from
     /// every ancestor up to and including the repository root (ADR-002).
@@ -449,7 +455,7 @@ impl Overlay {
             // guard here, and discover filesystem-dependent desired state afterward.
             scope.run(&root_hooks, crate::hooks::Event::Install).await?;
         }
-        let mut desired = DesiredTree::build_apply(ctx, overlays)?;
+        let mut desired = build_apply_blocking(ctx, overlays).await?;
         if ctx.source_read_only {
             crate::materialize::ephemeral::validate_source(&ctx.repository.root)?;
             crate::materialize::ephemeral::validate_entries(ctx, desired.entries())?;
@@ -470,7 +476,7 @@ impl Overlay {
         };
         if ownership.is_some() {
             // Waiting for another mutation may have changed effective persisted ownership.
-            let current = DesiredTree::build_apply(ctx, overlays)?;
+            let current = build_apply_blocking(ctx, overlays).await?;
             verify_checkout_links(&desired, &current, None)?;
             desired = current;
         }

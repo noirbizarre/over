@@ -22,7 +22,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home.clone());
-    let overlays = repo.overlays()?;
+    // Discovery walks the collection, which would stall the runtime thread.
+    let overlays = tokio::task::spawn_blocking(move || repo.overlays()).await??;
 
     if args.tree {
         let root_label = root_label(&home);

@@ -277,14 +277,24 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             crate::materialize::virtual_checkout::renamed::describe(item, args.dry_run)
         ));
     }
-    let mut targets = Vec::new();
-    let mut desired = Vec::new();
-    for overlay in &overlays {
-        let root = super::common::overlay_root(args.target.root.as_deref(), overlay, &root)?;
-        let (target, tree) = sync_desired(&repo, &root, overlay, args.no_uses, args.sudo, &opts)?;
-        targets.push(target);
-        desired.push(tree);
-    }
+    // Building trees walks sources and targets, which would stall the runtime thread.
+    let (overlays, targets, desired) = {
+        let (repo, root, opts) = (repo.clone(), root.clone(), opts.clone());
+        let explicit = args.target.root.clone();
+        let (no_uses, sudo) = (args.no_uses, args.sudo);
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let mut targets = Vec::new();
+            let mut desired = Vec::new();
+            for overlay in &overlays {
+                let root = super::common::overlay_root(explicit.as_deref(), overlay, &root)?;
+                let (target, tree) = sync_desired(&repo, &root, overlay, no_uses, sudo, &opts)?;
+                targets.push(target);
+                desired.push(tree);
+            }
+            Ok((overlays, targets, desired))
+        })
+        .await??
+    };
     // Remote URLs are settled first: the questions come before any file is refreshed, and a
     // repository shared by several overlays is asked about once.
     let (desired, remote_outcomes) = {
