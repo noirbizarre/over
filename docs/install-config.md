@@ -220,7 +220,7 @@ functions, and example attribute values.
 and `paths.target` the current overlay's effective destination. Use
 `cwd: "{{ paths.target }}"` for work in deployed configuration. Root hooks see
 the selected overlay only when one distinct root is selected. With multiple
-distinct roots, root hooks have no `overlay`, `paths.target`, or `OVER_OVERLAY_*`
+distinct roots, `overlay` is null and root hooks have no `paths.target` or `OVER_OVERLAY_*`
 variables; `OVER_TARGET_ROOT` remains available. Guard optional target access
 with `paths.target is defined`. Each overlay hook sees its own target and the
 local `data`, effective `host`, and explicit dependency `overlays`. Default cwd is the declaring overlay's source directory,

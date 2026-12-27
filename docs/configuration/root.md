@@ -344,8 +344,8 @@ read their own local `data`, resolved `host`, and explicit dependency `overlays`
 Each participant sees its own `overlay` and scope, using the same loaded snapshot;
 root install, post-install, and post-apply hooks see the selected overlay only when one distinct
 root is selected. With multiple distinct roots they have empty `data`, the configured
-host's overrides, and a namespace union of roots and dependencies, but no `overlay`
-or `paths.target`; guard optional
+host's overrides, and a namespace union of roots and dependencies, but `overlay` is null
+and `paths.target` is undefined; guard optional
 target access with `paths.target is defined`.
 
 During apply and sync, `allowOverlays` is the ordered sequence of actual participant
