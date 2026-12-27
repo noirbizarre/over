@@ -172,7 +172,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             "{}",
             style::heading("Descriptor content (dry-run):")
         ));
-        ui::literal(&content).ok();
+        ui::literal(&content)?;
     } else {
         fs::write(&descriptor, &content).with_context(|| {
             format!(

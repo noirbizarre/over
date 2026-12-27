@@ -105,7 +105,13 @@ pub(crate) fn resolve_inputs_with_missing(
         if is_glob_pattern(&pattern_str) && std::fs::symlink_metadata(&expanded).is_err() {
             let matches: Vec<_> = glob::glob(&pattern_str)
                 .map_err(|e| anyhow!("invalid glob pattern '{}': {}", input, e))?
-                .filter_map(|entry| entry.ok())
+                .filter_map(|entry| {
+                    entry
+                        .inspect_err(|error| {
+                            crate::ui::warn(format!("skipping unreadable entry: {error}"))
+                        })
+                        .ok()
+                })
                 .collect();
 
             // Brackets are common in file names, so without a wildcard an unmatched
