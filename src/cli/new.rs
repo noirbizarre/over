@@ -174,12 +174,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ));
         ui::literal(&content)?;
     } else {
-        fs::write(&descriptor, &content).with_context(|| {
-            format!(
-                "cannot write {}",
-                std::path::Path::new(&descriptor).display()
-            )
-        })?;
+        // Published like any edit to a declaration, so an interrupted `--force` keeps the old one.
+        let existing = crate::utils::found(fs::read(&descriptor))
+            .with_context(|| format!("cannot read {}", descriptor.display()))?;
+        crate::document_edit::publish(&descriptor, existing.as_deref(), content.as_bytes())?;
     }
 
     // Absorb selected files/directories
