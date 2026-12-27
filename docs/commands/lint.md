@@ -70,6 +70,19 @@ Structured [permissions objects](../configuration/overlay.md#file-permissions) a
 exception: unknown fields prevent descriptor loading instead of merely warning. So do
 unknown fields in the `git_config` object and in Flatpak entries of builtin hooks.
 
+## Checks on declarations
+
+| Declaration | Error | Warning |
+|---|---|---|
+| `uses` | An overlay names itself, names an overlay that does not exist, or takes part in a cycle | The list is empty |
+| `exclude` | A glob pattern is invalid | The list is empty |
+| `rules` | A selector is invalid | The list is empty |
+| `git` | The `url` is empty, or ref settings conflict | The `worktrees` map is empty |
+| Descriptor files | | An overlay has more than one of `over.toml`, `over.yaml` and `over.yml` |
+
+`apply` reads only one of several descriptor files, and `over edit` and `over git mount`
+refuse such an overlay.
+
 ## Diagnostic output
 
 Findings are grouped by overlay, then file, in alphabetical order, with errors
