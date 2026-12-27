@@ -87,15 +87,15 @@ For example, if `alpha` uses `middle`, which uses a broken `zulu`:
 
 ```text
 alpha
-  warning: depends on overlay "zulu" which has configuration errors
-    = fix the errors in "zulu" first
+  ⚠ warning: depends on overlay "zulu" which has configuration errors
+    ⤷ fix the errors in "zulu" first
 
 middle
-  warning: depends on overlay "zulu" which has configuration errors
-    = fix the errors in "zulu" first
+  ⚠ warning: depends on overlay "zulu" which has configuration errors
+    ⤷ fix the errors in "zulu" first
 
 zulu
-  error: ...
+  ✘ error: ...
 ```
 
 A consumer's own errors remain errors. Ownership conflicts and resolution
@@ -108,8 +108,8 @@ For a finding associated with a file, the file heading appears above it:
 ```text
 desktop
   over.toml
-    warning: unknown key targt ignored
-      = did you mean target?
+    ⚠ warning: unknown key targt ignored
+      ⤷ did you mean target?
 ```
 
 ### JSON output
@@ -134,7 +134,9 @@ including when there are no findings:
 ```
 
 Diagnostics form a flat list in canonical overlay/severity/message order.
-Severity is `error` or `warning`; absent `hint` and `file` values are `null`.
+Severity is `error` or `warning`; absent `hint` and `file` values are `null`. `file` is
+relative to the overlay directory, except for rule findings, which give the absolute path
+of the descriptor because an inherited rule can live above that directory.
 Messages and hints retain their original text, including backticks. The root
 overlay's identity is an empty string, displayed as `.` only in human output.
 A clean result has an empty `diagnostics` array and zero counts.

@@ -41,7 +41,8 @@ pub struct Diagnostic {
     pub message: String,
     /// Optional suggestion on how to fix.
     pub hint: Option<String>,
-    /// Descriptor file where the issue was found (relative to overlay dir).
+    /// Descriptor file where the issue was found: relative to the overlay dir, or absolute
+    /// for rule findings, whose declaring descriptor can be an ancestor's.
     pub file: Option<String>,
     /// Optional terminal wording composed from known fields at the finding site.
     // The serialized `message` and `hint` stay plain text; these keep the roles
