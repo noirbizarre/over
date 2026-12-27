@@ -64,7 +64,7 @@ pub enum FilterCommand {
 #[derive(Args, Clone, Debug)]
 pub struct Unlock {
     /// Read a standard Age identity file
-    #[arg(short = 'i', long)]
+    #[arg(short = 'i', long, value_parser = crate::cli::common::path_argument)]
     pub identity: Vec<PathBuf>,
     /// Restrict candidate access envelopes to this user
     #[arg(long)]
@@ -90,10 +90,10 @@ pub struct NewKey {
     #[arg(short = 'r', long, conflicts_with_all = ["identity_output", "passphrase"])]
     pub recipient: Vec<String>,
     /// Import one independently named key per recipient from a standard Age list
-    #[arg(short = 'R', long, conflicts_with_all = ["identity_output", "passphrase"])]
+    #[arg(short = 'R', long, conflicts_with_all = ["identity_output", "passphrase"], value_parser = crate::cli::common::path_argument)]
     pub recipients_file: Vec<PathBuf>,
     /// Create a post-quantum software identity at this private local path
-    #[arg(long, conflicts_with = "passphrase")]
+    #[arg(long, conflicts_with = "passphrase", value_parser = crate::cli::common::path_argument)]
     pub identity_output: Option<PathBuf>,
     /// Generate a classical X25519 identity instead of a post-quantum identity
     #[arg(long, requires = "identity_output")]
@@ -455,13 +455,12 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
             .interact()?
         {
             KeyType::SoftwareIdentity => {
-                opt.identity_output = Some(
-                    prompts
-                        .input::<String>()
-                        .with_prompt("Private identity output path")
-                        .interact_text()?
-                        .into(),
-                )
+                let path = prompts
+                    .input::<String>()
+                    .with_prompt("Private identity output path")
+                    .interact_text()?;
+                // No shell reads a typed path, so `~` has to be expanded here.
+                opt.identity_output = Some(super::common::expand_tilde(&path))
             }
             KeyType::Recipient => opt.recipient.push(
                 prompts
@@ -469,13 +468,13 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
                     .with_prompt("Age recipient")
                     .interact_text()?,
             ),
-            KeyType::RecipientFile => opt.recipients_file.push(
-                prompts
+            KeyType::RecipientFile => {
+                let path = prompts
                     .input::<String>()
                     .with_prompt("Age recipient file")
-                    .interact_text()?
-                    .into(),
-            ),
+                    .interact_text()?;
+                opt.recipients_file.push(super::common::expand_tilde(&path))
+            }
             KeyType::Passphrase => opt.passphrase = true,
         }
     }
