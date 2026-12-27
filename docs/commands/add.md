@@ -61,7 +61,9 @@ reapply somewhere else because their source prefix was mapped away.
 Use `over add --crypt <file>...` to declare source `.gitattributes` protection
 and add content through the repository encryption filter in one workflow. It
 shares the implementation of [`over crypt add`](crypt.md), requires unlock, and
-supports individual regular files, including mapped virtual destinations. Policy
+supports individual regular files, including mapped virtual destinations. It writes to
+the source files, so it is refused while the overlay tracks a branch that is not checked
+out in the source repository. Policy
 and ciphertext are staged together; subsequent `over commit` includes the
 required source policy. `--crypt` cannot be combined with `--patch`.
 
