@@ -795,9 +795,12 @@ fn cloning_with_a_branch_checks_it_out_and_makes_it_the_remote_default() {
     assert_eq!(head(&dest), "refs/heads/develop");
     assert!(dest.join("develop-only").exists());
     assert_eq!(remote_default(&dest), "refs/remotes/origin/develop");
-    // An existing descriptor is never rewritten.
+    // An existing descriptor is never rewritten. Git for Windows may check it out with
+    // CRLF line endings, so only the content is compared.
     assert_eq!(
-        fs::read_to_string(dest.join("over.toml")).unwrap(),
+        fs::read_to_string(dest.join("over.toml"))
+            .unwrap()
+            .replace("\r\n", "\n"),
         "mode = 'checkout'\n"
     );
 }
