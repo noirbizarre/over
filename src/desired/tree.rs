@@ -209,8 +209,10 @@ impl DesiredTree {
     }
 
     fn build_checkout_inventory(ctx: &exec::Context, overlay: &Overlay) -> Result<Self> {
-        let (repo, managed) =
-            crate::materialize::virtual_checkout::git::discover_source(&overlay.root)?;
+        let (repo, managed) = crate::materialize::virtual_checkout::git::discover_source(
+            &overlay.root,
+            overlay.branch.as_deref(),
+        )?;
         let head = crate::materialize::virtual_checkout::host::tip(&repo)?.tree()?;
         let mut paths = std::collections::BTreeSet::new();
         let mut control_candidates = std::collections::BTreeSet::new();
@@ -336,6 +338,7 @@ impl DesiredTree {
                 provenance: Provenance::Overlay {
                     overlay: overlay.name.clone(),
                     source,
+                    default_branch: overlay.branch.clone(),
                 },
                 intent,
                 permissions: None,
@@ -557,6 +560,7 @@ fn collect_own_entries(
             provenance: Provenance::Overlay {
                 overlay: overlay.name.clone(),
                 source: overlay.root.clone(),
+                default_branch: overlay.branch.clone(),
             },
             intent: checkout_intent(&routing, Path::new("")),
             permissions: None,
@@ -609,6 +613,7 @@ fn collect_own_entries(
         provenance: Provenance::Overlay {
             overlay: overlay.name.clone(),
             source: overlay.root.clone(),
+            default_branch: overlay.branch.clone(),
         },
         intent: MaterializationIntent::Directory,
         permissions: None,
@@ -784,10 +789,15 @@ fn attach_rendered_checkouts(
         {
             continue;
         }
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             continue;
         };
-        let (repo, managed) = git::discover_source(source)?;
+        let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
         let source_commit = crate::materialize::virtual_checkout::host::tip(&repo)?;
         let head = source_commit.tree()?;
         let mut scope = entry.intent.checkout_scope();
@@ -1241,6 +1251,7 @@ fn walk_overlay_tree(
                 provenance: Provenance::Overlay {
                     overlay: overlay.name.clone(),
                     source: walk_root,
+                    default_branch: overlay.branch.clone(),
                 },
                 intent: if overlay.materialization_for(start) == MaterializationKind::Checkout {
                     checkout_intent(routing, start)
@@ -1325,6 +1336,7 @@ fn walk_overlay_tree(
                         provenance: Provenance::Overlay {
                             overlay: overlay.name.clone(),
                             source: path.to_path_buf(),
+                            default_branch: overlay.branch.clone(),
                         },
                         intent: MaterializationIntent::SymlinkDirectory {
                             source: path.to_path_buf(),
@@ -1347,6 +1359,7 @@ fn walk_overlay_tree(
                         provenance: Provenance::Overlay {
                             overlay: overlay.name.clone(),
                             source: path.to_path_buf(),
+                            default_branch: overlay.branch.clone(),
                         },
                         intent: checkout_intent(routing, rel_path),
                         permissions: None,
@@ -1365,6 +1378,7 @@ fn walk_overlay_tree(
                 provenance: Provenance::Overlay {
                     overlay: overlay.name.clone(),
                     source: path.to_path_buf(),
+                    default_branch: overlay.branch.clone(),
                 },
                 intent: MaterializationIntent::Directory,
                 permissions: None,
@@ -1408,6 +1422,7 @@ fn walk_overlay_tree(
                 provenance: Provenance::Overlay {
                     overlay: overlay.name.clone(),
                     source: path.to_path_buf(),
+                    default_branch: overlay.branch.clone(),
                 },
                 intent: if let Some(rendered) = rendered {
                     MaterializationIntent::RenderedFile(Arc::new(rendered))

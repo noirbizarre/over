@@ -35,11 +35,23 @@ the working directory belongs to none.
 
 ## The branch an overlay tracks
 
-Until you run `over switch`, an overlay tracks:
+An overlay tracks the first of:
 
-1. The remote's default branch (`origin/HEAD`), when a local branch of that name
+1. The branch chosen with `over switch`.
+2. The nearest `branch` in the overlay's
+   [descriptor cascade](../configuration/reference.md#inheritance-and-composition).
+3. The remote's default branch (`origin/HEAD`), when a local branch of that name
    exists.
-2. Otherwise, the branch checked out in the source repository.
+4. The branch checked out in the source repository.
+
+A `branch` must exist as a local branch, and must hold the overlay's
+directory. Otherwise commands that need the branch fail instead of using another
+one, so that no checkout file is removed. Create a local branch from a remote one
+with `git branch <name> origin/<name>`, or choose another with `over switch`.
+
+```toml
+branch = "develop"
+```
 
 Overlays can track different branches, and several can track the same one.
 

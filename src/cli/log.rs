@@ -212,12 +212,20 @@ fn resolve_scope(
                 .is_some_and(|cwd| crate::stage::owns(entry, cwd))
                 && best.as_ref().is_none_or(|(depth, ..)| specificity > *depth)
             {
-                let Provenance::Overlay { source, .. } = &entry.provenance else {
+                let Provenance::Overlay {
+                    source,
+                    default_branch,
+                    ..
+                } = &entry.provenance
+                else {
                     unreachable!(
                         "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
                     )
                 };
-                let (git_repo, managed) = match vc_git::discover_source(source) {
+                let (git_repo, managed) = match vc_git::discover_source(
+                    source,
+                    default_branch.as_deref(),
+                ) {
                     Ok(source) => source,
                     Err(error) => {
                         tracing::debug!(overlay = %overlay.name, %error, "skipping unresolved history source");
@@ -300,13 +308,18 @@ fn checkout_tree_scope(desired: &DesiredTree) -> Result<Option<(Source, Vec<Hist
         .iter()
         .filter(|entry| entry.intent.is_virtual_checkout())
     {
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             unreachable!(
                 "VirtualCheckout entries only ever carry Provenance::Overlay \
              (see desired::tree::{{collect_own_entries,walk_overlay_tree}})"
             );
         };
-        let (repo, managed) = vc_git::discover_source(source)?;
+        let (repo, managed) = vc_git::discover_source(source, default_branch.as_deref())?;
         if let Some(existing) = &repository {
             anyhow::ensure!(
                 existing.key() == repo.key(),

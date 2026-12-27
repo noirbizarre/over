@@ -10,6 +10,7 @@ Arguments:
 
 Options:
   -H, --home <HOME>          Configuration and overlays root [env: OVER_HOME=]
+      --branch <BRANCH>      Check out this branch and make it the one overlays track by default
       --mode <MODE>          Create a missing root configuration with this repository default [possible values: checkout, symlink]
       --no-config            Continue without creating missing root configuration
       --set-origin           Set an existing checkout's canonical origin without prompting
@@ -21,6 +22,33 @@ Options:
       --log-file <PATH>      Append operation diagnostics to a private file
   -h, --help                 Print help
 ```
+
+## Choose the initial branch
+
+```sh
+over init --branch develop https://github.com/user/dotfiles.git   # clone it
+over init --branch develop                                       # existing checkout
+```
+
+`--branch` checks out the branch before validation, encryption unlock and hooks:
+
+- A new clone checks out the requested branch.
+- An existing checkout uses its local branch, or fetches it from `origin` when
+  only the remote has it. Git refuses the switch when it would overwrite local
+  changes. The switch is also refused when the branch's encryption rules differ
+  from those of the checked-out branch.
+
+Overlays then track the branch by default:
+
+- When the branch exists on `origin`, the local `origin/HEAD` points to it. Git
+  commands that read `origin/HEAD` in that checkout see the same default.
+- When `over init` creates the root configuration, it also writes
+  `branch`. An existing descriptor is preserved, and a different
+  `branch` in it keeps precedence, with a warning.
+- When the branch is not on `origin` while another branch is the remote's default,
+  `over init` warns that overlays still track that one.
+
+Branches already chosen with [`over switch`](switch.md) are not changed.
 
 ## Choose a repository default
 
@@ -139,6 +167,7 @@ moved: set `OVER_HOME=~/.over` or pass `--home ~/.over` to keep using one.
   bare repositories and nonempty unrelated directories are refused.
 - Existing valid Over checkouts are reused without fetching or resetting, even
   when a source is supplied. Output makes clear that the source was not cloned.
+  Only `--branch` switches branch, and fetches it when it is not known locally.
 - If origin already matches the canonical remote, rerunning preserves Git
   configuration but still runs post-init hooks. If no canonical remote is
   configured, existing remotes are preserved.

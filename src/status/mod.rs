@@ -965,6 +965,7 @@ mod tests {
                     provenance: crate::desired::Provenance::Overlay {
                         overlay: "ov".to_string(),
                         source: std::path::PathBuf::from("/repo/ov"),
+                        default_branch: None,
                     },
                     intent: MaterializationIntent::Directory,
                     permissions: None,
@@ -1012,6 +1013,7 @@ mod tests {
                     provenance: crate::desired::Provenance::Overlay {
                         overlay: "ov".to_string(),
                         source: std::path::PathBuf::from("/repo/ov"),
+                        default_branch: None,
                     },
                     intent: MaterializationIntent::Directory,
                     permissions: None,
@@ -1159,6 +1161,7 @@ mod tests {
             provenance: crate::desired::Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: td.path().to_path_buf(),
+                default_branch: None,
             },
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,
@@ -1283,6 +1286,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "demo".to_string(),
                 source: std::path::PathBuf::new(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source: std::path::PathBuf::from("/dev/null"),
@@ -1318,6 +1322,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "demo".to_string(),
                 source: std::path::PathBuf::new(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source: std::path::PathBuf::from("/dev/null"),

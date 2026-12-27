@@ -185,6 +185,7 @@ struct Group {
 
 struct Initial {
     repo: Source,
+    default_branch: Option<String>,
     managed: PathBuf,
     base: Oid,
     entries: BTreeMap<PathBuf, (Oid, i32)>,
@@ -229,7 +230,12 @@ fn declared_git_boundary(directory: &Path, scope: &CheckoutScope) -> Result<bool
 }
 
 impl Initial {
-    fn assess(source: &Path, target: &Path, scope: &CheckoutScope) -> Result<Self> {
+    fn assess(
+        source: &Path,
+        default_branch: Option<&str>,
+        target: &Path,
+        scope: &CheckoutScope,
+    ) -> Result<Self> {
         match scope.access.fs.metadata(target, false) {
             Ok(metadata) => ensure!(
                 metadata.is_dir() && !metadata.is_symlink(),
@@ -238,7 +244,7 @@ impl Initial {
             Err(error) if crate::target_fs::is_not_found(&error) => {}
             Err(error) => return Err(error),
         }
-        let (repo, managed) = git::discover_source(source)?;
+        let (repo, managed) = git::discover_source(source, default_branch)?;
         let base = super::host::tip(&repo)?.id();
         let entries = {
             let head = git::base_tree(&repo, Some(&base.to_string()))?;
@@ -359,6 +365,7 @@ impl Initial {
         }
         Ok(Self {
             repo,
+            default_branch: default_branch.map(str::to_owned),
             managed,
             base,
             entries,
@@ -395,17 +402,25 @@ impl Initial {
 }
 
 pub(super) fn has_conflicts(entry: &DesiredEntry) -> Result<bool> {
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!(
             "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
         )
     };
-    Ok(
-        Initial::assess(source, &entry.target, &entry.intent.checkout_scope())?
-            .groups
-            .iter()
-            .any(|group| group.conflict),
-    )
+    Ok(Initial::assess(
+        source,
+        default_branch.as_deref(),
+        &entry.target,
+        &entry.intent.checkout_scope(),
+    )?
+    .groups
+    .iter()
+    .any(|group| group.conflict))
 }
 
 // Check ancestors of holes too: replacing `a` must not delete a mapping at `a/b`.
@@ -469,6 +484,7 @@ pub(super) fn initialize(
     target: &Path,
     overlay: &str,
     source: &Path,
+    default_branch: Option<&str>,
     scope: CheckoutScope,
     finalize: impl FnOnce(&VirtualCheckoutRecord) -> Result<()>,
 ) -> Result<VirtualCheckoutRecord> {
@@ -477,6 +493,7 @@ pub(super) fn initialize(
         target,
         overlay,
         source,
+        default_branch,
         scope,
         prompt_conflict,
         |source, target, root| show_diff_from(source, target, Some(root)),
@@ -486,11 +503,13 @@ pub(super) fn initialize(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn initialize_with(
     ctx: &Context,
     target: &Path,
     overlay: &str,
     source: &Path,
+    default_branch: Option<&str>,
     scope: CheckoutScope,
     prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
     diff: impl FnMut(&Path, &Path) -> Result<()>,
@@ -500,6 +519,7 @@ fn initialize_with(
         target,
         overlay,
         source,
+        default_branch,
         scope,
         prompt,
         diff,
@@ -514,6 +534,7 @@ fn initialize_with_foreign(
     target: &Path,
     overlay: &str,
     source: &Path,
+    default_branch: Option<&str>,
     scope: CheckoutScope,
     prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
     mut diff: impl FnMut(&Path, &Path) -> Result<()>,
@@ -524,6 +545,7 @@ fn initialize_with_foreign(
         target,
         overlay,
         source,
+        default_branch,
         scope,
         prompt,
         |source, target, _| diff(source, target),
@@ -538,6 +560,7 @@ fn initialize_with_finalize(
     target: &Path,
     overlay: &str,
     source: &Path,
+    default_branch: Option<&str>,
     scope: CheckoutScope,
     mut prompt: impl FnMut(&Path, &Path) -> Result<ConflictChoice>,
     mut diff: impl FnMut(&Path, &Path, &Path) -> Result<()>,
@@ -545,7 +568,7 @@ fn initialize_with_finalize(
     mut foreign: impl FnMut(&Path, usize) -> Result<super::foreign::Decision>,
     finalize: impl FnOnce(&VirtualCheckoutRecord) -> Result<()>,
 ) -> Result<VirtualCheckoutRecord> {
-    let initial = Initial::assess(source, target, &scope)?;
+    let initial = Initial::assess(source, default_branch, target, &scope)?;
     let guard = PathGuard::capture_with(target, &scope.access.fs)?;
     let source_guard = PathGuard::capture(source)?;
     let target_guards = initial
@@ -1019,7 +1042,9 @@ fn validate_source(initial: &Initial, source: &Path, group: &Group) -> Result<()
     );
     // Reopened rather than re-read: the staged view is held in memory while the host
     // branch is ahead, and an in-memory index cannot be read from disk.
-    let index = git::discover_source(source)?.0.index()?;
+    let index = git::discover_source(source, initial.default_branch.as_deref())?
+        .0
+        .index()?;
     let head = git::base_tree(&initial.repo, Some(&initial.base.to_string()))?;
     let head = git::tracked_entries(&head)?;
     let mut paths = std::collections::BTreeSet::new();
@@ -1374,6 +1399,7 @@ mod tests {
                 self.target.path(),
                 "ov",
                 &self.source,
+                None,
                 CheckoutScope::default(),
                 |_, _| Ok(choice),
                 |_, _| panic!("unexpected diff"),
@@ -1389,6 +1415,7 @@ mod tests {
                 self.target.path(),
                 "ov",
                 &self.source,
+                None,
                 CheckoutScope::default(),
                 |_, _| panic!("unexpected collision"),
                 |_, _| panic!("unexpected diff"),
@@ -1408,6 +1435,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| panic!("no collision"),
             |_, _| panic!("no diff"),
@@ -1439,6 +1467,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| panic!("no collision"),
             |_, _| panic!("no diff"),
@@ -1463,6 +1492,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| panic!("no collision"),
             |_, _| panic!("no diff"),
@@ -1486,6 +1516,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| panic!("no collision"),
             |_, _| panic!("no diff"),
@@ -1515,6 +1546,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             scope,
             |_, _| panic!("no collision"),
             |_, _| panic!("no diff"),
@@ -1548,6 +1580,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| Ok(choices.next().unwrap()),
             |committed, existing| {
@@ -1598,6 +1631,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| {
                 fs::write(&referent, "after")?;
@@ -1663,6 +1697,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, path| {
                 prompts += 1;
@@ -1733,6 +1768,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| Ok(choices.next().unwrap()),
             |committed, target| {
@@ -1841,6 +1877,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, path| {
                 fs::write(path, "changed during prompt")?;
@@ -1870,6 +1907,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             scope,
             |_| Ok(()),
         );
@@ -1968,6 +2006,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| panic!("canonical identical file must be adopted"),
             |_, _| panic!("no diff"),
@@ -1991,6 +2030,7 @@ mod tests {
             fixture.target.path(),
             "ov",
             &fixture.source,
+            None,
             CheckoutScope::default(),
             |_, _| {
                 fs::remove_dir(fixture.target.path().join("dir"))?;

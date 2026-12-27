@@ -345,6 +345,7 @@ mod tests {
             provenance: crate::desired::Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: std::path::PathBuf::from("/repo/ov"),
+                default_branch: None,
             },
             intent: MaterializationIntent::Directory,
             permissions: None,
@@ -371,6 +372,7 @@ mod tests {
             provenance: crate::desired::Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: std::path::PathBuf::from("/repo/ov"),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: std::path::PathBuf::from("/repo/ov"),

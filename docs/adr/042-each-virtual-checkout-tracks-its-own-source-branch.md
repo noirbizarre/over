@@ -5,6 +5,8 @@
 Accepted. Amends [ADR-040](040-virtual-checkout-staging-stays-out-of-the-source-index.md)
 and [ADR-041](041-over-commit-records-on-a-host-branch.md), which assumed that
 every virtual checkout follows the branch checked out in the source repository.
+Amended by [ADR-043](043-the-default-source-branch-is-configurable.md), which adds
+the `branch` setting.
 
 ## Context
 

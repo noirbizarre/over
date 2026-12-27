@@ -35,7 +35,10 @@ use crate::desired::CheckoutScope;
 /// itself a git repository, or that it's the same directory as the git
 /// worktree root — an overlay may live in a subdirectory of a larger
 /// repository.
-pub(crate) fn discover_source(source: &Path) -> Result<(Source, PathBuf)> {
+pub(crate) fn discover_source(
+    source: &Path,
+    default_branch: Option<&str>,
+) -> Result<(Source, PathBuf)> {
     let anchor = source
         .ancestors()
         .find(|path| path.exists())
@@ -76,7 +79,7 @@ pub(crate) fn discover_source(source: &Path) -> Result<(Source, PathBuf)> {
         .map(Path::to_path_buf)
         .unwrap_or_default();
 
-    let repo = Source::new(repo, &managed_path)?;
+    let repo = Source::new(repo, &managed_path, default_branch)?;
     // Every checkout command reads the index, and must see what Over staged.
     super::staging::attach(&repo)?;
     Ok((repo, managed_path))
@@ -2209,7 +2212,7 @@ mod tests {
         overlay.create_dir_all().unwrap();
         init_committed_repo(td.path());
 
-        let (repo, managed_path) = discover_source(overlay.path()).unwrap();
+        let (repo, managed_path) = discover_source(overlay.path(), None).unwrap();
         assert_eq!(
             repo.workdir().unwrap().canonicalize().unwrap(),
             td.path().canonicalize().unwrap()
@@ -2220,7 +2223,7 @@ mod tests {
     #[test]
     fn discover_source_errors_outside_any_repository() {
         let td = TempDir::new().unwrap();
-        let result = discover_source(td.path());
+        let result = discover_source(td.path(), None);
         assert!(result.is_err());
     }
 
@@ -2228,7 +2231,7 @@ mod tests {
     fn discover_source_errors_for_a_bare_repository() {
         let td = TempDir::new().unwrap();
         Repository::init_bare(td.path()).unwrap();
-        let err = discover_source(td.path()).map(|_| ()).unwrap_err();
+        let err = discover_source(td.path(), None).map(|_| ()).unwrap_err();
         assert!(err.to_string().contains("no working directory"));
     }
 

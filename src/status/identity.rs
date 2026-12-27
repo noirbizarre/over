@@ -49,7 +49,9 @@ pub(crate) struct ClaimIdentity {
 impl ClaimIdentity {
     pub fn new(entry: &DesiredEntry) -> Self {
         let (owner, source) = match &entry.provenance {
-            Provenance::Overlay { overlay, source } => (overlay, Source::Overlay(source.clone())),
+            Provenance::Overlay {
+                overlay, source, ..
+            } => (overlay, Source::Overlay(source.clone())),
             Provenance::Git {
                 overlay, repo_key, ..
             } => (overlay, Source::Git(repo_key.clone())),
@@ -126,6 +128,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "overlay".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::ScopedVirtualCheckout(CheckoutScope {
                 source_policy: Some((

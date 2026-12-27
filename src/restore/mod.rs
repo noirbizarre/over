@@ -154,13 +154,18 @@ fn overlay_files(tree: &DesiredTree, options: &RestoreOptions) -> Result<Vec<Pat
         if !entry.intent.is_virtual_checkout() {
             continue;
         }
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             continue;
         };
         let mut relatives: BTreeSet<PathBuf> = BTreeSet::new();
         if options.source.is_some() {
             let scope = entry.intent.checkout_scope();
-            let (repo, managed) = git::discover_source(source)?;
+            let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
             let head = crate::materialize::virtual_checkout::host::tip(&repo)?.tree()?;
             relatives.extend(git::scoped_entries(&repo, &head, &managed, &scope)?.into_keys());
             // Files staged but not yet committed are tracked by the index only.
@@ -314,10 +319,15 @@ fn collect(
             )
         })?;
         state::verify(entry, &record)?;
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             unreachable!("checkout entries carry overlay provenance")
         };
-        let (repo, managed) = git::discover_source(source)?;
+        let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
         requests.push(RestorePath {
             access: entry.access.clone(),
             repository: repo.path().to_path_buf(),

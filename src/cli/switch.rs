@@ -45,13 +45,14 @@ pub struct Params {
 struct Selected {
     name: String,
     root: PathBuf,
+    default_branch: Option<String>,
 }
 
 /// What the validation decided, before anything is written.
 struct Plan {
     branch: String,
     /// The overlay whose tracked branch a new branch starts from.
-    start: Option<PathBuf>,
+    start: Option<(PathBuf, Option<String>)>,
     overlays: Vec<Selected>,
 }
 
@@ -153,7 +154,7 @@ fn validate(
 
     let sources = overlays
         .iter()
-        .map(|overlay| discover_source(&overlay.root))
+        .map(|overlay| discover_source(&overlay.root, overlay.branch.as_deref()))
         .collect::<Result<Vec<_>>>()?;
 
     let start = if create {
@@ -185,13 +186,13 @@ fn validate(
         }
         // A current overlay of another source repository has no say about this one.
         let current = current.filter(|current| {
-            discover_source(&current.root)
+            discover_source(&current.root, current.branch.as_deref())
                 .is_ok_and(|(source, _)| source.path() == sources[0].0.path())
         });
         Some(
             current
-                .map(|overlay| overlay.root)
-                .unwrap_or_else(|| overlays[0].root.clone()),
+                .map(|overlay| (overlay.root, overlay.branch))
+                .unwrap_or_else(|| (overlays[0].root.clone(), overlays[0].branch.clone())),
         )
     } else {
         ensure!(
@@ -211,7 +212,10 @@ fn validate(
         );
         // The commit the overlay will read once it is switched.
         let commit = match &start {
-            Some(start) => discover_source(start)?.0.upstream()?.id(),
+            Some((start, default_branch)) => discover_source(start, default_branch.as_deref())?
+                .0
+                .upstream()?
+                .id(),
             None => source
                 .find_branch(&branch, BranchType::Local)
                 .with_context(|| {
@@ -261,6 +265,7 @@ fn validate(
             .map(|overlay| Selected {
                 name: overlay.name,
                 root: overlay.root,
+                default_branch: overlay.branch,
             })
             .collect(),
     })
@@ -281,14 +286,16 @@ fn apply(plan: Plan, create: bool) -> Result<(Vec<String>, usize)> {
     let mut ready = Vec::new();
     let mut failures = 0;
     for overlay in plan.overlays {
-        let settled = discover_source(&overlay.root).and_then(|(source, _)| {
-            // Fixed now, so that a later `git switch` cannot reassign the host branch.
-            source.record_host_owner()?;
-            if source.tracked() != Some(plan.branch.as_str()) {
-                settle(&source)?;
-            }
-            Ok(())
-        });
+        let settled = discover_source(&overlay.root, overlay.default_branch.as_deref()).and_then(
+            |(source, _)| {
+                // Fixed now, so that a later `git switch` cannot reassign the host branch.
+                source.record_host_owner()?;
+                if source.tracked() != Some(plan.branch.as_str()) {
+                    settle(&source)?;
+                }
+                Ok(())
+            },
+        );
         match settled {
             Ok(()) => ready.push(overlay),
             Err(error) => {
@@ -304,13 +311,16 @@ fn apply(plan: Plan, create: bool) -> Result<(Vec<String>, usize)> {
         bail!("no overlay was switched");
     }
     // After the pending commits were brought in, so the new branch holds them.
-    if create && let Some(start) = &plan.start {
-        create_branch(&discover_source(start)?.0, &plan.branch)?;
+    if create && let Some((start, default_branch)) = &plan.start {
+        create_branch(
+            &discover_source(start, default_branch.as_deref())?.0,
+            &plan.branch,
+        )?;
     }
 
     let mut selections = Vec::new();
     for overlay in &ready {
-        let (source, managed) = discover_source(&overlay.root)?;
+        let (source, managed) = discover_source(&overlay.root, overlay.default_branch.as_deref())?;
         selections.push(state::BranchSelection {
             repository: source
                 .workdir()

@@ -19,6 +19,8 @@ const HOST_OWNER: &str = "refs/over/host-owner";
 pub(crate) struct Source {
     repo: Repository,
     tracked: Option<String>,
+    /// Set when `tracked` comes from `branch`: the directory it must hold.
+    configured: Option<PathBuf>,
 }
 
 impl Deref for Source {
@@ -52,9 +54,9 @@ pub(crate) fn checked_out(repo: &Repository) -> Result<Option<String>> {
     symbolic_branch(repo, "HEAD")
 }
 
-/// The branch an overlay without a choice follows: the remote's default branch when it has a
+/// The branch an overlay without a choice or a `branch` follows: the remote's default branch when it has a
 /// local counterpart, the checked-out branch otherwise.
-pub(crate) fn default_branch(repo: &Repository) -> Result<Option<String>> {
+pub(crate) fn automatic_branch(repo: &Repository) -> Result<Option<String>> {
     if let Ok(reference) = repo.find_reference("refs/remotes/origin/HEAD")
         && let Ok(Some(target)) = reference.symbolic_target()
         && let Some(name) = target.strip_prefix("refs/remotes/origin/")
@@ -96,18 +98,36 @@ fn chosen(repo: &Repository, managed: &Path) -> Result<Option<String>> {
 }
 
 impl Source {
-    /// `repo` as seen by the overlay whose files are at `managed`.
-    pub(crate) fn new(repo: Repository, managed: &Path) -> Result<Self> {
-        let tracked = match chosen(&repo, managed)? {
-            Some(branch) => Some(branch),
-            None => default_branch(&repo)?,
+    /// `repo` as seen by the overlay whose files are at `managed`, configured with
+    /// `default_branch`.
+    pub(crate) fn new(
+        repo: Repository,
+        managed: &Path,
+        default_branch: Option<&str>,
+    ) -> Result<Self> {
+        let mut configured = None;
+        let tracked = match (chosen(&repo, managed)?, default_branch) {
+            (Some(branch), _) => Some(branch),
+            (None, Some(branch)) => {
+                configured = Some(managed.to_path_buf());
+                Some(branch.to_owned())
+            }
+            (None, None) => automatic_branch(&repo)?,
         };
-        Ok(Self { repo, tracked })
+        Ok(Self {
+            repo,
+            tracked,
+            configured,
+        })
     }
 
     /// `repo` following `tracked`, for a caller that already resolved the branch.
     pub(crate) fn tracking(repo: Repository, tracked: Option<String>) -> Self {
-        Self { repo, tracked }
+        Self {
+            repo,
+            tracked,
+            configured: None,
+        }
     }
 
     /// The tracked branch; `None` only when nothing names one (detached `HEAD`).
@@ -129,25 +149,44 @@ impl Source {
 
     /// The tip of the tracked branch, without the commits waiting on the host branch.
     pub(crate) fn upstream(&self) -> Result<Commit<'_>> {
-        match &self.tracked {
-            Some(branch) if !self.follows_head() => self
-                .repo
-                .find_reference(&format!("refs/heads/{branch}"))
-                .with_context(|| {
-                    format!(
-                        "tracked branch '{branch}' does not exist in the source repository; \
-                         choose another with `over switch`"
-                    )
-                })?
-                .peel_to_commit()
-                .map_err(Into::into),
-            _ => self
+        let Some(branch) = self.tracked.as_deref().filter(|_| !self.follows_head()) else {
+            return self
                 .repo
                 .head()
                 .context("source repository has no HEAD yet (no commits)")?
                 .peel_to_commit()
-                .map_err(Into::into),
+                .map_err(Into::into);
+        };
+        let commit = self
+            .repo
+            .find_reference(&format!("refs/heads/{branch}"))
+            .with_context(|| {
+                let remedy = match self.configured {
+                    Some(_) => format!(
+                        "create it with `git branch {branch} origin/{branch}`, or change `branch`"
+                    ),
+                    None => "choose another with `over switch`".to_owned(),
+                };
+                format!(
+                    "tracked branch '{branch}' does not exist in the source repository; {remedy}"
+                )
+            })?
+            .peel_to_commit()?;
+        // Nobody asked to switch: synchronizing against a branch without the overlay
+        // would remove every file of its checkout.
+        if let Some(managed) = &self.configured
+            && !managed.as_os_str().is_empty()
+        {
+            anyhow::ensure!(
+                commit
+                    .tree()?
+                    .get_path(managed)
+                    .is_ok_and(|entry| entry.kind() == Some(git2::ObjectType::Tree)),
+                "`branch` '{branch}' has no directory '{}'; change the setting or add the directory to the branch",
+                managed.display()
+            );
         }
+        Ok(commit)
     }
 
     /// Encryption rules can be read from the checked-out files, so a tracked branch whose

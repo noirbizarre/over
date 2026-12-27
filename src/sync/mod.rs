@@ -669,10 +669,15 @@ fn has_independent_virtual_changes(entry: &DesiredEntry) -> Result<bool> {
     }
     let record =
         vc_state::record_for_entry(entry)?.context("missing virtual checkout association")?;
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         anyhow::bail!("virtual checkout has no source");
     };
-    let (repo, managed_path) = vc_git::discover_source(source)?;
+    let (repo, managed_path) = vc_git::discover_source(source, default_branch.as_deref())?;
     let scope = entry.intent.checkout_scope();
     let base = vc_git::scoped_entries(
         &repo,
@@ -986,7 +991,12 @@ async fn reconcile_virtual_checkout_with(
         Some(tokio::task::spawn_blocking(vc_state::mutation_guard).await??)
     };
     vc_state::validate_claims(&vc_state::state_file()?.inspect_blocking()?, entry)?;
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!(
             "VirtualCheckout entries only ever carry Provenance::Overlay \
              (see desired::tree::{{collect_own_entries,walk_overlay_tree}})"
@@ -1005,6 +1015,7 @@ async fn reconcile_virtual_checkout_with(
 
     let target = entry.target.clone();
     let source = source.clone();
+    let default_branch = default_branch.clone();
     let base_oid = record.base_oid.clone();
     let inspect_entry = entry.clone();
     let scope = entry.intent.checkout_scope();
@@ -1012,7 +1023,7 @@ async fn reconcile_virtual_checkout_with(
     let merge = merge.clone();
     let (new_base_oid, merged, unresolved) = tokio::task::spawn_blocking(move || {
         vc_state::verify(&inspect_entry, &verification_record)?;
-        let (repo, managed_path) = vc_git::discover_source(&source)?;
+        let (repo, managed_path) = vc_git::discover_source(&source, default_branch.as_deref())?;
         let from_tree = vc_git::base_tree(&repo, Some(&base_oid))?;
         // The host branch tip, as status compares against it: `HEAD` lags behind until
         // the end of `over sync`. Native Git can advance it while filters run;
@@ -1247,6 +1258,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source,
+                default_branch: None,
             },
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,

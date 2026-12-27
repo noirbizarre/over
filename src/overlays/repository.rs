@@ -162,6 +162,11 @@ impl Repository {
         Ok(canonical)
     }
 
+    /// The `branch` of the root descriptor, for commands outside any overlay.
+    pub(crate) fn default_branch(&self) -> Result<Option<String>> {
+        Ok(Overlay::new(self, &self.root)?.branch)
+    }
+
     /// Returns a list of all overlays in the repository.
     /// Badly formatted overlay files are skipped with a warning.
     pub fn overlays(&self) -> Result<Vec<Overlay>> {

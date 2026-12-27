@@ -15,7 +15,10 @@ pub(crate) type Links = BTreeMap<PathBuf, Observation>;
 pub(crate) type Unit = (String, PathBuf, PathBuf);
 
 pub(crate) fn unit(entry: &DesiredEntry) -> Option<Unit> {
-    let Provenance::Overlay { overlay, source } = &entry.provenance else {
+    let Provenance::Overlay {
+        overlay, source, ..
+    } = &entry.provenance
+    else {
         return None;
     };
     entry
@@ -44,7 +47,12 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
     {
         return Ok(());
     }
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!(
             "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
         );
@@ -79,7 +87,7 @@ pub(crate) fn attach(entry: &mut DesiredEntry) -> Result<()> {
             }
         }
         if committed.is_none() {
-            let (repo, managed) = git::discover_source(source)?;
+            let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
             committed = Some(git::scoped_entries(
                 &repo,
                 &git::base_tree(&repo, None)?,

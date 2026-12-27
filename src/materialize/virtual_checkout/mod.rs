@@ -83,12 +83,17 @@ impl Materializer for VirtualCheckoutMaterializer {
         let actual = actual::inspect_with(&entry.target, &entry.access.fs)?;
         let scope = entry.intent.checkout_scope();
         if !scope.target_excludes.is_empty() || scope.source_policy.is_some() {
-            let Provenance::Overlay { source, .. } = &entry.provenance else {
+            let Provenance::Overlay {
+                source,
+                default_branch,
+                ..
+            } = &entry.provenance
+            else {
                 unreachable!(
                     "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
                 )
             };
-            let (repo, managed) = git::discover_source(source)?;
+            let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
             let head = git::base_tree(&repo, None)?;
             git::scoped_entries(&repo, &head, &managed, &scope)?;
         }
@@ -256,7 +261,12 @@ impl Materializer for VirtualCheckoutMaterializer {
             tokio::task::spawn_blocking(move || remove_target(&target)).await??;
         }
 
-        let Provenance::Overlay { overlay, source } = &step.entry.provenance else {
+        let Provenance::Overlay {
+            overlay,
+            source,
+            default_branch,
+        } = &step.entry.provenance
+        else {
             unreachable!(
                 "VirtualCheckout entries only ever carry Provenance::Overlay \
                  (see desired::tree::{{collect_own_entries,walk_overlay_tree}})"
@@ -266,6 +276,7 @@ impl Materializer for VirtualCheckoutMaterializer {
         let target = step.entry.target.clone();
         let overlay = overlay.clone();
         let source = source.clone();
+        let default_branch = default_branch.clone();
         let scope = step.entry.intent.checkout_scope();
         let ctx = ctx.clone();
         let migrating = scope
@@ -274,7 +285,8 @@ impl Materializer for VirtualCheckoutMaterializer {
             .is_some_and(|links| !links.is_empty());
         let mut final_entry = step.entry.clone();
         let record = tokio::task::spawn_blocking(move || {
-            initial::initialize(&ctx, &target, &overlay, &source, scope, |record| {
+            let branch = default_branch.as_deref();
+            initial::initialize(&ctx, &target, &overlay, &source, branch, scope, |record| {
                 if migrating {
                     final_entry.intent =
                         MaterializationIntent::ScopedVirtualCheckout(record.scope.clone());
@@ -324,6 +336,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source,
+                default_branch: None,
             },
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,

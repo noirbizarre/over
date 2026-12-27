@@ -138,7 +138,12 @@ fn inspect_with_details(
             unmerged: Vec::new(),
         });
     }
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!(
             "VirtualCheckout entries only ever carry Provenance::Overlay \
              (see desired::tree::{{collect_own_entries,walk_overlay_tree}})"
@@ -163,7 +168,7 @@ fn inspect_with_details(
             )
         })
     };
-    let (repo, managed_path) = git::discover_source(source)?;
+    let (repo, managed_path) = git::discover_source(source, default_branch.as_deref())?;
     let key = repo.key();
     if !snapshots.indices.contains_key(&key) {
         snapshots.indices.insert(key.clone(), repo.index()?);
@@ -328,12 +333,17 @@ pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Resul
     let Some(record) = state::record_for_entry(entry)? else {
         return Ok(Vec::new());
     };
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!(
             "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
         )
     };
-    let (repo, managed) = git::discover_source(source)?;
+    let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
     let scope = entry.intent.checkout_scope();
     let base = git::base_tree(&repo, Some(&record.base_oid))?;
     let head = git::base_tree(&repo, None)?;
@@ -373,12 +383,17 @@ pub(crate) fn commit_conflicts(entry: &DesiredEntry, paths: &[PathBuf]) -> Resul
 }
 
 pub(crate) fn staged_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> {
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!(
             "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
         )
     };
-    let (repo, managed) = git::discover_source(source)?;
+    let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
     git::staged_changes(&repo, &managed, &entry.intent.checkout_scope())
 }
 
@@ -391,12 +406,17 @@ pub(crate) fn unstaged_changes(entry: &DesiredEntry) -> Result<Vec<FileChange>> 
         )?
         .unstaged);
     }
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         unreachable!(
             "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
         )
     };
-    let (repo, managed) = git::discover_source(source)?;
+    let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
     let scope = entry.intent.checkout_scope();
     let index = indexed_entries(&repo, &managed, &scope, false)?;
     let head = git::scoped_entries(&repo, &git::base_tree(&repo, None)?, &managed, &scope)?;
@@ -516,6 +536,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source,
+                default_branch: None,
             },
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,

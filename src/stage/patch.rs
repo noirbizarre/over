@@ -309,10 +309,15 @@ fn prepare_entry(
     checked: &mut BTreeSet<PathBuf>,
     dry_run: bool,
 ) -> Result<()> {
-    let Provenance::Overlay { source, .. } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         anyhow::bail!("checkout has no overlay source");
     };
-    let (repo, managed) = git::discover_source(source)?;
+    let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
     let key = repo.key();
     if !repositories.contains_key(&key) {
         repo.ensure_safe_to_record()?;
@@ -539,7 +544,7 @@ mod tests {
                     let Provenance::Overlay { source, .. } = &entry.provenance else {
                         unreachable!("only entries tracked in the overlay tree (Provenance::Overlay) reach this point")
                     };
-                    let (_, managed) = git::discover_source(source).unwrap();
+                    let (_, managed) = git::discover_source(source, None).unwrap();
                     (
                         entry.target.clone(),
                         state::VirtualCheckoutRecord {

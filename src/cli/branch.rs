@@ -41,7 +41,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 let overlay = current.context(
                     "cannot infer the current overlay; run this from an overlay or its checkout",
                 )?;
-                let (source, _) = discover_source(&overlay.root)?;
+                let (source, _) = discover_source(&overlay.root, overlay.branch.as_deref())?;
                 ensure_new_branch(&source, &name)?;
                 create_branch(&source, &name)
             }
@@ -114,8 +114,8 @@ pub(super) fn create_branch(source: &Source, name: &str) -> Result<()> {
 /// Print the source branches, marking the one the current overlay tracks.
 fn list(repo: &Repository, current: Option<&Overlay>) -> Result<()> {
     let source = match current {
-        Some(overlay) => discover_source(&overlay.root)?.0,
-        None => discover_source(&repo.root)?.0,
+        Some(overlay) => discover_source(&overlay.root, overlay.branch.as_deref())?.0,
+        None => discover_source(&repo.root, repo.default_branch()?.as_deref())?.0,
     };
     let mut names = Vec::new();
     for branch in source.branches(Some(BranchType::Local))? {

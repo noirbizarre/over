@@ -114,10 +114,15 @@ pub(crate) fn pending_changes(
         );
     }
     for entry in entries {
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             continue;
         };
-        let (repo, managed) = git::discover_source(source)?;
+        let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
         let scope = entry.intent.checkout_scope();
         let selected = |path: &std::path::Path| selects(entry, path, opts.paths_for(entry));
         git::ensure_supported_staged_selected(&repo, &managed, &scope, &selected)?;
@@ -154,10 +159,15 @@ pub(crate) struct Snapshot {
 pub(crate) fn snapshot(entries: &[DesiredEntry]) -> Result<Snapshot> {
     let mut snapshots = std::collections::BTreeMap::new();
     for entry in entries {
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             continue;
         };
-        let (repo, _) = git::discover_source(source)?;
+        let (repo, _) = git::discover_source(source, default_branch.as_deref())?;
         let index_path = repo.path().join("index");
         snapshots.insert(
             index_path.clone(),
@@ -348,14 +358,19 @@ fn commit_blocking(
             return Ok((CommitOutcome::Blocked { conflicting_files }, Vec::new()));
         }
 
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             unreachable!(
                 "VirtualCheckout entries only ever carry Provenance::Overlay \
              (see desired::tree::{{collect_own_entries,walk_overlay_tree}})"
             );
         };
 
-        let (repo, managed_path) = git::discover_source(source)?;
+        let (repo, managed_path) = git::discover_source(source, default_branch.as_deref())?;
         let scope = entry.intent.checkout_scope();
         let selected = |path: &std::path::Path| selects(entry, path, opts.paths_for(entry));
         git::ensure_supported_staged_selected(&repo, &managed_path, &scope, &selected)?;
@@ -697,6 +712,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source,
+                default_branch: None,
             },
             intent: MaterializationIntent::VirtualCheckout,
             permissions: None,
@@ -739,6 +755,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: PathBuf::from("/repo/ov"),
+                default_branch: None,
             },
             intent: MaterializationIntent::Directory,
             permissions: None,

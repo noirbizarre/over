@@ -36,6 +36,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 | `apply.default_to_host` | Root | Boolean | `false` | Allow apply to select the host when no explicit or active overlay exists. |
 | `overlays` | Root | List of strings | No additional declarations | Repository-relative directories or globs added to descriptor-based discovery. |
 | `description` | Both | String | None | Human-readable overlay description. |
+| `branch` | Both | String | None | [Source branch](../commands/branch.md#the-branch-an-overlay-tracks) a virtual checkout tracks until `over switch` chooses one. A literal local branch name; `host/` branches are refused. |
 | `target` | Both | String | `~` | Base destination path; supports destination templates. |
 | `uses` | Both | List of strings | No dependencies | Literal repository-relative overlay identifiers, composed in order. |
 | `exclude` | Both | String or list of strings | No exclusions | Source exclusion globs relative to the declaring descriptor; a pattern without `/` matches at every depth. |
@@ -106,7 +107,7 @@ selected overlay:
 
 | Attributes | Resolution |
 | --- | --- |
-| `description`, `target` | Nearest declaration wins. |
+| `description`, `target`, `branch` | Nearest declaration wins. |
 | `uses`, `exclude` | Nearest declaration replaces the inherited value; `[]` clears it. |
 | `mode`, `permissions`, `sudo`, `rules` | At each scope, explicit baselines apply before that scope's rules. Permission components inherit independently. Rules accumulate; `rules: []` does not clear inherited rules. |
 | `data`, `host` | Local declarations only; never inherited. Both must be mappings. Effective `host` merges local defaults with configured-host overrides; lists, scalars, and nested nulls replace. |

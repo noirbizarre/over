@@ -120,12 +120,17 @@ pub fn managed_targets(desired: &DesiredTree) -> Result<Vec<ManagedTarget>> {
                 }
                 continue;
             }
-            let Provenance::Overlay { source, .. } = &entry.provenance else {
+            let Provenance::Overlay {
+                source,
+                default_branch,
+                ..
+            } = &entry.provenance
+            else {
                 unreachable!(
                     "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
                 )
             };
-            let (repo, managed) = git::discover_source(source)?;
+            let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
             let head = git::base_tree(&repo, None)?;
             let mut paths: BTreeSet<_> = git::scoped_entries(&repo, &head, &managed, scope)?
                 .into_keys()
@@ -1134,6 +1139,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: overlay.to_string(),
                 source: PathBuf::new(),
+                default_branch: None,
             },
             intent,
             permissions: None,

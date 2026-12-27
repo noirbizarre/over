@@ -12,6 +12,7 @@ pub(crate) const OVERLAY_KEYS: &[&str] = &[
     "$schema",
     "crypt",
     "apply",
+    "branch",
     "data",
     "host_overlay",
     "description",

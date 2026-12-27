@@ -95,12 +95,17 @@ pub(crate) fn virtual_changes(
     {
         return Ok(Vec::new());
     }
-    let Provenance::Overlay { source, overlay } = &entry.provenance else {
+    let Provenance::Overlay {
+        source,
+        overlay,
+        default_branch,
+    } = &entry.provenance
+    else {
         unreachable!(
             "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
         )
     };
-    let (repo, managed) = git::discover_source(source)?;
+    let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
     let worktree = repo
         .workdir()
         .ok_or_else(|| anyhow::anyhow!("source has no worktree"))?
@@ -329,6 +334,7 @@ pub(crate) fn collect_native_changes_scoped(
                         let Provenance::Overlay {
                             overlay,
                             source: path,
+                            ..
                         } = &entry.provenance
                         else {
                             return None;
@@ -637,6 +643,7 @@ mod tests {
                 provenance: Provenance::Overlay {
                     overlay: "selected".into(),
                     source: temp.path().to_path_buf(),
+                    default_branch: None,
                 },
             },
             checkout,

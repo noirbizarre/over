@@ -194,11 +194,13 @@ fn upstream_name(repo: &Source) -> String {
 }
 
 /// The source repositories behind `roots`, once for each tracked branch.
-fn repositories<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<Vec<Source>> {
+fn repositories<'a>(
+    roots: impl Iterator<Item = (&'a Path, Option<&'a str>)>,
+) -> Result<Vec<Source>> {
     let mut found = BTreeMap::new();
-    for root in roots {
+    for (root, default_branch) in roots {
         // An overlay outside Git has no host branch; reconciliation reports it itself.
-        if let Ok((repo, _)) = super::git::discover_source(root) {
+        if let Ok((repo, _)) = super::git::discover_source(root, default_branch) {
             found.entry(repo.key()).or_insert(repo);
         }
     }
@@ -206,7 +208,9 @@ fn repositories<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<Vec<Source>
 }
 
 /// Bring every host branch behind `roots` up to date with its tracked branch.
-pub(crate) fn rebase_all<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<()> {
+pub(crate) fn rebase_all<'a>(
+    roots: impl Iterator<Item = (&'a Path, Option<&'a str>)>,
+) -> Result<()> {
     for repo in repositories(roots)? {
         repo.record_host_owner_if_pending()?;
         rebase(&repo)?;
@@ -216,7 +220,9 @@ pub(crate) fn rebase_all<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<()
 
 /// Bring every tracked branch behind `roots` up to its host branch. One branch that cannot
 /// be updated does not hold back the others.
-pub(crate) fn integrate_all<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<()> {
+pub(crate) fn integrate_all<'a>(
+    roots: impl Iterator<Item = (&'a Path, Option<&'a str>)>,
+) -> Result<()> {
     let mut failures = Vec::new();
     for repo in repositories(roots)? {
         repo.record_host_owner_if_pending()?;

@@ -32,6 +32,9 @@ struct OverlayDescriptor {
     schema: Option<String>,
     /// Human-readable description of this overlay.
     description: Option<String>,
+    /// Source branch a virtual checkout tracks until `over switch` chooses one.
+    #[schemars(default, with = "String", skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
     /// Consumer-owned metadata; nested values are not interpreted by Over.
     #[schemars(
         default,

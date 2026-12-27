@@ -508,10 +508,15 @@ fn never_deployed(entry: &DesiredEntry) -> Result<bool> {
     {
         return Ok(false);
     }
-    let crate::desired::Provenance::Overlay { source, .. } = &entry.provenance else {
+    let crate::desired::Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
         return Ok(false);
     };
-    let (repo, managed_path) = vc_git::discover_source(source)?;
+    let (repo, managed_path) = vc_git::discover_source(source, default_branch.as_deref())?;
     let tree = vc_git::base_tree(&repo, None)?;
     for path in vc_git::scoped_entries(&repo, &tree, &managed_path, &scope)?.keys() {
         let actual = actual::inspect_with(&entry.target.join(path), &scope.access.fs)?;
@@ -802,12 +807,17 @@ async fn remove_virtual_checkout_if_clean(entry: DesiredEntry) -> Result<()> {
         if record.generated.is_some() {
             return crate::materialize::virtual_checkout::generated::remove(&removal_entry);
         }
-        let crate::desired::Provenance::Overlay { source, .. } = &removal_entry.provenance else {
+        let crate::desired::Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &removal_entry.provenance
+        else {
             unreachable!(
                 "only entries tracked in the overlay tree (Provenance::Overlay) reach this point"
             )
         };
-        let (repo, managed) = git::discover_source(source)?;
+        let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
         let base = git::base_tree(&repo, Some(&record.base_oid))?;
         let scope = removal_entry.intent.checkout_scope();
         let tracked = git::scoped_entries(&repo, &base, &managed, &scope)?;
@@ -918,6 +928,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent,
             permissions: None,
@@ -1055,6 +1066,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source,
@@ -1391,6 +1403,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".to_string(),
                 source: PathBuf::from("/repo/ov"),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkDirectory {
                 source: PathBuf::from("/repo/ov"),
@@ -1424,6 +1437,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source: source.clone(),
@@ -1457,6 +1471,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source: source.clone(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source,
@@ -1568,6 +1583,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: "ov".into(),
                 source,
+                default_branch: None,
             },
             intent: MaterializationIntent::ScopedVirtualCheckout(scope),
             permissions: None,
@@ -1897,6 +1913,7 @@ mod tests {
                     provenance: Provenance::Overlay {
                         overlay: "ov".to_string(),
                         source: PathBuf::from("/repo/ov"),
+                        default_branch: None,
                     },
                     intent: MaterializationIntent::SymlinkFile {
                         source: PathBuf::from("/repo/ov/target"),

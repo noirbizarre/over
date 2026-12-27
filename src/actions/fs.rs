@@ -981,11 +981,13 @@ pub async fn copy_path(ctx: Ctx, overlay: &Overlay, path: &Path) -> Result<()> {
     // Applied checkouts stage their additions in the source index; do the same
     // so the new files show up as staged, ready for `over commit` or `git commit`.
     let overlay_root = overlay.root.clone();
+    let default_branch = overlay.branch.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
         // An overlay outside any Git repository has no index to stage into.
-        let Ok((repo, managed)) =
-            crate::materialize::virtual_checkout::git::discover_source(&overlay_root)
-        else {
+        let Ok((repo, managed)) = crate::materialize::virtual_checkout::git::discover_source(
+            &overlay_root,
+            default_branch.as_deref(),
+        ) else {
             return Ok(());
         };
         let mut index = repo.index()?;

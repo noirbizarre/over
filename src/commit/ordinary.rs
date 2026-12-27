@@ -59,14 +59,19 @@ pub(crate) fn prepare(
         return Ok(prepared);
     }
     for entry in entries {
-        let Provenance::Overlay { source, .. } = &entry.provenance else {
+        let Provenance::Overlay {
+            source,
+            default_branch,
+            ..
+        } = &entry.provenance
+        else {
             continue;
         };
         let Some(record) = state::record_for_entry(entry)? else {
             continue;
         };
         state::verify(entry, &record)?;
-        let (repo, managed) = git::discover_source(source)?;
+        let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
         let scope = entry.intent.checkout_scope();
         let head = git::base_tree(&repo, None)?;
         let tracked = git::scoped_entries(&repo, &head, &managed, &scope)?;

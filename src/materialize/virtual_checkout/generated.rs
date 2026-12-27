@@ -103,11 +103,16 @@ pub(crate) fn classify(entry: &DesiredEntry) -> Result<Operation> {
     }
 }
 
-fn source(entry: &DesiredEntry) -> Result<(&str, &Path)> {
-    let Provenance::Overlay { overlay, source } = &entry.provenance else {
+fn source(entry: &DesiredEntry) -> Result<(&str, &Path, Option<&str>)> {
+    let Provenance::Overlay {
+        overlay,
+        source,
+        default_branch,
+    } = &entry.provenance
+    else {
         anyhow::bail!("generated checkout lacks an overlay source")
     };
-    Ok((overlay, source))
+    Ok((overlay, source, default_branch.as_deref()))
 }
 
 fn oid(file: &RenderedFile) -> Result<(Oid, i32)> {
@@ -220,7 +225,7 @@ fn desired(
     }
     // A removed template rule must still reconcile the previous generated destinations.
     let head = git::base_tree(repo, None)?;
-    let (_, root) = source(entry)?;
+    let (_, root, _) = source(entry)?;
     git::scoped_entries(repo, &head, managed, &entry.intent.checkout_scope())?
         .into_iter()
         .map(|(path, (id, mode))| {
@@ -245,7 +250,7 @@ fn desired(
 }
 
 pub(crate) fn leaf_access(entry: &DesiredEntry, path: &Path) -> Result<crate::target_fs::Access> {
-    let (_, root) = source(entry)?;
+    let (_, root, _) = source(entry)?;
     if let Some(file) = entry
         .intent
         .checkout_scope()
@@ -361,8 +366,8 @@ pub(crate) fn analyze_scoped(
     record: Option<&state::VirtualCheckoutRecord>,
     selection: Option<&crate::reporting::Paths>,
 ) -> Result<Analysis> {
-    let (_, root) = source(entry)?;
-    let (repo, managed) = git::discover_source(root)?;
+    let (_, root, default_branch) = source(entry)?;
+    let (repo, managed) = git::discover_source(root, default_branch)?;
     let generated = record.and_then(|record| record.generated.as_ref());
     if let Some(generated) = generated {
         let current = ref_target(&repo, &generated.reference)?;
@@ -790,8 +795,8 @@ pub(crate) fn reconcile(entry: &DesiredEntry, dry_run: bool) -> Result<Reconcile
         }
         return Ok(outcome);
     }
-    let (overlay, root) = source(entry)?;
-    let (repo, managed) = git::discover_source(root)?;
+    let (overlay, root, default_branch) = source(entry)?;
+    let (repo, managed) = git::discover_source(root, default_branch)?;
     super::safety::SourceProtection::new(&repo)?.validate_paths(
         &entry.target,
         analysis
@@ -1106,8 +1111,8 @@ fn inspect_analysis(
     let mut base = hashes(&analysis.base)?;
     let mut desired = hashes(&analysis.desired)?;
     let mut local = hashes(&analysis.local)?;
-    let (_, root) = source(entry)?;
-    let (repo, managed) = git::discover_source(root)?;
+    let (_, root, default_branch) = source(entry)?;
+    let (repo, managed) = git::discover_source(root, default_branch)?;
     let scope = entry.intent.checkout_scope();
     let selected = |path: &Path| {
         selection.is_none_or(|selection| {
@@ -1251,8 +1256,8 @@ pub(crate) fn restore(entry: &DesiredEntry, paths: &[PathBuf], dry_run: bool) ->
         generated.pending.is_none() && generated.reverse_pending.is_none(),
         "checkout publication was interrupted; finish sync or reverse commit before restoring"
     );
-    let (_, source) = source(entry)?;
-    let (repo, _) = git::discover_source(source)?;
+    let (_, source, default_branch) = source(entry)?;
+    let (repo, _) = git::discover_source(source, default_branch)?;
     let inventory = tree_inventory(&repo, &generated.base)?;
     let protection = super::safety::SourceProtection::new(&repo)?;
     protection.validate_paths(&entry.target, paths, &entry.access)?;
@@ -1477,8 +1482,8 @@ pub(crate) fn remove(entry: &DesiredEntry) -> Result<()> {
             .fs
             .remove_file(&entry.target.join(path))?;
     }
-    let (_, source) = source(entry)?;
-    let (repo, _) = git::discover_source(source)?;
+    let (_, source, default_branch) = source(entry)?;
+    let (repo, _) = git::discover_source(source, default_branch)?;
     let mut reference = repo.find_reference(&generated.reference)?;
     ensure!(
         reference.target().map(|oid| oid.to_string()).as_deref() == Some(&generated.base),

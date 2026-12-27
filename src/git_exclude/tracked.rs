@@ -182,6 +182,7 @@ mod tests {
             provenance: Provenance::Overlay {
                 overlay: overlay.into(),
                 source: source.to_path_buf(),
+                default_branch: None,
             },
             intent: MaterializationIntent::SymlinkFile {
                 source: source.to_path_buf(),
