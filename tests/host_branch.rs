@@ -275,3 +275,24 @@ fn committing_is_refused_while_the_host_branch_is_checked_out() {
     assert!(!success);
     assert!(printed.contains("checked out"), "{printed}");
 }
+
+#[test]
+fn committing_is_refused_while_another_worktree_has_the_host_branch_checked_out() {
+    let fixture = Fixture::applied();
+    fixture.edit_and_commit("file", "first\n");
+    let worktree = fixture.temp.path().join("worktree");
+    let host = fixture.host();
+    fixture.git(&[
+        "worktree",
+        "add",
+        "-q",
+        worktree.to_str().unwrap(),
+        host.trim_start_matches("refs/heads/"),
+    ]);
+    fs::write(fixture.target.join("file"), "second\n").unwrap();
+
+    let (success, printed) = fixture.over(&["commit", "ov", "-m", "second", "--no-prompt"]);
+
+    assert!(!success, "{printed}");
+    assert!(printed.contains("checked out"), "{printed}");
+}

@@ -90,12 +90,14 @@ pub(crate) fn tip(repo: &Source) -> Result<Commit<'_>> {
 /// Refuse to commit while the host branch is checked out: moving it would leave that
 /// worktree's files behind.
 pub(crate) fn ensure_not_checked_out(repo: &Source) -> Result<()> {
-    let head = repo.find_reference("HEAD")?;
-    ensure!(
-        head.symbolic_target().ok().flatten() != Some(reference(repo).as_str()),
-        "the source repository has '{}' checked out; switch to another branch first",
-        branch(repo)
-    );
+    // Every linked worktree counts, not only the one the overlay lives in.
+    if let Some(worktree) = worktree_of(repo, &branch(repo))? {
+        bail!(
+            "'{}' is checked out in {}; switch to another branch there first",
+            branch(repo),
+            worktree.workdir().unwrap_or(worktree.path()).display()
+        );
+    }
     Ok(())
 }
 
@@ -130,6 +132,7 @@ pub(crate) fn rebase(repo: &Source) -> Result<()> {
     if position(repo)? != Position::Diverged {
         return Ok(());
     }
+    ensure_not_checked_out(repo)?;
     let old = tip(repo)?.id();
     let mut onto = repo.upstream()?;
     let mut walk = repo.revwalk()?;
