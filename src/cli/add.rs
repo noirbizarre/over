@@ -141,6 +141,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 inputs.insert(path, physical.clone());
             }
             // Encryption policy and ciphertext belong to the source repository's own index.
+            anyhow::ensure!(
+                git.follows_head(),
+                "over add --crypt writes to the source files; check out '{}' in the source repository first",
+                git.tracked().unwrap_or("HEAD")
+            );
+            let tracked = git.tracked().map(str::to_owned);
             let git = git2::Repository::open(git.path())?;
             let mut ingestion = crate::crypt::ingest::Ingestion::prepare(&moves)?;
             if !dry_run {
@@ -157,7 +163,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 )?;
                 // An earlier plaintext snapshot must not hide the encrypted one.
                 crate::materialize::virtual_checkout::staging::forget(
-                    &git,
+                    &crate::materialize::virtual_checkout::source::Source::tracking(
+                        git2::Repository::open(git.path())?,
+                        tracked,
+                    ),
                     &inputs.keys().cloned().collect::<Vec<_>>(),
                 )?;
             }

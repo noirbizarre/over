@@ -10,7 +10,9 @@ Record selected current contents, staged changes, and compatible rendered-file e
 [virtual checkout](../adr/022-virtual-checkout-materialization.md) on the
 `host/<hostname>` branch of the overlay's source repository, as a normal Git
 commit. `HEAD` and the source files do not change until
-[`over sync`](sync.md#the-host-branch).
+[`over sync`](sync.md#the-host-branch). An overlay that
+[tracks another branch](switch.md) records on `host/<hostname>@<branch>`. Overlays
+that track different branches are committed separately.
 
 ```text
 Usage: over commit [OPTIONS] [PATH]...

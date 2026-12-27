@@ -1,5 +1,6 @@
 //! First initialization merges committed paths into an existing container.
 
+use super::source::Source;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -183,7 +184,7 @@ struct Group {
 }
 
 struct Initial {
-    repo: Repository,
+    repo: Source,
     managed: PathBuf,
     base: Oid,
     entries: BTreeMap<PathBuf, (Oid, i32)>,
@@ -1004,6 +1005,13 @@ fn safe_comparison_label(path: &Path) -> bool {
 }
 
 fn validate_source(initial: &Initial, source: &Path, group: &Group) -> Result<()> {
+    // Absorbing writes the source files, which belong to the checked-out branch.
+    ensure!(
+        initial.repo.follows_head(),
+        "cannot absorb into '{}': the overlay tracks '{}', which is not checked out in the source repository",
+        source.display(),
+        initial.repo.tracked().unwrap_or("HEAD")
+    );
     // The base is the host branch tip, which is ahead of `HEAD` until `over sync`.
     ensure!(
         super::host::tip(&initial.repo)?.id() == initial.base,
@@ -1044,7 +1052,7 @@ fn validate_source(initial: &Initial, source: &Path, group: &Group) -> Result<()
             integrated.get(&path).copied() == expected,
             "cannot absorb '{}' while '{}' has commits that change it; run over sync first",
             source.join(path.strip_prefix(&initial.managed)?).display(),
-            super::host::branch()
+            super::host::branch(&initial.repo)
         );
         let indexed = index
             .get_path(&path, 0)
@@ -1774,7 +1782,12 @@ mod tests {
         let tree = repo.find_tree(tree).unwrap();
         let signature = git2::Signature::now("Test", "test@example.com").unwrap();
         repo.commit(
-            Some(&super::super::host::reference()),
+            Some(&super::super::host::reference(
+                &crate::materialize::virtual_checkout::source::Source::tracking(
+                    git2::Repository::open(repo.path()).unwrap(),
+                    None,
+                ),
+            )),
             &signature,
             &signature,
             "pending",

@@ -321,6 +321,7 @@ fn collect(
         requests.push(RestorePath {
             access: entry.access.clone(),
             repository: repo.path().to_path_buf(),
+            tracked: repo.tracked().map(str::to_owned),
             source: managed.join(relative),
             root: entry.target.clone(),
             relative: relative.to_path_buf(),

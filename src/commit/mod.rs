@@ -25,6 +25,7 @@ use anyhow::{Context as _, Result};
 
 use crate::actions::git::index::IndexSnapshot;
 use crate::desired::{DesiredEntry, Provenance};
+use crate::materialize::virtual_checkout::source::Source;
 use crate::materialize::virtual_checkout::state::{self, VirtualCheckoutRecord};
 use crate::materialize::virtual_checkout::{git, staging};
 use crate::status;
@@ -455,10 +456,14 @@ fn commit_blocking(
         drop(base);
         drop(head);
         if let Some(existing) = &repository {
-            let existing: &git2::Repository = existing;
+            let existing: &Source = existing;
             anyhow::ensure!(
                 existing.path() == repo.path(),
                 "checkout units belong to different source repositories"
+            );
+            anyhow::ensure!(
+                existing.key() == repo.key(),
+                "checkout units track different branches; commit them separately"
             );
         } else {
             repository = Some(repo);
@@ -843,9 +848,14 @@ mod tests {
         fs::set_permissions(&state_dir, permissions).unwrap();
         let error = result.unwrap_err().to_string();
         assert!(error.contains("commit succeeded"), "{error}");
-        let tip = crate::materialize::virtual_checkout::host::tip(&repo)
-            .unwrap()
-            .id();
+        let tip = crate::materialize::virtual_checkout::host::tip(
+            &crate::materialize::virtual_checkout::source::Source::tracking(
+                git2::Repository::open(repo.path()).unwrap(),
+                None,
+            ),
+        )
+        .unwrap()
+        .id();
         assert!(error.contains(&tip.to_string()[..10]));
         assert_ne!(Some(tip), before);
     }

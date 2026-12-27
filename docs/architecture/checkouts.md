@@ -64,6 +64,8 @@ sequenceDiagram
   contacts no remote.
 - `--pull-only` and `--push-only` limit the direction of the local step.
 - Over never pushes the host branch.
+- An overlay can [track another branch](../commands/switch.md), which has its own
+  host branch and staging ([ADR-042](../adr/042-each-virtual-checkout-tracks-its-own-source-branch.md)).
 
 See [`over sync`](../commands/sync.md) for every option.
 

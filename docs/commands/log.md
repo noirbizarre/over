@@ -55,7 +55,7 @@ simplification. Empty commits are omitted, including in whole-repository history
 ## Revisions and ranges
 
 ```sh
-over log                         # HEAD history, inferred scope or repository fallback
+over log                         # Tracked branch history, inferred scope or repository fallback
 over log main                    # main..HEAD (branch shorthand)
 over log main..HEAD               # Commits reachable from HEAD but not main
 over log v1.0..HEAD               # Changes since a tag
@@ -64,6 +64,11 @@ over log main...feature           # Commits unique to either side
 over log --overlay dotfiles main..HEAD
 over log dotfiles                # All HEAD history touching this overlay
 ```
+
+Without a revision, history starts at the branch the overlay
+[tracks](branch.md#the-branch-an-overlay-tracks), and at `HEAD` for the
+whole-repository fallback. An explicit revision is read as Git reads it, so `HEAD`
+and an omitted range endpoint mean the source repository's checked-out branch.
 
 Existing overlay names take precedence over positional revisions. Use an explicit
 range such as `main..HEAD` when a branch shares an overlay's name, or use

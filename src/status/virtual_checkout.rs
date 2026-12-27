@@ -164,7 +164,7 @@ fn inspect_with_details(
         })
     };
     let (repo, managed_path) = git::discover_source(source)?;
-    let key = repo.path().to_path_buf();
+    let key = repo.key();
     if !snapshots.indices.contains_key(&key) {
         snapshots.indices.insert(key.clone(), repo.index()?);
     }

@@ -10,7 +10,7 @@ use super::git;
 /// The source file as checkout commands compare it. One that still holds what `HEAD`
 /// has is not edited, only behind the host branch, so it reads as the host branch has it.
 pub(crate) fn canonical_source_entry(
-    repo: &git2::Repository,
+    repo: &crate::materialize::virtual_checkout::source::Source,
     path: &Path,
 ) -> Result<Option<(git2::Oid, i32)>> {
     let current = source_worktree_entry(repo, path)?;

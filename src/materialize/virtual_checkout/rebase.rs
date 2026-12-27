@@ -478,6 +478,7 @@ mod tests {
         records: impl IntoIterator<Item = (&'static str, VirtualCheckoutRecord)>,
     ) -> VirtualCheckoutState {
         VirtualCheckoutState {
+            branches: Vec::new(),
             checkouts: records
                 .into_iter()
                 .map(|(key, record)| (key.to_owned(), record))

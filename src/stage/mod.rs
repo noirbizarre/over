@@ -14,6 +14,7 @@ use anyhow::{Context as _, Result, ensure};
 use crate::actions::git::diff::Scratch;
 use crate::desired::{DesiredEntry, DesiredTree, Provenance};
 use crate::exec::Ctx;
+use crate::materialize::virtual_checkout::source::Source;
 use crate::materialize::virtual_checkout::{git, snapshot, staging, state};
 use crate::overlays::Overlay;
 
@@ -489,11 +490,11 @@ fn stage_entries_with(
     overlay: &Overlay,
     preserve_staged: bool,
     record_for: &impl Fn(&DesiredEntry) -> Result<Option<state::VirtualCheckoutRecord>>,
-    source_entry: &impl Fn(&git2::Repository, &Path) -> Result<Option<(git2::Oid, i32)>>,
+    source_entry: &impl Fn(&Source, &Path) -> Result<Option<(git2::Oid, i32)>>,
 ) -> Result<BTreeSet<PathBuf>> {
     // One in-memory index per repository prevents sibling units from overwriting
     // each other's changes; write only after every selected unit passes preflight.
-    let mut repositories: BTreeMap<PathBuf, (git2::Repository, git2::Index)> = BTreeMap::new();
+    let mut repositories: BTreeMap<PathBuf, (Source, git2::Index)> = BTreeMap::new();
     let mut originals = BTreeMap::new();
     let mut sources = BTreeMap::new();
     let mut nested_repositories = BTreeSet::new();
@@ -520,7 +521,7 @@ fn stage_entries_with(
             )
         };
         let (repo, managed) = git::discover_source(source)?;
-        let key = repo.path().to_path_buf();
+        let key = repo.key();
         if !repositories.contains_key(&key) {
             if !dry_run {
                 staging::begin(&repo)?;
@@ -709,7 +710,7 @@ pub(crate) type PreparedIndex = (PathBuf, crate::actions::git::index::IndexLock,
 /// process changed it since `original` was read. Locking every index before publishing any
 /// keeps a multi-repository staging from half-applying when one of them changed.
 pub(crate) fn prepare_index(
-    repo: &git2::Repository,
+    repo: &crate::materialize::virtual_checkout::source::Source,
     index: &git2::Index,
     original: &Option<Vec<u8>>,
 ) -> Result<PreparedIndex> {
@@ -734,7 +735,7 @@ pub(crate) fn prepare_index(
 fn checkout_entries(
     entry: &DesiredEntry,
     record: &state::VirtualCheckoutRecord,
-    repo: &git2::Repository,
+    repo: &crate::materialize::virtual_checkout::source::Source,
     managed: &Path,
 ) -> Result<BTreeMap<PathBuf, (git2::Oid, i32)>> {
     state::verify(entry, record)?;

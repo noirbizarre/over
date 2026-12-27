@@ -111,6 +111,32 @@ pub struct Params {
 }
 
 impl Params {
+    /// A sync of `names` that contacts no remote, as `over switch` runs it.
+    pub(super) fn local(
+        names: Vec<String>,
+        target: crate::cli::common::TargetRoot,
+        no_uses: bool,
+        no_prompt: bool,
+    ) -> Self {
+        Self {
+            names,
+            target,
+            no_uses,
+            all: false,
+            pull: false,
+            no_pull: true,
+            push: false,
+            no_push: true,
+            pull_only: false,
+            push_only: false,
+            merge: false,
+            mergetool: None,
+            dry_run: false,
+            no_prompt,
+            sudo: false,
+        }
+    }
+
     fn source_options(&self, config: SyncConfig) -> SyncConfig {
         SyncConfig {
             pull: self.pull || (config.pull && !self.no_pull),
@@ -223,19 +249,17 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         ui::info("No overlays found.");
     }
 
-    // Targets are built from the host branch, so it has to include `HEAD` first.
-    if opts.pull && !args.dry_run {
-        let roots: Vec<PathBuf> = overlays
-            .iter()
-            .map(|overlay| overlay.root.clone())
-            .collect();
+    // Targets are built from the host branch, so it has to include the tracked branch
+    // first. An overlay whose branch cannot be prepared does not hold back the others.
+    let (overlays, roots, blocked) = {
+        let (repo, root) = (repo.clone(), root.clone());
+        let (no_uses, rebase) = (args.no_uses, opts.pull && !args.dry_run);
+        let remote = (remote.pull, remote.push);
         tokio::task::spawn_blocking(move || {
-            crate::materialize::virtual_checkout::host::rebase_all(
-                roots.iter().map(PathBuf::as_path),
-            )
+            prepare_branches(&repo, &root, overlays, no_uses, rebase, remote)
         })
-        .await??;
-    }
+        .await??
+    };
 
     // A renamed overlay is followed before its tree is built: building reads the
     // checkout records, which still name the old overlay until they are rewritten.
@@ -281,7 +305,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     for (outcomes, remote_outcomes) in outcomes.iter_mut().zip(remote_outcomes) {
         outcomes.extend(remote_outcomes);
     }
-    let mut needs_attention = false;
+    let mut needs_attention = blocked;
     for ((overlay, target), outcomes) in overlays.iter().zip(&targets).zip(&outcomes) {
         needs_attention |= report_sync_overlay(cli, overlay, target, outcomes)?;
     }
@@ -290,10 +314,6 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         if args.dry_run {
             ui::info("Would fast-forward the source repository to the host branch.");
         } else {
-            let roots: Vec<PathBuf> = overlays
-                .iter()
-                .map(|overlay| overlay.root.clone())
-                .collect();
             tokio::task::spawn_blocking(move || {
                 crate::materialize::virtual_checkout::host::integrate_all(
                     roots.iter().map(PathBuf::as_path),
@@ -331,6 +351,84 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Rebase the host branches the selected overlays read, and drop the overlays whose branch
+/// cannot be used. Returns the overlays left, their source roots, and whether any was dropped.
+fn prepare_branches(
+    repo: &Repository,
+    root: &Path,
+    overlays: Vec<Overlay>,
+    no_uses: bool,
+    rebase: bool,
+    (pull, push): (bool, bool),
+) -> Result<(Vec<Overlay>, Vec<PathBuf>, bool)> {
+    use crate::materialize::virtual_checkout::{git, host};
+
+    let ctx = Context::builder()
+        .read_only(true)
+        .no_uses(no_uses)
+        .root(root.to_path_buf())
+        .repository(repo.clone())
+        .build();
+    let mut ready = Vec::new();
+    let mut roots = Vec::new();
+    let mut blocked = false;
+    for overlay in overlays {
+        // A `uses` graph that cannot be read is reported when the trees are built.
+        let participants = ctx
+            .prepare_rendering_many(std::slice::from_ref(&overlay))
+            .map(|prepared| prepared.application_overlays.to_vec())
+            .unwrap_or_else(|_| vec![overlay.clone()]);
+        let own: Vec<PathBuf> = participants
+            .iter()
+            .map(|participant| participant.root.clone())
+            .collect();
+        let prepared = (|| -> Result<()> {
+            for path in &own {
+                // An overlay outside Git has no branch; reconciliation reports it itself.
+                let Ok((source, _)) = git::discover_source(path) else {
+                    continue;
+                };
+                if source.follows_head() {
+                    continue;
+                }
+                source.ensure_same_encryption_rules(&source.upstream()?.tree()?)?;
+                let branch = source.tracked().unwrap_or("HEAD");
+                if pull || push {
+                    ui::warn(format!(
+                        "Overlay {} tracks '{branch}': --pull and --push cover only the checked-out branch",
+                        overlay.name
+                    ));
+                }
+                if source.suffix().is_some()
+                    && let Some(owner) = source.pending_host_owner()?
+                    && owner != branch
+                {
+                    ui::warn(format!(
+                        "'{}' holds commits for '{owner}', which overlay {} does not track; run `over switch {owner}` to bring them in",
+                        host::primary_reference().trim_start_matches("refs/heads/"),
+                        overlay.name
+                    ));
+                }
+            }
+            if rebase {
+                host::rebase_all(own.iter().map(PathBuf::as_path))?;
+            }
+            Ok(())
+        })();
+        match prepared {
+            Ok(()) => {
+                ready.push(overlay);
+                roots.extend(own);
+            }
+            Err(error) => {
+                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
+                blocked = true;
+            }
+        }
+    }
+    Ok((ready, roots, blocked))
 }
 
 /// Dispatch one sync lifecycle event for the selected overlays.

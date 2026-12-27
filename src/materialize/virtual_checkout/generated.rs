@@ -210,7 +210,11 @@ pub(crate) fn tree_inventory(repo: &Repository, commit: &str) -> Result<Rendered
         .with_context(|| format!("generated snapshot {commit} has no provenance manifest"))
 }
 
-fn desired(entry: &DesiredEntry, repo: &Repository, managed: &Path) -> Result<RenderedInventory> {
+fn desired(
+    entry: &DesiredEntry,
+    repo: &crate::materialize::virtual_checkout::source::Source,
+    managed: &Path,
+) -> Result<RenderedInventory> {
     if let Some(inventory) = entry.intent.checkout_scope().rendered {
         return Ok(inventory.inventory.clone());
     }

@@ -11,8 +11,20 @@ use std::path::Path;
 use anyhow::{Context as _, Result, bail, ensure};
 use git2::{Commit, ErrorCode, Index, IndexEntry, Oid, Repository};
 
-/// Full name of this machine's host branch.
-pub(crate) fn reference() -> String {
+use super::source::Source;
+
+/// Full name of this machine's host branch for the branch `repo` tracks.
+pub(crate) fn reference(repo: &Source) -> String {
+    let primary = primary_reference();
+    match repo.suffix() {
+        // `host/<name>/<branch>` cannot exist next to `host/<name>`, hence `@`.
+        Some(branch) => format!("{primary}@{branch}"),
+        None => primary,
+    }
+}
+
+/// Full name of the host branch of the branch that owns it.
+pub(crate) fn primary_reference() -> String {
     let name: String = gethostname::gethostname()
         .to_string_lossy()
         .chars()
@@ -33,8 +45,8 @@ pub(crate) fn reference() -> String {
 }
 
 /// Short name, as Git shows it.
-pub(crate) fn branch() -> String {
-    reference().trim_start_matches("refs/heads/").to_owned()
+pub(crate) fn branch(repo: &Source) -> String {
+    reference(repo).trim_start_matches("refs/heads/").to_owned()
 }
 
 fn copy(entry: &IndexEntry) -> IndexEntry {
@@ -54,8 +66,8 @@ fn copy(entry: &IndexEntry) -> IndexEntry {
     }
 }
 
-fn lookup(repo: &Repository) -> Result<Option<Oid>> {
-    match repo.refname_to_id(&reference()) {
+fn lookup(repo: &Source) -> Result<Option<Oid>> {
+    match repo.refname_to_id(&reference(repo)) {
         Ok(oid) => Ok(Some(oid)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(error).context("failed to read the host branch"),
@@ -63,12 +75,9 @@ fn lookup(repo: &Repository) -> Result<Option<Oid>> {
 }
 
 /// The commit virtual checkouts are materialized from and committed on top of: the host
-/// branch while it holds commits `HEAD` does not have, `HEAD` otherwise.
-pub(crate) fn tip(repo: &Repository) -> Result<Commit<'_>> {
-    let head = repo
-        .head()
-        .context("source repository has no HEAD yet (no commits)")?
-        .peel_to_commit()?;
+/// branch while it holds commits the tracked branch does not have, that branch otherwise.
+pub(crate) fn tip(repo: &Source) -> Result<Commit<'_>> {
+    let head = repo.upstream()?;
     let Some(host) = lookup(repo)? else {
         return Ok(head);
     };
@@ -80,12 +89,12 @@ pub(crate) fn tip(repo: &Repository) -> Result<Commit<'_>> {
 
 /// Refuse to commit while the host branch is checked out: moving it would leave that
 /// worktree's files behind.
-pub(crate) fn ensure_not_checked_out(repo: &Repository) -> Result<()> {
+pub(crate) fn ensure_not_checked_out(repo: &Source) -> Result<()> {
     let head = repo.find_reference("HEAD")?;
     ensure!(
-        head.symbolic_target().ok().flatten() != Some(reference().as_str()),
+        head.symbolic_target().ok().flatten() != Some(reference(repo).as_str()),
         "the source repository has '{}' checked out; switch to another branch first",
-        branch()
+        branch(repo)
     );
     Ok(())
 }
@@ -101,9 +110,9 @@ pub(crate) enum Position {
     Diverged,
 }
 
-pub(crate) fn position(repo: &Repository) -> Result<Position> {
+pub(crate) fn position(repo: &Source) -> Result<Position> {
     let tip = tip(repo)?.id();
-    let head = repo.head()?.peel_to_commit()?.id();
+    let head = repo.upstream()?.id();
     if tip == head {
         return Ok(Position::Integrated);
     }
@@ -117,12 +126,12 @@ pub(crate) fn position(repo: &Repository) -> Result<Position> {
 
 /// Replay the host commits on top of `HEAD`, in memory. A conflict leaves the branch as it
 /// was and names the files.
-pub(crate) fn rebase(repo: &Repository) -> Result<()> {
+pub(crate) fn rebase(repo: &Source) -> Result<()> {
     if position(repo)? != Position::Diverged {
         return Ok(());
     }
     let old = tip(repo)?.id();
-    let mut onto = repo.head()?.peel_to_commit()?;
+    let mut onto = repo.upstream()?;
     let mut walk = repo.revwalk()?;
     walk.push(old)?;
     walk.hide(onto.id())?;
@@ -131,8 +140,9 @@ pub(crate) fn rebase(repo: &Repository) -> Result<()> {
         let commit = repo.find_commit(oid?)?;
         ensure!(
             commit.parent_count() == 1,
-            "'{}' contains a merge commit; rebase it onto HEAD with Git, then rerun over sync",
-            branch()
+            "'{}' contains a merge commit; rebase it onto {} with Git, then rerun over sync",
+            branch(repo),
+            upstream_name(repo)
         );
         let mut index = repo.cherrypick_commit(&commit, &onto, 0, None)?;
         if index.has_conflicts() {
@@ -144,8 +154,9 @@ pub(crate) fn rebase(repo: &Repository) -> Result<()> {
                 }
             }
             bail!(
-                "'{branch}' conflicts with HEAD in {files}; resolve it with `git rebase HEAD {branch}` in the source repository, switch back, then rerun over sync",
-                branch = branch(),
+                "'{branch}' conflicts with {onto} in {files}; resolve it with `git rebase {onto} {branch}` in the source repository, switch back, then rerun over sync",
+                branch = branch(repo),
+                onto = upstream_name(repo),
                 files = files.join(", ")
             );
         }
@@ -167,41 +178,56 @@ pub(crate) fn rebase(repo: &Repository) -> Result<()> {
         true,
         "over sync: kept for checkout bases",
     )?;
-    repo.reference_matching(&reference(), onto.id(), true, old, "over sync: rebase")?;
+    repo.reference_matching(&reference(repo), onto.id(), true, old, "over sync: rebase")?;
     Ok(())
 }
 
-/// The source repositories behind `roots`, once each.
-fn repositories<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<Vec<Repository>> {
+/// How messages name the branch host commits go to.
+fn upstream_name(repo: &Source) -> String {
+    match repo.tracked() {
+        Some(branch) if !repo.follows_head() => branch.to_owned(),
+        _ => "HEAD".to_owned(),
+    }
+}
+
+/// The source repositories behind `roots`, once for each tracked branch.
+fn repositories<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<Vec<Source>> {
     let mut found = BTreeMap::new();
     for root in roots {
         // An overlay outside Git has no host branch; reconciliation reports it itself.
         if let Ok((repo, _)) = super::git::discover_source(root) {
-            found.entry(repo.path().to_path_buf()).or_insert(repo);
+            found.entry(repo.key()).or_insert(repo);
         }
     }
     Ok(found.into_values().collect())
 }
 
-/// Bring every host branch behind `roots` up to date with its `HEAD`.
+/// Bring every host branch behind `roots` up to date with its tracked branch.
 pub(crate) fn rebase_all<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<()> {
     for repo in repositories(roots)? {
+        repo.record_host_owner_if_pending()?;
         rebase(&repo)?;
     }
     Ok(())
 }
 
-/// Bring every `HEAD` behind `roots` up to its host branch.
+/// Bring every tracked branch behind `roots` up to its host branch. One branch that cannot
+/// be updated does not hold back the others.
 pub(crate) fn integrate_all<'a>(roots: impl Iterator<Item = &'a Path>) -> Result<()> {
+    let mut failures = Vec::new();
     for repo in repositories(roots)? {
-        integrate(&repo)?;
+        repo.record_host_owner_if_pending()?;
+        if let Err(error) = integrate(&repo) {
+            failures.push(format!("{error:#}"));
+        }
     }
+    ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
 
 /// `git commit-tree` keeps the original author and signs when the user asked for it.
 fn replay(
-    repo: &Repository,
+    repo: &Source,
     original: &Commit<'_>,
     tree: Oid,
     parent: Oid,
@@ -242,7 +268,7 @@ fn replay(
     ensure!(
         output.status.success(),
         "could not rebase '{}': {}",
-        branch(),
+        branch(repo),
         String::from_utf8_lossy(&output.stderr)
     );
     Ok(Oid::from_str(String::from_utf8(output.stdout)?.trim())?)
@@ -261,7 +287,7 @@ struct Absorbed {
 /// --crypt` writes protection attributes to the source worktree, after which Git sees
 /// unedited files as modified, and the attributes themselves as local changes although
 /// they are exactly what the commit records.
-fn absorb(repo: &Repository) -> Result<Absorbed> {
+fn absorb(repo: &Source) -> Result<Absorbed> {
     let workdir = repo.workdir().context("source has no worktree")?;
     let head = repo.head()?.peel_to_tree()?;
     let new = tip(repo)?.tree()?;
@@ -340,10 +366,67 @@ fn restore(repo: &Repository, absorbed: &Absorbed) -> Result<()> {
     Ok(())
 }
 
-/// Fast-forward `HEAD`, and the source files with it, to the host branch.
-pub(crate) fn integrate(repo: &Repository) -> Result<()> {
+/// The worktree of this repository that has `branch` checked out, if any.
+fn worktree_of(repo: &Repository, branch: &str) -> Result<Option<Repository>> {
+    let mut candidates = vec![Repository::open(repo.commondir())?];
+    for name in repo.worktrees()?.iter().flatten().flatten() {
+        // A pruned or locked-away worktree cannot be updated; Git reports it on its own.
+        if let Ok(other) = repo
+            .find_worktree(name)
+            .and_then(|worktree| Repository::open_from_worktree(&worktree))
+        {
+            candidates.push(other);
+        }
+    }
+    for candidate in candidates {
+        if !candidate.is_bare()
+            && super::source::checked_out(&candidate)?.as_deref() == Some(branch)
+        {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
+}
+
+/// Fast-forward a branch this worktree does not have checked out.
+fn integrate_other(repo: &Source, branch: &str) -> Result<()> {
+    let new = tip(repo)?.id();
+    let old = repo.upstream()?.id();
+    let Some(worktree) = worktree_of(repo, branch)? else {
+        repo.reference_matching(
+            &format!("refs/heads/{branch}"),
+            new,
+            true,
+            old,
+            "over sync: fast-forward",
+        )?;
+        return Ok(());
+    };
+    // Moving the reference alone would leave that worktree's files behind.
+    let output = crate::actions::git::commit::command(&worktree)?
+        .args(["merge", "--ff-only", "--no-autostash", "--quiet"])
+        .arg(reference(repo))
+        .output()
+        .context("could not execute Git")?;
+    ensure!(
+        output.status.success(),
+        "could not fast-forward '{branch}' to '{}': {}",
+        self::branch(repo),
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(())
+}
+
+/// Fast-forward the tracked branch to the host branch, and with it the source files when
+/// that branch is checked out.
+pub(crate) fn integrate(repo: &Source) -> Result<()> {
     if !matches!(position(repo)?, Position::Ahead(_)) {
         return Ok(());
+    }
+    if let Some(branch) = repo.tracked()
+        && !repo.follows_head()
+    {
+        return integrate_other(repo, branch);
     }
     let absorbed = absorb(repo)?;
     let mut command = crate::actions::git::commit::command(repo)?;
@@ -352,14 +435,14 @@ pub(crate) fn integrate(repo: &Repository) -> Result<()> {
         "--ff-only",
         "--no-autostash",
         "--quiet",
-        &reference(),
+        &reference(repo),
     ]);
     let output = command.output().context("could not execute Git")?;
     if !output.status.success() {
         restore(repo, &absorbed)?;
         bail!(
             "could not fast-forward to '{}': {}",
-            branch(),
+            branch(repo),
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }

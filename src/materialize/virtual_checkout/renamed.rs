@@ -28,6 +28,7 @@ use git2::{Oid, Repository as Git};
 use crate::overlays::Repository as Collection;
 
 use super::git::{MissingBaseCommit, base_tree, discover_source, managed_subtree, tracked_entries};
+use super::source::Source;
 use super::state::{self, VirtualCheckoutRecord, VirtualCheckoutState};
 
 /// Share of the old overlay's files that must exist at the same relative path in
@@ -92,7 +93,11 @@ fn orphans(
 
 /// Percentage of the files of the old directory (in the base commit) that exist,
 /// at the same relative path, in the new directory (in `HEAD`).
-fn similarity(git: &Git, record: &VirtualCheckoutRecord, new: &Path) -> Result<Option<usize>> {
+fn similarity(
+    git: &crate::materialize::virtual_checkout::source::Source,
+    record: &VirtualCheckoutRecord,
+    new: &Path,
+) -> Result<Option<usize>> {
     let base = match base_tree(git, Some(&record.base_oid)) {
         Ok(base) => base,
         // A missing base is repaired by `rebase`; the rename is followed on the next run.
@@ -152,7 +157,9 @@ fn candidates(
             .strip_prefix(&collection.root)?
             .to_string_lossy()
             .into_owned();
-        if similarity(&git, record, &managed)?.is_some_and(|share| share >= MIN_SIMILARITY_PERCENT)
+        // Compare on the branch the old overlay tracks, not the one the new directory would.
+        let old = Source::new(Git::open(git.path())?, &record.managed_path)?;
+        if similarity(&old, record, &managed)?.is_some_and(|share| share >= MIN_SIMILARITY_PERCENT)
         {
             found.push((name, managed));
         }
@@ -279,6 +286,14 @@ pub(crate) fn follow_renames(collection: &Collection, dry_run: bool) -> Result<V
             );
             state.checkouts.remove(&plan.key);
             state.checkouts.insert(key, record);
+            // The overlay keeps following the branch chosen under its old name.
+            for selection in &mut state.branches {
+                if selection.path == plan.record.managed_path
+                    && selection.repository == plan.repository
+                {
+                    selection.path = plan.managed_path.clone();
+                }
+            }
         }
         Ok(())
     })?;
@@ -362,6 +377,7 @@ mod tests {
 
     fn state_of(fixture: &Fixture) -> VirtualCheckoutState {
         VirtualCheckoutState {
+            branches: Vec::new(),
             checkouts: [(
                 "/target".to_owned(),
                 VirtualCheckoutRecord {
