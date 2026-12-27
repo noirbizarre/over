@@ -19,7 +19,7 @@ Options:
       --no-uses          Skip dependency operations, retaining dependency data
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
-      --no-prompt        Never prompt for overlay selection or to commit local changes
+      --no-prompt        Never prompt to commit local changes
   -h, --help             Print help
 ```
 

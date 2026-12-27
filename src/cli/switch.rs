@@ -37,10 +37,7 @@ pub struct Params {
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
 
-    #[arg(
-        long,
-        help = "Never prompt for overlay selection or to commit local changes"
-    )]
+    #[arg(long, help = "Never prompt to commit local changes")]
     no_prompt: bool,
 }
 
