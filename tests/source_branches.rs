@@ -445,3 +445,96 @@ fn a_branch_with_other_encryption_rules_is_refused() {
     assert!(printed.contains("encryption rules differ"), "{printed}");
     assert_eq!(fixture.target("a"), "main\n");
 }
+
+#[rstest]
+#[case::add(&["add", "file"])]
+#[case::mv(&["mv", "file", "moved"])]
+#[case::commit(&["commit", "a", "file", "-m", "leak", "--no-prompt"])]
+fn content_is_not_recorded_when_the_tracked_branch_protects_more(#[case] args: &[&str]) {
+    let fixture = Fixture::with_feature();
+    fixture.ok(&["switch", "feature", "a"]);
+    // The rules change after the switch, so `over switch` never compared them.
+    fixture.git(&["switch", "-q", "feature"]);
+    fs::create_dir_all(fixture.source.join(".over")).unwrap();
+    fs::write(fixture.source.join(".over/users"), "someone\n").unwrap();
+    fs::write(
+        fixture.source.join(".gitattributes"),
+        "a/file filter=over\n",
+    )
+    .unwrap();
+    fixture.git(&["add", ".over", ".gitattributes"]);
+    fixture.git(&["commit", "-qm", "protect"]);
+    fixture.git(&["switch", "-q", "main"]);
+    fs::write(fixture.home.join("a/file"), "secret\n").unwrap();
+
+    let (success, printed) = fixture.over_in(&fixture.home.join("a"), args);
+
+    assert!(!success, "{printed}");
+    assert!(printed.contains("encryption rules differ"), "{printed}");
+    let plaintext = git2::Oid::hash_object(git2::ObjectType::Blob, b"secret\n").unwrap();
+    let source = git2::Repository::open(&fixture.source).unwrap();
+    assert!(!source.odb().unwrap().exists(plaintext));
+}
+
+#[test]
+fn switching_outside_any_overlay_never_switches_the_host_overlay() {
+    let fixture = Fixture::with_feature();
+    fs::write(
+        fixture.source.join("over.toml"),
+        "host_overlay = 'a'\n[sync]\ndefault_to_host = true\n",
+    )
+    .unwrap();
+
+    let (success, printed) = fixture.over(&["switch", "feature"]);
+
+    assert!(!success, "{printed}");
+    assert!(
+        printed.contains("cannot infer the current overlay"),
+        "{printed}"
+    );
+    assert_eq!(fixture.target("a"), "main\n");
+}
+
+#[test]
+fn a_change_staged_in_the_source_does_not_hold_back_a_switch() {
+    let fixture = Fixture::with_feature();
+    fs::write(fixture.source.join("a/file"), "staged in the source\n").unwrap();
+    fixture.git(&["add", "a/file"]);
+
+    fixture.ok(&["switch", "feature", "a"]);
+
+    assert_eq!(fixture.target("a"), "feature\n");
+    // It stays in the index of the branch it was made on.
+    assert_eq!(fixture.git(&["show", ":a/file"]), "staged in the source\n");
+}
+
+#[rstest]
+#[case::sync(&["sync", "a", "--no-prompt"])]
+#[case::switch(&["switch", "feature", "a"])]
+fn the_host_branch_is_not_rebased_while_a_worktree_has_it_checked_out(#[case] args: &[&str]) {
+    let fixture = Fixture::with_feature();
+    fixture.commit_in("a", "pending\n");
+    // Both branches now have a commit of their own, so the host branch needs a rebase.
+    fs::write(fixture.source.join("b/file"), "moved on\n").unwrap();
+    fixture.git(&["commit", "-qam", "move main"]);
+    let host = fixture.git(&[
+        "for-each-ref",
+        "--format=%(refname:short)",
+        "refs/heads/host/",
+    ]);
+    let worktree = fixture.temp.path().join("worktree");
+    fixture.git(&[
+        "worktree",
+        "add",
+        "-q",
+        worktree.to_str().unwrap(),
+        host.trim(),
+    ]);
+    let before = fixture.git(&["rev-parse", host.trim()]);
+
+    let (success, printed) = fixture.over(args);
+
+    assert!(!success, "{printed}");
+    assert!(printed.contains("is checked out in"), "{printed}");
+    assert_eq!(fixture.git(&["rev-parse", host.trim()]), before);
+}

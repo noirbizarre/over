@@ -53,6 +53,10 @@ over new workspaces/demo '~/Workspaces/demo'
 Use an empty or nonexistent destination to start with a new overlay. If the
 destination already contains files or repositories, new offers to absorb selected
 entries.
-`--force` overwrites an existing descriptor and skips that offer. To preview descriptor creation and ingestion, add `--dry-run`.
+`--force` overwrites an existing descriptor and skips that offer. It replaces only a
+descriptor of the selected format: when the overlay has one in another format, `new`
+refuses, because a second descriptor would make the overlay unreadable.
+
+To preview descriptor creation and ingestion, add `--dry-run`.
 Creating a descriptor is distinct from applying its future contents; see
 [`over apply`](apply.md) and [Examples](../examples.md).

@@ -825,7 +825,7 @@ with a 256 MiB limit. See [ADR-028](../adr/028-repository-encryption.md).
 The hardened filter-input buffers, their retired growth allocations, prepared
 refresh/transaction content, and serialized secret/journal buffers are wiped when
 released. This is not complete memory
-erasure: Age 0.12's private streaming-writer chunk, terminal/runtime libraries,
+erasure: Age's private streaming-writer chunk, terminal/runtime libraries,
 external processes, OS buffers, swap, dumps, and filesystem copies may retain
 material beyond Over's public interfaces. Publication uses private filesystem
 staging; process-kill cleanup and physical erasure are not guaranteed.

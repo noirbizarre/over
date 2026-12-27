@@ -18,6 +18,9 @@ use super::{
 pub struct Params {
     #[command(flatten)]
     target: crate::cli::common::TargetRoot,
+
+    #[arg(long, help = "Use sudo to read protected targets")]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -43,6 +46,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                 git_repo.path().to_path_buf(),
                 root.clone(),
             );
+            let sudo = args.sudo;
             tokio::task::spawn_blocking(move || {
                 select_overlay(
                     &repo,
@@ -50,7 +54,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                     None,
                     &root,
                     super::Inspection {
-                        sudo: false,
+                        sudo,
                         dry_run: true,
                     },
                 )
@@ -66,7 +70,16 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     )?);
 
     // Use the main repo root (not worktree) for overlay path computation
-    let rel_path = repo_relative_path(&over_repo, &overlay, &root, &repo_root, Default::default())?;
+    let rel_path = repo_relative_path(
+        &over_repo,
+        &overlay,
+        &root,
+        &repo_root,
+        super::Inspection {
+            sudo: args.sudo,
+            dry_run: true,
+        },
+    )?;
 
     ui::info(format!(
         "{} {} {}",

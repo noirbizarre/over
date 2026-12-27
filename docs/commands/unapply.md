@@ -115,6 +115,12 @@ Removal proceeds deepest-target-first, so a directory that only ever held
 overlay-managed content becomes empty (and is then removed) once its
 contents are gone.
 
+## Exit status
+
+`unapply` exits with a failure status when it leaves an entry that needs attention,
+including with `--dry-run`. Those entries are listed on `skip:` lines, or `locked:`
+lines when ownership cannot be verified without unlocking.
+
 ## What it never does
 
 - Recurse into `uses`. Only the named overlay's own entries are

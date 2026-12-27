@@ -23,6 +23,9 @@ Options:
   -h, --help               Print help
 ```
 
+An operand that names an existing file is used as written, even when it contains
+`[`, `*` or `?`. Other operands containing those characters are glob patterns.
+
 Without `--overlay`, [infer from the input paths](../usage/selection.md), preferring an
 explicit repository `over.overlay` association. All inferred operands must agree;
 equally strong overlay candidates or missing selection can offer an interactive

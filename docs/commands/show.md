@@ -12,7 +12,7 @@ over show desktop --verbose
 over show desktop --short
 ```
 
-Selection, `--target`, `OVER_TARGET`, `--no-uses`, `--all`, `--short`, verbosity, read-only behavior, and exit
+Selection, `--target`, `OVER_TARGET`, `--no-uses`, `--all`, `--short`, `--sudo`, verbosity, read-only behavior, and exit
 statuses are identical. Successfully inspected overlays return `0` even when
 missing or unhealthy; inspection and output failures return `1`. Like `status`,
 `show` reports deployment health as well as configuration.

@@ -104,10 +104,11 @@ Plain directories are ignored because several overlays often share them, such as
 | Applied | Checked normally. |
 | Not applied, and used by an applied overlay, directly or through other overlays | Checked normally, because the applied overlay depends on it. |
 | Not applied, and either the configured `host_overlay` or named by a [virtual checkout](../adr/022-virtual-checkout-materialization.md) record in this collection | One error, because it should be applied. Missing-entry warnings are not repeated; conflicts and other errors are still counted. |
-| Not applied, any other case | Omitted from **Overlay health** and from the totals. |
+| Not applied, any other case | Deployment findings are omitted from **Overlay health** and from the totals. |
 
 Lint diagnostics, malformed exclude blocks and the other repository-wide checks
-do not depend on whether an overlay is applied.
+do not depend on whether an overlay is applied. An overlay with a lint finding has its
+own **Overlay health** line, so that every counted error and warning names its overlay.
 
 #### The list of applied overlays
 

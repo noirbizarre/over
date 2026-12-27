@@ -149,6 +149,8 @@ fn run(home: PathBuf, command: Commands) -> Result<()> {
     let root = target.root.resolve()?;
     let overlay =
         super::select_overlay(&over, &repo, target.overlay.as_deref(), &root, inspection)?;
+    // Selection may run under the default root; the work runs where the overlay was applied.
+    let root = crate::cli::common::overlay_root(target.root.root.as_deref(), &overlay, &root)?;
     let logical = super::repo_relative_path(
         &over,
         &overlay,
@@ -178,6 +180,11 @@ fn run(home: PathBuf, command: Commands) -> Result<()> {
             )?;
         }
         Commands::Set(args) => {
+            // These select which settings to read; `set` names its one key.
+            ensure!(
+                target.exclude.is_empty() && !target.no_ignore,
+                "--exclude and --no-ignore do not apply to over git config set"
+            );
             let key = normalized_key(&args.key);
             snapshot.check_editable(&key)?;
             let value = if args.append {

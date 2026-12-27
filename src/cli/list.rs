@@ -22,17 +22,18 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home.clone());
-    let overlays = repo.overlays()?;
+    // Discovery walks the collection, which would stall the runtime thread.
+    let overlays = tokio::task::spawn_blocking(move || repo.overlays()).await??;
 
     if args.tree {
         let root_label = root_label(&home);
         let tree = build_tree(&root_label, overlays.iter().map(|o| o.name.as_str()));
         // `tree.to_string()` already ends with a trailing newline; trim it
-        // so `ui::info`'s own `write_line` doesn't double it up.
-        ui::info(tree.to_string().trim_end());
+        // so `ui::literal`'s own `write_line` doesn't double it up.
+        ui::literal(tree.to_string().trim_end())?;
     } else {
         for overlay in &overlays {
-            ui::info(ui::style::overlay(&overlay.name).to_string());
+            ui::literal(ui::style::overlay(&overlay.name).to_string())?;
         }
     }
 

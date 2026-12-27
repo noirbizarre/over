@@ -121,7 +121,8 @@ Over home for virtual destinations. [`over secret`](secret.md) instead uses the
 home-based native store selection regardless of the current Git repository.
 
 Commands that support `-r`/`--target` use it as the destination meaning of `~`.
-Resolution priority is `--target`, then `OVER_TARGET`, then your home directory.
+Resolution priority is `--target`, then `OVER_TARGET`, then the root a virtual checkout was applied under,
+then your home directory.
 This does not select the source repository. Consult each page's syntax for supported flags.
 
 An explicit overlay name selects that overlay. Otherwise commands first try
@@ -157,5 +158,5 @@ root descriptor; an explicit operand opens only that overlay's own descriptor.
 It never uses contextual selection or host fallback.
 
 For concepts and your first successful apply, start with
-[Getting started](../usage/index.md). For supported modes and the
+[Getting started](../index.md#getting-started). For supported modes and the
 checkout lifecycle, see [Materialization](../configuration/materialization.md).

@@ -10,7 +10,7 @@ use crate::restore::{self, RestoreOptions};
 
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Discard selected changes permanently. By default, restore the worktree from the index.\nWith --staged, unstage the selected files; the default source is then the last commit:\nHEAD, or the host branch while it has commits that are not synced. With --source REV, default to worktree only;\nhistorical recovery remains unstaged unless --staged is requested.\nPaths are literal files, including deleted tracked files; directories and globs are not expanded.\nNaming only an overlay restores every owned tracked file of that overlay; prefix a path with ./ if it shares an overlay's name."
+    after_help = "Discard selected changes permanently. By default, restore the worktree from the index.\nWith --staged, unstage the selected files; the default source is then the last commit:\nthe tip of the tracked branch, or of its host branch while that has commits that are not synced. With --source REV, default to worktree only;\nhistorical recovery remains unstaged unless --staged is requested.\nPaths are literal files, including deleted tracked files; directories and globs are not expanded.\nNaming only an overlay restores every owned tracked file of that overlay; prefix a path with ./ if it shares an overlay's name."
 )]
 pub struct Params {
     #[arg(

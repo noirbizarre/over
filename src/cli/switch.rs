@@ -37,10 +37,7 @@ pub struct Params {
     #[arg(long, help = "Skip dependency operations, retaining dependency data")]
     no_uses: bool,
 
-    #[arg(
-        long,
-        help = "Never prompt for overlay selection or to commit local changes"
-    )]
+    #[arg(long, help = "Never prompt to commit local changes")]
     no_prompt: bool,
 }
 
@@ -134,7 +131,8 @@ fn validate(
     create: bool,
 ) -> Result<Plan> {
     let current = if names.is_empty() || create {
-        current_overlay(repo, root)?
+        // No host fallback: it would switch an overlay the user did not name.
+        current_overlay(repo, root, false)?
     } else {
         None
     };

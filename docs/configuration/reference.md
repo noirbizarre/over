@@ -79,7 +79,7 @@ overlays:
 
 | Attribute | Scope | Type | Default | Purpose |
 | --- | --- | --- | --- | --- |
-| `sync.default_to_host` | Root | Boolean | `false` | Allow sync to select the host when no explicit or active overlay exists; independent of apply. |
+| `sync.default_to_host` | Root | Boolean | `false` | Allow `sync` and `branch` to select the host when no explicit or active overlay exists; independent of apply. |
 | `sync.pull` | Root | Boolean | `false` | Fetch and rebase the source branch onto its upstream before fresh selection and local reconciliation. |
 | `sync.push` | Root | Boolean | `false` | Push existing source commits after successful reconciliation. |
 
@@ -90,7 +90,8 @@ pull = true
 push = false
 ```
 
-`sync.default_to_host` controls the fallback target of [`over sync`](../commands/sync.md).
+`sync.default_to_host` controls the fallback target of [`over sync`](../commands/sync.md)
+and [`over branch`](../commands/branch.md).
 The pull/push settings affect the repository containing `OVER_HOME`, not
 repositories declared under `git`. Neither remote operation stages
 nor commits changes. CLI pull/push flags override each remote setting independently;
@@ -148,7 +149,7 @@ These values are accepted by both `mode` and `rules[].mode`:
 | --- | --- | --- |
 | `symlink` | Both | Recurse into directories and link individual files; the implicit default. |
 | `symlink-directory` | Both | Link child directories as whole units; the overlay root remains scaffolding. |
-| `checkout` | Both | Expose tracked source content in editable virtual checkouts, initially from committed source `HEAD`. |
+| `checkout` | Both | Expose tracked source content in editable virtual checkouts, initially from the [last commit](../commands/branch.md#the-last-commit). |
 
 Whole-directory links and checkouts are atomic reconciliation boundaries;
 descendant mode assignments cannot split them. Fresh checkout projections own
@@ -588,7 +589,7 @@ namespaces with the value types described above. Schemas do not replace
 Structured `permissions` and `rules[].permissions` objects are strict at runtime:
 only `mode`, `owner`, and `group` are accepted. Unknown fields in these objects
 are errors rather than ignored warnings. The `git_config` object is also strict:
-only `ignore` is accepted.
+only `ignore` is accepted. So are Flatpak package and remote entries in builtin hooks.
 
 Removed attributes `install`, `default`, `defaults`, `materialization`, and
 `link_dirs` are unsupported. Use `hooks.install`, `host_overlay`, scalar

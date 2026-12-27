@@ -19,7 +19,7 @@ Options:
       --no-uses          Skip dependency operations, retaining dependency data
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
-      --no-prompt        Never prompt for overlay selection or to commit local changes
+      --no-prompt        Never prompt to commit local changes
   -h, --help             Print help
 ```
 
@@ -33,7 +33,8 @@ over switch main apps/ssh                         # go back
 ```
 
 - Without overlay names, `over switch` changes the
-  [current overlay](../usage/selection.md).
+  [current overlay](../usage/selection.md). The host overlay is never used as a
+  fallback, so name it to switch it.
 - With overlay names, it changes exactly those overlays. The current overlay is
   not added.
 - The source repository keeps its checked-out branch and its files.
@@ -84,3 +85,8 @@ they are refused for an overlay that tracks another branch:
 The overlay's descriptor and settings are read from the checked-out source files.
 A change to `mode` or to mappings on another branch applies once that branch is
 checked out.
+
+The rules can also start to differ after the switch, for example when you commit a
+new protection rule on the tracked branch. `over add`, `over mv` and `over commit`
+then refuse to record changes until you check that branch out in the source
+repository.

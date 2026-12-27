@@ -41,7 +41,8 @@ pub struct Diagnostic {
     pub message: String,
     /// Optional suggestion on how to fix.
     pub hint: Option<String>,
-    /// Descriptor file where the issue was found (relative to overlay dir).
+    /// Descriptor file where the issue was found: relative to the overlay dir, or absolute
+    /// for rule findings, whose declaring descriptor can be an ancestor's.
     pub file: Option<String>,
     /// Optional terminal wording composed from known fields at the finding site.
     // The serialized `message` and `hint` stay plain text; these keep the roles
@@ -300,7 +301,9 @@ fn check_multiple_descriptors(dir: &Path, overlay_name: &str) -> Vec<Diagnostic>
                 overlay_name,
                 format!("multiple descriptor files found: {}", files.join(", ")),
             )
-            .with_hint("only one of them is read; keep a single format"),
+            .with_hint(
+                "only one of them is read, and over edit refuses the overlay; keep a single format",
+            ),
         ]
     } else {
         Vec::new()
@@ -680,7 +683,7 @@ fn lint_dirs(
         Err(error) => {
             return LintResult {
                 diagnostics: vec![Diagnostic::error(
-                    ".",
+                    "",
                     format!("cannot resolve repository root: {error:#}"),
                 )],
             };
@@ -753,7 +756,7 @@ fn lint_dirs(
     if !visited.contains("")
         && let Err(error) = repo.canonical_repository()
     {
-        diagnostics.push(Diagnostic::error(".", format!("{error:#}")));
+        diagnostics.push(Diagnostic::error("", format!("{error:#}")));
     }
 
     // Cross-overlay checks: uses references
@@ -886,7 +889,7 @@ fn lint_dirs(
     } else {
         diagnostics.push(
             Diagnostic::error(
-                ".",
+                "",
                 "cannot resolve ownership: could not determine home directory",
             )
             .with_hint("supply an explicit target root with --target"),

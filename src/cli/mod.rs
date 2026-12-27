@@ -66,6 +66,7 @@ pub struct CLI {
         long,
         global = true,
         value_name = "PATH",
+        value_parser = crate::cli::common::path_argument,
         help = "Append operation diagnostics to a private file"
     )]
     log_file: Option<PathBuf>,

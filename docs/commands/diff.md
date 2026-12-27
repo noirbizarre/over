@@ -80,7 +80,9 @@ For templated symlink-mode files, diff compares the deployed content with the
 rendered output. This corrective comparison is **current target → desired rendered
 output**: removed lines are current content, and added lines are desired output.
 The comparison header names this direction, and is printed only when a single
-overlay is compared and no path is given without its overlay name. A missing target appears as an addition.
+overlay is compared and no path is given without its overlay name. When several overlays
+have comparisons, one header names those overlays instead. A missing target appears as an
+addition.
 This differs from checkout local-edit views, which compare a baseline to local content.
 Inspection follows destination-file and parent-directory
 symlinks, including links into another dotfiles repository, using the caller's
@@ -114,7 +116,7 @@ Both views use the staged content of the branch the overlay
 and paths, not Git revisions.
 
 The recorded base is the revision saved when the virtual checkout was created
-or synchronized. If source `HEAD` has advanced, the staged view intentionally
+or synchronized. If the tracked branch has advanced, the staged view intentionally
 shows changes since that **recorded revision**, even when `git diff --cached`
 in the source would be empty. The comparison header, when printed, identifies that
 baseline.

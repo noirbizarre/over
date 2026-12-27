@@ -255,7 +255,7 @@ impl std::error::Error for MissingBaseCommit {
 
 /// The tree to materialize/compare against: the commit at `base_oid` if
 /// one is already recorded (an existing virtual checkout), else the
-/// host branch tip, which is `HEAD` when no commit is waiting for `over sync`
+/// host branch tip, which is the tracked branch's when no commit is waiting for `over sync`
 /// (first-time materialization).
 pub(crate) fn base_tree<'repo>(repo: &'repo Source, base_oid: Option<&str>) -> Result<Tree<'repo>> {
     match base_oid {
@@ -1203,7 +1203,7 @@ pub(crate) fn build_content_tree<'repo>(
 /// of these fixed values from `TreeEntry::filemode`, so a linear scan
 /// against the small, closed set is simplest.
 pub(crate) fn filemode_from_raw(raw: i32) -> Option<git2::FileMode> {
-    use git2::FileMode::*;
+    use git2::FileMode::{Blob, BlobExecutable, BlobGroupWritable, Commit, Link, Tree, Unreadable};
     [
         Unreadable,
         Tree,
@@ -1402,6 +1402,7 @@ pub(crate) fn commit_selected_prepared(
     before_publish: &mut dyn FnMut(Oid) -> Result<()>,
 ) -> Result<Oid> {
     super::host::ensure_not_checked_out(repo)?;
+    repo.ensure_safe_to_record()?;
     super::staging::begin(repo)?;
     let index_path = super::staging::path(repo);
     // Pair the validation baseline with the actual replacement input; a cached

@@ -37,7 +37,7 @@ fn confirm_removal_with(
     );
     ensure!(
         yes || prompt()?,
-        "removal cancelled; use --yes to explicitly approve"
+        "cancelled; use --yes to explicitly approve"
     );
     Ok(())
 }
@@ -76,7 +76,8 @@ pub(crate) use crate::materialize::virtual_checkout::state::overlay_root;
 
 /// Check whether a string contains glob metacharacters.
 pub fn is_glob_pattern(s: &str) -> bool {
-    s.contains('*') || s.contains('?') || s.contains('[') || s.contains('{')
+    // Braces are not listed: the `glob` crate does not expand them.
+    s.contains('*') || s.contains('?') || s.contains('[')
 }
 
 pub use crate::utils::expand_tilde;
@@ -100,12 +101,25 @@ pub(crate) fn resolve_inputs_with_missing(
         let expanded = expand_tilde(input);
         let pattern_str = expanded.to_string_lossy();
 
-        if is_glob_pattern(&pattern_str) {
+        // A name that exists is meant literally, so that `[id].tsx` can be added.
+        if is_glob_pattern(&pattern_str) && std::fs::symlink_metadata(&expanded).is_err() {
             let matches: Vec<_> = glob::glob(&pattern_str)
                 .map_err(|e| anyhow!("invalid glob pattern '{}': {}", input, e))?
-                .filter_map(|entry| entry.ok())
+                .filter_map(|entry| {
+                    entry
+                        .inspect_err(|error| {
+                            crate::ui::warn(format!("skipping unreadable entry: {error}"))
+                        })
+                        .ok()
+                })
                 .collect();
 
+            // Brackets are common in file names, so without a wildcard an unmatched
+            // operand can name a deleted file.
+            if matches.is_empty() && allow_missing && !pattern_str.contains(['*', '?']) {
+                resolved.push(cwd.join(&expanded));
+                continue;
+            }
             if matches.is_empty() {
                 bail!("no files matched pattern '{}'", input);
             }
@@ -286,7 +300,7 @@ mod tests {
     #[case("src/**/*.rs", true)]
     #[case("file?.log", true)]
     #[case("[abc].txt", true)]
-    #[case("{a,b}.txt", true)]
+    #[case("{a,b}.txt", false)]
     #[case("plain.txt", false)]
     #[case("path/to/file.rs", false)]
     #[case("no-special-chars", false)]
@@ -365,6 +379,30 @@ mod tests {
         let pattern = format!("{}/*.nonexistent", td.path().display());
         let result = resolve_inputs(&[pattern]);
         assert!(result.is_err());
+    }
+
+    #[rstest]
+    #[case::brackets("[id].tsx")]
+    #[case::braces("{slug}.tsx")]
+    fn an_existing_file_is_taken_literally_even_if_it_looks_like_a_pattern(#[case] name: &str) {
+        let td = TempDir::new().unwrap();
+        // `i.tsx` is what `[id].tsx` would match as a pattern.
+        td.child("i.tsx").touch().unwrap();
+        td.child(name).touch().unwrap();
+
+        let resolved = resolve_inputs(&[format!("{}/{name}", td.path().display())]).unwrap();
+
+        assert_eq!(resolved, [td.path().join(name)]);
+    }
+
+    #[test]
+    fn a_deleted_file_with_brackets_in_its_name_can_still_be_named() {
+        let td = TempDir::new().unwrap();
+        let path = format!("{}/[id].tsx", td.path().display());
+
+        let resolved = resolve_inputs_with_missing(std::slice::from_ref(&path), true).unwrap();
+
+        assert_eq!(resolved, [PathBuf::from(path)]);
     }
 
     #[test]

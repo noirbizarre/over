@@ -25,7 +25,7 @@ Copyright &copy; 2026 Axel H. — MIT licensed
 nav = [
   { "Home" = "index.md" },
   { "Usage" = [
-    { "Getting started" = "usage/index.md" },
+    { "Usage lifecycle" = "usage/index.md" },
     { "Examples" = "examples.md" },
     { "Overlay selection" = "usage/selection.md" },
     { "Safety and recovery" = "usage/safety.md" },

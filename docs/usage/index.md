@@ -1,4 +1,4 @@
-# Getting started
+# Usage lifecycle
 
 Over's normal lifecycle is **set up → preview → apply → inspect → edit and
 record → sync → unapply**. Start with the [first-overlay walkthrough](../index.md#getting-started)

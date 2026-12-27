@@ -73,7 +73,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
 
     let mut selection_ctx = ctx.clone();
-    // Set on the selection copy only: `--sudo` concerns inference, not the later work.
+    // `--sudo` applies to this copy and to `--dry-run` inspection, never to the removal.
     std::sync::Arc::make_mut(&mut selection_ctx).privileged_inspection = args.sudo;
     let name = args.name.clone();
     let overlay =
@@ -197,7 +197,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     }
 
     if report.needs_attention() {
-        bail!("one or more entries were left untouched — see `skip:` lines above");
+        bail!(
+            "one or more entries were left untouched — see the `skip:` and `locked:` lines above"
+        );
     }
 
     Ok(())

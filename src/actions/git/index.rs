@@ -194,6 +194,7 @@ impl Drop for IndexLock {
     fn drop(&mut self) {
         // Publication clears ownership so cleanup cannot remove another writer's lock.
         if !self.path.as_os_str().is_empty() {
+            // A drop cannot report failure, and a leftover lock is named by the next writer.
             let _ = fs::remove_file(&self.path);
         }
     }

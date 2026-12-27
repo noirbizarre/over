@@ -644,7 +644,7 @@ fn initialize_with_finalize(
                 if matches!(group.before.get(Path::new("")), Some(Node::Link(_))) {
                     let observed = referent
                         .as_ref()
-                        .unwrap()
+                        .context("symlink conflict has no inspected referent")?
                         .as_ref()
                         .map_err(|error| anyhow::anyhow!("{error:#}"))?;
                     ensure!(
@@ -678,7 +678,7 @@ fn initialize_with_finalize(
         if choice == ConflictChoice::Absorb
             && matches!(group.before.get(Path::new("")), Some(Node::Link(_)))
         {
-            let observed = referent.unwrap()?;
+            let observed = referent.context("symlink conflict has no inspected referent")??;
             ensure!(
                 referent_inventory(&target.join(&group.path))? == observed,
                 "symlink referent changed during conflict resolution"

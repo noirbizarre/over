@@ -31,6 +31,9 @@ stderr; otherwise select an overlay explicitly. Conflicting operand ownership an
 ambiguous mappings within an overlay remain errors. `host_overlay` does not select
 an ingestion destination.
 
+An operand that names an existing file is used as written, even when it contains
+`[`, `*` or `?`. Other operands containing those characters are glob patterns.
+
 For symlink materialization, files are moved into the overlay and replaced
 in place by a symlink pointing back at the overlay copy — the same
 mechanism `over apply` uses in reverse.
@@ -58,7 +61,9 @@ reapply somewhere else because their source prefix was mapped away.
 Use `over add --crypt <file>...` to declare source `.gitattributes` protection
 and add content through the repository encryption filter in one workflow. It
 shares the implementation of [`over crypt add`](crypt.md), requires unlock, and
-supports individual regular files, including mapped virtual destinations. Policy
+supports individual regular files, including mapped virtual destinations. It writes to
+the source files, so it is refused while the overlay tracks a branch that is not checked
+out in the source repository. Policy
 and ciphertext are staged together; subsequent `over commit` includes the
 required source policy. `--crypt` cannot be combined with `--patch`.
 
@@ -77,8 +82,11 @@ Over keeps this staging in a checkout index of its own, not in the source reposi
 Git index, so `git status` in the source repository stays clean. `git diff --cached`
 and `git commit` there do not see it: use [`over diff --staged`](diff.md) and
 [`over commit`](commit.md). The checkout index is stored under
-`refs/worktree/over/staged` in the source repository. Entries you stage with `git add`
-in the source repository are also part of it. See
+`refs/worktree/over/staged` in the source repository, or
+`refs/worktree/over/staged-on/<branch>` for a tracked branch with its own
+[host branch](sync.md#the-host-branch). While the overlay tracks the checked-out
+branch, entries you stage with `git add` in the source repository are also part of it.
+See
 [ADR-040](../adr/040-virtual-checkout-staging-stays-out-of-the-source-index.md).
 `over add --crypt` is the exception: it stages in the source repository's index.
 

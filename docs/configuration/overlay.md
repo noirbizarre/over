@@ -68,7 +68,8 @@ other's files; overlapping ownership is a conflict.
 | `hooks` | Overlay-local install, post-apply, pre-sync and post-sync commands | Never inherited |
 
 Root-only preferences are documented in [Root configuration](root.md). Runtime
-fields such as the overlay's name and source root are not descriptor settings.
+fields such as the overlay's name and source root are not descriptor settings. For
+compatibility, top-level `name` and `root` keys are ignored without a warning.
 
 Unknown keys are ignored with a warning identifying the declaring descriptor.
 This includes extra fields in rules, Git repository/worktree objects,
@@ -327,7 +328,7 @@ above its repository root, or symlinked `.overignore` files.
 Current source working-tree rules govern apply, status, diff, add, commit, sync,
 and unapply, including tracked checkout content. Newly ignored deployed files
 become unmanaged and stay in place; Over stops reporting, staging, committing,
-syncing, or removing them. Already staged ignored changes stay in the source
+syncing, or removing them. Already staged ignored changes stay in the checkout
 index. Removing the ignore brings paths back under normal conflict checks.
 
 A whole-directory link cannot hide ignored children or metadata and is rejected

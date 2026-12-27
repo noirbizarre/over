@@ -190,6 +190,8 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 | `apply` | Infer active context, then use the host only if `apply.default_to_host` is true; otherwise interactive selection or an explicit overlay |
 | `sync` | Infer active context, then use the host only if `sync.default_to_host` is true; otherwise interactive selection, an explicit overlay or `--all` |
 | `data` | Infer active context, then use the host, otherwise require an explicit overlay |
+| `branch` | Infer active context, then use the host only if `sync.default_to_host` is true; otherwise the Over home's repository |
+| `switch` | Infer active context, otherwise name the overlays; the host is never selected |
 | `status` | Infer active context, then use the host, otherwise all applied overlays; `--all` overrides selection |
 | `diff` | Infer active context, then use the host, otherwise all overlays; `--all` overrides selection |
 | `add`, `git add`, `git mount`, `mv`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
@@ -319,7 +321,8 @@ for all nine managers, options, typed package lists, Homebrew taps/casks, and
 
 The TOML equivalent uses a `[hooks]` table with event names mapped to arrays
 of strings or inline tables. Missing hooks and empty lists do nothing. Unknown
-events and object fields warn and are ignored; unknown events never execute.
+events and object fields warn and are ignored, except in
+[Flatpak package and remote entries](overlay.md#fields-and-inheritance), which reject them; unknown events never execute.
 Warnings omit unknown hook names and values to avoid exposing secrets. Ignoring
 a misspelled optional field leaves the default behavior in effect: for example,
 a misspelling of `when` does not set a condition, so the hook runs unconditionally.
@@ -341,8 +344,8 @@ read their own local `data`, resolved `host`, and explicit dependency `overlays`
 Each participant sees its own `overlay` and scope, using the same loaded snapshot;
 root install, post-install, and post-apply hooks see the selected overlay only when one distinct
 root is selected. With multiple distinct roots they have empty `data`, the configured
-host's overrides, and a namespace union of roots and dependencies, but no `overlay`
-or `paths.target`; guard optional
+host's overrides, and a namespace union of roots and dependencies, but `overlay` is null
+and `paths.target` is undefined; guard optional
 target access with `paths.target is defined`.
 
 During apply and sync, `allowOverlays` is the ordered sequence of actual participant

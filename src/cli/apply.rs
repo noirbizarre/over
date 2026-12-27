@@ -214,7 +214,8 @@ pub async fn execute(
         .repository(repo)
         .build();
 
-    // `--sudo` concerns inference alone; execution keeps its own elevation rules.
+    // `--sudo` concerns inference, and the `--dry-run` inspection configured above;
+    // execution keeps its own elevation rules.
     let selection_ctx = Context {
         privileged_inspection: args.sudo,
         ..ctx.as_ref().clone()

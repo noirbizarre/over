@@ -1,9 +1,9 @@
 //! The local branch `over commit` records virtual checkout changes on.
 //!
-//! `host/<hostname>` is never checked out. It starts at the source repository's `HEAD`,
-//! collects this machine's checkout commits, and `over sync` brings them into `HEAD` with
-//! a fast-forward, rebasing the branch first when `HEAD` has moved. Only that step touches
-//! the source files, so committing from a checkout never edits them.
+//! `host/<hostname>` is never checked out. It starts at the tip of the tracked branch,
+//! collects this machine's checkout commits, and `over sync` brings them into that branch
+//! with a fast-forward, rebasing the host branch first when the tracked one has moved.
+//! Only that step touches source files, so committing from a checkout never edits them.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -90,21 +90,23 @@ pub(crate) fn tip(repo: &Source) -> Result<Commit<'_>> {
 /// Refuse to commit while the host branch is checked out: moving it would leave that
 /// worktree's files behind.
 pub(crate) fn ensure_not_checked_out(repo: &Source) -> Result<()> {
-    let head = repo.find_reference("HEAD")?;
-    ensure!(
-        head.symbolic_target().ok().flatten() != Some(reference(repo).as_str()),
-        "the source repository has '{}' checked out; switch to another branch first",
-        branch(repo)
-    );
+    // Every linked worktree counts, not only the one the overlay lives in.
+    if let Some(worktree) = worktree_of(repo, &branch(repo))? {
+        bail!(
+            "'{}' is checked out in {}; switch to another branch there first",
+            branch(repo),
+            worktree.workdir().unwrap_or(worktree.path()).display()
+        );
+    }
     Ok(())
 }
 
-/// Where the host branch stands relative to `HEAD`.
+/// Where the host branch stands relative to the tracked branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Position {
-    /// Nothing on the host branch that `HEAD` lacks.
+    /// Nothing on the host branch that the tracked branch lacks.
     Integrated,
-    /// Host commits that `HEAD` can fast-forward to.
+    /// Host commits that the tracked branch can fast-forward to.
     Ahead(usize),
     /// Both have commits of their own.
     Diverged,
@@ -124,12 +126,13 @@ pub(crate) fn position(repo: &Source) -> Result<Position> {
     })
 }
 
-/// Replay the host commits on top of `HEAD`, in memory. A conflict leaves the branch as it
+/// Replay the host commits on top of the tracked branch, in memory. A conflict leaves the branch as it
 /// was and names the files.
 pub(crate) fn rebase(repo: &Source) -> Result<()> {
     if position(repo)? != Position::Diverged {
         return Ok(());
     }
+    ensure_not_checked_out(repo)?;
     let old = tip(repo)?.id();
     let mut onto = repo.upstream()?;
     let mut walk = repo.revwalk()?;

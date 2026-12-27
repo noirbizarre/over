@@ -64,7 +64,7 @@ pub enum FilterCommand {
 #[derive(Args, Clone, Debug)]
 pub struct Unlock {
     /// Read a standard Age identity file
-    #[arg(short = 'i', long)]
+    #[arg(short = 'i', long, value_parser = crate::cli::common::path_argument)]
     pub identity: Vec<PathBuf>,
     /// Restrict candidate access envelopes to this user
     #[arg(long)]
@@ -90,10 +90,10 @@ pub struct NewKey {
     #[arg(short = 'r', long, conflicts_with_all = ["identity_output", "passphrase"])]
     pub recipient: Vec<String>,
     /// Import one independently named key per recipient from a standard Age list
-    #[arg(short = 'R', long, conflicts_with_all = ["identity_output", "passphrase"])]
+    #[arg(short = 'R', long, conflicts_with_all = ["identity_output", "passphrase"], value_parser = crate::cli::common::path_argument)]
     pub recipients_file: Vec<PathBuf>,
     /// Create a post-quantum software identity at this private local path
-    #[arg(long, conflicts_with = "passphrase")]
+    #[arg(long, conflicts_with = "passphrase", value_parser = crate::cli::common::path_argument)]
     pub identity_output: Option<PathBuf>,
     /// Generate a classical X25519 identity instead of a post-quantum identity
     #[arg(long, requires = "identity_output")]
@@ -215,6 +215,8 @@ pub fn policy_inputs(
             patterns
                 .iter()
                 .map(|pattern| {
+                    // Quoted operands reach us with their `~`, as in the branch below.
+                    let pattern = super::common::expand_tilde(pattern);
                     let absolute = crate::overlays::mapping::absolute(&cwd.join(pattern))?;
                     Ok(crate::overlays::mapping::location(&absolute)?
                         .strip_prefix(&root)?
@@ -324,7 +326,8 @@ fn policy_repository(cli: &super::CLI, paths: &[String]) -> Result<git2::Reposit
     let mut sources = std::collections::BTreeSet::new();
     let mut mapped = 0;
     for path in paths {
-        let physical = crate::overlays::mapping::location(&cwd.join(path))?;
+        let physical =
+            crate::overlays::mapping::location(&cwd.join(super::common::expand_tilde(path)))?;
         let mut owners = Vec::new();
         for (target, record) in &state.checkouts {
             let target = crate::overlays::mapping::physical(
@@ -455,13 +458,12 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
             .interact()?
         {
             KeyType::SoftwareIdentity => {
-                opt.identity_output = Some(
-                    prompts
-                        .input::<String>()
-                        .with_prompt("Private identity output path")
-                        .interact_text()?
-                        .into(),
-                )
+                let path = prompts
+                    .input::<String>()
+                    .with_prompt("Private identity output path")
+                    .interact_text()?;
+                // No shell reads a typed path, so `~` has to be expanded here.
+                opt.identity_output = Some(super::common::expand_tilde(&path))
             }
             KeyType::Recipient => opt.recipient.push(
                 prompts
@@ -469,13 +471,13 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
                     .with_prompt("Age recipient")
                     .interact_text()?,
             ),
-            KeyType::RecipientFile => opt.recipients_file.push(
-                prompts
+            KeyType::RecipientFile => {
+                let path = prompts
                     .input::<String>()
                     .with_prompt("Age recipient file")
-                    .interact_text()?
-                    .into(),
-            ),
+                    .interact_text()?;
+                opt.recipients_file.push(super::common::expand_tilde(&path))
+            }
             KeyType::Passphrase => opt.passphrase = true,
         }
     }
@@ -608,15 +610,15 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
     )?;
     if names.len() > 1 {
         for name in names {
-            eprintln!("Added key {}/{name}", opt.user);
+            crate::ui::warn(format!("Added key {}/{name}", opt.user));
         }
     }
     if let Some((path, _, public)) = generated
         && access::remember_identity(repo, &public, path).is_err()
     {
         // Optional hint persistence happens after the complete user/key has been published.
-        eprintln!(
-            "User/key created, but its local identity hint could not be saved; supply --identity when unlocking."
+        crate::ui::warn(
+            "User/key created, but its local identity hint could not be saved; supply --identity when unlocking.",
         );
     }
     Ok(())
@@ -658,8 +660,8 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
         UserCommands::Key(UserKeyCommands::Add(opt)) => add_key(&repo, opt, false),
         UserCommands::Key(UserKeyCommands::Detach { user, key, yes }) => {
             let (user, key) = key_reference(user, key.as_deref())?;
-            eprintln!(
-                "Detaching only removes the current envelope; it does not revoke a learned key or historical access."
+            crate::ui::warn(
+                "Detaching only removes the current envelope; it does not revoke a learned key or historical access.",
             );
             super::common::confirm_removal(
                 &format!(
@@ -709,13 +711,13 @@ pub fn user(cli: &super::CLI, command: &UserCommands) -> Result<()> {
             for (name, keys) in registry.users {
                 let selected = selected_user.is_none_or(|user| name == *user);
                 if selected {
-                    println!("{name}");
+                    crate::ui::literal(&name)?;
                     if !matches!(command, UserCommands::List { .. }) {
                         for (name, key) in keys {
-                            println!(
+                            crate::ui::literal(format!(
                                 "  {name}: {}",
                                 key.recipient.as_deref().unwrap_or("Age passphrase")
-                            );
+                            ))?;
                         }
                     }
                 }
@@ -840,8 +842,8 @@ fn remember_acquired_identity(repo: &git2::Repository, identity: Option<&(String
     if let Some((recipient, path)) = identity {
         // Credential convenience metadata cannot turn a completed unlock into failure.
         if access::remember_identity(repo, recipient, path).is_err() {
-            eprintln!(
-                "Repository unlocked, but the local identity hint could not be saved; supply --identity next time."
+            crate::ui::warn(
+                "Repository unlocked, but the local identity hint could not be saved; supply --identity next time.",
             );
         }
     }
@@ -917,9 +919,9 @@ pub(crate) fn acquire_repository_key_policy(
                 Ok(Some(path)) if !sources.contains(&path) => sources.push(path),
                 Ok(_) => (),
                 // Local hints are conveniences, not a reason to suppress recovery credentials.
-                Err(_) => {
-                    eprintln!("A local identity hint is unavailable; continuing without that hint.")
-                }
+                Err(_) => crate::ui::warn(
+                    "A local identity hint is unavailable; continuing without that hint.",
+                ),
             }
         }
     }
@@ -1000,8 +1002,8 @@ pub fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
             sudo,
         } => {
             let repo = policy_repository(cli, paths)?;
-            eprintln!(
-                "Removing crypt protection stages plaintext for future commits. Historical ciphertext/plaintext is unchanged."
+            crate::ui::warn(
+                "Removing crypt protection stages plaintext for future commits. Historical ciphertext/plaintext is unchanged.",
             );
             super::common::confirm_removal(
                 &format!(

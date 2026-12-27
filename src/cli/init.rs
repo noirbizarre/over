@@ -31,7 +31,7 @@ pub struct Params {
     #[arg(long)]
     no_unlock: bool,
     /// Use a standard Age identity when unlocking
-    #[arg(short = 'i', long, requires = "unlock")]
+    #[arg(short = 'i', long, requires = "unlock", value_parser = crate::cli::common::path_argument)]
     identity: Vec<std::path::PathBuf>,
 }
 
@@ -115,7 +115,7 @@ fn setup_configuration(
                 .item_with_description(
                     SetupMode::Checkout,
                     "Virtual checkout (recommended)",
-                    "Use ordinary target files from committed source HEAD",
+                    "Use ordinary target files from the last source commit",
                 )
                 .item_with_description(
                     SetupMode::Symlink,

@@ -82,11 +82,21 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     // Check the overlay does not already exist
     let descriptor = overlay_root.join(format!("{}.{}", BASENAME, format.extension()));
-    if descriptor.exists() && !args.force {
-        bail!(
-            "overlay already exists at {}",
-            style::path(overlay_root.display()).for_stderr()
-        );
+    if let Some(existing) = Repository::descriptor_in(&overlay_root, "overlay")? {
+        // A second descriptor makes the overlay unreadable, and replacing one written in
+        // another format would mean deleting a file the user wrote.
+        if existing != descriptor {
+            bail!(
+                "overlay already has a descriptor at {}; select its format with --format, or remove it first",
+                style::path(existing.display()).for_stderr()
+            );
+        }
+        if !args.force {
+            bail!(
+                "overlay already exists at {}",
+                style::path(overlay_root.display()).for_stderr()
+            );
+        }
     }
 
     let ctx = Context::builder()
@@ -162,14 +172,12 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             "{}",
             style::heading("Descriptor content (dry-run):")
         ));
-        ui::literal(&content).ok();
+        ui::literal(&content)?;
     } else {
-        fs::write(&descriptor, &content).with_context(|| {
-            format!(
-                "cannot write {}",
-                std::path::Path::new(&descriptor).display()
-            )
-        })?;
+        // Published like any edit to a declaration, so an interrupted `--force` keeps the old one.
+        let existing = crate::utils::found(fs::read(&descriptor))
+            .with_context(|| format!("cannot read {}", descriptor.display()))?;
+        crate::document_edit::publish(&descriptor, existing.as_deref(), content.as_bytes())?;
     }
 
     // Absorb selected files/directories

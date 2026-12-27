@@ -116,6 +116,7 @@ pub(crate) fn run_blocking(
         "checkout initialization was interrupted; rerun over apply before moving files"
     );
     let (repo, managed) = git::discover_source(source)?;
+    repo.ensure_safe_to_record()?;
     if !ctx.dry_run {
         staging::begin(&repo)?;
     }

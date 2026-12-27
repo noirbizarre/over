@@ -5,7 +5,8 @@ Show the git history behind a
 overlay — including commits made via [`over commit`](commit.md) — without
 needing to `cd` into the overlay's source repository and run `git log`
 yourself. A commit made by `over commit` appears after
-[`over sync`](sync.md#the-host-branch) has brought it into `HEAD`.
+[`over sync`](sync.md#the-host-branch) has brought it into the branch the overlay
+[tracks](branch.md#the-branch-an-overlay-tracks).
 
 ```text
 Usage: over log [OPTIONS] [NAME_OR_REVISION]
@@ -15,7 +16,7 @@ Arguments:
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
-      --overlay <OVERLAY>  Select an overlay explicitly, interpreting the positional argument as a revision
+  -o, --overlay <OVERLAY>  Select an overlay explicitly, interpreting the positional argument as a revision
   -d, --debug              Toggle debug traces
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -n, --limit <LIMIT>      Maximum number of commits to show [default: 20]
@@ -62,7 +63,7 @@ over log v1.0..HEAD               # Changes since a tag
 over log HEAD~5..HEAD             # The last five commits on a linear history
 over log main...feature           # Commits unique to either side
 over log --overlay dotfiles main..HEAD
-over log dotfiles                # All HEAD history touching this overlay
+over log dotfiles                # All tracked-branch history touching this overlay
 ```
 
 Without a revision, history starts at the branch the overlay
@@ -96,7 +97,7 @@ commits report an error.
 ## Presentation
 
 The history heading uses cyan for an overlay or blue for a Git repository.
-Each compact commit line includes a neutral short SHA, emphasized subject,
+Each compact commit line includes a magenta short SHA, emphasized subject,
 branch/tag decorations when present, and quieter author and absolute date
 metadata. `HEAD -> branch`, detached `HEAD`, and `tag: NAME` labels remain readable
 without color. Dates use the commit's recorded timestamp and UTC offset.

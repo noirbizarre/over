@@ -9,9 +9,11 @@ ordinary staged paths remain outside the selected commit.
 Record selected current contents, staged changes, and compatible rendered-file edits made in a
 [virtual checkout](../adr/022-virtual-checkout-materialization.md) on the
 `host/<hostname>` branch of the overlay's source repository, as a normal Git
-commit. `HEAD` and the source files do not change until
+commit. The tracked branch and the source files do not change until
 [`over sync`](sync.md#the-host-branch). An overlay that
-[tracks another branch](switch.md) records on `host/<hostname>@<branch>`. Overlays
+[tracks another branch](switch.md) records on `host/<hostname>@<branch>`. The unsuffixed
+name belongs to the branch that was checked out when Over first recorded a commit, and
+every other tracked branch gets the suffix. Overlays
 that track different branches are committed separately.
 
 ```text
@@ -132,8 +134,8 @@ dependency's — that content belongs to a different overlay):
 4. Uses the selected snapshots, updates just those paths in the tree
    (everything else in that repository — sibling overlays, unrelated files — is
    carried over untouched), and creates a normal, single-parent commit on the
-   [host branch](sync.md#the-host-branch). The first commit starts the branch from
-   `HEAD`.
+   [host branch](sync.md#the-host-branch). The first commit starts the host branch
+   from the tip of the tracked branch.
 5. Advances participating checkout checkpoints to the new commit.
    Unselected target edits remain visible and unchanged. Without an explicit overlay or path operands,
    later unstaged edits to staged files also remain outside the commit. The source
@@ -149,14 +151,13 @@ Commits use Git's configured identity and signing settings, including
 index containing the selected snapshot. Message edits are accepted; hooks that
 change that snapshot are rejected so generated-file provenance stays accurate.
 Inspect hook-created working-file changes and retry. Hook or signing failures
-do not publish the commit. `post-commit` runs after the host branch advances (`HEAD` does not move yet);
-a failure in
-that hook does not undo the successful commit.
+do not publish the commit. `post-commit` runs after the host branch advances (the tracked branch does not move yet);
+a failure in that hook does not undo the successful commit.
 
 Preparation remains bound to the original parent commit and checkout staging.
 Staged deletion of root `.gitattributes` requires an explicit Git commit; it is
 not included implicitly with a selected checkout change. The command is refused
-while the host branch is checked out in the source repository.
+while the host branch is checked out in any worktree of the source repository.
 
 Checkpoint persistence happens after the commit: it can fail after the host
 branch has advanced, and participating checkpoints may be only partly updated. That error

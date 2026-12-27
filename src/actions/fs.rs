@@ -126,6 +126,10 @@ pub(crate) fn show_diff(source: &Path, target: &Path) -> Result<()> {
 pub(crate) fn show_diff_from(source: &Path, target: &Path, root: Option<&Path>) -> Result<()> {
     let _pause = ui::progress::pause()?;
     let mut command = Command::new("git");
+    // A parent Git hook exports routing for its own repository, which must not apply here.
+    for name in crate::utils::GIT_ROUTING_VARIABLES {
+        command.env_remove(name);
+    }
     if root.is_some() {
         // The synthetic Unicode separator must reach the diff renderer unescaped.
         command.args(["-c", "core.quotePath=false"]);

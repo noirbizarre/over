@@ -66,7 +66,8 @@ appends to the live sequence and records the resulting sequence on both sides.
 
 `rm` removes selected managed keys and all their values from both sides.
 Use `--keep-local` to stop managing them while retaining their live values.
-Without patterns, explicitly use `-p` for selection or `--all` for all eligible
+`--all` cannot be combined with patterns. Without patterns, explicitly use `-p` for
+selection or `--all` for all eligible
 managed settings.
 
 All three mutating commands accept `-n/--dry-run`, reporting source paths and
@@ -93,7 +94,8 @@ config_ignore = ["marker.*"]
 Both lists accumulate through ancestor descriptors. They filter unmanaged
 settings offered by `add` and `diff`; they do not hide already-managed drift or
 change application behavior. `--no-ignore` bypasses persistent exclusions;
-`--exclude` still applies. `set` and `rm` remain explicit editing operations.
+`--exclude` still applies. `set` and `rm` remain explicit editing operations, and `set`
+refuses `--exclude` and `--no-ignore`.
 
 ## Scope and source files
 

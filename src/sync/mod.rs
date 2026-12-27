@@ -956,9 +956,9 @@ fn prompt_virtual_checkout_commit(
 }
 
 /// Update `entry`'s managed subtree in place to reflect the source
-/// repository's current `HEAD` (writing/removing only the paths that
+/// repository's current last commit (writing/removing only the paths that
 /// actually drifted since the recorded `base_oid`) and advance that
-/// `base_oid`. Recheck every source-changed path against both base and HEAD:
+/// `base_oid`. Recheck every source-changed path against both base and last commit:
 /// independent local/index edits survive, and already-converged files only
 /// need their checkpoint advanced. All git2/filesystem work is synchronous.
 ///

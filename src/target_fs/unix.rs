@@ -197,6 +197,7 @@ fn start(no_prompt: bool, read_only: bool) -> Result<(UnixStream, Child)> {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             Err(error) => {
+                // Best effort: the error below is the one worth reporting.
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(error.into());

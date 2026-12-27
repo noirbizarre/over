@@ -523,6 +523,7 @@ fn stage_entries_with(
         let (repo, managed) = git::discover_source(source)?;
         let key = repo.key();
         if !repositories.contains_key(&key) {
+            repo.ensure_safe_to_record()?;
             if !dry_run {
                 staging::begin(&repo)?;
             }

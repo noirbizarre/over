@@ -146,15 +146,24 @@ fn locked() -> anyhow::Error {
 }
 
 pub(crate) fn hidden_input(label: &str) -> Result<String> {
+    hidden_prompt(label, "set OVER_SECRET")
+}
+
+/// Ask for a secret's value, which `OVER_SECRET` cannot supply: it is a passphrase source.
+pub(crate) fn hidden_value(label: &str) -> Result<String> {
+    hidden_prompt(label, "supply the secret value on stdin")
+}
+
+fn hidden_prompt(label: &str, advice: &str) -> Result<String> {
     let _pause = crate::ui::progress::pause()?;
     // Stdin belongs to piped secret values, never to passphrase acquisition.
     if !std::io::stderr().is_terminal() {
-        bail!(
-            "cannot prompt securely; set OVER_SECRET and supply the secret value on stdin when adding a secret"
-        );
+        bail!("cannot prompt securely; {advice}");
     }
-    dialoguer::Password::with_theme(&crate::ui::style::dialog_theme()).with_prompt(label).interact()
-        .map_err(|_| anyhow!("secure input unavailable; set OVER_SECRET and supply the secret value on stdin when adding a secret"))
+    dialoguer::Password::with_theme(&crate::ui::style::dialog_theme())
+        .with_prompt(label)
+        .interact()
+        .map_err(|_| anyhow!("secure input unavailable; {advice}"))
 }
 
 #[cfg(test)]

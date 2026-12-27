@@ -24,6 +24,7 @@ pub struct Params {
     name: Option<String>,
 
     #[arg(
+        short,
         long,
         help = "Select an overlay explicitly, interpreting the positional argument as a revision"
     )]
@@ -64,7 +65,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     } else {
         None
     };
-    let entries = log_scoped_entries(&git_repo, &managed_path, args.limit, revision, start)?;
+    // Walking history can take long in a large repository.
+    let limit = args.limit;
+    let revision = revision.map(str::to_owned);
+    let entries = tokio::task::spawn_blocking(move || {
+        log_scoped_entries(&git_repo, &managed_path, limit, revision.as_deref(), start)
+    })
+    .await??;
     let colors = log_colors_enabled();
 
     ui::literal(format!(

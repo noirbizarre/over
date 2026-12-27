@@ -67,7 +67,21 @@ warning does not hide a genuine configuration error. It also continues past a
 broken overlay to report on anything that `uses` it, and flags dependency cycles. See
 [ADR-009](../adr/009-lint-is-a-separate-tolerant-pass.md).
 Structured [permissions objects](../configuration/overlay.md#file-permissions) are an
-exception: unknown fields prevent descriptor loading instead of merely warning.
+exception: unknown fields prevent descriptor loading instead of merely warning. So do
+unknown fields in the `git_config` object and in Flatpak entries of builtin hooks.
+
+## Checks on declarations
+
+| Declaration | Error | Warning |
+|---|---|---|
+| `uses` | An overlay names itself, names an overlay that does not exist, or takes part in a cycle | The list is empty |
+| `exclude` | A glob pattern is invalid | The list is empty |
+| `rules` | A selector is invalid | The list is empty |
+| `git` | The `url` is empty, or ref settings conflict | The `worktrees` map is empty |
+| Descriptor files | | An overlay has more than one of `over.toml`, `over.yaml` and `over.yml` |
+
+`apply` reads only one of several descriptor files, and `over edit` and `over git mount`
+refuse such an overlay.
 
 ## Diagnostic output
 
@@ -86,15 +100,15 @@ For example, if `alpha` uses `middle`, which uses a broken `zulu`:
 
 ```text
 alpha
-  warning: depends on overlay "zulu" which has configuration errors
-    = fix the errors in "zulu" first
+  ⚠ warning: depends on overlay "zulu" which has configuration errors
+    ⤷ fix the errors in "zulu" first
 
 middle
-  warning: depends on overlay "zulu" which has configuration errors
-    = fix the errors in "zulu" first
+  ⚠ warning: depends on overlay "zulu" which has configuration errors
+    ⤷ fix the errors in "zulu" first
 
 zulu
-  error: ...
+  ✘ error: ...
 ```
 
 A consumer's own errors remain errors. Ownership conflicts and resolution
@@ -107,8 +121,8 @@ For a finding associated with a file, the file heading appears above it:
 ```text
 desktop
   over.toml
-    warning: unknown key targt ignored
-      = did you mean target?
+    ⚠ warning: unknown key targt ignored
+      ⤷ did you mean target?
 ```
 
 ### JSON output
@@ -133,7 +147,9 @@ including when there are no findings:
 ```
 
 Diagnostics form a flat list in canonical overlay/severity/message order.
-Severity is `error` or `warning`; absent `hint` and `file` values are `null`.
+Severity is `error` or `warning`; absent `hint` and `file` values are `null`. `file` is
+relative to the overlay directory, except for rule findings, which give the absolute path
+of the descriptor because an inherited rule can live above that directory.
 Messages and hints retain their original text, including backticks. The root
 overlay's identity is an empty string, displayed as `.` only in human output.
 A clean result has an empty `diagnostics` array and zero counts.

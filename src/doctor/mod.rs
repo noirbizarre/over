@@ -51,8 +51,8 @@ impl From<lint::Severity> for Severity {
     }
 }
 
-/// One doctor finding — see the module doc for why `line` is a fully
-/// rendered string rather than structured fields.
+/// One doctor finding. `line` is already rendered because each source of findings has its
+/// own layout, which doctor shows unchanged.
 #[derive(Debug, Clone)]
 pub struct Finding {
     pub severity: Severity,
@@ -281,7 +281,6 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
                 )
             }));
     }
-    let mut summarized = BTreeSet::new();
     let mut cache = InspectionCache::default();
 
     // Overlays that nothing says should be applied are not an error just because
@@ -301,7 +300,6 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
     let mut candidates: Vec<(usize, Candidate)> = Vec::new();
     let mut deferred = Vec::new();
     for (index, overlay) in overlays.iter().enumerate() {
-        summarized.insert(overlay.name.clone());
         // A refresh inspects everything: it is how the list is verified.
         // An unreadable root keeps the overlay inspected, so that the failure is reported.
         let skip = !opts.refresh
@@ -404,7 +402,14 @@ pub async fn check(repo: &Repository, opts: &Options) -> Result<Report> {
             warnings,
         });
     }
-    // Tolerant discovery omits invalid descriptors; lint still supplies their identity.
+    // Lint covers every overlay, including those left out above and invalid descriptors
+    // that tolerant discovery omits. Each of them counts toward the totals, so each needs
+    // a row naming it.
+    let mut summarized: BTreeSet<String> = report
+        .overlay_health
+        .iter()
+        .map(|health| health.name.clone())
+        .collect();
     for diagnostic in &report.config.diagnostics {
         if summarized.insert(diagnostic.overlay.clone()) {
             let findings: Vec<_> = report
