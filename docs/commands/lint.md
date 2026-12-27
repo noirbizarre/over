@@ -67,7 +67,8 @@ warning does not hide a genuine configuration error. It also continues past a
 broken overlay to report on anything that `uses` it, and flags dependency cycles. See
 [ADR-009](../adr/009-lint-is-a-separate-tolerant-pass.md).
 Structured [permissions objects](../configuration/overlay.md#file-permissions) are an
-exception: unknown fields prevent descriptor loading instead of merely warning.
+exception: unknown fields prevent descriptor loading instead of merely warning. So do
+unknown fields in the `git_config` object and in Flatpak entries of builtin hooks.
 
 ## Diagnostic output
 

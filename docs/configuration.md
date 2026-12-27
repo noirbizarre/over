@@ -48,9 +48,8 @@ ignored by Over and never inherited. TOML directives work with Taplo-compatible 
 
 Schemas describe authored settings, so inherited fields may be omitted.
 Unknown keys in documented objects are editor errors; Over still warns and
-ignores unknown keys when loading, except in
-[structured permissions objects](configuration/overlay.md#file-permissions) and
-the [`git_config` object](configuration/reference.md), which reject unknown fields.
+ignores unknown keys when loading, except in the few
+[objects that reject unknown fields](configuration/overlay.md#fields-and-inheritance).
 Consumer metadata, Git option names, remote
 extras, and hook environment names remain open namespaces with their documented
 value types. Schemas do not replace [`over lint`](commands/lint.md) or runtime

@@ -589,7 +589,7 @@ namespaces with the value types described above. Schemas do not replace
 Structured `permissions` and `rules[].permissions` objects are strict at runtime:
 only `mode`, `owner`, and `group` are accepted. Unknown fields in these objects
 are errors rather than ignored warnings. The `git_config` object is also strict:
-only `ignore` is accepted.
+only `ignore` is accepted. So are Flatpak package and remote entries in builtin hooks.
 
 Removed attributes `install`, `default`, `defaults`, `materialization`, and
 `link_dirs` are unsupported. Use `hooks.install`, `host_overlay`, scalar
