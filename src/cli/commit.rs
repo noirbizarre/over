@@ -38,9 +38,7 @@ pub struct Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home).collecting_warnings().scoped_loading();
@@ -118,9 +116,7 @@ struct Prepared {
 /// Resolve one overlay's checkout entries and operand paths.
 async fn unit(cli: &CLI, args: &Params, ctx: &Context, selection: CommitSelection) -> Result<Unit> {
     let overlay = selection.overlay;
-    if cli.debug {
-        tracing::debug!(?overlay, "resolved overlay");
-    }
+    tracing::debug!(?overlay, "resolved overlay");
 
     let mut ctx = ctx.clone();
     ctx.root = super::common::overlay_root(None, &overlay, &ctx.root)?;

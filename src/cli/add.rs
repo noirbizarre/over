@@ -63,15 +63,11 @@ pub struct Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "add command");
-    }
+    tracing::debug!(?cli, ?args, "add command");
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home.clone());
-    if cli.debug {
-        tracing::debug!(root = %style::repository(repo.root.display()).for_stderr(), "repository");
-    }
+    tracing::debug!(root = %style::repository(repo.root.display()).for_stderr(), "repository");
 
     let ctx = Context::builder()
         .dry_run(args.dry_run)
@@ -93,9 +89,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         super::selection::select_with_choice(&selection_ctx, explicit.as_deref(), &paths)
     })
     .await??;
-    if cli.debug {
-        tracing::debug!(?overlay, chosen, "resolved overlay");
-    }
+    tracing::debug!(?overlay, chosen, "resolved overlay");
     let mut ctx = ctx;
     let root = super::common::overlay_root(args.target.root.as_deref(), &overlay, &ctx.root)?;
     std::sync::Arc::make_mut(&mut ctx).root = root;

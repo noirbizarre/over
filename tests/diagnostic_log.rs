@@ -255,3 +255,19 @@ fn unsafe_existing_files_and_symbolic_links_are_rejected() {
         .failure();
     assert_eq!(fs::read_to_string(file).unwrap(), "keep");
 }
+
+#[test]
+fn a_command_records_its_debug_messages_without_the_debug_flag() {
+    let temp = TempDir::new().unwrap();
+    let log = temp.path().join("diagnostic.log");
+    fs::create_dir(temp.path().join("selected")).unwrap();
+    command(temp.path(), temp.path())
+        .arg("selected")
+        .arg("--log-file")
+        .arg(&log)
+        .assert()
+        .success();
+    let content = fs::read_to_string(log).unwrap();
+    // `status` records its arguments at debug level when it starts.
+    assert!(content.contains("CLI args"), "{content}");
+}

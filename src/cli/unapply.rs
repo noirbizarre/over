@@ -53,9 +53,7 @@ pub struct Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
@@ -79,9 +77,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let overlay =
         tokio::task::spawn_blocking(move || select_overlay(&selection_ctx, name.as_deref()))
             .await??;
-    if cli.debug {
-        tracing::debug!(?overlay, "resolved overlay");
-    }
+    tracing::debug!(?overlay, "resolved overlay");
 
     let mut ctx = ctx;
     let recorded = super::common::overlay_root(args.target.root.as_deref(), &overlay, &ctx.root)?;

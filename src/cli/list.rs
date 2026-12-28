@@ -16,9 +16,7 @@ pub struct Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "list command");
-    }
+    tracing::debug!(?cli, ?args, "list command");
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home.clone());

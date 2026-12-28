@@ -109,16 +109,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
     let (descriptor_target, resolved_target) = planned_target(&ctx, &overlay_root, &target_str)?;
 
-    if cli.debug {
-        tracing::debug!(
-            overlay_root = %style::repository(overlay_root.display()).for_stderr(),
-            descriptor = %style::path(descriptor.display()).for_stderr(),
-            target = %style::path(&target_str).for_stderr(),
-            resolved = %style::path(resolved_target.display()).for_stderr(),
-            format = %format,
-            "creating new overlay",
-        );
-    }
+    tracing::debug!(
+        overlay_root = %style::repository(overlay_root.display()).for_stderr(),
+        descriptor = %style::path(descriptor.display()).for_stderr(),
+        target = %style::path(&target_str).for_stderr(),
+        resolved = %style::path(resolved_target.display()).for_stderr(),
+        format = %format,
+        "creating new overlay",
+    );
 
     // Collect git entries and files to absorb before writing anything
     let mut git_entries: HashMap<String, String> = HashMap::new();

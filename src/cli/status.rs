@@ -62,9 +62,7 @@ pub async fn execute_with_diagnostic(
             args.all, args.short, args.no_uses, args.sudo
         ))?;
     }
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
     let short = args.short;
     let home = cli.resolve_home()?;
     let verbose = cli.verbose;

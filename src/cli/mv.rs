@@ -46,9 +46,7 @@ pub struct Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "mv command");
-    }
+    tracing::debug!(?cli, ?args, "mv command");
 
     let repository = Repository::new(cli.resolve_home()?);
     let ctx = Context::builder()

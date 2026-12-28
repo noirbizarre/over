@@ -57,9 +57,7 @@ struct Plan {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
     let repo = Repository::new(cli.resolve_home()?);
     let root = args.target.resolve()?;
     let mut names = args.operands.clone();
