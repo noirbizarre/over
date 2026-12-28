@@ -153,7 +153,7 @@ async fn recover_missing_bases(
         for missing in &outcome.unresolved {
             ui::warn(format!(
                 "{} base commit {} of overlay {} no longer exists; apply would ask for a new base (or use --rebase-base)",
-                emojis::crossmark().for_stderr(),
+                emojis::warning().for_stderr(),
                 missing.base_oid,
                 style::overlay(&missing.overlay).for_stderr(),
             ));

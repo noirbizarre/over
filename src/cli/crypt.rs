@@ -610,7 +610,7 @@ fn add_key(repo: &git2::Repository, opt: &NewKey, new_user: bool) -> Result<()> 
     )?;
     if names.len() > 1 {
         for name in names {
-            crate::ui::warn(format!("Added key {}/{name}", opt.user));
+            crate::ui::info(format!("Added key {}/{name}", opt.user));
         }
     }
     if let Some((path, _, public)) = generated
