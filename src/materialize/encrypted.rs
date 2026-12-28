@@ -151,6 +151,14 @@ impl Materializer for EncryptedFileMaterializer {
             );
             #[cfg(not(unix))]
             {
+                if entry.access.fs.is_privileged() {
+                    return entry.access.fs.secure_write(
+                        &entry.target,
+                        plaintext.expose(),
+                        before.as_ref().map(|bytes| bytes.expose()),
+                        entry.permissions.map_or(0o600, |mode| mode.bits()),
+                    );
+                }
                 let mut options = OpenOptions::new();
                 // A readable owner-owned secret can be chmodded even when content writes are forbidden.
                 options.read(content_matches).write(!content_matches);

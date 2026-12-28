@@ -479,6 +479,8 @@ mod tests {
         assert!(findings.is_empty());
     }
 
+    // Windows reports a path through a regular file as "not found", which resolves.
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_unreadable_record_is_reported_without_hiding_the_others() {
         let tmp = TempDir::new().unwrap();
