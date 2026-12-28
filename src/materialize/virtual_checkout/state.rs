@@ -148,10 +148,10 @@ pub(crate) fn recorded_root(
         .values()
         .filter(|record| record.overlay == *overlay)
         .filter(|record| {
-            record
-                .source_repository
-                .as_deref()
-                .is_none_or(|recorded| workdir(recorded) == source)
+            record.source_repository.as_deref().is_none_or(|recorded| {
+                // Two paths that fail to resolve are not the same collection.
+                workdir(recorded).is_some_and(|recorded| Some(recorded) == source)
+            })
         })
         .filter_map(|record| record.root.as_ref())
         .collect();
@@ -872,6 +872,25 @@ mod tests {
             last_commit_at: None,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_deleted_collection_does_not_lend_its_target_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("ov")).unwrap();
+        let overlay = crate::overlays::Repository::new(tmp.path().to_path_buf())
+            .get("ov")
+            .unwrap();
+        let mut state = VirtualCheckoutState::default();
+        state.checkouts.insert(
+            "/target".into(),
+            VirtualCheckoutRecord {
+                source_repository: Some(tmp.path().join("deleted")),
+                root: Some(tmp.path().join("borrowed")),
+                ..record("ov", "deadbeef")
+            },
+        );
+        assert_eq!(recorded_root(&state, &overlay).unwrap(), None);
     }
 
     #[tokio::test]
