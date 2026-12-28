@@ -395,7 +395,9 @@ residual checkout behind.
 preserves the root and unrelated files, creates missing committed files, and
 adopts identical files without prompting. For actual path collisions it offers:
 
-- **Skip:** keep the existing content as a local checkout change and continue.
+- **Skip:** keep the existing content and continue with the other paths. The
+  checkout stays initializing: `over status` reports it as broken, and the next
+  `over apply` asks again.
 - **Overwrite:** replace only the conflicting path with committed overlay content.
 - **Absorb:** keep the existing content and copy it into the overlay's source
   working tree, without staging or committing it. Independent source edits must
