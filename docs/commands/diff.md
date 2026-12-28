@@ -80,8 +80,8 @@ For templated symlink-mode files, diff compares the deployed content with the
 rendered output. This corrective comparison is **current target → desired rendered
 output**: removed lines are current content, and added lines are desired output.
 The comparison header names this direction, and is printed only when a single
-overlay is compared and no path is given without its overlay name. When several overlays
-have comparisons, one header names those overlays instead. A missing target appears as an
+overlay is selected and no path is given without its overlay name. When several overlays
+are selected, one header names those with comparisons instead. A missing target appears as an
 addition.
 This differs from checkout local-edit views, which compare a baseline to local content.
 Inspection follows destination-file and parent-directory
