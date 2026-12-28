@@ -135,7 +135,8 @@ through it. The only recovery key cannot be detached. `user delete` requires an
 existing user with no remaining keys.
 
 `user revoke` and `user key revoke` rotate current protected content for remaining
-trusted access. Retained passphrase keys require credential reacquisition.
+trusted access. Revoking the only remaining recovery key is refused: add a trusted
+recovery key first. Retained passphrase keys require credential reacquisition.
 Protected files and policy must be clean. The initiating branch is committed;
 generation updates in linked worktrees remain staged and are reported.
 Mutations have no machine-readable success
