@@ -50,8 +50,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         fix: args.fix,
         rebase_base: args.rebase_base.clone(),
         // Piped input must never answer a question that rewrites checkout state.
-        can_prompt: std::io::IsTerminal::is_terminal(&std::io::stdin())
-            && std::io::IsTerminal::is_terminal(&std::io::stderr()),
+        can_prompt: crate::actions::git::layout::terminal_available(false),
         refresh: args.refresh,
     };
     // Doctor inspects the filesystem and Git synchronously between its awaits.

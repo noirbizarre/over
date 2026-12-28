@@ -77,7 +77,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let mut units = Vec::with_capacity(selections.len());
     for selection in selections {
-        units.push(unit(cli, args, &ctx, selection).await?);
+        units.push(unit(args, &ctx, selection).await?);
     }
     let prepared = prepare(args, units, whole_overlay).await?;
     let outcome = finish(args, prepared).await?;
@@ -114,7 +114,7 @@ struct Prepared {
 }
 
 /// Resolve one overlay's checkout entries and operand paths.
-async fn unit(cli: &CLI, args: &Params, ctx: &Context, selection: CommitSelection) -> Result<Unit> {
+async fn unit(args: &Params, ctx: &Context, selection: CommitSelection) -> Result<Unit> {
     let overlay = selection.overlay;
     tracing::debug!(?overlay, "resolved overlay");
 

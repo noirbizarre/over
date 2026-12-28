@@ -1,5 +1,3 @@
-use std::io::{self, IsTerminal};
-
 use anyhow::{Context as _, Result, bail};
 use clap::{Args, ValueEnum};
 
@@ -109,7 +107,7 @@ fn setup_configuration(
     let selected = choose_configuration(
         mode,
         no_config,
-        io::stdin().is_terminal() && io::stderr().is_terminal(),
+        crate::actions::git::layout::terminal_available(false),
         || {
             let prompts = Prompts::default();
             prompts
@@ -169,7 +167,7 @@ fn wants_unlock(params: &Params, encrypted: bool) -> Result<bool> {
     if params.unlock {
         return Ok(true);
     }
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+    if !crate::actions::git::layout::terminal_available(false) {
         return Ok(false);
     }
     let prompts = Prompts::default();
@@ -273,7 +271,7 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
     if result.needs_origin_update() {
         confirm_origin_change(
             params.set_origin,
-            io::stdin().is_terminal() && io::stderr().is_terminal(),
+            crate::actions::git::layout::terminal_available(false),
             || {
                 let prompt = format!(
                     "Set origin from {} to {}?",

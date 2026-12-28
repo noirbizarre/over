@@ -446,9 +446,7 @@ async fn sync_local_deferred(
     if maintain_exclusions && !outcomes.iter().any(|item| item.outcome.needs_attention()) {
         let desired = desired.clone();
         // Piped input and --no-prompt must never answer a question that deletes a file.
-        let interactive = !opts.no_prompt
-            && std::io::IsTerminal::is_terminal(&std::io::stdin())
-            && std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let interactive = !opts.no_prompt && crate::actions::git::layout::terminal_available(false);
         tokio::task::spawn_blocking(move || {
             let report = crate::git_exclude::reconcile_desired(&desired)?;
             crate::git_exclude::tracked::offer_removal(&desired, &report, interactive)
@@ -620,8 +618,7 @@ async fn merge_conflicts(
         });
     }
     if tool {
-        let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin())
-            && std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let interactive = crate::actions::git::layout::terminal_available(false);
         if opts.no_prompt || !interactive {
             return Ok(blocked(
                 path,

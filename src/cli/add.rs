@@ -1,4 +1,3 @@
-use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -204,7 +203,7 @@ pub(crate) async fn add_from_terminal(
     selections: Vec<PathBuf>,
     dry_run: bool,
 ) -> Result<Added> {
-    let interactive = !dry_run && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let interactive = !dry_run && crate::actions::git::layout::terminal_available(false);
     let mut terminal = Terminal;
     let chooser: Option<&mut dyn Choose> = if interactive {
         Some(&mut terminal)
@@ -301,7 +300,7 @@ async fn resolve_nested_repositories(
         for repository in found.iter().filter(|repository| !repository.declared) {
             ui::warn(format!(
                 "skipped nested repository '{}'; run `over add` in a terminal to be asked, or `over git mount` to track it",
-                repository.path.display()
+                style::path(repository.path.display()).for_stderr()
             ));
         }
         return Ok(unchanged(selections));

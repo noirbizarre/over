@@ -1,6 +1,5 @@
 //! Interactive fallback belongs to the CLI, not read-only ownership inference.
 
-use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
@@ -24,7 +23,7 @@ pub(super) fn resolve<T>(
     let Some(required) = error.downcast_ref::<SelectionRequired>() else {
         return Err(error);
     };
-    if ctx.no_prompt || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+    if ctx.no_prompt || !crate::actions::git::layout::terminal_available(false) {
         return Err(error);
     }
     if !required.skipped.is_empty() {

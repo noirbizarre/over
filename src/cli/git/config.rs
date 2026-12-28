@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
@@ -300,7 +299,7 @@ fn interactive(snapshot: &Snapshot, keys: &BTreeSet<String>) -> Result<BTreeSet<
         return Ok(BTreeSet::new());
     }
     ensure!(
-        std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+        crate::actions::git::layout::terminal_available(false),
         "interactive selection requires a terminal; specify patterns or --all"
     );
     let prompts = Prompts::default();
@@ -311,7 +310,7 @@ fn interactive(snapshot: &Snapshot, keys: &BTreeSet<String>) -> Result<BTreeSet<
     let keys = choices.into_iter().collect();
     let summary = selection_summary(&keys);
     if !summary.is_empty() {
-        console::Term::stderr().write_line(&summary)?;
+        crate::ui::warn(&summary);
     }
     Ok(keys)
 }

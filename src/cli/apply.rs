@@ -108,7 +108,6 @@ async fn recover_missing_bases(
     overlays: &[Overlay],
 ) -> Result<()> {
     use crate::materialize::virtual_checkout::rebase::{self, Mode};
-    use std::io::IsTerminal;
 
     let names: Vec<String> = overlays
         .iter()
@@ -119,8 +118,7 @@ async fn recover_missing_bases(
     let can_prompt = !args.no_prompt
         && !args.read_only
         && !dry_run
-        && std::io::stdin().is_terminal()
-        && std::io::stderr().is_terminal();
+        && crate::actions::git::layout::terminal_available(false);
     let skip = args.read_only;
     let outcome = tokio::task::spawn_blocking(move || {
         if skip {

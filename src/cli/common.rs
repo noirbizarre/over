@@ -1,5 +1,4 @@
 use std::env::current_dir;
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -13,7 +12,7 @@ use crate::overlays::Overlay;
 pub(crate) fn confirm_removal(message: &str, yes: bool, no_prompt: bool) -> Result<()> {
     confirm_removal_with(
         yes,
-        !no_prompt && std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+        !no_prompt && crate::actions::git::layout::terminal_available(false),
         || {
             let prompts = crate::ui::prompt::Prompts::for_question(message);
             prompts

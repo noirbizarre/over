@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Result, ensure};
@@ -369,7 +368,7 @@ fn policy_repository(cli: &super::CLI, paths: &[String]) -> Result<git2::Reposit
 }
 
 fn can_prompt() -> bool {
-    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+    crate::actions::git::layout::terminal_available(false)
 }
 
 fn passphrase(label: &str) -> Result<age::secrecy::SecretString> {
@@ -1013,7 +1012,7 @@ pub fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {
             super::common::confirm_removal(
                 &format!(
                     "Stage plaintext and remove protection for {paths:?} in {}?",
-                    repo.path().display()
+                    crate::ui::style::path(repo.path().display()).for_stderr()
                 ),
                 *yes,
                 false,
