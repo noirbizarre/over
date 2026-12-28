@@ -793,8 +793,8 @@ requiring newer Git's `--source` option.
 Empty repositories and repositories without crypt evidence need no crypt setup.
 Policy/ciphertext without access metadata, a registry without any usable access
 method, unsupported/malformed metadata, or inconsistent policy/ciphertext receive
-deterministic diagnostics. Bootstrap attributes and `.over/crypt/` must stay
-unencrypted. Fresh init refuses invalid bootstrap state before materialization
+deterministic diagnostics. Bootstrap attributes, `.over/crypt.json`, `.over/users/`
+and any historical `.over/crypt/` must stay unencrypted. Fresh init refuses invalid bootstrap state before materialization
 and preserves the clone for repair. It checks current committed objects, not
 historical commits or authenticated plaintext; use storage diagnostics for a
 broader audit.
