@@ -1776,7 +1776,7 @@ mod tests {
 
     // ── #129: end-to-end rule-change migrations ─────────────────────────
     //
-    // These use a `.link.toml` sidecar (not `link_dirs`/`rules`) for the
+    // These use a `.link.toml` sidecar (not `rules`) for the
     // symlink side of each scenario specifically so `conf` doesn't *also*
     // exist as a real directory in the overlay's own source tree —
     // `overlay.git` and `walk_overlay_tree` are two independent,

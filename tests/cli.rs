@@ -3081,7 +3081,7 @@ url = "https://github.com/user/myapp.git"
 }
 
 #[test]
-fn show_overlay_with_link_dirs() -> TestResult {
+fn show_overlay_with_symlink_directory_rule() -> TestResult {
     let tmp = TempDir::new()?;
     let ov = tmp.path().join("linkdir_overlay");
     fs::create_dir_all(&ov)?;
@@ -3106,7 +3106,7 @@ mode = "symlink-directory"
     Ok(())
 }
 
-/// #126: `over show` displays resolved `defaults`/`rules` when configured.
+/// #126: `over show` displays resolved `rules` when configured.
 #[test]
 fn show_overlay_with_materialization_rules() -> TestResult {
     let tmp = TempDir::new()?;
