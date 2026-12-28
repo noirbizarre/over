@@ -105,9 +105,9 @@ pub(super) fn create_branch(source: &Source, name: &str) -> Result<()> {
         .branch(name, &source.upstream()?, false)
         .with_context(|| format!("failed to create branch '{name}'"))?;
     ui::info(format!(
-        "created branch {} from {}",
-        style::repository(name),
-        style::repository(source.tracked().unwrap_or("HEAD"))
+        "Created branch {} from {}",
+        style::branch_ref(name),
+        style::branch_ref(source.tracked().unwrap_or("HEAD"))
     ));
     if host::position(source)? != host::Position::Integrated {
         ui::warn(format!(
