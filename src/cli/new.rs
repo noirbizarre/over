@@ -83,7 +83,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // Check the overlay does not already exist
     let descriptor = overlay_root.join(format!("{}.{}", BASENAME, format.extension()));
     if let Some(existing) = Repository::descriptor_in(&overlay_root, "overlay")? {
-        // A second descriptor makes the overlay unreadable, and replacing one written in
+        // Only one descriptor is read, and replacing one written in
         // another format would mean deleting a file the user wrote.
         if existing != descriptor {
             bail!(
