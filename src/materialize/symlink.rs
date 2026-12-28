@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 
 use crate::actions::fs::remove_target;
@@ -399,7 +399,7 @@ fn virtual_checkout_migration(entry: &DesiredEntry) -> Result<Option<Operation>>
         Status::Applied => Some(Operation::Migrate {
             from: MaterializationIntent::VirtualCheckout,
             to: entry.intent.clone(),
-            blocked: None,
+            blocked: untracked_blocker(entry, &record)?,
         }),
         unsafe_status => Some(Operation::Migrate {
             from: MaterializationIntent::VirtualCheckout,
@@ -407,6 +407,37 @@ fn virtual_checkout_migration(entry: &DesiredEntry) -> Result<Option<Operation>>
             blocked: Some(status::describe(&unsafe_status)),
         }),
     })
+}
+
+/// Why a clean checkout still cannot be deleted: `status` reads tracked paths
+/// only, so it says nothing about files the user created and never added.
+fn untracked_blocker(
+    entry: &DesiredEntry,
+    record: &crate::materialize::virtual_checkout::state::VirtualCheckoutRecord,
+) -> Result<Option<String>> {
+    use crate::materialize::virtual_checkout::git;
+
+    let Provenance::Overlay {
+        source,
+        default_branch,
+        ..
+    } = &entry.provenance
+    else {
+        return Ok(Some(
+            "checkout has no overlay source to compare with".into(),
+        ));
+    };
+    let (repo, managed) = git::discover_source(source, default_branch.as_deref())?;
+    let base = git::base_tree(&repo, Some(&record.base_oid))?;
+    let tracked = git::scoped_entries(&repo, &base, &managed, &record.scope)?;
+    Ok(
+        git::first_untracked_content(&entry.target, &record.scope, &tracked)?.map(|path| {
+            format!(
+                "checkout holds untracked content such as '{}'; move it aside or `over add` it first",
+                path.display()
+            )
+        }),
+    )
 }
 
 /// Recursively confirm every entry under `target` is exactly the symlink
@@ -505,7 +536,15 @@ async fn materialize_migration(
     }
     if from.is_virtual_checkout() {
         match status::virtual_checkout::inspect(entry)? {
-            Status::Applied => {}
+            Status::Applied => {
+                let record = crate::materialize::virtual_checkout::state::record_for_blocking(
+                    &entry.target,
+                )?
+                .context("virtual checkout record disappeared since classification")?;
+                if let Some(reason) = untracked_blocker(entry, &record)? {
+                    bail!("refusing to migrate '{}': {reason}", entry.target.display());
+                }
+            }
             other => {
                 bail!(
                     "refusing to migrate '{}': virtual checkout {} since it was classified — rerun to re-evaluate",
@@ -1287,6 +1326,61 @@ mod tests {
             Some(other),
             "replacement link must not redirect association cleanup to another checkout"
         );
+    }
+
+    #[tokio::test]
+    async fn a_checkout_holding_untracked_files_is_never_replaced_by_a_link() {
+        let _xdg = isolate_xdg_state();
+        let td = TempDir::new().unwrap();
+        init_committed_repo(td.path());
+        let destination = TempDir::new().unwrap();
+        let checkout_dir = destination.child("checkout");
+        setup_virtual_checkout(td.path(), checkout_dir.path()).await;
+        // Never given to `over add`, so no status reports it.
+        checkout_dir
+            .child("sub/notes.txt")
+            .write_str("mine")
+            .unwrap();
+
+        let e = DesiredEntry {
+            access: Default::default(),
+            target: checkout_dir.path().to_path_buf(),
+            provenance: Provenance::Overlay {
+                overlay: "ov".to_string(),
+                source: td.path().to_path_buf(),
+                default_branch: None,
+            },
+            intent: MaterializationIntent::SymlinkDirectory {
+                source: td.path().to_path_buf(),
+                link_type: LinkType::Soft,
+            },
+            permissions: None,
+        };
+        assert!(matches!(
+            SymlinkMaterializer.classify(&e).unwrap(),
+            Operation::Migrate {
+                blocked: Some(_),
+                ..
+            }
+        ));
+
+        let step = PlanStep {
+            entry: e,
+            operation: Operation::Migrate {
+                from: MaterializationIntent::VirtualCheckout,
+                to: MaterializationIntent::SymlinkDirectory {
+                    source: td.path().to_path_buf(),
+                    link_type: LinkType::Soft,
+                },
+                blocked: None,
+            },
+        };
+        // Execution re-checks: the file may appear after classification.
+        let result = SymlinkMaterializer
+            .materialize(Context::builder().build(), &step)
+            .await;
+        assert!(result.is_err());
+        checkout_dir.child("sub/notes.txt").assert("mine");
     }
 
     #[tokio::test]
