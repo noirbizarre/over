@@ -42,7 +42,7 @@ pub struct Params {
 
     #[arg(short = 's', long, help = "Show stable staged/unstaged file rows only")]
     short: bool,
-    #[arg(long, help = "Use sudo to inspect privileged targets")]
+    #[arg(long, help = "Use sudo to read protected targets")]
     sudo: bool,
 }
 

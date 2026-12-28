@@ -19,7 +19,10 @@ pub struct Params {
     #[command(flatten)]
     target: crate::cli::common::TargetRoot,
 
-    #[arg(long, help = "Use sudo to read protected targets")]
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets while inferring the overlay"
+    )]
     sudo: bool,
 }
 

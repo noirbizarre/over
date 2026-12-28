@@ -20,7 +20,7 @@ Options:
       --no-uses          Skip dependency operations, retaining dependency data
   -a, --all              Check every applied overlay, retaining configured host_overlay data
   -s, --short            Show stable staged/unstaged file rows only
-      --sudo             Use sudo to inspect privileged targets
+      --sudo             Use sudo to read protected targets
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help
