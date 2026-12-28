@@ -88,6 +88,11 @@ materialize there right now:
   into the template, or inspect and remove the retained link manually. A link
   deployed by an earlier Over version has no record of its content, so reapply it
   first if the template has changed since.
+- A managed block is removed from its file only if it still holds the content Over
+  wrote, and the file is deleted when nothing else remains.
+- A hard link is removed only if it still matches the overlay's source.
+- A decrypted file is removed only if it still matches what the overlay's
+  ciphertext decrypts to.
 - A directory is removed only if it's already empty (a non-recursive
   removal) — never `rm -rf`. A directory that still holds anything else
   (unrelated user files, another overlay's content) is retained and reported
