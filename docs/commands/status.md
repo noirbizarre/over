@@ -459,7 +459,7 @@ This is a warning. It does not change the exit code of `over status`.
 terminal, whether to remove the file from the overlay. The default answer is no.
 Answering yes deletes the file from the overlay's source; the file in the target
 repository stays, and Git keeps tracking it. With `--no-prompt`, `--dry-run`,
-`--read-only` or without a terminal, nothing is asked or deleted. A path whose
+`--read-only` (`over apply` only) or without a terminal, nothing is asked or deleted. A path whose
 overlay file cannot be named with certainty (for example a generated file) is
 reported but not offered for removal.
 
