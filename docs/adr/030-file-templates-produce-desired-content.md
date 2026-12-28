@@ -1,6 +1,10 @@
 # ADR-030: File templates produce desired content and generated Git snapshots
 
-**Status:** accepted
+**Status:** accepted. Amended by [ADR-040](040-virtual-checkout-staging-stays-out-of-the-source-index.md),
+[ADR-041](041-over-commit-records-on-a-host-branch.md) and
+[ADR-042](042-each-virtual-checkout-tracks-its-own-source-branch.md): staging lives in
+a checkout index of its own, and each checkout reads its own tracked and host
+branches, wherever the text below says `HEAD` or the source index.
 
 ## Context
 
