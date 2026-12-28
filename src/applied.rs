@@ -104,7 +104,9 @@ impl AppliedState {
     /// Scopes of collections that were deleted would otherwise stay forever,
     /// which matters for temporary collections.
     fn prune(&mut self) {
-        self.scopes.retain(|scope| scope.collection.exists());
+        // Only a definite "not found" shows deletion.
+        self.scopes
+            .retain(|scope| !matches!(scope.collection.try_exists(), Ok(false)));
     }
 }
 
