@@ -140,7 +140,7 @@ description = "Run every check that does not modify the working tree"
 depends = ["format:check", "lint", "lint:actions", "lint:md", "spell", "test"]
 
 [tasks.ci]
-description = "Everything CI runs, locally"
+description = "Run every check and build the documentation"
 depends = ["check", "docs:build"]
 
 # --- over itself --------------------------------------------------------
