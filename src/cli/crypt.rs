@@ -942,7 +942,7 @@ pub(crate) fn acquire_repository_key_policy(
             .interact_text_on(&console::Term::stderr())
             .map_err(crate::ui::age::choisir_error)?;
         if !path.is_empty() {
-            sources.push(path.into());
+            sources.push(super::common::expand_tilde(&path));
         }
     }
     let mut used_identity = None;
