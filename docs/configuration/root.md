@@ -243,7 +243,7 @@ by active context. `over apply hosts/laptop` works with either setting. The opti
 does not change any other command's targeting or host-data resolution.
 
 Sync has an independent root `sync.default_to_host` option, also false by default.
-Enable it to use the host for bare `over sync` when no active context exists.
+Enable it to use the host for bare `over sync`, and for `over branch`, when no active context exists.
 Neither option affects unapply, commit, restore, or add. Both options require
 literal booleans; strings and numbers are rejected.
 
