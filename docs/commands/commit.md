@@ -112,6 +112,8 @@ Without `--message` or `--no-prompt`, enter a single-line message below the
 question. Arrow keys, Home/End, Backspace and Delete edit the draft. An empty or
 whitespace-only answer uses an auto-generated message; Escape or Ctrl+C cancels
 the prompt without committing. Sync-time commit prompts use the same editor.
+Without a terminal, `over commit` needs `--message` or `--no-prompt` and fails
+when it has neither.
 
 ## What it does
 

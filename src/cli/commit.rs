@@ -391,6 +391,11 @@ fn resolve_message(
     if args.no_prompt {
         return Ok(None);
     }
+    if !crate::actions::git::layout::terminal_available(args.no_prompt) {
+        return Err(anyhow!(
+            "a commit message is required without a terminal; use --message or --no-prompt"
+        ));
+    }
     let input = ui::message_input(&ui::commit_summary(overlay, files))
         .map_err(|e| anyhow!("commit message prompt cancelled: {}", e))?;
     Ok(if input.trim().is_empty() {
