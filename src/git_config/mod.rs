@@ -733,10 +733,15 @@ impl ChangeSet {
         }
         let mut published: Vec<&FileEdit> = Vec::new();
         for edit in &self.files {
-            let result = locks
+            let lock = locks
                 .get_mut(&edit.path)
-                .context("missing publication lock")?
-                .replace_while_locked(&edit.path, &edit.after);
+                .context("missing publication lock")?;
+            let result = match edit.before {
+                Some(_) => lock.replace_while_locked(&edit.path, &edit.after),
+                // A temporary file is private to its owner; a new file follows the umask,
+                // or the other users of a shared repository cannot read it.
+                None => fs::write(&edit.path, &edit.after).map_err(Into::into),
+            };
             if let Err(error) = result {
                 // Persist may succeed before a directory sync fails; include that file in rollback.
                 if read_bytes(&edit.path).ok().flatten().as_deref() == Some(edit.after.as_slice()) {
