@@ -43,7 +43,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 | `mode` | Both | [Materialization mode](#materialization-mode) | `symlink` | Materialization baseline for this scope. |
 | `permissions` | Both | [Octal string or object](#permissions) | No explicit assignment | Mode and ownership policy for managed destinations. |
 | `sudo` | Both | Boolean | `false` | Use elevated target-filesystem access; rules can override it. |
-| `rules` | Both | List of [rule objects](#rules) | No local rules | Ordered source-path assignments of target, mode, and permissions. |
+| `rules` | Both | List of [rule objects](#rules) | No local rules | Ordered source-path assignments of target, mode, permissions, `sudo`, `template`, and `strip_extension`. |
 | `data` | Both | Mapping | Empty mapping | Local-only consumer metadata for templates and external tools. |
 | `host` | Both | Mapping | Empty mapping | Local host defaults, overridden by the configured host overlay's own mapping. |
 | `git` | Both | URL string, repository object, or placement mapping | No repositories | [Git repositories and worktrees](#git-repositories-git) to provision. |
