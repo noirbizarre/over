@@ -304,14 +304,24 @@ pub async fn main() -> Result<()> {
     let _progress = progress_message.map(crate::ui::progress::Command::start);
 
     let result: Result<()> = async {
+        // Credential commands prompt and derive keys synchronously: `block_in_place`
+        // lets the runtime move other work off this thread meanwhile.
         match args.cmd {
             Some(Commands::Cd(ref opt)) => cd::execute(&args, opt).await?,
             Some(Commands::Setup(ref opt)) => setup::execute(opt)?,
-            Some(Commands::Crypt(ref command)) => crypt::execute(&args, command)?,
-            Some(Commands::User(ref command)) => crypt::user(&args, command)?,
-            Some(Commands::Key(ref command)) => crypt::key(&args, command)?,
-            Some(Commands::Unlock(ref opt)) => crypt::unlock(&args, opt)?,
-            Some(Commands::Lock) => crypt::lock(&args)?,
+            Some(Commands::Crypt(ref command)) => {
+                tokio::task::block_in_place(|| crypt::execute(&args, command))?
+            }
+            Some(Commands::User(ref command)) => {
+                tokio::task::block_in_place(|| crypt::user(&args, command))?
+            }
+            Some(Commands::Key(ref command)) => {
+                tokio::task::block_in_place(|| crypt::key(&args, command))?
+            }
+            Some(Commands::Unlock(ref opt)) => {
+                tokio::task::block_in_place(|| crypt::unlock(&args, opt))?
+            }
+            Some(Commands::Lock) => tokio::task::block_in_place(|| crypt::lock(&args))?,
             Some(Commands::Secret(ref command)) => secret::execute(&args, command).await?,
             Some(Commands::Init(ref opt)) => {
                 init::execute(&args, opt).await?;
