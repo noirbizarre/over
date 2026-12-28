@@ -958,7 +958,7 @@ fn the_files_to_restore_are_listed_on_stderr_before_the_approval(
     let output = common::checked(command.output().unwrap());
     // Windows prints backslashes; without this the nested-path check could never match there.
     let stderr = String::from_utf8_lossy(&output.stderr).replace('\\', "/");
-    assert!(stderr.contains("Would restore"), "{stderr}");
+    assert!(stderr.contains("Selected for restore"), "{stderr}");
     assert!(stderr.contains("file"), "{stderr}");
     assert_eq!(stderr.contains("sub/file"), !explicit, "{stderr}");
 }
