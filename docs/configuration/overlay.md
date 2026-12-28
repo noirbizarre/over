@@ -54,6 +54,7 @@ other's files; overlapping ownership is a conflict.
 | Field | Purpose | Inheritance |
 | --- | --- | --- |
 | `description` | Human-readable summary | Nearest value wins |
+| `branch` | Source branch a virtual checkout tracks until [`over switch`](../commands/switch.md) chooses one | Nearest value wins |
 | `target` | Base destination; defaults to `~` | Nearest value wins, retaining its declaring root |
 | `uses` | List of repository-relative overlay names | Nearest list replaces the inherited list; `[]` clears it |
 | `exclude` | Source exclusion glob or list of globs | Nearest declaration wins with its original base; `[]` clears it |
