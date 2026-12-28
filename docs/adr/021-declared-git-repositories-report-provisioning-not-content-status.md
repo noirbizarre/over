@@ -1,6 +1,8 @@
 # ADR-021: Declared (non-root) `git` repositories report provisioning status, not content status, amending ADR-014
 
-**Status:** accepted
+**Status:** accepted, amended: `over status` reports provisioning only for root
+entries too, not the content status described below. Content and operation state
+still matter to removal safety.
 
 ## Context
 

@@ -50,7 +50,7 @@ semantics, use the [configuration reference](../configuration.md) and
 | [018](018-root-declared-overlays-extend-descriptor-discovery.md) | Root-declared `overlays:` paths extend descriptor-glob discovery, amending ADR-002 |
 | [019](019-default-overlay-selection-extends-templating-to-overlay-choice.md) | Historical default selection; naming and command policy superseded by ADR-032 |
 | [020](020-file-permissions-are-hierarchical-rules-scoped-to-partial-files.md) | File permissions are hierarchical rules scoped to `PartialFile` entries |
-| [021](021-declared-git-repositories-report-provisioning-not-content-status.md) | Declared (non-root) `git` repositories report provisioning status, not content status, amending ADR-014 |
+| [021](021-declared-git-repositories-report-provisioning-not-content-status.md) | Declared (non-root) `git` repositories report provisioning status, not content status, amending ADR-014 (extended to root entries in `over status`) |
 | [022](022-virtual-checkout-materialization.md) | Virtual checkout materialization, distinct from `overlay.git`'s `Checkout`, amending ADR-017 |
 | [023](023-merge-git-over-into-over.md) | Merge `git-over` into `over` as a nested `git` subcommand, superseding ADR-001 |
 | [024](024-doctor-aggregates-diagnostics-and-repairs-only-its-own-corruption.md) | `over doctor` aggregates existing diagnostics and repairs only its own corruption |
