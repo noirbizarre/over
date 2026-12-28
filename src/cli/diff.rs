@@ -10,6 +10,7 @@ use crate::diff::git::Report;
 use crate::exec::Context;
 use crate::overlays::{Overlay, Repository};
 use crate::ui;
+use crate::ui::style;
 
 #[derive(Args, Debug)]
 pub struct Params {
@@ -100,7 +101,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         let root = match super::common::overlay_root(args.target.root.as_deref(), &overlay, &root) {
             Ok(root) => root,
             Err(error) => {
-                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
+                ui::warn(format!(
+                    "Overlay {}: {error:#}",
+                    style::overlay(&overlay.name).for_stderr()
+                ));
                 failures += 1;
                 continue;
             }
@@ -123,7 +127,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         {
             Ok(report) => report,
             Err(error) => {
-                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
+                ui::warn(format!(
+                    "Overlay {}: {error:#}",
+                    style::overlay(&overlay.name).for_stderr()
+                ));
                 crate::target_fs::suggest_sudo(&error);
                 failures += 1;
                 continue;
