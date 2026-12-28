@@ -35,7 +35,12 @@ over git status
 ```
 
 Without terminal stdin and stderr, mount exports the pre-selected properties
-without asking.
+without asking. They are the `origin` URL, the branch, `worktree`,
+`per_worktree_config` and named worktrees.
+
+Exporting properties needs a URL: mount fails when the repository has no `origin`
+remote, unless the overlay already declares a URL for it or you deselect every
+property.
 
 The repository path is reverse-routed through configured rule targets
 before being recorded in the overlay's logical namespace. Its destination can
