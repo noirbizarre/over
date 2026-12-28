@@ -72,7 +72,7 @@ struct OverlayDescriptor {
         skip_serializing_if = "Option::is_none"
     )]
     mode: Option<MaterializationKind>,
-    /// Octal permissions for managed content.
+    /// Octal mode, or an object with mode, owner and group, for managed destinations.
     #[schemars(default, with = "Permissions", skip_serializing_if = "Option::is_none")]
     permissions: Option<Permissions>,
     #[schemars(default, with = "bool", skip_serializing_if = "Option::is_none")]
