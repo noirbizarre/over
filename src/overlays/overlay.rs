@@ -242,7 +242,7 @@ impl Overlay {
                 .transpose()
                 .with_context(|| {
                     format!(
-                        "{}: rules use `path` with `target`, `mode` and/or `permissions`",
+                        "{}: rules use `path` with `target`, `mode`, `permissions`, `sudo`, `template` and/or `strip_extension`",
                         descriptor.display()
                     )
                 })?
@@ -326,7 +326,7 @@ impl Overlay {
 
         let mut overlay: Self = s.try_deserialize().with_context(|| {
             format!(
-                "invalid overlay descriptor for '{}': check required fields (target)",
+                "invalid overlay descriptor for '{}': check field names and value types",
                 name,
             )
         })?;
