@@ -123,6 +123,9 @@ home-based native store selection regardless of the current Git repository.
 Commands that support `-r`/`--target` use it as the destination meaning of `~`.
 Resolution priority is `--target`, then `OVER_TARGET`, then the root a virtual checkout was applied under,
 then your home directory.
+`apply`, `branch`, `crypt`, `data`, `doctor` and `lint` do not look up the recorded
+root: repeat `--target` or set `OVER_TARGET` for them, otherwise they use your home
+directory.
 This does not select the source repository. Consult each page's syntax for supported flags.
 
 An explicit overlay name selects that overlay. Otherwise commands first try
