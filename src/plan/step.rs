@@ -41,7 +41,7 @@ pub enum Operation {
         blocked: Option<String>,
     },
     /// Classification is pending replacement of a known ancestor scaffold,
-    /// or no registered materializer claims the intent. The plan records the
+    /// or no materializer claims the intent. The plan records the
     /// structural dependency separately and reclassifies after replacement;
     /// unresolved fallback entries are never executed.
     Deferred,

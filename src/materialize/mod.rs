@@ -60,7 +60,7 @@ pub use symlink::SymlinkMaterializer;
 pub use virtual_checkout::VirtualCheckoutMaterializer;
 
 /// A materialization backend: owns both read-only actual-state inspection
-/// and execution for the [`MaterializationIntent`] variants the registry
+/// and execution for the [`MaterializationIntent`] variants [`materializer`]
 /// routes to it.
 ///
 /// `?Send`: `materialize` dispatches to `Box<dyn Action>` internally

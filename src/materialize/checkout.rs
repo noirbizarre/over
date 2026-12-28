@@ -1,7 +1,7 @@
 //! Checkout materialization backend (#110).
 //!
-//! Fills the registry seam ADR-012 documented but deliberately left empty:
-//! [`MaterializationIntent::Checkout`] entries now have a real
+//! Fills the backend slot ADR-012 left empty:
+//! [`MaterializationIntent::Checkout`] entries have their own
 //! [`Materializer`]. Manage declared repositories' fetch/merge/push with
 //! ordinary Git; [`crate::sync::sync_local`] does not manage their lifecycle.
 //! This backend only owns the same "ensure the repository

@@ -41,7 +41,7 @@ semantics, use the [configuration reference](../configuration.md) and
 | [009](009-lint-is-a-separate-tolerant-pass.md) | `over lint` is a separate, tolerant, pre-deserialization static-analysis pass |
 | [010](010-templating-is-scoped-to-path-strings.md) | Historical path-only templating scope; superseded by ADR-030 |
 | [011](011-plan-then-execute-reconciliation.md) | Plan-then-execute reconciliation, amending ADR-005 and ADR-006 |
-| [012](012-materializer-backend-registry.md) | Materializer backend registry, amending ADR-011 |
+| [012](012-materializer-backend-registry.md) | Materializer backend registry, amending ADR-011 (registry replaced by an exhaustive match) |
 | [013](013-diff-has-its-own-taxonomy-and-uses-similar-for-content-diffs.md) | Diff taxonomy and `similar` rendering; command presentation superseded by ADR-026 |
 | [014](014-bidirectional-checkout-synchronization.md) | Bidirectional checkout synchronization is `over sync`, scoped to an overlay's root git entry (synchronization scope superseded by #231) |
 | [015](015-unapply-reuses-plan-classification-and-only-removes-safely-reversible-state.md) | `unapply` reuses `Plan`'s classification and only ever removes safely reversible state |
