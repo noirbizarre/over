@@ -5,8 +5,8 @@ function over {
     local over_arg over_target over_status
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            -H|--home) [ "$#" -ge 2 ] || break; shift 2 ;;
-            --home=*|--debug|--verbose) shift ;;
+            -H|--home|--log-file) [ "$#" -ge 2 ] || break; shift 2 ;;
+            --home=*|--log-file=*|--debug|--verbose) shift ;;
             --*) break ;;
             -*)
                 over_arg=${1#-}

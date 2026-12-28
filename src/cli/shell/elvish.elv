@@ -7,9 +7,9 @@ fn over {|@argv|
     var index = 0
     while (< $index (count $argv)) {
         var arg = $argv[$index]
-        if (or (has-value [-H --home] $arg) (re:match '^-[dv]*H$' $arg)) {
+        if (or (has-value [-H --home --log-file] $arg) (re:match '^-[dv]*H$' $arg)) {
             set index = (+ $index 2)
-        } elif (or (has-value [--debug --verbose] $arg) (str:has-prefix $arg '--home=') (re:match '^-(?:[dv]+|[dv]*H.+)$' $arg)) {
+        } elif (or (has-value [--debug --verbose] $arg) (str:has-prefix $arg '--home=') (str:has-prefix $arg '--log-file=') (re:match '^-(?:[dv]+|[dv]*H.+)$' $arg)) {
             set index = (+ $index 1)
         } else {
             break
