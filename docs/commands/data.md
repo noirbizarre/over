@@ -24,7 +24,7 @@ Without `OVERLAY`, use [active contextual selection](../usage/selection.md), the
 configured `host_overlay`, including machine-based selection such as
 `hosts/{{ machine.hostname }}`. Fail if neither supplies an overlay. An explicit
 name selects that overlay. This active-before-host order matches status; unlike
-status, data errors rather than inspecting all overlays when neither exists. The command never prompts or
+status, data errors rather than inspecting all applied overlays when neither exists. The command never prompts or
 implicitly selects all overlays.
 
 The selected overlay determines `data` and the transitive `uses` namespace.

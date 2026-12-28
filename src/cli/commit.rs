@@ -32,7 +32,7 @@ pub struct Params {
     #[arg(
         short = 'a',
         long,
-        help = "Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every overlay)"
+        help = "Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every applied overlay)"
     )]
     all: bool,
 }
