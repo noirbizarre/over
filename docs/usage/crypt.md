@@ -43,8 +43,9 @@ Credential prompts require terminal stdin and stderr. For scripted fresh unlock,
 supply an available unencrypted software identity with `--identity`; encrypted
 identity files and hardware identities can still require terminal interaction.
 Git filters and hooks never acquire credentials themselves.
-Repeating `over unlock` with an already valid local key repairs filters and
-unfinished ciphertext materialization without reauthentication. Existing
+Repeating `over unlock` without `--identity`, `--user` or `--key`, with an already
+valid local key, repairs filters and unfinished ciphertext materialization without
+reauthentication. Existing
 uncommitted plaintext edits are retained; a fresh unlock refuses ambiguous
 dirty ciphertext/working-tree state before installing a key.
 
@@ -167,7 +168,7 @@ over unlock --identity ~/.config/age/over-alice.txt
 ```
 
 This installs the repository-local filter and diff settings and unlocks the repository.
-Repeating it repairs the driver. It does not require `over crypt add` or change
+Running plain `over unlock` afterwards repairs the driver. It does not require `over crypt add` or change
 your manually managed rules.
 
 The attribute names are independent of Over's CLI namespace: `filter=over` uses
