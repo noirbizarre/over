@@ -39,6 +39,12 @@ pub struct Params {
 
     #[arg(long, help = "Never prompt to commit local changes")]
     no_prompt: bool,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets while inferring the overlay"
+    )]
+    sudo: bool,
 }
 
 /// One overlay that passed every check and can be switched.
@@ -72,8 +78,17 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         }
     };
     let explicit = args.target.root.clone();
+    let sudo = args.sudo;
     let (switched, failures) = tokio::task::spawn_blocking(move || {
-        let plan = validate(&repo, &root, explicit.as_deref(), &names, branch, create)?;
+        let plan = validate(
+            &repo,
+            &root,
+            explicit.as_deref(),
+            &names,
+            branch,
+            create,
+            sudo,
+        )?;
         apply(plan, create)
     })
     .await??;
@@ -86,6 +101,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             args.target.clone(),
             args.no_uses,
             args.no_prompt,
+            args.sudo,
         );
         crate::cli::sync::execute(cli, &sync).await
     };
@@ -128,10 +144,11 @@ fn validate(
     names: &[String],
     branch: String,
     create: bool,
+    sudo: bool,
 ) -> Result<Plan> {
     let current = if names.is_empty() || create {
         // No host fallback: it would switch an overlay the user did not name.
-        current_overlay(repo, root, false)?
+        current_overlay(repo, root, false, sudo)?
     } else {
         None
     };

@@ -25,6 +25,12 @@ pub struct Params {
 
     #[command(flatten)]
     target: crate::cli::common::TargetRoot,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets while inferring the overlay"
+    )]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
@@ -32,8 +38,9 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     let repo = Repository::new(cli.resolve_home()?);
     let root = args.target.resolve()?;
     let create = args.create.clone();
+    let sudo = args.sudo;
     tokio::task::spawn_blocking(move || {
-        let current = current_overlay(&repo, &root, true)?;
+        let current = current_overlay(&repo, &root, true, sudo)?;
         match create {
             Some(name) => {
                 let overlay = current.context(
@@ -55,9 +62,11 @@ pub(super) fn current_overlay(
     repo: &Repository,
     root: &Path,
     fallback: bool,
+    sudo: bool,
 ) -> Result<Option<Overlay>> {
     let ctx = Context::builder()
         .read_only(true)
+        .privileged_inspection(sudo)
         .root(root.to_path_buf())
         .repository(repo.clone())
         .build();

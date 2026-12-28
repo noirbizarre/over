@@ -117,6 +117,7 @@ impl Params {
         target: crate::cli::common::TargetRoot,
         no_uses: bool,
         no_prompt: bool,
+        sudo: bool,
     ) -> Self {
         Self {
             names,
@@ -133,7 +134,7 @@ impl Params {
             mergetool: None,
             dry_run: false,
             no_prompt,
-            sudo: false,
+            sudo,
         }
     }
 
