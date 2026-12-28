@@ -19,7 +19,7 @@ Options:
 
 ## Optional shell integration
 
-The internal `over setup <SHELL>` command combines the existing completion
+The `over setup <SHELL>` command combines the existing completion
 generator with shell helpers. It enables [`over cd`](cd.md) to change the current
 shell's directory; ordinary `over` commands continue to invoke the executable.
 Sourcing the output does not navigate anywhere, and sourcing it repeatedly is

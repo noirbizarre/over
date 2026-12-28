@@ -16,6 +16,7 @@ workflows.
 | [`over cd`](cd.md) | Print or navigate to the repository or an explicit overlay directory |
 | [`over data`](data.md) | Export resolved overlay data as JSON |
 | [`over completion`](completion.md) | Generate shell completion scripts |
+| [`over setup`](completion.md#optional-shell-integration) | Print shell integration to source from the shell startup file |
 
 ## Apply and inspect
 
