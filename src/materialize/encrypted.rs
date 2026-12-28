@@ -1,4 +1,6 @@
+#[cfg(not(unix))]
 use std::fs::{self, OpenOptions};
+#[cfg(not(unix))]
 use std::io::Write;
 
 use anyhow::{Context as _, Result, ensure};
@@ -138,66 +140,55 @@ impl Materializer for EncryptedFileMaterializer {
             }
             // Later apply failures must never leave a newly published secret eligible for Git staging.
             crate::git_exclude::protect_sensitive_target(&entry)?;
-            if entry.access.fs.is_privileged() {
-                return entry.access.fs.secure_write(
-                    &entry.target,
-                    plaintext.expose(),
-                    before.as_ref().map(|bytes| bytes.expose()),
-                    entry.permissions.map_or(0o600, |mode| mode.bits()),
-                );
-            }
-            let mut options = OpenOptions::new();
-            // A readable owner-owned secret can be chmodded even when content writes are forbidden.
-            options.read(content_matches).write(!content_matches);
-            if matches!(state, ActualState::Missing) {
-                options.create_new(true);
-            }
+            // One writer for elevated and ordinary targets: it re-reads through the
+            // open handle, so an edit made since the comparison is never lost.
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options
-                .open(&entry.target)
-                .context("could not open encrypted file destination")?;
-            ensure!(
-                !fs::symlink_metadata(&entry.target)?
-                    .file_type()
-                    .is_symlink(),
-                "encrypted target became a symlink"
+            return entry.access.fs.secure_write(
+                &entry.target,
+                plaintext.expose(),
+                before.as_ref().map(|bytes| bytes.expose()),
+                entry.permissions.map_or(0o600, |mode| mode.bits()),
             );
-            #[cfg(windows)]
-            ensure!(
-                winapi_util::file::information(&file)?.number_of_links() == 1,
-                "hard-linked encrypted destinations are unsupported"
-            );
-            #[cfg(unix)]
+            #[cfg(not(unix))]
             {
-                use std::os::unix::fs::{MetadataExt, PermissionsExt};
-                let path_metadata = fs::symlink_metadata(&entry.target)?;
-                let open_metadata = file.metadata()?;
+                if entry.access.fs.is_privileged() {
+                    return entry.access.fs.secure_write(
+                        &entry.target,
+                        plaintext.expose(),
+                        before.as_ref().map(|bytes| bytes.expose()),
+                        entry.permissions.map_or(0o600, |mode| mode.bits()),
+                    );
+                }
+                let mut options = OpenOptions::new();
+                // A readable owner-owned secret can be chmodded even when content writes are forbidden.
+                options.read(content_matches).write(!content_matches);
+                if matches!(state, ActualState::Missing) {
+                    options.create_new(true);
+                }
+                let mut file = options
+                    .open(&entry.target)
+                    .context("could not open encrypted file destination")?;
                 ensure!(
-                    path_metadata.dev() == open_metadata.dev()
-                        && path_metadata.ino() == open_metadata.ino(),
-                    "encrypted target changed before writing"
+                    !fs::symlink_metadata(&entry.target)?
+                        .file_type()
+                        .is_symlink(),
+                    "encrypted target became a symlink"
                 );
+                #[cfg(windows)]
                 ensure!(
-                    file.metadata()?.nlink() == 1,
+                    winapi_util::file::information(&file)?.number_of_links() == 1,
                     "hard-linked encrypted destinations are unsupported"
                 );
-                file.set_permissions(fs::Permissions::from_mode(
-                    entry.permissions.map_or(0o600, |mode| mode.bits()),
-                ))?;
+                if !content_matches {
+                    // Only the final destination receives plaintext; permission repair must not rewrite bytes.
+                    file.set_len(0)?;
+                    file.write_all(plaintext.expose())
+                        .context("could not write decrypted destination")?;
+                }
+                file.sync_all()
+                    .context("could not flush decrypted destination")?;
+                Ok(())
             }
-            if !content_matches {
-                // Only the final destination receives plaintext; permission repair must not rewrite bytes.
-                file.set_len(0)?;
-                file.write_all(plaintext.expose())
-                    .context("could not write decrypted destination")?;
-            }
-            file.sync_all()
-                .context("could not flush decrypted destination")?;
-            Ok(())
         })
         .await?
     }

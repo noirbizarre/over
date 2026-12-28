@@ -721,6 +721,35 @@ pub(crate) fn ensure_unprotected_target(target: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuse to replace overlay content the user's file does not already hold.
+///
+/// Moving a file into the overlay renames over whatever is there, and an
+/// uncommitted overlay copy cannot be recovered afterwards.
+pub(crate) fn ensure_replaceable(ctx: &Ctx, source: &Path, target: &Path) -> Result<()> {
+    if ctx.force {
+        return Ok(());
+    }
+    let metadata = match fs::symlink_metadata(target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot inspect {}", target.display()));
+        }
+    };
+    // Only a regular file can be compared; a link or directory is never "the same".
+    if metadata.is_file() {
+        let read =
+            |path: &Path| fs::read(path).with_context(|| format!("cannot read {}", path.display()));
+        if read(source)? == read(target)? {
+            return Ok(());
+        }
+    }
+    anyhow::bail!(
+        "{} already exists in the overlay with different content (use --force to replace)",
+        target.display()
+    )
+}
+
 async fn add_file_selected(
     ctx: Ctx,
     overlay: &Overlay,
@@ -747,6 +776,7 @@ async fn add_file_selected(
         "'{}' is ignored or is control metadata",
         source_path.display()
     );
+    ensure_replaceable(&ctx, source_path, &target)?;
 
     // Ensure parent directories exist in the overlay before moving the file
     if let Some(parent) = target.parent()
@@ -845,6 +875,12 @@ pub async fn add_dir(ctx: Ctx, overlay: &Overlay, dir: &Path) -> Result<()> {
         // `WalkDir` is synchronous disk I/O, hence `spawn_blocking` rather
         // than walking directly inside this `async fn`.
         let files = collect_directory_files(&source_path, overlay, &routing, &policy).await?;
+
+        // A refusal must not leave the directory half added.
+        for file in &files {
+            let target = overlay.root.join(routing.logical_path_for(file)?);
+            ensure_replaceable(&ctx, file, &target)?;
+        }
 
         for file in files {
             add_file_selected(ctx.clone(), overlay, &file, &policy).await?;
@@ -1752,6 +1788,61 @@ mod tests {
         fs::write(&outside_file, "ext").unwrap();
         let res = add_file(c.clone(), &overlay, &outside_file).await;
         assert!(res.is_err());
+    }
+
+    /// Two files added at once, the second colliding with different overlay content.
+    fn colliding_add(force: bool) -> (TempDir, Overlay, Ctx) {
+        let (td, repo) = repo_and_root();
+        td.child("ov/over.toml")
+            .write_str("target = \"~/home\"")
+            .unwrap();
+        td.child("ov/dir/kept").write_str("overlay").unwrap();
+        td.child("home/dir/fresh").write_str("fresh").unwrap();
+        td.child("home/dir/kept").write_str("user").unwrap();
+        let overlay = repo.get("ov").unwrap();
+        let context = Context::builder()
+            .force(force)
+            .root(td.path().to_path_buf())
+            .repository(repo)
+            .overlay(overlay.clone())
+            .build();
+        (td, overlay, context)
+    }
+
+    #[rstest::rstest]
+    #[case::one_file("home/dir/kept")]
+    #[case::whole_directory("home/dir")]
+    #[tokio::test]
+    async fn adding_over_different_overlay_content_is_refused_before_anything_moves(
+        #[case] selected: &str,
+    ) {
+        let (td, overlay, context) = colliding_add(false);
+        let error = add_path(context, &overlay, &td.path().join(selected))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("--force"), "{error:#}");
+        td.child("ov/dir/kept").assert("overlay");
+        td.child("home/dir/kept").assert("user");
+        assert!(!td.path().join("home/dir/fresh").is_symlink());
+    }
+
+    #[tokio::test]
+    async fn force_replaces_different_overlay_content() {
+        let (td, overlay, context) = colliding_add(true);
+        add_path(context, &overlay, &td.path().join("home/dir/kept"))
+            .await
+            .unwrap();
+        td.child("ov/dir/kept").assert("user");
+    }
+
+    #[tokio::test]
+    async fn adding_a_file_identical_to_the_overlay_copy_needs_no_force() {
+        let (td, overlay, context) = colliding_add(false);
+        td.child("home/dir/kept").write_str("overlay").unwrap();
+        add_path(context, &overlay, &td.path().join("home/dir/kept"))
+            .await
+            .unwrap();
+        assert!(td.path().join("home/dir/kept").is_symlink());
     }
 
     #[tokio::test]

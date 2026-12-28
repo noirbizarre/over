@@ -10,13 +10,13 @@ Arguments:
   [TARGET]  Target directory for the overlay
 
 Options:
-  -f, --format <FORMAT>  Overlay descriptor format [possible values: toml, yaml]
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug            Toggle debug traces
+  -f, --format <FORMAT>  Overlay descriptor format [possible values: toml, yaml]
   -n, --dry-run          Run without applying changes
-      --force            Overwrite an existing descriptor, without offering to absorb files
   -v, --verbose          Toggle verbose output
+      --force            Overwrite an existing descriptor, without offering to absorb files
       --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help
 ```
@@ -55,7 +55,8 @@ destination already contains files or repositories, new offers to absorb selecte
 entries.
 `--force` overwrites an existing descriptor and skips that offer. It replaces only a
 descriptor of the selected format: when the overlay has one in another format, `new`
-refuses, because a second descriptor would make the overlay unreadable.
+refuses, because Over reads only one descriptor and `over edit` refuses an overlay
+with several.
 
 To preview descriptor creation and ingestion, add `--dry-run`.
 Creating a descriptor is distinct from applying its future contents; see

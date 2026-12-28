@@ -25,17 +25,22 @@ pub struct Params {
 
     #[command(flatten)]
     target: crate::cli::common::TargetRoot,
+
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets while inferring the overlay"
+    )]
+    sudo: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
     let repo = Repository::new(cli.resolve_home()?);
     let root = args.target.resolve()?;
     let create = args.create.clone();
+    let sudo = args.sudo;
     tokio::task::spawn_blocking(move || {
-        let current = current_overlay(&repo, &root, true)?;
+        let current = current_overlay(&repo, &root, true, sudo)?;
         match create {
             Some(name) => {
                 let overlay = current.context(
@@ -57,9 +62,11 @@ pub(super) fn current_overlay(
     repo: &Repository,
     root: &Path,
     fallback: bool,
+    sudo: bool,
 ) -> Result<Option<Overlay>> {
     let ctx = Context::builder()
         .read_only(true)
+        .privileged_inspection(sudo)
         .root(root.to_path_buf())
         .repository(repo.clone())
         .build();
@@ -98,9 +105,9 @@ pub(super) fn create_branch(source: &Source, name: &str) -> Result<()> {
         .branch(name, &source.upstream()?, false)
         .with_context(|| format!("failed to create branch '{name}'"))?;
     ui::info(format!(
-        "created branch {} from {}",
-        style::repository(name),
-        style::repository(source.tracked().unwrap_or("HEAD"))
+        "Created branch {} from {}",
+        style::branch_ref(name),
+        style::branch_ref(source.tracked().unwrap_or("HEAD"))
     ));
     if host::position(source)? != host::Position::Integrated {
         ui::warn(format!(

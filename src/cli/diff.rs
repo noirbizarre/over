@@ -10,6 +10,7 @@ use crate::diff::git::Report;
 use crate::exec::Context;
 use crate::overlays::{Overlay, Repository};
 use crate::ui;
+use crate::ui::style;
 
 #[derive(Args, Debug)]
 pub struct Params {
@@ -51,9 +52,7 @@ pub struct Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
@@ -73,7 +72,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     if overlays.is_empty() {
         paths.check()?;
-        ui::info("No overlays found.");
+        // stdout carries patches only, so that it can be redirected to a file.
+        ui::warn("No overlays found.");
         return Ok(());
     }
 
@@ -101,7 +101,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         let root = match super::common::overlay_root(args.target.root.as_deref(), &overlay, &root) {
             Ok(root) => root,
             Err(error) => {
-                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
+                ui::warn(format!(
+                    "Overlay {}: {error:#}",
+                    style::overlay(&overlay.name).for_stderr()
+                ));
                 failures += 1;
                 continue;
             }
@@ -124,7 +127,10 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         {
             Ok(report) => report,
             Err(error) => {
-                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
+                ui::warn(format!(
+                    "Overlay {}: {error:#}",
+                    style::overlay(&overlay.name).for_stderr()
+                ));
                 crate::target_fs::suggest_sudo(&error);
                 failures += 1;
                 continue;

@@ -154,7 +154,7 @@ impl IndexLock {
             .write(true)
             .create_new(true)
             .open(&path)
-            .with_context(|| format!("cannot lock index at '{}'", path.display()))?;
+            .with_context(|| format!("cannot lock '{}'", path.display()))?;
         Ok(Self { path, file })
     }
 
@@ -169,6 +169,9 @@ impl IndexLock {
         self.file.sync_all()?;
         fs::rename(&self.path, index).context("failed to publish selected index changes")?;
         self.path.clear();
+        // The rename itself is lost in a power cut unless the directory is flushed too.
+        #[cfg(unix)]
+        File::open(index.parent().context("index has no parent")?)?.sync_all()?;
         Ok(())
     }
 

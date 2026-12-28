@@ -399,6 +399,17 @@ pub(crate) fn validate_read_only_target_repository(
     Ok(())
 }
 
+/// Replace an exclude file computed from `current`, never truncating it.
+///
+/// Linked worktrees share this file and it holds the user's own lines, so a
+/// concurrent writer must get an error instead of being silently overwritten.
+fn publish_exclude(path: &Path, current: &str, updated: &str) -> Result<()> {
+    // An exclude file kept elsewhere (with dotfiles) is edited where it lives.
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let expected = path.exists().then_some(current.as_bytes());
+    crate::document_edit::publish(&path, expected, updated.as_bytes())
+}
+
 /// Protect plaintext before publication, retaining prior exclusions if later work fails.
 pub(crate) fn protect_sensitive_target(entry: &crate::desired::DesiredEntry) -> Result<()> {
     ensure_sensitive_target_untracked_with(&entry.target, &entry.access.fs)?;
@@ -445,7 +456,7 @@ pub(crate) fn protect_sensitive_target(entry: &crate::desired::DesiredEntry) -> 
             .parent()
             .context("host Git exclusion file has no parent")?;
         fs::create_dir_all(parent).context("could not prepare host Git exclusions")?;
-        fs::write(&path, updated)
+        publish_exclude(&path, &current, &updated)
             .context("could not protect encrypted destination with host Git exclusions")?;
     }
     // A higher-priority ignore negation can defeat a syntactically valid exclude block.
@@ -950,11 +961,11 @@ fn reconcile_expectation_with(
     };
 
     if let Some(content) = new_content {
-        fs::write(
+        publish_exclude(
             &exclude_path,
-            mark_worktree_format(content, &expectation.marker),
-        )
-        .with_context(|| format!("failed to write '{}'", exclude_path.display()))?;
+            &current,
+            &mark_worktree_format(content, &expectation.marker),
+        )?;
         report.updated.push(exclude_path);
     }
 
@@ -1002,9 +1013,10 @@ fn repair_expectations(
             BlockState::Malformed
         ) {
             // The orphaned lines may belong to any worktree; preserve them verbatim.
-            fs::write(
+            publish_exclude(
                 &expectation.exclude_path,
-                partial::strip_block_markers(&current, &legacy_marker),
+                &current,
+                &partial::strip_block_markers(&current, &legacy_marker),
             )?;
             report.repaired.push(key.clone());
             legacy_repaired.insert(key);
@@ -1060,11 +1072,11 @@ fn repair_expectation(
         )
     };
 
-    fs::write(
+    publish_exclude(
         exclude_path,
-        mark_worktree_format(repaired_content, &expectation.marker),
-    )
-    .with_context(|| format!("failed to write '{}'", exclude_path.display()))?;
+        &current,
+        &mark_worktree_format(repaired_content, &expectation.marker),
+    )?;
     ui::info(format!(
         "repaired malformed 'over: {}' exclude block in '{}'",
         expectation.marker,
@@ -1105,8 +1117,11 @@ fn remove_group_block(repo: &Repository, overlay: &str, report: &mut ExcludeRepo
             Ok(())
         }
         BlockState::Found(_) => {
-            fs::write(&exclude_path, partial::remove_block(&current, &marker))
-                .with_context(|| format!("failed to write '{}'", exclude_path.display()))?;
+            publish_exclude(
+                &exclude_path,
+                &current,
+                &partial::remove_block(&current, &marker),
+            )?;
             report.updated.push(exclude_path);
             Ok(())
         }
@@ -1162,6 +1177,30 @@ mod tests {
                             && target.starts_with(&entry.target)))
             })
             .max_by_key(|entry| entry.target.components().count())
+    }
+
+    #[test]
+    fn an_exclude_file_changed_since_it_was_read_is_not_overwritten() {
+        let td = tempfile::tempdir().unwrap();
+        let path = td.path().join("exclude");
+        fs::write(&path, "added meanwhile\n").unwrap();
+
+        assert!(publish_exclude(&path, "read earlier\n", "updated\n").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "added meanwhile\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_exclude_file_stays_a_link() {
+        let td = tempfile::tempdir().unwrap();
+        let real = td.path().join("real");
+        let link = td.path().join("exclude");
+        fs::write(&real, "old\n").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        publish_exclude(&link, "old\n", "new\n").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new\n");
     }
 
     #[test]

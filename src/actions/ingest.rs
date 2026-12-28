@@ -42,14 +42,19 @@ pub(crate) fn referent(path: &Path) -> Result<PathBuf> {
     crate::overlays::mapping::absolute(&parent.join(target))
 }
 
+/// Where the declaration of an imported link is recorded.
+pub(crate) fn symlink_config_path(overlay: &Overlay, relative: &Path) -> PathBuf {
+    overlay
+        .root
+        .join(format!("{}.link.toml", relative.to_string_lossy()))
+}
+
 pub(crate) fn publish_symlink(
     overlay: &Overlay,
     relative: &Path,
     target: String,
 ) -> Result<PathBuf> {
-    let path = overlay
-        .root
-        .join(format!("{}.link.toml", relative.to_string_lossy()));
+    let path = symlink_config_path(overlay, relative);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

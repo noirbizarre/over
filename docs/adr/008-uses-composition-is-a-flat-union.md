@@ -3,6 +3,11 @@
 **Status:** package-union behavior superseded by
 [ADR-027](027-installation-is-an-opt-in-hook-event.md)
 
+**Amended:** duplicate files are no longer settled by `uses` order or by the
+conflict prompt, as the consequences below describe. Conflicting claims are
+rejected before any participant writes (see
+[ADR-029](029-virtual-checkouts-project-file-ownership.md)).
+
 The historical package-union behavior below was replaced by install hooks in
 [ADR-027](027-installation-is-an-opt-in-hook-event.md). Hook participation follows
 the same dependency graph, but commands and packages are not deduplicated across

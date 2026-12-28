@@ -147,6 +147,9 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8], _mode: u32) -> Result<()> 
     }
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(|error| error.error)?;
+    // The rename itself is lost in a power cut unless the directory is flushed too.
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
     Ok(())
 }
 

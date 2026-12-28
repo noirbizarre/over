@@ -194,7 +194,19 @@ async fn xdg_state_findings_in(
                                 .starts_with(crate::overlays::mapping::physical(&repo.root)?),
                         )
                     })
-                    .transpose()?;
+                    .transpose();
+                // One record that cannot be resolved, possibly of another collection,
+                // must not cost the user the rest of the report.
+                let belongs = match belongs {
+                    Ok(belongs) => belongs,
+                    Err(error) => {
+                        findings.push(Finding::warning(format!(
+                            "could not inspect a virtual checkout record of overlay {}: {error:#}",
+                            style::overlay(&record.overlay)
+                        )));
+                        continue;
+                    }
+                };
                 // Global state can describe another collection, even with the same overlay name.
                 if belongs == Some(false) {
                     continue;
@@ -251,8 +263,9 @@ async fn recorded_overlays_in(
         let Some(source) = &record.source_repository else {
             continue;
         };
-        if crate::overlays::mapping::physical(&source.join(&record.managed_path))?
-            .starts_with(&root)
+        // `xdg_state_findings_in` reports a record that cannot be resolved.
+        if crate::overlays::mapping::physical(&source.join(&record.managed_path))
+            .is_ok_and(|managed| managed.starts_with(&root))
         {
             names.insert(record.overlay.clone());
         }
@@ -269,12 +282,19 @@ fn stale_record_findings(
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
 
-    if !Path::new(target).exists() {
-        findings.push(Finding::warning(format!(
+    match Path::new(target).try_exists() {
+        Ok(true) => {}
+        Ok(false) => findings.push(Finding::warning(format!(
             "stale {kind} record: target {} no longer exists (overlay {})",
             style::path(target),
             style::overlay(overlay)
-        )));
+        ))),
+        // A protected target is not a removed one.
+        Err(error) => findings.push(Finding::warning(format!(
+            "could not inspect {kind} target {} (overlay {}): {error}",
+            style::path(target),
+            style::overlay(overlay)
+        ))),
     }
 
     // Legacy records prove a target existed, but cannot prove membership in this collection.
@@ -457,6 +477,49 @@ mod tests {
 
         let findings = xdg_state_findings_in(&repo, &vc_file).await.unwrap();
         assert!(findings.is_empty());
+    }
+
+    // Windows reports a path through a regular file as "not found", which resolves.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unreadable_record_is_reported_without_hiding_the_others() {
+        let tmp = TempDir::new().unwrap();
+        let repo = repo_with_overlay(&tmp, "dotfiles");
+        let vc_file = empty_state_file(&tmp);
+        // A path through a regular file cannot be resolved, only refused.
+        let file = tmp.path().join("file");
+        fs::write(&file, "").unwrap();
+        let broken = file.join("source");
+        let missing = tmp.path().join("gone");
+        let root = tmp.path().to_path_buf();
+        vc_file
+            .update(move |state| {
+                for (target, source) in [(file.join("target"), broken), (missing, root)] {
+                    state.checkouts.insert(
+                        target.to_string_lossy().into_owned(),
+                        VirtualCheckoutRecord {
+                            overlay: "dotfiles".into(),
+                            source_repository: Some(source),
+                            managed_path: "dotfiles".into(),
+                            ..Default::default()
+                        },
+                    );
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let findings = format!(
+            "{:?}",
+            xdg_state_findings_in(&repo, &vc_file).await.unwrap()
+        );
+        assert!(findings.contains("could not inspect"), "{findings}");
+        assert!(findings.contains("no longer exists"), "{findings}");
+        assert_eq!(
+            recorded_overlays_in(&repo, &vc_file).await.unwrap(),
+            BTreeSet::from(["dotfiles".to_string()])
+        );
     }
 
     #[tokio::test]

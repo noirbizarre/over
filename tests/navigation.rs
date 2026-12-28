@@ -307,6 +307,10 @@ over cd
 [ "$PWD" = "$OVER_TEST_ROOT" ]
 over -dvH "$OVER_TEST_ROOT" cd "apps/editor '[$];é"
 [ "$PWD" = "$OVER_TEST_OVERLAY" ]
+over --log-file "$OVER_TEST_START/over.log" cd
+[ "$PWD" = "$OVER_TEST_ROOT" ]
+over --log-file="$OVER_TEST_START/over.log" cd "apps/editor '[$];é"
+[ "$PWD" = "$OVER_TEST_OVERLAY" ]
 if over cd missing 2>/dev/null; then exit 10; fi
 [ "$PWD" = "$OVER_TEST_OVERLAY" ]
 over cd --help >/dev/null
@@ -335,6 +339,10 @@ over cd; or exit 4
 test "$PWD" = "$OVER_TEST_ROOT"; or exit 5
 over -dvH "$OVER_TEST_ROOT" cd "apps/editor '[\$];é"; or exit 6
 test "$PWD" = "$OVER_TEST_OVERLAY"; or exit 7
+over --log-file "$OVER_TEST_START/over.log" cd; or exit 22
+test "$PWD" = "$OVER_TEST_ROOT"; or exit 23
+over --log-file="$OVER_TEST_START/over.log" cd "apps/editor '[\$];é"; or exit 24
+test "$PWD" = "$OVER_TEST_OVERLAY"; or exit 25
 over cd missing 2>/dev/null; and exit 8
 test "$PWD" = "$OVER_TEST_OVERLAY"; or exit 9
 over cd --help >/dev/null; or exit 10
@@ -362,6 +370,10 @@ over cd
 if ($PWD.Path -cne $env:OVER_TEST_ROOT) { throw 'root navigation' }
 over -dvH $env:OVER_TEST_ROOT cd "apps/editor '[`$];é"
 if ($PWD.Path -cne $env:OVER_TEST_OVERLAY) { throw 'overlay navigation' }
+over --log-file "$env:OVER_TEST_START/over.log" cd
+if ($PWD.Path -cne $env:OVER_TEST_ROOT) { throw 'navigation after a log file' }
+over "--log-file=$env:OVER_TEST_START/over.log" cd "apps/editor '[`$];é"
+if ($PWD.Path -cne $env:OVER_TEST_OVERLAY) { throw 'navigation after an attached log file' }
 over cd missing 2>$null
 if ($LASTEXITCODE -eq 0) { throw 'failure status lost' }
 over cd --help >$null
@@ -394,6 +406,10 @@ over cd
 if (not-eq $pwd $E:OVER_TEST_ROOT) { fail 'root navigation' }
 over -dvH $E:OVER_TEST_ROOT cd "apps/editor '[$];é"
 if (not-eq $pwd $E:OVER_TEST_OVERLAY) { fail 'overlay navigation' }
+over --log-file $E:OVER_TEST_START/over.log cd
+if (not-eq $pwd $E:OVER_TEST_ROOT) { fail 'navigation after a log file' }
+over --log-file=$E:OVER_TEST_START/over.log cd "apps/editor '[$];é"
+if (not-eq $pwd $E:OVER_TEST_OVERLAY) { fail 'navigation after an attached log file' }
 var failed = $false
 try { over cd missing 2>/dev/null } catch { set failed = $true }
 if (not $failed) { fail 'failure status lost' }

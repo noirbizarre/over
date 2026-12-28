@@ -2,12 +2,12 @@
 
 Manage versioned encryption policy and inspect protected Git storage. For setup,
 manual attributes, and day-to-day workflows, see [Repository encryption](../usage/crypt.md).
-Git-invoked `over crypt filter`, `filter-process`, and `textconv` commands are
+Git-invoked `over crypt filter`, `filter-process`, `textconv` and `diff` commands are
 documented in [Encryption filters and textconv](crypt-filters.md).
 
 ```text
-over crypt add <PATHS>... [--target <TARGET>] [--sudo]
-over crypt remove <PATHS>... [--yes] [--target <TARGET>] [--sudo]
+over crypt add <PATH>... [--target <TARGET>] [--sudo]
+over crypt remove <PATH>... [--yes] [--target <TARGET>] [--sudo]
 over crypt list
 over crypt recover
 over crypt migrate
@@ -20,7 +20,7 @@ commands discover the current Git repository, falling back to the usual Over hom
 (`~/.dotfiles`). Policy add/remove can resolve owned virtual destinations to the
 canonical source; mixed or ambiguous ownership is rejected.
 
-All subcommands accept global `-d`/`--debug`, `-v`/`--verbose`, and `--help`.
+All subcommands accept global `-d`/`--debug`, `-v`/`--verbose`, `--log-file`, and `--help`.
 Only `add` and `remove` accept `--target` and `--sudo`. There is no overlay option,
 `--dry-run`, or JSON output.
 

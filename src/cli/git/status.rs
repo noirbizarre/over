@@ -19,7 +19,10 @@ pub struct Params {
     #[command(flatten)]
     target: crate::cli::common::TargetRoot,
 
-    #[arg(long, help = "Use sudo to read protected targets")]
+    #[arg(
+        long,
+        help = "Use sudo to read protected targets while inferring the overlay"
+    )]
     sudo: bool,
 }
 
@@ -81,37 +84,37 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         },
     )?;
 
-    ui::info(format!(
+    ui::literal(format!(
         "{} {} {}",
         emojis::PACKAGE,
         style::heading("Repository:"),
         style::repository(short_path(&repo_root.to_string_lossy())),
-    ));
+    ))?;
     if is_worktree {
-        ui::info(format!(
+        ui::literal(format!(
             "  {} {}",
             style::key("Worktree:"),
             style::path(short_path(&workdir.to_string_lossy())),
-        ));
+        ))?;
     } else if is_bare {
-        ui::info(format!(
+        ui::literal(format!(
             "  {} {}",
             style::key("Mode:"),
             style::mode("worktree workspace (bare)"),
-        ));
+        ))?;
     }
-    ui::info(format!(
+    ui::literal(format!(
         "  {} {} {}",
         style::key("Overlay:"),
         style::overlay(&overlay.name),
         style::path(format!("({})", short_path(&overlay.root.to_string_lossy()))),
-    ));
-    ui::info(format!(
+    ))?;
+    ui::literal(format!(
         "  {} {}",
         style::key("Relative path:"),
         style::path(rel_path.display()),
-    ));
-    ui::info("");
+    ))?;
+    ui::literal("")?;
 
     // ── Overlay-managed files in worktree ────────────────────────────────
     // Walk the repo working tree, find symlinks pointing into the overlay root.
@@ -209,38 +212,38 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // ── Display results ──────────────────────────────────────────────────
 
     if managed_files.is_empty() && unapplied_files.is_empty() {
-        ui::info(format!(
+        ui::literal(format!(
             "  {} {}",
             emojis::checkmark(),
             style::white("No overlay-managed files found"),
-        ));
+        ))?;
         return Ok(());
     }
 
     if !managed_files.is_empty() {
-        ui::info(format!(
+        ui::literal(format!(
             "{} {} ({})",
             emojis::LINK,
             style::heading("Managed files"),
             managed_files.len(),
-        ));
+        ))?;
         for file in &managed_files {
-            ui::info(format!("  {} {}", emojis::checkmark(), style::path(file)));
+            ui::literal(format!("  {} {}", emojis::checkmark(), style::path(file)))?;
         }
     }
 
     if !unapplied_files.is_empty() {
         if !managed_files.is_empty() {
-            ui::info("");
+            ui::literal("")?;
         }
-        ui::info(format!(
+        ui::literal(format!(
             "{} {} ({})",
             emojis::PACKAGE,
             style::heading("Overlay files not applied"),
             unapplied_files.len(),
-        ));
+        ))?;
         for file in &unapplied_files {
-            ui::info(format!("  {} {}", style::yellow("?"), style::path(file)));
+            ui::literal(format!("  {} {}", style::yellow("?"), style::path(file)))?;
         }
     }
 

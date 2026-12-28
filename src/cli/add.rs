@@ -1,4 +1,3 @@
-use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -23,6 +22,7 @@ pub struct Params {
     )]
     crypt: bool,
     #[arg(
+        value_name = "PATH",
         required_unless_present = "patch",
         help = "Files, directories, or glob patterns to add (optional with --patch)"
     )]
@@ -41,7 +41,11 @@ pub struct Params {
     #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[arg(long, short, help = "Overwrite without prompting")]
+    #[arg(
+        long,
+        short,
+        help = "Replace different overlay content, and keep a symlink's destination without asking"
+    )]
     force: bool,
 
     #[arg(
@@ -59,15 +63,11 @@ pub struct Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "add command");
-    }
+    tracing::debug!(?cli, ?args, "add command");
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home.clone());
-    if cli.debug {
-        tracing::debug!(root = %style::repository(repo.root.display()).for_stderr(), "repository");
-    }
+    tracing::debug!(root = %style::repository(repo.root.display()).for_stderr(), "repository");
 
     let ctx = Context::builder()
         .dry_run(args.dry_run)
@@ -89,9 +89,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         super::selection::select_with_choice(&selection_ctx, explicit.as_deref(), &paths)
     })
     .await??;
-    if cli.debug {
-        tracing::debug!(?overlay, chosen, "resolved overlay");
-    }
+    tracing::debug!(?overlay, chosen, "resolved overlay");
     let mut ctx = ctx;
     let root = super::common::overlay_root(args.target.root.as_deref(), &overlay, &ctx.root)?;
     std::sync::Arc::make_mut(&mut ctx).root = root;
@@ -172,6 +170,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                     ),
                     &inputs.keys().cloned().collect::<Vec<_>>(),
                 )?;
+            } else {
+                for physical in inputs.values() {
+                    ui::info(format!(
+                        "Would encrypt and stage {}",
+                        style::path(physical.display())
+                    ));
+                }
             }
             Ok(())
         })
@@ -198,7 +203,7 @@ pub(crate) async fn add_from_terminal(
     selections: Vec<PathBuf>,
     dry_run: bool,
 ) -> Result<Added> {
-    let interactive = !dry_run && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let interactive = !dry_run && crate::actions::git::layout::terminal_available(false);
     let mut terminal = Terminal;
     let chooser: Option<&mut dyn Choose> = if interactive {
         Some(&mut terminal)
@@ -295,7 +300,7 @@ async fn resolve_nested_repositories(
         for repository in found.iter().filter(|repository| !repository.declared) {
             ui::warn(format!(
                 "skipped nested repository '{}'; run `over add` in a terminal to be asked, or `over git mount` to track it",
-                repository.path.display()
+                style::path(repository.path.display()).for_stderr()
             ));
         }
         return Ok(unchanged(selections));
@@ -482,6 +487,10 @@ fn add_symlink(
 ) -> Result<()> {
     let rel_path = validate_symlink_ingestion(overlay, symlink_path, ctx)?;
     if ctx.dry_run {
+        ui::info(format!(
+            "Would create symlink config {} in overlay",
+            style::path(crate::actions::ingest::symlink_config_path(overlay, &rel_path).display()),
+        ));
         return Ok(());
     }
     let default_target = imported_symlink_target(symlink_path, &overlay.root, ctx)?;

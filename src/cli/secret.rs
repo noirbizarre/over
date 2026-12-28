@@ -11,6 +11,7 @@ use crate::ui::{prompt::CredentialContext, style};
 pub enum Commands {
     /// Read and encrypt a named secret
     Add {
+        /// Name of the secret
         name: String,
         /// Replace the secret if it already exists
         #[arg(long)]
@@ -30,12 +31,18 @@ pub enum Commands {
     List,
     /// Remove an encrypted secret
     Remove {
+        /// Name of the secret
         name: String,
         #[arg(long, help = "Approve removal without prompting")]
         yes: bool,
     },
     /// Rename a secret without updating references
-    Rename { old_name: String, new_name: String },
+    Rename {
+        /// Current name of the secret
+        old_name: String,
+        /// New name of the secret
+        new_name: String,
+    },
 }
 
 pub async fn execute(cli: &super::CLI, command: &Commands) -> Result<()> {

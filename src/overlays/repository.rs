@@ -576,7 +576,7 @@ pub struct ApplyConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
 pub struct SyncConfig {
-    /// Allow sync to select the host when neither explicit nor active context exists.
+    /// Allow sync and branch to select the host when neither explicit nor active context exists.
     pub default_to_host: bool,
     pub pull: bool,
     pub push: bool,

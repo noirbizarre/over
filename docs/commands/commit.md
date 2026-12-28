@@ -24,10 +24,10 @@ Arguments:
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
-  -d, --debug              Toggle debug traces
   -m, --message <MESSAGE>  Commit message
+  -d, --debug              Toggle debug traces
       --no-prompt          Never prompt; use --message or an auto-generated message
-  -a, --all                Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every overlay)
+  -a, --all                Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every applied overlay)
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
   -h, --help               Print help
@@ -112,6 +112,8 @@ Without `--message` or `--no-prompt`, enter a single-line message below the
 question. Arrow keys, Home/End, Backspace and Delete edit the draft. An empty or
 whitespace-only answer uses an auto-generated message; Escape or Ctrl+C cancels
 the prompt without committing. Sync-time commit prompts use the same editor.
+Without a terminal, `over commit` needs `--message` or `--no-prompt` and fails
+when it has neither.
 
 ## What it does
 

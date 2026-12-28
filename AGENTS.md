@@ -29,7 +29,7 @@ src/
 ├── git_exclude/    reconciling overlay-managed paths into the host repo's `.git/info/exclude`
 ├── hooks/          explicit lifecycle commands (entry point: hooks.rs)
 ├── lint/           `over lint` diagnostics
-├── materialize/    Materializer backends (registry, symlink, checkout, partial, virtual checkout)
+├── materialize/    Materializer backends by intent (symlink, rendered, ephemeral, encrypted, checkout, partial, virtual checkout)
 ├── mount.rs        recording a Git repository in an overlay (`over git mount`)
 ├── overlays/       the Overlay/Repository domain model
 ├── plan/           the Plan/PlanStep reconciliation model

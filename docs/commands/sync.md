@@ -5,35 +5,34 @@ pull that source repository before reconciliation and push its commits afterward
 By default, sync is entirely local and contacts no remote.
 
 ```text
-Usage: over sync [OPTIONS] [NAME]...
+Usage: over sync [OPTIONS] [OVERLAY]...
 
 Arguments:
-  [NAME]...  Names of the overlays to sync (infer active context; host_overlay requires sync.default_to_host)
+  [OVERLAY]...  Names of the overlays to sync (infer active context; host_overlay requires sync.default_to_host)
 
 Options:
-  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
-  -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
-  -d, --debug            Toggle debug traces
-      --no-uses          Skip dependency operations, retaining dependency data
-  -a, --all              Sync every overlay, retaining configured host_overlay data
-  -v, --verbose          Toggle verbose output
-      --log-file <PATH>  Append operation diagnostics to a private file
-      --pull             Fetch and rebase the Over source repository before local sync
-      --no-pull          Disable source-repository pull for this invocation
-      --push             Push existing source-repository commits after successful local sync
-      --no-push          Disable source-repository push for this invocation
-      --pull-only        Only refresh virtual checkouts from the local source
-      --push-only        Only record checkout changes and fast-forward the source to them
-      --merge            Merge files edited in the target and in the source, writing conflict markers where both sides differ
-      --mergetool[=<TOOL>]
-                         Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)
-  -n, --dry-run          Report what would happen without syncing
-      --no-prompt        Never prompt for overlay selection or to commit local changes; report local changes as blocked instead
-      --sudo             Use sudo to read protected targets, to infer the overlay and for --dry-run
-  -h, --help             Print help
+  -H, --home <HOME>         Configuration and overlays root [env: OVER_HOME=]
+  -r, --target <TARGET>     Set the target directory (defaults to ~) [env: OVER_TARGET=]
+  -d, --debug               Toggle debug traces
+      --no-uses             Skip dependency operations, retaining dependency data
+  -a, --all                 Sync every overlay, retaining configured host_overlay data
+  -v, --verbose             Toggle verbose output
+      --log-file <PATH>     Append operation diagnostics to a private file
+      --pull                Fetch and rebase the Over source repository before local sync
+      --no-pull             Disable source-repository pull for this invocation
+      --push                Push existing source-repository commits after successful local sync
+      --no-push             Disable source-repository push for this invocation
+      --pull-only           Only refresh virtual checkouts from the local source
+      --push-only           Only record checkout changes and fast-forward the source to them
+      --merge               Merge files edited in the target and in the source, writing conflict markers where both sides differ
+      --mergetool[=<TOOL>]  Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)
+  -n, --dry-run             Report what would happen without syncing
+      --no-prompt           Never prompt for overlay selection or to commit local changes; report local changes as blocked instead
+      --sudo                Use sudo to read protected targets, to infer the overlay and for --dry-run
+  -h, --help                Print help
 ```
 
-When `NAME` is omitted, [infer active context](../usage/selection.md), then use
+When `OVERLAY` is omitted, [infer active context](../usage/selection.md), then use
 the configured `host_overlay` only if root `sync.default_to_host` is true.
 This option defaults to false and is independent of `apply.default_to_host`.
 Missing context without an enabled host fallback, or equally strong overlay
@@ -46,7 +45,7 @@ overlay regardless of context. Several names sync each listed overlay in one run
 reported in the order given, with one source pull and one push for the whole run.
 A repeated name is synced once, an unknown name fails the command before any
 pull or change, and names cannot be combined with `--all`.
-Explicit `NAME` and `--all` retain the configured host's
+Explicit `OVERLAY` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data).
 `--no-uses` skips dependency operations, not their data.
 
@@ -297,13 +296,15 @@ See [ADR-036](../adr/036-a-checkout-follows-an-overlay-renamed-in-its-source-rep
 
 ### Reading the output
 
-Each selected overlay prints a summary line, then the checkouts that need
-attention. A checkout declared by an overlay that the selected overlay pulls in
+Each selected overlay with a checkout or a remote URL to reconcile prints a summary
+line, then the checkouts that need attention (with `--verbose`, every selected overlay
+prints a line). A checkout declared by an overlay that the selected overlay pulls in
 with `uses` is listed under that overlay's name, because most checkouts share the
 same target (such as `~`).
 
-- `✔` (green): the checkout was refreshed or committed, or the summary counts
-  such outcomes.
+- `✔` (green): the checkout was refreshed, or the summary counts such outcomes.
+- `✨`: staged changes of the checkout were committed.
+- `⚠`: the summary counts previews. Each preview line starts with `would`.
 - `●` (dimmed): nothing changed. These lines appear only with `--verbose`.
 - `✘` (red): the checkout is blocked or in conflict. The command exits with a
   failure status and prints no closing error, because the lines above already
@@ -312,7 +313,7 @@ same target (such as `~`).
 A blocked line names the overlay, the issue, and, in parentheses, what to do:
 
 ```text
-✘ blocked: apps/kitty: uncommitted changes (stage selected paths with over add, then run over commit)
+✘ blocked: apps/kitty: uncommitted changes, unstaged edits are preserved (stage selected paths with over add, then run over commit)
 ```
 
 With `--verbose`, the lines grouped under an overlay name show the target

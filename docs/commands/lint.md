@@ -74,10 +74,11 @@ unknown fields in the `git_config` object and in Flatpak entries of builtin hook
 
 | Declaration | Error | Warning |
 |---|---|---|
-| `uses` | An overlay names itself, names an overlay that does not exist, or takes part in a cycle | The list is empty |
+| `uses` | An overlay names itself, names an overlay that does not exist, or takes part in a cycle | The list is empty or repeats an entry |
 | `exclude` | A glob pattern is invalid | The list is empty |
-| `rules` | A selector is invalid | The list is empty |
-| `git` | The `url` is empty, or ref settings conflict | The `worktrees` map is empty |
+| `rules` | A selector is invalid, or a `mode` rule selects a file but needs a directory | The list is empty, or a `mode` rule path matches nothing |
+| `git` | The `url` is empty, or ref settings conflict | The `worktrees` map is empty, or `tag` or `rev` is set in worktree mode |
+| Link sidecars | | `type = "hard"` |
 | Descriptor files | | An overlay has more than one of `over.toml`, `over.yaml` and `over.yml` |
 
 `apply` reads only one of several descriptor files, and `over edit` and `over git mount`
@@ -100,12 +101,12 @@ For example, if `alpha` uses `middle`, which uses a broken `zulu`:
 
 ```text
 alpha
-  ⚠ warning: depends on overlay "zulu" which has configuration errors
-    ⤷ fix the errors in "zulu" first
+  ⚠ warning: depends on overlay zulu which has configuration errors
+    ⤷ fix the errors in zulu first
 
 middle
-  ⚠ warning: depends on overlay "zulu" which has configuration errors
-    ⤷ fix the errors in "zulu" first
+  ⚠ warning: depends on overlay zulu which has configuration errors
+    ⤷ fix the errors in zulu first
 
 zulu
   ✘ error: ...

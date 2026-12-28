@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
@@ -74,6 +73,7 @@ pub struct Select {
 pub struct Diff {
     #[command(flatten)]
     target: Target,
+    /// Limit the comparison to settings matching these names or patterns
     patterns: Vec<String>,
     #[arg(long, help = "Show changes with the configured Git difftool")]
     difftool: bool,
@@ -83,7 +83,9 @@ pub struct Diff {
 pub struct Set {
     #[command(flatten)]
     target: Target,
+    /// Name of the Git setting to write
     key: String,
+    /// Value to declare and apply
     #[arg(allow_hyphen_values = true)]
     value: String,
     #[arg(
@@ -297,7 +299,7 @@ fn interactive(snapshot: &Snapshot, keys: &BTreeSet<String>) -> Result<BTreeSet<
         return Ok(BTreeSet::new());
     }
     ensure!(
-        std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+        crate::actions::git::layout::terminal_available(false),
         "interactive selection requires a terminal; specify patterns or --all"
     );
     let prompts = Prompts::default();
@@ -308,7 +310,7 @@ fn interactive(snapshot: &Snapshot, keys: &BTreeSet<String>) -> Result<BTreeSet<
     let keys = choices.into_iter().collect();
     let summary = selection_summary(&keys);
     if !summary.is_empty() {
-        console::Term::stderr().write_line(&summary)?;
+        crate::ui::warn(&summary);
     }
     Ok(keys)
 }

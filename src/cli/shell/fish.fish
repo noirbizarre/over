@@ -2,10 +2,10 @@ function over
     set -l over_argv $argv
     while test (count $argv) -gt 0
         switch $argv[1]
-            case -H --home
+            case -H --home --log-file
                 test (count $argv) -ge 2; or break
                 set -e argv[1..2]
-            case '--home=*' --debug --verbose
+            case '--home=*' '--log-file=*' --debug --verbose
                 set -e argv[1]
             case '--*'
                 break

@@ -128,7 +128,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         // separate the two.
         for file in &files {
             crate::ui::warn(format!(
-                "Would restore {}",
+                "Selected for restore: {}",
                 crate::ui::style::path(file.display()).for_stderr()
             ));
         }

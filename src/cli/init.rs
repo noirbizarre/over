@@ -1,5 +1,3 @@
-use std::io::{self, IsTerminal};
-
 use anyhow::{Context as _, Result, bail};
 use clap::{Args, ValueEnum};
 
@@ -34,8 +32,8 @@ pub struct Params {
     /// Skip encryption unlock and continue with a locked checkout
     #[arg(long)]
     no_unlock: bool,
-    /// Use a standard Age identity when unlocking
-    #[arg(short = 'i', long, requires = "unlock", value_parser = crate::cli::common::path_argument)]
+    /// Use a standard Age identity when unlocking (requires --unlock)
+    #[arg(short = 'i', long, value_name = "PATH", requires = "unlock", value_parser = crate::cli::common::path_argument)]
     identity: Vec<std::path::PathBuf>,
 }
 
@@ -95,13 +93,13 @@ fn setup_configuration(
         {
             ui::warn(format!(
                 "{} sets `branch` to '{configured}', which overlays keep tracking instead of '{branch}'",
-                path.display()
+                ui::style::path(path.display()).for_stderr()
             ));
         }
         if mode.is_some() {
             ui::info(format!(
                 "Existing configuration {} preserved; --mode only creates missing configuration. Existing repository and overlay policy remains authoritative.",
-                path.display()
+                ui::style::path(path.display())
             ));
         }
         return Ok(());
@@ -109,7 +107,7 @@ fn setup_configuration(
     let selected = choose_configuration(
         mode,
         no_config,
-        io::stdin().is_terminal() && io::stderr().is_terminal(),
+        crate::actions::git::layout::terminal_available(false),
         || {
             let prompts = Prompts::default();
             prompts
@@ -145,7 +143,7 @@ fn setup_configuration(
         let path = result.create_configuration(mode.materialization())?;
         ui::info(format!(
             "Created {} with repository default {}; nearer overlay and rule policy still takes precedence. No deployed files were changed.",
-            path.display(),
+            ui::style::path(path.display()),
             mode.description()
         ));
     } else {
@@ -169,7 +167,7 @@ fn wants_unlock(params: &Params, encrypted: bool) -> Result<bool> {
     if params.unlock {
         return Ok(true);
     }
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+    if !crate::actions::git::layout::terminal_available(false) {
         return Ok(false);
     }
     let prompts = Prompts::default();
@@ -181,7 +179,7 @@ fn wants_unlock(params: &Params, encrypted: bool) -> Result<bool> {
     {
         Ok(consent) => Ok(consent),
         Err(error) => {
-            ui::info(format!(
+            ui::warn(format!(
                 "Unlock confirmation unavailable or cancelled ({error}); continuing locked."
             ));
             Ok(false)
@@ -206,9 +204,9 @@ fn credentials(
         Ok(key) => Ok(Some(key)),
         Err(error) => {
             // Only acquisition errors are recoverable; storage and checkout errors stay fatal.
-            ui::info(format!(
+            ui::warn(format!(
                 "Repository key acquisition failed ({error:#}); continuing with a locked checkout. Run over --home {} unlock later.",
-                git.workdir().context("missing worktree")?.display()
+                shell_words::quote(&git.workdir().context("missing worktree")?.to_string_lossy())
             ));
             Ok(None)
         }
@@ -273,7 +271,7 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
     if result.needs_origin_update() {
         confirm_origin_change(
             params.set_origin,
-            io::stdin().is_terminal() && io::stderr().is_terminal(),
+            crate::actions::git::layout::terminal_available(false),
             || {
                 let prompt = format!(
                     "Set origin from {} to {}?",
@@ -317,10 +315,10 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
         && (!hooks.post_init.is_empty() || (result.cloned && !hooks.post_clone.is_empty()))
     {
         // Shell hooks cannot declare all file reads; never start them against a locked ciphertext checkout.
-        ui::info(format!(
-            "Repository encryption is locked; bootstrap hooks were skipped. Run over --home {} unlock, then over --home {} init (retries run post-init; recover post-clone-only steps explicitly).",
-            result.destination.display(),
-            result.destination.display()
+        let destination = result.destination.to_string_lossy();
+        let home = shell_words::quote(&destination);
+        ui::warn(format!(
+            "Repository encryption is locked; bootstrap hooks were skipped. Run over --home {home} unlock, then over --home {home} init (retries run post-init; recover post-clone-only steps explicitly).",
         ));
     }
     // Bootstrap must not discover encrypted children before unlock hooks execute.

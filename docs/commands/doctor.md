@@ -9,16 +9,16 @@ Use status for detailed runtime diagnostics and lint for declaration errors.
 Usage: over doctor [OPTIONS]
 
 Options:
-  -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
-  -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
-  -d, --debug            Toggle debug traces
-      --no-uses          Skip dependency operations, retaining dependency data
-      --fix              Repair malformed git-exclude blocks and checkouts whose base commit no longer exists
+  -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
+  -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
+  -d, --debug              Toggle debug traces
+      --no-uses            Skip dependency operations, retaining dependency data
+      --fix                Repair malformed git-exclude blocks and checkouts whose base commit no longer exists
+  -v, --verbose            Toggle verbose output
+      --log-file <PATH>    Append operation diagnostics to a private file
       --rebase-base <REV>  With --fix, use this branch, tag or commit as the new base of checkouts whose base commit no longer exists
-      --refresh          Inspect every overlay and rewrite the cached list of applied overlays
-  -v, --verbose          Toggle verbose output
-      --log-file <PATH>  Append operation diagnostics to a private file
-  -h, --help             Print help
+      --refresh            Inspect every overlay and rewrite the cached list of applied overlays
+  -h, --help               Print help
 ```
 
 ## Report
@@ -26,8 +26,8 @@ Options:
 The report starts with a **Context** section that identifies the installation: the
 over version, platform, Git version, the dotfiles and target paths, the root
 configuration file, and the root settings that choose an overlay (`mode`, `format`,
-`host_overlay` as written and as resolved, `apply.default_to_host`, `sync`) with the
-number of overlays. Paths under the home directory are written as `~/...`. The
+`host_overlay` as written and as resolved, `apply.default_to_host`, `sync`, each shown
+when set) with the number of overlays. Paths under the home directory are written as `~/...`. The
 section is shown with or without `--verbose`, so the output can be pasted into an
 issue.
 
@@ -142,7 +142,7 @@ Doctor exits nonzero for errors: broken deployments, content/ownership conflicts
 failed inspection, malformed exclusion markers, lint errors or global errors.
 Missing/permission-modified/locked entries, checkouts behind their source, missing or
 incorrect Git settings, missing effective exclusions, tracked conflicts and stale
-bookkeeping are warnings. Warning-only reports exit successfully, as lint does.
+bookkeeping are warnings, as is a Git executable missing from `PATH`. Warning-only reports exit successfully, as lint does.
 Status reports the same runtime findings, but successfully inspected attention
 conditions do not cause a nonzero exit status. Inspection and output failures do.
 

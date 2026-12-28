@@ -126,7 +126,9 @@ See [Editor support](../configuration.md#editor-support) for validation scope.
 
 ## Format preference
 
-`format` controls what [`over new`](../commands/new.md) **writes**: `toml` (the
+`format` controls which descriptor format [`over new`](../commands/new.md),
+[`over edit`](../commands/edit.md) and [`over git mount`](../commands/over-git-mount.md)
+**write** for a new descriptor: `toml` (the
 default) or `yaml`. Resolution is `--format`, then root `format`, then `toml`.
 It does not restrict reading: all three descriptor extensions remain supported.
 
@@ -207,7 +209,7 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 | `switch` | Infer active context, otherwise name the overlays; the host is never selected |
 | `status` | Infer active context, then use the host, otherwise all applied overlays; `--all` overrides selection |
 | `diff` | Infer active context, then use the host, otherwise all overlays; `--all` overrides selection |
-| `add`, `git add`, `git mount`, `mv`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
+| `add`, `git add`, `git config`, `git mount`, `git status`, `mv`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
 | `log` | Infer context, otherwise source-repository history; no default selection |
 | `lint` | Check the repository; the host does not narrow it |
 | `doctor` | Check every overlay and take no overlay name; the host does not narrow it |
@@ -241,7 +243,7 @@ by active context. `over apply hosts/laptop` works with either setting. The opti
 does not change any other command's targeting or host-data resolution.
 
 Sync has an independent root `sync.default_to_host` option, also false by default.
-Enable it to use the host for bare `over sync` when no active context exists.
+Enable it to use the host for bare `over sync`, and for `over branch`, when no active context exists.
 Neither option affects unapply, commit, restore, or add. Both options require
 literal booleans; strings and numbers are rejected.
 

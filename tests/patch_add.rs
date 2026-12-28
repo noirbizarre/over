@@ -491,6 +491,6 @@ fn patch_mode_without_files_says_when_nothing_changed() {
 fn add_without_files_and_without_patch_is_still_a_usage_error() {
     let fixture = Fixture::new();
     let output = fixture.command().arg("add").output().unwrap();
-    assert!(String::from_utf8_lossy(&output.stderr).contains("<FILES>"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("<PATH>"));
     assert!(!output.status.success());
 }

@@ -48,8 +48,8 @@ jobs:
       # Clippy checks target metadata, but build scripts and procedural macros still need linking.
       - uses: rui314/setup-mold@v1
 
-      # Tool versions come from mise.toml + mise.lock, so CI runs exactly
-      # what `mise run default` runs locally. No pinned mise version: an
+      # Tool versions come from mise.toml + mise.lock, so CI runs the same
+      # tools as a local `mise` task. No pinned mise version: an
       # incompatibility should surface here, not only on a contributor's
       # machine running whatever they already have.
       - uses: jdx/mise-action@v5

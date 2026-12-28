@@ -32,15 +32,13 @@ pub struct Params {
     #[arg(
         short = 'a',
         long,
-        help = "Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every overlay)"
+        help = "Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every applied overlay)"
     )]
     all: bool,
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home).collecting_warnings().scoped_loading();
@@ -79,7 +77,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     let mut units = Vec::with_capacity(selections.len());
     for selection in selections {
-        units.push(unit(cli, args, &ctx, selection).await?);
+        units.push(unit(args, &ctx, selection).await?);
     }
     let prepared = prepare(args, units, whole_overlay).await?;
     let outcome = finish(args, prepared).await?;
@@ -116,11 +114,9 @@ struct Prepared {
 }
 
 /// Resolve one overlay's checkout entries and operand paths.
-async fn unit(cli: &CLI, args: &Params, ctx: &Context, selection: CommitSelection) -> Result<Unit> {
+async fn unit(args: &Params, ctx: &Context, selection: CommitSelection) -> Result<Unit> {
     let overlay = selection.overlay;
-    if cli.debug {
-        tracing::debug!(?overlay, "resolved overlay");
-    }
+    tracing::debug!(?overlay, "resolved overlay");
 
     let mut ctx = ctx.clone();
     ctx.root = super::common::overlay_root(None, &overlay, &ctx.root)?;
@@ -394,6 +390,11 @@ fn resolve_message(
     }
     if args.no_prompt {
         return Ok(None);
+    }
+    if !crate::actions::git::layout::terminal_available(args.no_prompt) {
+        return Err(anyhow!(
+            "a commit message is required without a terminal; use --message or --no-prompt"
+        ));
     }
     let input = ui::message_input(&ui::commit_summary(overlay, files))
         .map_err(|e| anyhow!("commit message prompt cancelled: {}", e))?;

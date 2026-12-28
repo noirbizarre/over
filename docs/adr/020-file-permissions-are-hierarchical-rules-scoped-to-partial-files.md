@@ -7,6 +7,8 @@
 > referents. The original schema and
 > specificity rules below are historical; see the
 > [configuration reference](../configuration/overlay.md#file-permissions).
+> [ADR-033](033-share-invocation-scoped-sudo-between-target-effects-and-explicit-hooks.md)
+> adds independently inherited `mode`, `owner` and `group` components.
 
 **Status:** accepted
 

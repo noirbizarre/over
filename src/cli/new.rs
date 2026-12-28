@@ -83,7 +83,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     // Check the overlay does not already exist
     let descriptor = overlay_root.join(format!("{}.{}", BASENAME, format.extension()));
     if let Some(existing) = Repository::descriptor_in(&overlay_root, "overlay")? {
-        // A second descriptor makes the overlay unreadable, and replacing one written in
+        // Only one descriptor is read, and replacing one written in
         // another format would mean deleting a file the user wrote.
         if existing != descriptor {
             bail!(
@@ -109,16 +109,14 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .build();
     let (descriptor_target, resolved_target) = planned_target(&ctx, &overlay_root, &target_str)?;
 
-    if cli.debug {
-        tracing::debug!(
-            overlay_root = %style::repository(overlay_root.display()).for_stderr(),
-            descriptor = %style::path(descriptor.display()).for_stderr(),
-            target = %style::path(&target_str).for_stderr(),
-            resolved = %style::path(resolved_target.display()).for_stderr(),
-            format = %format,
-            "creating new overlay",
-        );
-    }
+    tracing::debug!(
+        overlay_root = %style::repository(overlay_root.display()).for_stderr(),
+        descriptor = %style::path(descriptor.display()).for_stderr(),
+        target = %style::path(&target_str).for_stderr(),
+        resolved = %style::path(resolved_target.display()).for_stderr(),
+        format = %format,
+        "creating new overlay",
+    );
 
     // Collect git entries and files to absorb before writing anything
     let mut git_entries: HashMap<String, String> = HashMap::new();

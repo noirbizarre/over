@@ -19,14 +19,14 @@ Options:
   -d, --debug            Toggle debug traces
       --no-uses          Skip dependency operations, retaining dependency data
   -a, --all              Check every applied overlay, retaining configured host_overlay data
-  -s, --short            Show stable staged/unstaged file rows only
-      --sudo             Use sudo to inspect privileged targets
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+  -s, --short            Show stable staged/unstaged file rows only
+      --sudo             Use sudo to read protected targets
   -h, --help             Print help
 ```
 
-When `NAME` is omitted, [infer from context](../usage/selection.md), then use a configured
+When `OVERLAY_OR_PATH` is omitted, [infer from context](../usage/selection.md), then use a configured
 `host_overlay`. Ambiguous cwd context (such as a home directory shared by several
 overlays) also falls back to the configured host. Without a configured host,
 ambiguous context requires an explicit name or `--all`; with no matching context,
@@ -58,7 +58,7 @@ that is missing, unreadable or out of date therefore makes status slower, not
 wrong. Status never writes the list; `over doctor --refresh` rebuilds it. See
 [ADR-034](../adr/034-a-cached-list-of-applied-overlays-limits-what-doctor-and-status-inspect.md).
 
-Explicit `NAME` and `--all` retain the configured host's
+Explicit `OVERLAY_OR_PATH` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data). Each target resolves
 its own metadata separately. `--no-uses` skips dependency entries, not their data.
 
@@ -395,7 +395,9 @@ residual checkout behind.
 preserves the root and unrelated files, creates missing committed files, and
 adopts identical files without prompting. For actual path collisions it offers:
 
-- **Skip:** keep the existing content as a local checkout change and continue.
+- **Skip:** keep the existing content and continue with the other paths. The
+  checkout stays initializing: `over status` reports it as broken, and the next
+  `over apply` asks again.
 - **Overwrite:** replace only the conflicting path with committed overlay content.
 - **Absorb:** keep the existing content and copy it into the overlay's source
   working tree, without staging or committing it. Independent source edits must
@@ -457,7 +459,7 @@ This is a warning. It does not change the exit code of `over status`.
 terminal, whether to remove the file from the overlay. The default answer is no.
 Answering yes deletes the file from the overlay's source; the file in the target
 repository stays, and Git keeps tracking it. With `--no-prompt`, `--dry-run`,
-`--read-only` or without a terminal, nothing is asked or deleted. A path whose
+`--read-only` (`over apply` only) or without a terminal, nothing is asked or deleted. A path whose
 overlay file cannot be named with certainty (for example a generated file) is
 reported but not offered for removal.
 

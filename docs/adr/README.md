@@ -37,20 +37,20 @@ semantics, use the [configuration reference](../configuration.md) and
 | [005](005-async-is-scoped-to-io-concurrency.md) | Async is scoped to I/O concurrency, not a scheduled execution plan |
 | [006](006-symlink-first-apply-with-escape-hatches.md) | Symlink-first apply, with two explicit widening escape hatches |
 | [007](007-git2-is-not-confined-to-actions-git.md) | `git2` is a direct dependency of the CLI layer, not confined to `actions::git` |
-| [008](008-uses-composition-is-a-flat-union.md) | `uses` composition is a flat union of independent trees, not a layered override (package union superseded by ADR-027) |
+| [008](008-uses-composition-is-a-flat-union.md) | `uses` composition is a flat union of independent trees, not a layered override (package union superseded by ADR-027; duplicate files rejected, see ADR-029) |
 | [009](009-lint-is-a-separate-tolerant-pass.md) | `over lint` is a separate, tolerant, pre-deserialization static-analysis pass |
 | [010](010-templating-is-scoped-to-path-strings.md) | Historical path-only templating scope; superseded by ADR-030 |
 | [011](011-plan-then-execute-reconciliation.md) | Plan-then-execute reconciliation, amending ADR-005 and ADR-006 |
-| [012](012-materializer-backend-registry.md) | Materializer backend registry, amending ADR-011 |
+| [012](012-materializer-backend-registry.md) | Materializer backend registry, amending ADR-011 (registry replaced by an exhaustive match) |
 | [013](013-diff-has-its-own-taxonomy-and-uses-similar-for-content-diffs.md) | Diff taxonomy and `similar` rendering; command presentation superseded by ADR-026 |
-| [014](014-bidirectional-checkout-synchronization.md) | Bidirectional checkout synchronization is `over sync`, scoped to an overlay's root git entry (synchronization scope superseded by #231) |
+| [014](014-bidirectional-checkout-synchronization.md) | Bidirectional checkout synchronization is `over sync`, scoped to an overlay's root git entry (synchronization scope superseded by #231, see ADR-022) |
 | [015](015-unapply-reuses-plan-classification-and-only-removes-safely-reversible-state.md) | `unapply` reuses `Plan`'s classification and only ever removes safely reversible state |
 | [016](016-partial-file-managed-blocks.md) | Partial files are managed blocks injected via a sidecar, not a stem-plus-sidecar pair |
 | [017](017-materialization-rules-generalize-link-dirs.md) | Materialization rules generalize `link_dirs` into path/subtree overrides, amending ADR-006 |
 | [018](018-root-declared-overlays-extend-descriptor-discovery.md) | Root-declared `overlays:` paths extend descriptor-glob discovery, amending ADR-002 |
 | [019](019-default-overlay-selection-extends-templating-to-overlay-choice.md) | Historical default selection; naming and command policy superseded by ADR-032 |
-| [020](020-file-permissions-are-hierarchical-rules-scoped-to-partial-files.md) | File permissions are hierarchical rules scoped to `PartialFile` entries |
-| [021](021-declared-git-repositories-report-provisioning-not-content-status.md) | Declared (non-root) `git` repositories report provisioning status, not content status, amending ADR-014 |
+| [020](020-file-permissions-are-hierarchical-rules-scoped-to-partial-files.md) | File permissions are hierarchical rules scoped to `PartialFile` entries (extended to decrypted files, and to owner and group by ADR-033) |
+| [021](021-declared-git-repositories-report-provisioning-not-content-status.md) | Declared (non-root) `git` repositories report provisioning status, not content status, amending ADR-014 (extended to root entries in `over status`) |
 | [022](022-virtual-checkout-materialization.md) | Virtual checkout materialization, distinct from `overlay.git`'s `Checkout`, amending ADR-017 |
 | [023](023-merge-git-over-into-over.md) | Merge `git-over` into `over` as a nested `git` subcommand, superseding ADR-001 |
 | [024](024-doctor-aggregates-diagnostics-and-repairs-only-its-own-corruption.md) | `over doctor` aggregates existing diagnostics and repairs only its own corruption |

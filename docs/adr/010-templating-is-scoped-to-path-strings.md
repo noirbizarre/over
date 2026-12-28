@@ -4,6 +4,9 @@
 
 ## File-content amendment (#61)
 
+The empty `src/actions/templates.rs` stub mentioned below has been removed;
+file content rendering lives in `materialize::rendered`.
+
 Explicit `template` and `strip_extension` rule assignments now transform ordinary
 file paths and contents during desired-state construction. The source template
 remains unchanged. Symlinks expose generated XDG artifacts; virtual checkouts use

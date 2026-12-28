@@ -37,9 +37,7 @@ pub struct Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
 
     let home = cli.resolve_home()?;
     let repo = Repository::new(home);
@@ -52,8 +50,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         fix: args.fix,
         rebase_base: args.rebase_base.clone(),
         // Piped input must never answer a question that rewrites checkout state.
-        can_prompt: std::io::IsTerminal::is_terminal(&std::io::stdin())
-            && std::io::IsTerminal::is_terminal(&std::io::stderr()),
+        can_prompt: crate::actions::git::layout::terminal_available(false),
         refresh: args.refresh,
     };
     // Doctor inspects the filesystem and Git synchronously between its awaits.
@@ -71,7 +68,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         cli,
         &format!("{} Environment", emojis::STETHOSCOPE),
         &report.environment,
-    );
+    )?;
     ui::literal(format!(
         "{}",
         style::heading(format!("{} Overlay health", emojis::PACKAGE))
@@ -84,24 +81,24 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         cli,
         &format!("{} XDG state", emojis::DIRECTORY),
         &report.xdg_state,
-    );
+    )?;
 
     if !report.fixed.is_empty() {
-        ui::info(format!("{}", style::heading("Fixed")));
+        ui::literal(format!("{}", style::heading("Fixed")))?;
         for line in &report.fixed {
-            ui::info(format!("  {} {line}", emojis::checkmark()));
+            ui::literal(format!("  {} {line}", emojis::checkmark()))?;
         }
-        ui::info("");
+        ui::literal("")?;
     }
 
     // Shown whatever `--verbose` says: it reports a write the user asked for.
     if let Some(difference) = &report.refreshed {
-        ui::info(format!("{}", style::heading("Applied overlays list")));
-        ui::info(format!("  {}", render_refresh(difference)));
-        ui::info("");
+        ui::literal(format!("{}", style::heading("Applied overlays list")))?;
+        ui::literal(format!("  {}", render_refresh(difference)))?;
+        ui::literal("")?;
     }
 
-    print_summary(&report);
+    print_summary(&report)?;
 
     // The summary above already lists the errors; like `status` and `lint`, fail
     // the exit code without `main` printing a second, duplicate error line.
@@ -196,28 +193,29 @@ fn render_overlay_health(overlays: &[OverlayHealth], verbose: bool) -> String {
     }
 }
 
-fn print_section(cli: &CLI, title: &str, findings: &[Finding]) {
-    ui::info(format!("{}", style::heading(title)));
+fn print_section(cli: &CLI, title: &str, findings: &[Finding]) -> Result<()> {
+    ui::literal(format!("{}", style::heading(title)))?;
     let visible: Vec<&Finding> = findings
         .iter()
         .filter(|f| cli.verbose || f.needs_attention())
         .collect();
     if visible.is_empty() {
-        ui::info(format!("  {}", style::green("No issues found")));
+        ui::literal(format!("  {}", style::green("No issues found")))?;
     } else {
         for finding in visible {
-            ui::info(format!("  {finding}"));
+            ui::literal(format!("  {finding}"))?;
         }
     }
-    ui::info("");
+    ui::literal("")?;
+    Ok(())
 }
 
-fn print_summary(report: &Report) {
+fn print_summary(report: &Report) -> Result<()> {
     let errors = report.error_count();
     let warnings = report.warning_count();
     if errors == 0 && warnings == 0 {
-        ui::info(format!("{}", style::green("No issues found")));
-        return;
+        ui::literal(format!("{}", style::green("No issues found")))?;
+        return Ok(());
     }
     let mut parts = Vec::new();
     if errors > 0 {
@@ -238,7 +236,8 @@ fn print_summary(report: &Report) {
             ))
         ));
     }
-    ui::info(format!("{} found", parts.join(", ")));
+    ui::literal(format!("{} found", parts.join(", ")))?;
+    Ok(())
 }
 
 #[cfg(test)]

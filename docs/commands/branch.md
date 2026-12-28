@@ -12,6 +12,7 @@ Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -d, --debug            Toggle debug traces
   -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
+      --sudo             Use sudo to read protected targets while inferring the overlay
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help

@@ -1,7 +1,5 @@
 //! Terminal interaction for standard Age plugins and encrypted identity files.
 
-use std::io::IsTerminal;
-
 use age::secrecy::SecretString;
 use zeroize::Zeroizing;
 
@@ -33,7 +31,7 @@ fn safe(text: &str) -> String {
 }
 
 fn available() -> bool {
-    let available = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let available = crate::actions::git::layout::terminal_available(false);
     if !available {
         diagnostic(InteractionError::Unavailable);
     }

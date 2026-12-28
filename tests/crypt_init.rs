@@ -479,7 +479,7 @@ fn noninteractive_init_without_available_credentials_completes_locked_without_in
     let fixture = Fixture::new(false, true);
     let output = run(fixture.init().arg("--unlock"));
     common::checked(output.clone());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("identity"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("identity"));
     fixture.assert_locked();
 }
 

@@ -1089,6 +1089,30 @@ pub(crate) fn has_unowned_content(root: &Path, scope: &CheckoutScope) -> Result<
     Ok(false)
 }
 
+/// The first file, link or nested repository below `root` that is not in `tracked`.
+///
+/// For replacing a whole checkout: unlike [`has_unowned_content`], a path the
+/// overlay merely owns by scope still counts, because a clean status never read it
+/// and it exists nowhere else.
+pub(crate) fn first_untracked_content(
+    root: &Path,
+    scope: &CheckoutScope,
+    tracked: &BTreeMap<PathBuf, (Oid, i32)>,
+) -> Result<Option<PathBuf>> {
+    for (path, metadata) in walk_target(root, scope, true)? {
+        let relative = path.strip_prefix(root)?;
+        let untracked = if metadata.is_dir() {
+            is_nested_repository(root, relative, scope)?
+        } else {
+            !tracked.contains_key(relative)
+        };
+        if untracked {
+            return Ok(Some(relative.to_path_buf()));
+        }
+    }
+    Ok(None)
+}
+
 /// Raw inventory for disposal checks. It lists a nested repository's directory
 /// but never its content: nothing inside it is the overlay's, and reading it
 /// would make every removal check cost as much as the repository is large.

@@ -15,7 +15,11 @@ use super::{
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[arg(required = true, help = "Files, directories, or glob patterns to add")]
+    #[arg(
+        value_name = "PATH",
+        required = true,
+        help = "Files, directories, or glob patterns to add"
+    )]
     files: Vec<String>,
 
     #[arg(
@@ -31,7 +35,11 @@ pub struct Params {
     #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[arg(long, short, help = "Overwrite without prompting")]
+    #[arg(
+        long,
+        short,
+        help = "Replace different overlay content, and keep a symlink's destination without asking"
+    )]
     force: bool,
 
     #[arg(
@@ -49,13 +57,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| repo_root.clone());
 
-    if cli.debug {
-        tracing::debug!(repo = %repo_root.display(), "repository");
-        if git_repo.is_worktree() {
-            tracing::debug!(worktree = %workdir.display(), "worktree");
-        } else if git_repo.is_bare() {
-            tracing::debug!("worktree workspace (bare repo)");
-        }
+    tracing::debug!(repo = %repo_root.display(), "repository");
+    if git_repo.is_worktree() {
+        tracing::debug!(worktree = %workdir.display(), "worktree");
+    } else if git_repo.is_bare() {
+        tracing::debug!("worktree workspace (bare repo)");
     }
 
     let home = cli.resolve_home()?;
@@ -76,9 +82,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     })
     .await??;
 
-    if cli.debug {
-        tracing::debug!(?overlay, "resolved overlay");
-    }
+    tracing::debug!(?overlay, "resolved overlay");
 
     // Selection may run under the default root; the work runs where the overlay was applied.
     let root = crate::cli::common::overlay_root(args.target.root.as_deref(), &overlay, &root)?;

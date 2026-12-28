@@ -43,7 +43,7 @@ Defaults below apply when no inherited value or matching rule supplies a value.
 | `mode` | Both | [Materialization mode](#materialization-mode) | `symlink` | Materialization baseline for this scope. |
 | `permissions` | Both | [Octal string or object](#permissions) | No explicit assignment | Mode and ownership policy for managed destinations. |
 | `sudo` | Both | Boolean | `false` | Use elevated target-filesystem access; rules can override it. |
-| `rules` | Both | List of [rule objects](#rules) | No local rules | Ordered source-path assignments of target, mode, and permissions. |
+| `rules` | Both | List of [rule objects](#rules) | No local rules | Ordered source-path assignments of target, mode, permissions, `sudo`, `template`, and `strip_extension`. |
 | `data` | Both | Mapping | Empty mapping | Local-only consumer metadata for templates and external tools. |
 | `host` | Both | Mapping | Empty mapping | Local host defaults, overridden by the configured host overlay's own mapping. |
 | `git` | Both | URL string, repository object, or placement mapping | No repositories | [Git repositories and worktrees](#git-repositories-git) to provision. |
@@ -314,7 +314,10 @@ worktree provisioning ignores `tag` and `rev`, with lint warnings. A present
 disabling provisioning. It also changes the default of `per_worktree_config`.
 
 Apply reapplies remotes, configuration, and worktree provisioning to existing
-repositories. A worktree destination must match a valid registration in the
+repositories. A remote URL that differs from the declared one is replaced only
+when you accept it or pass `--force` (see
+[a remote URL that differs](../commands/apply.md#a-remote-url-that-differs)).
+A worktree destination must match a valid registration in the
 declared repository; an unrelated existing path or stale registration is reported
 as broken and must be resolved before apply can provision it. `branch` is a
 clone-time choice, not a branch-switching policy for existing clones.

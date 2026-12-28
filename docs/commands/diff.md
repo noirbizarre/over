@@ -28,13 +28,13 @@ Options:
   -h, --help             Print help
 ```
 
-When `NAME` is omitted, [infer from context](../usage/selection.md), then use a configured
+When `OVERLAY_OR_PATH` is omitted, [infer from context](../usage/selection.md), then use a configured
 `host_overlay`. Ambiguous cwd context (such as a home directory shared by several
 overlays) also falls back to the configured host. Without a configured host,
 ambiguous context requires an explicit name or `--all`; with no matching context,
 report on every overlay. `--all` selects every overlay regardless of context
 or default. Ambiguous source mappings within an overlay remain errors.
-Explicit `NAME` and `--all` retain the configured host's
+Explicit `OVERLAY_OR_PATH` and `--all` retain the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data). Each target resolves
 its own metadata separately. `--no-uses` skips dependency entries, not their data.
 
@@ -80,8 +80,8 @@ For templated symlink-mode files, diff compares the deployed content with the
 rendered output. This corrective comparison is **current target → desired rendered
 output**: removed lines are current content, and added lines are desired output.
 The comparison header names this direction, and is printed only when a single
-overlay is compared and no path is given without its overlay name. When several overlays
-have comparisons, one header names those overlays instead. A missing target appears as an
+overlay is selected and no path is given without its overlay name. When several overlays
+are selected, one header names those with comparisons instead. A missing target appears as an
 addition.
 This differs from checkout local-edit views, which compare a baseline to local content.
 Inspection follows destination-file and parent-directory

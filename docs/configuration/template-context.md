@@ -166,6 +166,7 @@ Both full objects expose these attributes:
 | `name` | String | `"apps/editor"` |
 | `root` | Path string | `"/home/alice/.dotfiles/apps/editor"` |
 | `description` | String or null | `"Editor configuration"` |
+| `branch` | String or null | `"main"` (configured source branch, not the one chosen by `over switch`) |
 | `data` | Mapping | `{"theme": "dark", "packages": ["neovim"]}` |
 | `host` | Mapping | `{"ssh": {"agent": "1password"}}` |
 | `target` | String | `"~"` (configured target, not resolved destination) |

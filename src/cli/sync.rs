@@ -15,7 +15,7 @@ use crate::ui::{emojis, style};
 #[derive(Args, Debug)]
 pub struct Params {
     #[arg(
-        value_name = "NAME",
+        value_name = "OVERLAY",
         help = "Names of the overlays to sync (infer active context; host_overlay requires sync.default_to_host)"
     )]
     names: Vec<String>,
@@ -117,6 +117,7 @@ impl Params {
         target: crate::cli::common::TargetRoot,
         no_uses: bool,
         no_prompt: bool,
+        sudo: bool,
     ) -> Self {
         Self {
             names,
@@ -133,7 +134,7 @@ impl Params {
             mergetool: None,
             dry_run: false,
             no_prompt,
-            sudo: false,
+            sudo,
         }
     }
 
@@ -161,9 +162,7 @@ impl Params {
 }
 
 pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
-    if cli.debug {
-        tracing::debug!(?cli, ?args, "CLI args");
-    }
+    tracing::debug!(?cli, ?args, "CLI args");
 
     let home = cli.resolve_home()?;
     // Check Git state before parsing a descriptor that may contain rebase conflicts.
@@ -413,7 +412,7 @@ fn prepare_branches(
                 if pull || push {
                     ui::warn(format!(
                         "Overlay {} tracks '{branch}': --pull and --push cover only the checked-out branch",
-                        overlay.name
+                        style::overlay(&overlay.name).for_stderr()
                     ));
                 }
                 if source.suffix().is_some()
@@ -441,7 +440,10 @@ fn prepare_branches(
                 roots.extend(own);
             }
             Err(error) => {
-                ui::warn(format!("Overlay {}: {error:#}", overlay.name));
+                ui::warn(format!(
+                    "Overlay {}: {error:#}",
+                    style::overlay(&overlay.name).for_stderr()
+                ));
                 blocked = true;
             }
         }

@@ -34,13 +34,11 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| repo_root.clone());
 
-    if cli.debug {
-        tracing::debug!(repo = %repo_root.display(), "repository");
-        if git_repo.is_worktree() {
-            tracing::debug!(worktree = %workdir.display(), "worktree");
-        } else if git_repo.is_bare() {
-            tracing::debug!("worktree workspace (bare repo)");
-        }
+    tracing::debug!(repo = %repo_root.display(), "repository");
+    if git_repo.is_worktree() {
+        tracing::debug!(worktree = %workdir.display(), "worktree");
+    } else if git_repo.is_bare() {
+        tracing::debug!("worktree workspace (bare repo)");
     }
 
     let home = cli.resolve_home()?;
@@ -66,9 +64,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     })
     .await??;
 
-    if cli.debug {
-        tracing::debug!(?overlay, "resolved overlay");
-    }
+    tracing::debug!(?overlay, "resolved overlay");
     let root = crate::cli::common::overlay_root(args.target.root.as_deref(), &overlay, &root)?;
 
     // Without a terminal nothing can be asked, so the pre-selected properties are exported.

@@ -20,6 +20,7 @@ Options:
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
       --no-prompt        Never prompt to commit local changes
+      --sudo             Use sudo to read protected targets while inferring the overlay
   -h, --help             Print help
 ```
 
@@ -64,10 +65,14 @@ with [`over branch -c`](branch.md), then run `over switch`.
 
 ## Refused switches
 
-All names are checked first, so one refusal changes no overlay:
+All names are checked first, so one refusal changes no overlay. An overlay whose
+waiting commits cannot be brought in is the exception described above: the others
+switch, and the command then exits with a failure.
 
 - The branch does not exist in the source repository. Create a local branch from a
   remote one with `git branch <name> origin/<name>`.
+- With `-c`, the branch already exists, or the overlays belong to different source
+  repositories.
 - The branch is a `host/` branch.
 - An overlay is not checkout-materialized.
 - An overlay's directory does not exist on the branch, because synchronizing would

@@ -242,7 +242,7 @@ impl Overlay {
                 .transpose()
                 .with_context(|| {
                     format!(
-                        "{}: rules use `path` with `target`, `mode` and/or `permissions`",
+                        "{}: rules use `path` with `target`, `mode`, `permissions`, `sudo`, `template` and/or `strip_extension`",
                         descriptor.display()
                     )
                 })?
@@ -326,7 +326,7 @@ impl Overlay {
 
         let mut overlay: Self = s.try_deserialize().with_context(|| {
             format!(
-                "invalid overlay descriptor for '{}': check required fields (target)",
+                "invalid overlay descriptor for '{}': check field names and value types",
                 name,
             )
         })?;
@@ -803,18 +803,19 @@ impl Overlay {
         // it only ever touches `over`'s own marker block, never the
         // repo's tracked state.
         if !ctx.dry_run {
-            let report = git_exclude::reconcile_applied(&desired, false).with_context(|| {
-                format!(
-                    "failed to reconcile git excludes for overlay '{}'",
-                    self.name
-                )
-            })?;
             // A read-only source cannot lose a file, so it is never offered.
-            git_exclude::tracked::offer_removal(
-                &desired,
-                &report,
-                !ctx.source_read_only && actions::git::layout::can_prompt(ctx),
-            )?;
+            let interactive = !ctx.source_read_only && actions::git::layout::can_prompt(ctx);
+            let name = self.name.clone();
+            // Git I/O and a prompt: keep them off the async executor, as `sync` does.
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let report =
+                    git_exclude::reconcile_applied(&desired, false).with_context(|| {
+                        format!("failed to reconcile git excludes for overlay '{name}'")
+                    })?;
+                git_exclude::tracked::offer_removal(&desired, &report, interactive)?;
+                Ok(())
+            })
+            .await??;
         }
 
         Ok(())
@@ -824,6 +825,15 @@ impl Overlay {
         let ingestion = crate::stage::add(ctx, self, files).await?;
         for file in ingestion.copied {
             actions::fs::copy_path(ctx.clone(), self, &file).await?;
+        }
+        // Check every file before moving the first, so a refusal changes nothing.
+        if !ingestion.linked.is_empty() {
+            let routing = self.resolve_mappings(ctx)?;
+            for file in ingestion.linked.iter().filter(|file| file.is_file()) {
+                let file = std::path::absolute(file)?;
+                let target = self.root.join(routing.logical_path_for(&file)?);
+                actions::fs::ensure_replaceable(ctx, &file, &target)?;
+            }
         }
         for file in ingestion.linked {
             actions::fs::add_path(ctx.clone(), self, &file).await?;

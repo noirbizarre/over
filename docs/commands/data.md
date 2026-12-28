@@ -3,28 +3,28 @@
 Export the same stable data context used by templates and hooks as JSON.
 
 ```text
-Usage: over data [OPTIONS] [NAME]
+Usage: over data [OPTIONS] [OVERLAY]
 
 Arguments:
-  [NAME]  Select an overlay (infer active context, then host_overlay); emit local data, dependency overlays, and resolved host values
+  [OVERLAY]  Select an overlay (infer active context, then host_overlay); emit local data, dependency overlays, and resolved host values
 
 Options:
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug            Toggle debug traces
+      --sudo             Use sudo to read protected targets while inferring the overlay
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
-      --sudo             Use sudo to read protected targets while inferring the overlay
   -h, --help             Print help
 ```
 
 ## Selection and Composition
 
-Without `NAME`, use [active contextual selection](../usage/selection.md), then the
+Without `OVERLAY`, use [active contextual selection](../usage/selection.md), then the
 configured `host_overlay`, including machine-based selection such as
 `hosts/{{ machine.hostname }}`. Fail if neither supplies an overlay. An explicit
 name selects that overlay. This active-before-host order matches status; unlike
-status, data errors rather than inspecting all overlays when neither exists. The command never prompts or
+status, data errors rather than inspecting all applied overlays when neither exists. The command never prompts or
 implicitly selects all overlays.
 
 The selected overlay determines `data` and the transitive `uses` namespace.
