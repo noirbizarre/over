@@ -191,11 +191,13 @@ impl Materializer for VirtualCheckoutMaterializer {
         if step.entry.intent.checkout_scope().rendered.is_some() {
             if !ctx.dry_run {
                 let entry = step.entry.clone();
-                tokio::task::spawn_blocking(move || generated::reconcile(&entry, false))
-                    .await??
-                    .ensure_clean()?;
-                metadata::apply(&step.entry)?;
-                state::stamp_root(&step.entry, &ctx.root)?;
+                let root = ctx.root.clone();
+                tokio::task::spawn_blocking(move || -> Result<()> {
+                    generated::reconcile(&entry, false)?.ensure_clean()?;
+                    metadata::apply(&entry)?;
+                    state::stamp_root(&entry, &root)
+                })
+                .await??;
             }
             return Ok(());
         }
