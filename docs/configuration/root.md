@@ -126,7 +126,9 @@ See [Editor support](../configuration.md#editor-support) for validation scope.
 
 ## Format preference
 
-`format` controls what [`over new`](../commands/new.md) **writes**: `toml` (the
+`format` controls which descriptor format [`over new`](../commands/new.md),
+[`over edit`](../commands/edit.md) and [`over git mount`](../commands/over-git-mount.md)
+**write** for a new descriptor: `toml` (the
 default) or `yaml`. Resolution is `--format`, then root `format`, then `toml`.
 It does not restrict reading: all three descriptor extensions remain supported.
 
