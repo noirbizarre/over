@@ -296,13 +296,15 @@ See [ADR-036](../adr/036-a-checkout-follows-an-overlay-renamed-in-its-source-rep
 
 ### Reading the output
 
-Each selected overlay prints a summary line, then the checkouts that need
-attention. A checkout declared by an overlay that the selected overlay pulls in
+Each selected overlay with a checkout or a remote URL to reconcile prints a summary
+line, then the checkouts that need attention (with `--verbose`, every selected overlay
+prints a line). A checkout declared by an overlay that the selected overlay pulls in
 with `uses` is listed under that overlay's name, because most checkouts share the
 same target (such as `~`).
 
-- `✔` (green): the checkout was refreshed or committed, or the summary counts
-  such outcomes.
+- `✔` (green): the checkout was refreshed, or the summary counts such outcomes.
+- `✨`: staged changes of the checkout were committed.
+- `⚠`: the summary counts previews. Each preview line starts with `would`.
 - `●` (dimmed): nothing changed. These lines appear only with `--verbose`.
 - `✘` (red): the checkout is blocked or in conflict. The command exits with a
   failure status and prints no closing error, because the lines above already
@@ -311,7 +313,7 @@ same target (such as `~`).
 A blocked line names the overlay, the issue, and, in parentheses, what to do:
 
 ```text
-✘ blocked: apps/kitty: uncommitted changes (stage selected paths with over add, then run over commit)
+✘ blocked: apps/kitty: uncommitted changes, unstaged edits are preserved (stage selected paths with over add, then run over commit)
 ```
 
 With `--verbose`, the lines grouped under an overlay name show the target
