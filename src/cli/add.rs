@@ -170,6 +170,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
                     ),
                     &inputs.keys().cloned().collect::<Vec<_>>(),
                 )?;
+            } else {
+                for physical in inputs.values() {
+                    ui::info(format!(
+                        "Would encrypt and stage {}",
+                        style::path(physical.display())
+                    ));
+                }
             }
             Ok(())
         })
@@ -480,6 +487,10 @@ fn add_symlink(
 ) -> Result<()> {
     let rel_path = validate_symlink_ingestion(overlay, symlink_path, ctx)?;
     if ctx.dry_run {
+        ui::info(format!(
+            "Would create symlink config {} in overlay",
+            style::path(crate::actions::ingest::symlink_config_path(overlay, &rel_path).display()),
+        ));
         return Ok(());
     }
     let default_target = imported_symlink_target(symlink_path, &overlay.root, ctx)?;
