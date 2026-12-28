@@ -314,7 +314,10 @@ worktree provisioning ignores `tag` and `rev`, with lint warnings. A present
 disabling provisioning. It also changes the default of `per_worktree_config`.
 
 Apply reapplies remotes, configuration, and worktree provisioning to existing
-repositories. A worktree destination must match a valid registration in the
+repositories. A remote URL that differs from the declared one is replaced only
+when you accept it or pass `--force` (see
+[a remote URL that differs](../commands/apply.md#a-remote-url-that-differs)).
+A worktree destination must match a valid registration in the
 declared repository; an unrelated existing path or stale registration is reported
 as broken and must be resolved before apply can provision it. `branch` is a
 clone-time choice, not a branch-switching policy for existing clones.
