@@ -95,13 +95,13 @@ fn setup_configuration(
         {
             ui::warn(format!(
                 "{} sets `branch` to '{configured}', which overlays keep tracking instead of '{branch}'",
-                path.display()
+                ui::style::path(path.display()).for_stderr()
             ));
         }
         if mode.is_some() {
             ui::info(format!(
                 "Existing configuration {} preserved; --mode only creates missing configuration. Existing repository and overlay policy remains authoritative.",
-                path.display()
+                ui::style::path(path.display())
             ));
         }
         return Ok(());
@@ -145,7 +145,7 @@ fn setup_configuration(
         let path = result.create_configuration(mode.materialization())?;
         ui::info(format!(
             "Created {} with repository default {}; nearer overlay and rule policy still takes precedence. No deployed files were changed.",
-            path.display(),
+            ui::style::path(path.display()),
             mode.description()
         ));
     } else {
@@ -208,7 +208,7 @@ fn credentials(
             // Only acquisition errors are recoverable; storage and checkout errors stay fatal.
             ui::warn(format!(
                 "Repository key acquisition failed ({error:#}); continuing with a locked checkout. Run over --home {} unlock later.",
-                git.workdir().context("missing worktree")?.display()
+                shell_words::quote(&git.workdir().context("missing worktree")?.to_string_lossy())
             ));
             Ok(None)
         }
@@ -317,10 +317,10 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
         && (!hooks.post_init.is_empty() || (result.cloned && !hooks.post_clone.is_empty()))
     {
         // Shell hooks cannot declare all file reads; never start them against a locked ciphertext checkout.
+        let destination = result.destination.to_string_lossy();
+        let home = shell_words::quote(&destination);
         ui::warn(format!(
-            "Repository encryption is locked; bootstrap hooks were skipped. Run over --home {} unlock, then over --home {} init (retries run post-init; recover post-clone-only steps explicitly).",
-            result.destination.display(),
-            result.destination.display()
+            "Repository encryption is locked; bootstrap hooks were skipped. Run over --home {home} unlock, then over --home {home} init (retries run post-init; recover post-clone-only steps explicitly).",
         ));
     }
     // Bootstrap must not discover encrypted children before unlock hooks execute.
