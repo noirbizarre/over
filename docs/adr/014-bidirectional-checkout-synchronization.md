@@ -1,6 +1,7 @@
 # ADR-014: Bidirectional checkout synchronization is `over sync`, scoped to an overlay's root git entry
 
-**Status:** accepted; synchronization scope superseded by #231
+**Status:** accepted; synchronization scope superseded by #231, as
+recorded in [ADR-022](022-virtual-checkout-materialization.md)
 
 ## Synchronization scope superseded by #231
 
