@@ -1899,7 +1899,7 @@ fn diff_empty_repository_reports_no_overlays() -> TestResult {
         .arg("diff")
         .assert()
         .success()
-        .stdout(contains("No overlays found"));
+        .stderr(contains("No overlays found"));
     Ok(())
 }
 

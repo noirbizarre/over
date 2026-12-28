@@ -71,7 +71,8 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
 
     if overlays.is_empty() {
         paths.check()?;
-        ui::info("No overlays found.");
+        // stdout carries patches only, so that it can be redirected to a file.
+        ui::warn("No overlays found.");
         return Ok(());
     }
 
