@@ -181,7 +181,7 @@ fn wants_unlock(params: &Params, encrypted: bool) -> Result<bool> {
     {
         Ok(consent) => Ok(consent),
         Err(error) => {
-            ui::info(format!(
+            ui::warn(format!(
                 "Unlock confirmation unavailable or cancelled ({error}); continuing locked."
             ));
             Ok(false)
@@ -206,7 +206,7 @@ fn credentials(
         Ok(key) => Ok(Some(key)),
         Err(error) => {
             // Only acquisition errors are recoverable; storage and checkout errors stay fatal.
-            ui::info(format!(
+            ui::warn(format!(
                 "Repository key acquisition failed ({error:#}); continuing with a locked checkout. Run over --home {} unlock later.",
                 git.workdir().context("missing worktree")?.display()
             ));
@@ -317,7 +317,7 @@ pub async fn execute(cli: &CLI, params: &Params) -> Result<()> {
         && (!hooks.post_init.is_empty() || (result.cloned && !hooks.post_clone.is_empty()))
     {
         // Shell hooks cannot declare all file reads; never start them against a locked ciphertext checkout.
-        ui::info(format!(
+        ui::warn(format!(
             "Repository encryption is locked; bootstrap hooks were skipped. Run over --home {} unlock, then over --home {} init (retries run post-init; recover post-clone-only steps explicitly).",
             result.destination.display(),
             result.destination.display()
