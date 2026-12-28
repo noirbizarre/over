@@ -55,7 +55,8 @@ destination already contains files or repositories, new offers to absorb selecte
 entries.
 `--force` overwrites an existing descriptor and skips that offer. It replaces only a
 descriptor of the selected format: when the overlay has one in another format, `new`
-refuses, because a second descriptor would make the overlay unreadable.
+refuses, because Over reads only one descriptor and `over edit` refuses an overlay
+with several.
 
 To preview descriptor creation and ingestion, add `--dry-run`.
 Creating a descriptor is distinct from applying its future contents; see
