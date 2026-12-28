@@ -16,7 +16,7 @@ Options:
   -d, --debug              Toggle debug traces
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -n, --dry-run            Run without applying changes
-  -f, --force              Overwrite without prompting
+  -f, --force              Replace different overlay content, and keep a symlink's destination without asking
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
       --sudo               Use sudo to read protected targets, to infer the overlay and for --dry-run

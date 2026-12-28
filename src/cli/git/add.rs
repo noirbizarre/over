@@ -31,7 +31,11 @@ pub struct Params {
     #[arg(long, short = 'n', help = "Run without applying changes")]
     dry_run: bool,
 
-    #[arg(long, short, help = "Overwrite without prompting")]
+    #[arg(
+        long,
+        short,
+        help = "Replace different overlay content, and keep a symlink's destination without asking"
+    )]
     force: bool,
 
     #[arg(

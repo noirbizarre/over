@@ -825,6 +825,15 @@ impl Overlay {
         for file in ingestion.copied {
             actions::fs::copy_path(ctx.clone(), self, &file).await?;
         }
+        // Check every file before moving the first, so a refusal changes nothing.
+        if !ingestion.linked.is_empty() {
+            let routing = self.resolve_mappings(ctx)?;
+            for file in ingestion.linked.iter().filter(|file| file.is_file()) {
+                let file = std::path::absolute(file)?;
+                let target = self.root.join(routing.logical_path_for(&file)?);
+                actions::fs::ensure_replaceable(ctx, &file, &target)?;
+            }
+        }
         for file in ingestion.linked {
             actions::fs::add_path(ctx.clone(), self, &file).await?;
         }

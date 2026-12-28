@@ -16,7 +16,7 @@ Options:
   -n, --dry-run            Run without applying changes
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
-  -f, --force              Overwrite without prompting
+  -f, --force              Replace different overlay content, and keep a symlink's destination without asking
   -p, --patch              Interactively stage virtual-checkout changes by hunk
       --crypt              Declare crypt policy and stage encrypted content
       --sudo               Use sudo to read protected targets, to infer the overlay and for --dry-run
@@ -37,6 +37,10 @@ An operand that names an existing file is used as written, even when it contains
 For symlink materialization, files are moved into the overlay and replaced
 in place by a symlink pointing back at the overlay copy — the same
 mechanism `over apply` uses in reverse.
+
+If the overlay already holds that file with different content, `over add` refuses
+before it moves anything. Run it again with `--force` to replace the overlay copy.
+An identical copy needs no `--force`.
 
 Adding a path that is already a symlink records its destination in a
 `.link.toml` sidecar. Over asks for the destination to record, and keeps the
