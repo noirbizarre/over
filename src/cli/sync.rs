@@ -15,7 +15,7 @@ use crate::ui::{emojis, style};
 #[derive(Args, Debug)]
 pub struct Params {
     #[arg(
-        value_name = "NAME",
+        value_name = "OVERLAY",
         help = "Names of the overlays to sync (infer active context; host_overlay requires sync.default_to_host)"
     )]
     names: Vec<String>,

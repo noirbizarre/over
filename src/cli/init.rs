@@ -34,8 +34,8 @@ pub struct Params {
     /// Skip encryption unlock and continue with a locked checkout
     #[arg(long)]
     no_unlock: bool,
-    /// Use a standard Age identity when unlocking
-    #[arg(short = 'i', long, requires = "unlock", value_parser = crate::cli::common::path_argument)]
+    /// Use a standard Age identity when unlocking (requires --unlock)
+    #[arg(short = 'i', long, value_name = "PATH", requires = "unlock", value_parser = crate::cli::common::path_argument)]
     identity: Vec<std::path::PathBuf>,
 }
 

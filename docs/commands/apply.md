@@ -9,31 +9,31 @@ Use the shared [`--log-file` option](index.md#shared-options-and-selection) to
 retain selected diagnostic milestones without recording interactive input.
 
 ```text
-Usage: over apply [OPTIONS] [NAMES]...
+Usage: over apply [OPTIONS] [OVERLAY]...
 
 Arguments:
-  [NAMES]...  Names of overlays to compose (infer active context; host_overlay requires apply.default_to_host)
+  [OVERLAY]...  Names of overlays to compose (infer active context; host_overlay requires apply.default_to_host)
 
 Options:
   -H, --home <HOME>          Configuration and overlays root [env: OVER_HOME=]
-  -r, --target <TARGET>      Set the target directory (defaults to ~) [env: OVER_TARGET=]
+      --skip <NAME_OR_GLOB>  Skip overlay deployment by canonical name or glob (repeatable; quote 'workspace/*')
   -d, --debug                Toggle debug traces
+  -r, --target <TARGET>      Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -n, --dry-run              Run without applying changes
-      --read-only            Apply without source writes or persistent Over state (hooks and Git dependencies still run)
-  -f, --force                Overwrite ordinary filesystem conflicts without prompting
   -v, --verbose              Toggle verbose output
       --log-file <PATH>      Append operation diagnostics to a private file
+      --read-only            Apply without source writes or persistent Over state (hooks and Git dependencies still run)
+  -f, --force                Overwrite ordinary filesystem conflicts without prompting
       --discard-checkout     Discard owned real checkouts, including local files and Git history
       --no-prompt            Fail on conflict instead of prompting
       --no-uses              Skip dependency operations, retaining dependency data
-      --skip <NAME_OR_GLOB>  Skip overlay deployment by canonical name or glob (repeatable; quote 'workspace/*')
   -i, --install              Run root and overlay install lifecycle hooks
       --rebase-base <REV>    Use this branch, tag or commit as the new base of virtual checkouts whose base commit no longer exists
       --sudo                 Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help                 Print help
 ```
 
-- When `NAME` is omitted, [infer active context](../usage/selection.md), then use
+- When `OVERLAY` is omitted, [infer active context](../usage/selection.md), then use
   `host_overlay` only if root `apply.default_to_host` is true. The option defaults
   to false: configuring a host alone does not select it for deployment. Missing context
   or equally strong overlay candidates can offer interactive selection with terminal
@@ -47,7 +47,7 @@ Options:
 - `--no-uses` applies only the named overlays, skipping every overlay each
   `uses` operationally. Metadata still includes all transitive dependencies.
 - The configured host's own `host` overrides remain available with an explicit
-  `NAME`; this does not apply the host's files or include its unrelated dependencies.
+  `OVERLAY`; this does not apply the host's files or include its unrelated dependencies.
   Each participant receives local `data`, resolved `host`, and its explicit dependency
   namespace from one loaded snapshot. See [data scopes](../configuration/overlay.md#consumer-metadata-data).
 - `--install` additionally runs `hooks.install` (see

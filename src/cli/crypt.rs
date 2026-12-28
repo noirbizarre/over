@@ -11,7 +11,7 @@ use crate::crypt::{access, policy};
 pub enum Commands {
     /// Protect paths or Git attribute patterns and restage existing content
     Add {
-        #[arg(required = true)]
+        #[arg(value_name = "PATH", required = true)]
         paths: Vec<String>,
         #[command(flatten)]
         target: super::common::TargetRoot,
@@ -36,7 +36,7 @@ pub enum Commands {
     Recover,
     /// Stop protecting paths and explicitly stage their plaintext
     Remove {
-        #[arg(required = true)]
+        #[arg(value_name = "PATH", required = true)]
         paths: Vec<String>,
         /// Approve stopping protection and staging plaintext without prompting
         #[arg(long)]
@@ -64,7 +64,7 @@ pub enum FilterCommand {
 #[derive(Args, Clone, Debug)]
 pub struct Unlock {
     /// Read a standard Age identity file
-    #[arg(short = 'i', long, value_parser = crate::cli::common::path_argument)]
+    #[arg(short = 'i', long, value_name = "PATH", value_parser = crate::cli::common::path_argument)]
     pub identity: Vec<PathBuf>,
     /// Restrict candidate access envelopes to this user
     #[arg(long)]
@@ -76,6 +76,7 @@ pub struct Unlock {
 
 #[derive(Args, Clone, Debug)]
 pub struct NewKey {
+    /// Name of the repository user
     pub user: String,
     /// Name the new access key
     #[arg(conflicts_with_all = ["name_option", "name_prefix"])]
@@ -84,16 +85,16 @@ pub struct NewKey {
     #[arg(long = "name", value_name = "NAME", conflicts_with = "name_prefix")]
     pub name_option: Option<String>,
     /// Name imported recipients PREFIX-1, PREFIX-2, in input order
-    #[arg(long)]
+    #[arg(long, value_name = "PREFIX")]
     pub name_prefix: Option<String>,
     /// Wrap with an existing standard Age public recipient
     #[arg(short = 'r', long, conflicts_with_all = ["identity_output", "passphrase"])]
     pub recipient: Vec<String>,
     /// Import one independently named key per recipient from a standard Age list
-    #[arg(short = 'R', long, conflicts_with_all = ["identity_output", "passphrase"], value_parser = crate::cli::common::path_argument)]
+    #[arg(short = 'R', long, value_name = "PATH", conflicts_with_all = ["identity_output", "passphrase"], value_parser = crate::cli::common::path_argument)]
     pub recipients_file: Vec<PathBuf>,
     /// Create a post-quantum software identity at this private local path
-    #[arg(long, conflicts_with = "passphrase", value_parser = crate::cli::common::path_argument)]
+    #[arg(long, value_name = "PATH", conflicts_with = "passphrase", value_parser = crate::cli::common::path_argument)]
     pub identity_output: Option<PathBuf>,
     /// Generate a classical X25519 identity instead of a post-quantum identity
     #[arg(long, requires = "identity_output")]
@@ -109,6 +110,7 @@ pub enum UserCommands {
     Add(NewKey),
     /// Delete a repository user who has no access keys
     Delete {
+        /// Name of the repository user
         user: String,
         #[arg(long, help = "Approve deletion without prompting")]
         yes: bool,
@@ -124,12 +126,14 @@ pub enum UserCommands {
     },
     /// Revoke a user's keys and rotate encryption for current state
     Revoke {
+        /// Name of the repository user
         user: String,
         #[arg(long, help = "Approve revocation without prompting")]
         yes: bool,
     },
     /// Show a repository user's access keys
     Show {
+        /// Name of the repository user
         user: String,
         /// Print public user and key metadata as JSON
         #[arg(long)]
@@ -153,6 +157,7 @@ pub enum UserKeyCommands {
     },
     /// List a repository user's named access keys
     List {
+        /// Name of the repository user
         user: String,
         /// Print public user and key metadata as JSON
         #[arg(long)]

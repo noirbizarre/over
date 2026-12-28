@@ -15,7 +15,11 @@ use super::{
 
 #[derive(Args, Debug)]
 pub struct Params {
-    #[arg(required = true, help = "Files, directories, or glob patterns to add")]
+    #[arg(
+        value_name = "PATH",
+        required = true,
+        help = "Files, directories, or glob patterns to add"
+    )]
     files: Vec<String>,
 
     #[arg(

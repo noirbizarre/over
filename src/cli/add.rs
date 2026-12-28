@@ -23,6 +23,7 @@ pub struct Params {
     )]
     crypt: bool,
     #[arg(
+        value_name = "PATH",
         required_unless_present = "patch",
         help = "Files, directories, or glob patterns to add (optional with --patch)"
     )]

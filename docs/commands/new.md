@@ -10,13 +10,13 @@ Arguments:
   [TARGET]  Target directory for the overlay
 
 Options:
-  -f, --format <FORMAT>  Overlay descriptor format [possible values: toml, yaml]
   -H, --home <HOME>      Configuration and overlays root [env: OVER_HOME=]
   -r, --target <TARGET>  Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -d, --debug            Toggle debug traces
+  -f, --format <FORMAT>  Overlay descriptor format [possible values: toml, yaml]
   -n, --dry-run          Run without applying changes
-      --force            Overwrite an existing descriptor, without offering to absorb files
   -v, --verbose          Toggle verbose output
+      --force            Overwrite an existing descriptor, without offering to absorb files
       --log-file <PATH>  Append operation diagnostics to a private file
   -h, --help             Print help
 ```

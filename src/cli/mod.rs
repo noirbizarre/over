@@ -104,7 +104,7 @@ pub enum Commands {
     Cd(cd::Params),
     #[command(
         name = "commit",
-        about = "Commit staged checkout changes to the host branch of the source repository"
+        about = "Commit staged or selected checkout changes to the host branch of the source repository"
     )]
     Commit(commit::Params),
     #[command(name = "completion", about = "Generate shell completion scripts")]

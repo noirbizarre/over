@@ -4,7 +4,7 @@ Unlock repository files and native secrets, configure local Git drivers, and
 refresh protected source working files across registered linked worktrees.
 
 ```text
-over unlock [-i <IDENTITY>]... [--user <USER>] [--key <KEY>]
+over unlock [-i <PATH>]... [--user <USER>] [--key <KEY>]
 ```
 
 | Option | Meaning |

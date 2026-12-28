@@ -3,22 +3,22 @@
 Add files or directories to an overlay.
 
 ```text
-Usage: over add [OPTIONS] [FILES]...
+Usage: over add [OPTIONS] [PATH]...
 
 Arguments:
-  [FILES]...  Files, directories, or glob patterns to add (optional with --patch)
+  [PATH]...  Files, directories, or glob patterns to add (optional with --patch)
 
 Options:
+      --crypt              Declare crypt policy and stage encrypted content
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
-  -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from file context or choose interactively)
   -d, --debug              Toggle debug traces
+  -o, --overlay <OVERLAY>  Select the target overlay (otherwise infer from file context or choose interactively)
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
-  -n, --dry-run            Run without applying changes
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
+  -n, --dry-run            Run without applying changes
   -f, --force              Replace different overlay content, and keep a symlink's destination without asking
   -p, --patch              Interactively stage virtual-checkout changes by hunk
-      --crypt              Declare crypt policy and stage encrypted content
       --sudo               Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help               Print help
 ```

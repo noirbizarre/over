@@ -10,10 +10,10 @@ configuration at its original source path before moving or swapping the
 repository or changing its layout.
 
 ```text
-Usage: over unapply [OPTIONS] [NAME]
+Usage: over unapply [OPTIONS] [OVERLAY]
 
 Arguments:
-  [NAME]  Name of the overlay to unapply (otherwise infer active context or choose interactively)
+  [OVERLAY]  Name of the overlay to unapply (otherwise infer active context or choose interactively)
 
 Options:
   -H, --home <HOME>       Configuration and overlays root [env: OVER_HOME=]
@@ -29,13 +29,13 @@ Options:
   -h, --help              Print help
 ```
 
-When `NAME` is omitted, [infer active context](../usage/selection.md).
+When `OVERLAY` is omitted, [infer active context](../usage/selection.md).
 Missing context or equally strong overlay candidates can offer interactive selection
 with terminal stdin and stderr, unless `--no-prompt` is set; otherwise name the
 overlay explicitly. Ownership conflicts and ambiguous source mappings remain errors.
 The configured `host_overlay` is not a fallback, even with `apply.default_to_host` enabled.
 
-An explicit `NAME` retains the configured host's
+An explicit `OVERLAY` retains the configured host's
 [data context](../configuration/overlay.md#consumer-metadata-data) for path rendering.
 Only the selected overlay's own entries are removed.
 

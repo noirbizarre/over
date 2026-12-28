@@ -10,6 +10,7 @@ use crate::ui::{emojis, style};
 #[derive(Args, Debug)]
 pub struct Params {
     #[arg(
+        value_name = "OVERLAY",
         help = "Names of overlays to compose (infer active context; host_overlay requires apply.default_to_host)"
     )]
     names: Vec<String>,

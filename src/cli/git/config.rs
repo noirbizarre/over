@@ -74,6 +74,7 @@ pub struct Select {
 pub struct Diff {
     #[command(flatten)]
     target: Target,
+    /// Limit the comparison to settings matching these names or patterns
     patterns: Vec<String>,
     #[arg(long, help = "Show changes with the configured Git difftool")]
     difftool: bool,
@@ -83,7 +84,9 @@ pub struct Diff {
 pub struct Set {
     #[command(flatten)]
     target: Target,
+    /// Name of the Git setting to write
     key: String,
+    /// Value to declare and apply
     #[arg(allow_hyphen_values = true)]
     value: String,
     #[arg(

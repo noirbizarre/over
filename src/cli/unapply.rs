@@ -14,6 +14,7 @@ use crate::unapply::{Outcome, Report};
 #[derive(Args, Debug)]
 pub struct Params {
     #[arg(
+        value_name = "OVERLAY",
         help = "Name of the overlay to unapply (otherwise infer active context or choose interactively)"
     )]
     name: Option<String>,

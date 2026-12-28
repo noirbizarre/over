@@ -24,8 +24,8 @@ Arguments:
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
-  -d, --debug              Toggle debug traces
   -m, --message <MESSAGE>  Commit message
+  -d, --debug              Toggle debug traces
       --no-prompt          Never prompt; use --message or an auto-generated message
   -a, --all                Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every overlay)
   -v, --verbose            Toggle verbose output

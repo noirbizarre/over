@@ -5,10 +5,10 @@ equivalent of [`over add`](add.md), resolved from inside the repository
 mounted with [`over git mount`](over-git-mount.md).
 
 ```text
-Usage: over git add [OPTIONS] <FILES>...
+Usage: over git add [OPTIONS] <PATH>...
 
 Arguments:
-  <FILES>...  Files, directories, or glob patterns to add
+  <PATH>...  Files, directories, or glob patterns to add
 
 Options:
   -H, --home <HOME>        Configuration and overlays root [env: OVER_HOME=]
@@ -16,8 +16,8 @@ Options:
   -d, --debug              Toggle debug traces
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -n, --dry-run            Run without applying changes
-  -f, --force              Replace different overlay content, and keep a symlink's destination without asking
   -v, --verbose            Toggle verbose output
+  -f, --force              Replace different overlay content, and keep a symlink's destination without asking
       --log-file <PATH>    Append operation diagnostics to a private file
       --sudo               Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help               Print help
