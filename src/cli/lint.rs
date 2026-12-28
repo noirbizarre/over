@@ -54,7 +54,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
             warning_count: result.warning_count(),
         })?;
     } else {
-        print_human(&result);
+        print_human(&result)?;
     }
 
     if result.has_errors() {
@@ -64,13 +64,13 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
     Ok(())
 }
 
-fn print_human(result: &LintResult) {
+fn print_human(result: &LintResult) -> Result<()> {
     if result.diagnostics.is_empty() {
-        ui::info(format!("{}", style::green("No issues found")));
-        return;
+        ui::literal(format!("{}", style::green("No issues found")))?;
+        return Ok(());
     }
 
-    ui::info(format!("{}", result.grouped()));
+    ui::literal(format!("{}", result.grouped()))?;
 
     // Summary — matches `cli::doctor`'s `print_summary` (both render the
     // same `lint::Diagnostic`-derived counts; kept identical so the two
@@ -96,7 +96,8 @@ fn print_human(result: &LintResult) {
             ))
         ));
     }
-    ui::info(format!("{} found", parts.join(", ")));
+    ui::literal(format!("{} found", parts.join(", ")))?;
+    Ok(())
 }
 
 #[derive(Serialize)]
