@@ -209,7 +209,7 @@ facts, before metadata composition; it cannot depend on the `data` it selects.
 | `switch` | Infer active context, otherwise name the overlays; the host is never selected |
 | `status` | Infer active context, then use the host, otherwise all applied overlays; `--all` overrides selection |
 | `diff` | Infer active context, then use the host, otherwise all overlays; `--all` overrides selection |
-| `add`, `git add`, `git mount`, `mv`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
+| `add`, `git add`, `git config`, `git mount`, `git status`, `mv`, `unapply`, `commit`, `restore` | Infer active context, otherwise interactive selection or an explicit overlay |
 | `log` | Infer context, otherwise source-repository history; no default selection |
 | `lint` | Check the repository; the host does not narrow it |
 | `doctor` | Check every overlay and take no overlay name; the host does not narrow it |
