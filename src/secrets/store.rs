@@ -353,7 +353,7 @@ impl SecretStore {
         })?;
         self.crypto
             .decrypt(&ciphertext, prompt)
-            .map_err(|_| ProviderError::DecryptionFailed)
+            .map_err(|_| ProviderError::LegacyDecryptionFailed)
     }
 
     pub(crate) fn read_for_resolution_read_only(

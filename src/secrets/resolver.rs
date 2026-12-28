@@ -314,7 +314,7 @@ mod tests {
         assert!(matches!(
             resolver.resolve("first | second"),
             Err(ResolutionError::Fatal {
-                reason: ProviderError::DecryptionFailed,
+                reason: ProviderError::LegacyDecryptionFailed,
                 ..
             })
         ));

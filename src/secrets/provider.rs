@@ -13,6 +13,8 @@ pub enum ProviderError {
     Failed,
     StoreFailure,
     DecryptionFailed,
+    /// A historical Age store, the only one a passphrase (`OVER_SECRET`) opens.
+    LegacyDecryptionFailed,
     InvalidReference,
 }
 
@@ -33,7 +35,8 @@ impl fmt::Display for ProviderError {
             Self::SessionUnavailable => "secret provider session is unavailable",
             Self::Failed => "secret provider failed",
             Self::StoreFailure => "could not read native secret store",
-            Self::DecryptionFailed => "could not decrypt native secret; check OVER_SECRET or the passphrase and ciphertext",
+            Self::DecryptionFailed => "could not decrypt native secret; the ciphertext is damaged or belongs to another repository key",
+            Self::LegacyDecryptionFailed => "could not decrypt native secret; check OVER_SECRET or the passphrase and ciphertext",
             Self::InvalidReference => "provider received an invalid secret reference",
         })
     }
