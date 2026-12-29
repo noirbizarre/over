@@ -890,7 +890,7 @@ fn apply_per_worktree_config(
 static CLONE_PROGRESS_STYLE: LazyLock<ProgressStyle> = LazyLock::new(|| {
     // The padded prefix aligns concurrent bars; `wide_msg` is cut to the terminal width, since
     // a wrapped line makes indicatif miscount rows and leave stale bars behind.
-    ProgressStyle::with_template("{spinner:.cyan} {prefix:<28} [{bar}] {wide_msg}")
+    ProgressStyle::with_template("{spinner:.cyan} {prefix:<28} {bar:20.green/blue} {wide_msg:.dim}")
         .expect("static progress template must be valid")
         .tick_chars(style::TICK_CHARS_BRAILLE_4_6_DOWN.as_str())
         .progress_chars(style::THIN_PROGRESS.as_str())
