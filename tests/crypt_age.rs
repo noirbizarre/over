@@ -278,7 +278,7 @@ fn one_shot_plugin_and_passphrase_reads_leave_the_repository_locked(#[case] verb
     let diagnostics = console::strip_ansi_codes(&diagnostics);
     assert!(diagnostics.contains("Age key passphrase for alice/recovery (secret token)"));
     assert_eq!(diagnostics.contains("✔ Secret token read"), verbose);
-    assert!(diagnostics.contains("***"));
+    assert!(diagnostics.contains("•••"));
     assert!(!diagnostics.contains("[hidden]"));
     assert!(!diagnostics.contains("Trying passphrase key"));
     for answer in ["wrong-recovery-sentinel\n", "\x03"] {

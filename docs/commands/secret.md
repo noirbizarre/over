@@ -65,7 +65,7 @@ menu; one matching key skips it. Cancelling or failing the chosen credential doe
 not try another key. Explicit identities retain automatic matching without a menu.
 Initialization and `over unlock` use the same acquisition behavior.
 The chooser disappears after selection; the passphrase prompt identifies the
-selected `USER/KEY`. Hidden inputs show a fixed `***` marker after entry.
+selected `USER/KEY`. Hidden inputs show a fixed `•••` marker after entry.
 Every credential prompt and device request during `get` also identifies the
 requested secret or batch of secrets, with names highlighted in yellow when color is enabled.
 This includes encrypted identity-file passwords and historical Age passphrases.

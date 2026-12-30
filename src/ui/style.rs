@@ -7,7 +7,9 @@ use clap::builder::styling;
 use console::{StyledObject, style};
 
 pub static TICK_CHARS_BRAILLE_4_6_DOWN: LazyLock<String> = LazyLock::new(|| String::from("⠶⢲⣰⣤⣆⡖"));
-pub static THIN_PROGRESS: LazyLock<String> = LazyLock::new(|| String::from("━>-"));
+// Same bar as the `choisir` command, whose library does not export it. The remainder differs by
+// shape as well as color, so the position stays readable without colors.
+pub static THIN_PROGRESS: LazyLock<String> = LazyLock::new(|| String::from("━╸┅"));
 
 pub fn white<D>(value: D) -> StyledObject<D> {
     style(value)
@@ -225,10 +227,7 @@ pub fn severity<D>(value: D, severity: Severity) -> StyledObject<D> {
 static DIALOG_BASE: LazyLock<MinimalTheme> = LazyLock::new(MinimalTheme::default);
 
 pub fn dialog_theme() -> ThemeDecorator<'static> {
-    ThemeDecorator::new(&*DIALOG_BASE).on_password_selection(|base, writer, prompt| {
-        // A fixed marker confirms input without disclosing the credential's length.
-        base.format_input_prompt_selection(writer, prompt, "***")
-    })
+    ThemeDecorator::new(&*DIALOG_BASE)
 }
 
 pub fn clap_styles() -> styling::Styles {
@@ -251,6 +250,6 @@ mod tests {
         dialog_theme()
             .format_password_prompt_selection(&mut rendered, "Passphrase")
             .unwrap();
-        assert_eq!(console::strip_ansi_codes(&rendered), "Passphrase · ***");
+        assert_eq!(console::strip_ansi_codes(&rendered), "Passphrase · •••");
     }
 }
