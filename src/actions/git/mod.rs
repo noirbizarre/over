@@ -12,7 +12,7 @@ pub(crate) mod remote_urls;
 pub(crate) mod restore;
 pub(crate) mod source_sync;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -362,6 +362,9 @@ fn apply_repository_settings(
     if let Some(git_config) = &config.config {
         apply_git_config(&repo, &git_config.entries, verbose)?;
     }
+
+    // After the declared config, so that `branch.*` values from the overlay take priority.
+    ensure_upstreams(&repo, config, verbose)?;
 
     // Apply per-worktree config (auto-managed + user entries)
     apply_per_worktree_config(&repo, config, verbose)?;
@@ -751,7 +754,7 @@ fn create_worktree(
     } else {
         let remote_ref = format!("refs/remotes/origin/{branch}");
         if let Ok(reference) = repo.find_reference(&remote_ref) {
-            // Create a local branch tracking the remote
+            // `ensure_upstreams` sets the upstream, for new and existing branches alike.
             let commit = reference.peel_to_commit()?;
             let local_branch = repo.branch(branch, &commit, false)?;
             Some(local_branch.into_reference())
@@ -782,6 +785,81 @@ fn create_worktree(
     }
 
     Ok(())
+}
+
+/// Make declared worktree branches track their `origin` counterpart.
+///
+/// Runs on every apply, so worktrees created without an upstream are repaired too.
+fn ensure_upstreams(repo: &Repository, config: &GitRepoConfig, verbose: bool) -> Result<()> {
+    // Several worktree names may declare one branch, and a sorted set keeps the report stable.
+    let mut branches: BTreeSet<String> = config
+        .worktrees
+        .iter()
+        .flat_map(|worktrees| worktrees.values())
+        .map(|entry| entry.branch.clone())
+        .collect();
+    if config.worktree {
+        branches.insert(detect_default_branch(repo)?);
+    }
+    if branches.is_empty() {
+        return Ok(());
+    }
+
+    let config_path = repo.commondir().join("config");
+    // The file was just rewritten as text; the repository's own handle can serve a stale copy.
+    let fresh = Repository::open_bare(repo.path())?;
+    let live = fresh.config()?;
+    let mut edits = BTreeMap::new();
+    let mut tracked = Vec::new();
+    for branch in branches {
+        // Without a remote-tracking branch, an upstream would point at nothing.
+        if !reference_exists(repo, &format!("refs/heads/{branch}"))?
+            || !reference_exists(repo, &format!("refs/remotes/origin/{branch}"))?
+        {
+            continue;
+        }
+        let remote = format!("branch.{branch}.remote");
+        let merge = format!("branch.{branch}.merge");
+        // Resolving the upstream would fail once its remote branch is deleted, and the user's
+        // choice would be overwritten; the settings themselves show that one was made.
+        if config_key_exists(&live, &remote)? || config_key_exists(&live, &merge)? {
+            continue;
+        }
+        edits.insert(remote, Some("origin".into()));
+        edits.insert(merge, Some(format!("refs/heads/{branch}").into()));
+        tracked.push(branch);
+    }
+    if edits.is_empty() {
+        return Ok(());
+    }
+    crate::document_edit::git::write(&config_path, edits)
+        .context("failed to set the upstream of worktree branches")?;
+    if verbose {
+        for branch in tracked {
+            verbose_line(format!(
+                "  Set upstream of {} to {}",
+                style::key(&branch),
+                style::key(format!("origin/{branch}"))
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn reference_exists(repo: &Repository, name: &str) -> Result<bool> {
+    match repo.find_reference(name) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn config_key_exists(config: &git2::Config, key: &str) -> Result<bool> {
+    match config.get_entry(key) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Apply arbitrary git config entries to a repository.
@@ -1670,6 +1748,150 @@ mod tests {
         ensure_worktrees(&bare_repo, wt_base, &config, false).unwrap();
 
         assert!(wt_base.join("main").exists());
+    }
+
+    /// A bare clone at `<dir>/.git`, declared with `main` and a `feature/x` worktree.
+    fn worktree_clone() -> (TempDir, TempDir, GitRepoConfig) {
+        let (source_td, source_repo) = create_source_repo();
+        let commit = source_repo.head().unwrap().peel_to_commit().unwrap();
+        source_repo.branch("feature/x", &commit, false).unwrap();
+        let dest_td = TempDir::new().unwrap();
+        git2::build::RepoBuilder::new()
+            .bare(true)
+            .clone(
+                source_td.path().to_str().unwrap(),
+                &dest_td.path().join(".git"),
+            )
+            .unwrap();
+        let config = GitRepoConfig {
+            worktree: true,
+            per_worktree_config: true,
+            worktrees: Some(HashMap::from([(
+                "feature".into(),
+                config::WorktreeEntry {
+                    branch: "feature/x".into(),
+                    config: None,
+                },
+            )])),
+            ..Default::default()
+        };
+        (source_td, dest_td, config)
+    }
+
+    fn apply_settings(base: &Path, config: &GitRepoConfig) {
+        apply_repository_settings(&base.join(".git"), base, config, "ov", false).unwrap();
+    }
+
+    fn upstream(base: &Path, branch: &str) -> Option<String> {
+        // A fresh handle avoids configuration cached before the last edit.
+        let repo = Repository::open_bare(base.join(".git")).unwrap();
+        let branch = repo.find_branch(branch, git2::BranchType::Local).unwrap();
+        let upstream = branch.upstream().ok()?;
+        Some(upstream.name().unwrap().unwrap().to_owned())
+    }
+
+    fn edit_config(base: &Path, edits: &[(&str, Option<&str>)]) {
+        crate::document_edit::git::write(
+            &base.join(".git/config"),
+            edits
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), value.map(Into::into)))
+                .collect(),
+        )
+        .unwrap();
+    }
+
+    fn config_value(base: &Path, key: &str) -> Option<String> {
+        git2::Config::open(&base.join(".git/config"))
+            .unwrap()
+            .get_string(key)
+            .ok()
+    }
+
+    #[test]
+    fn declared_worktree_branches_track_origin_after_a_fresh_clone() {
+        let (_source, dest, config) = worktree_clone();
+        apply_settings(dest.path(), &config);
+        assert_eq!(upstream(dest.path(), "main").unwrap(), "origin/main");
+        assert_eq!(
+            upstream(dest.path(), "feature/x").unwrap(),
+            "origin/feature/x"
+        );
+    }
+
+    #[test]
+    fn applying_again_restores_missing_upstreams_of_existing_worktrees() {
+        let (_source, dest, config) = worktree_clone();
+        apply_settings(dest.path(), &config);
+        for branch in ["main", "feature/x"] {
+            edit_config(
+                dest.path(),
+                &[
+                    (&format!("branch.{branch}.remote"), None),
+                    (&format!("branch.{branch}.merge"), None),
+                ],
+            );
+            assert_eq!(upstream(dest.path(), branch), None);
+        }
+        apply_settings(dest.path(), &config);
+        assert_eq!(upstream(dest.path(), "main").unwrap(), "origin/main");
+        assert_eq!(
+            upstream(dest.path(), "feature/x").unwrap(),
+            "origin/feature/x"
+        );
+        let settled = fs::read(dest.path().join(".git/config")).unwrap();
+        apply_settings(dest.path(), &config);
+        assert_eq!(
+            fs::read(dest.path().join(".git/config")).unwrap(),
+            settled,
+            "an apply with nothing to repair must not rewrite the configuration"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::another_branch("refs/heads/develop")]
+    #[case::deleted_remote_branch("refs/heads/gone")]
+    fn an_existing_upstream_is_kept(#[case] merge: &str) {
+        let (_source, dest, config) = worktree_clone();
+        apply_settings(dest.path(), &config);
+        edit_config(dest.path(), &[("branch.main.merge", Some(merge))]);
+        apply_settings(dest.path(), &config);
+        assert_eq!(
+            config_value(dest.path(), "branch.main.merge").as_deref(),
+            Some(merge)
+        );
+    }
+
+    #[test]
+    fn a_branch_missing_from_origin_gets_no_upstream() {
+        let (_source, dest, mut config) = worktree_clone();
+        let repo = Repository::open_bare(dest.path().join(".git")).unwrap();
+        let commit = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.branch("local", &commit, false).unwrap();
+        config.worktrees.as_mut().unwrap().insert(
+            "local".into(),
+            config::WorktreeEntry {
+                branch: "local".into(),
+                config: None,
+            },
+        );
+        apply_settings(dest.path(), &config);
+        assert!(dest.path().join("local").exists());
+        assert_eq!(config_value(dest.path(), "branch.local.remote"), None);
+        assert_eq!(config_value(dest.path(), "branch.local.merge"), None);
+    }
+
+    #[test]
+    fn an_upstream_declared_in_the_overlay_is_not_replaced() {
+        let (_source, dest, mut config) = worktree_clone();
+        config.config = Some(config::GitConfig {
+            entries: HashMap::from([
+                ("branch.feature/x.remote".into(), "origin".into()),
+                ("branch.feature/x.merge".into(), "refs/heads/main".into()),
+            ]),
+        });
+        apply_settings(dest.path(), &config);
+        assert_eq!(upstream(dest.path(), "feature/x").unwrap(), "origin/main");
     }
 
     #[test]

@@ -327,6 +327,11 @@ bare/worktree mode. Manage these repositories with ordinary Git;
 [`over sync`](../commands/sync.md) serves a different purpose.
 See [Git declarations](overlay.md#git-declarations) for worktree layout.
 
+Apply makes each declared worktree branch, including the automatic default one,
+track `origin/<branch>` when that remote-tracking branch exists. A branch that
+already has `branch.<name>.remote` or `branch.<name>.merge` set, by you or by
+`config`, is left unchanged.
+
 ### Named worktrees
 
 Worktree names must be single directory names, without separators, traversal,
