@@ -119,22 +119,16 @@ run = "actionlint .github/workflows/*.yaml"
 description = "Lint all project Markdown"
 # Install the native binary only for this task; keep its version aligned with
 # the rumdl pre-commit hook in prek.toml.
-tools = { rumdl = "0.3.2" }
+tools = { rumdl = "0.4.5" }
 # The shared rumdl config excludes the generated root CHANGELOG.md.
 run = "rumdl check ."
-
-[tasks.snapshots]
-description = "Review and update insta snapshots interactively"
-# cargo-insta is declared here as only used once by this task
-tools = { "cargo:cargo-insta" = "latest" }
-run = "cargo insta review"
 
 [tasks.check]
 description = "Run every check that does not modify the working tree"
 depends = ["format:check", "lint", "lint:actions", "lint:md", "spell", "test"]
 
 [tasks.ci]
-description = "Everything CI runs, locally"
+description = "Run the comprehensive local checks (CI also covers other platforms and the release setup)"
 depends = ["check", "docs:build"]
 
 # --- over itself ---------------------------------------------------

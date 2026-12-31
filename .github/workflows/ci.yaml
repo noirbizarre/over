@@ -11,7 +11,7 @@ permissions:
 # GitHub defaults Windows steps to pwsh, which neither stops at the first
 # failing command nor reports anything but the last one's exit status — a
 # multi-command step there fails silently and the job goes green. bash is
-# present on all three runners and is invoked with `-e -o pipefail`.
+# present on every runner and is invoked with `-e -o pipefail`.
 defaults:
   run:
     shell: bash
@@ -24,8 +24,7 @@ env:
   # Shared action caching cannot reuse Cargo's private incremental state.
   CARGO_INCREMENTAL: "0"
   # lld-link ships with windows-latest (no install step) and links faster than link.exe; nextest links one binary
-  # per test target, so this matters. Scoped to this triple, so it's a no-op on Linux/macOS — which already
-  # defaults to Apple's own faster linker on Xcode 15+.
+  # per test target, so this matters. Scoped to this triple, so it's a no-op on the other platforms.
   CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
 
 concurrency:
@@ -39,8 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The channel comes from the action ref, not rust-toolchain.toml,
-      # and each job installs the components it needs.
+      # Same channel as rust-toolchain.toml, which rustup obeys over the default
+      # this action sets. A job needing another one must set RUSTUP_TOOLCHAIN.
+      # Each job installs the components it needs.
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -158,7 +158,7 @@ jobs:
         uses: codecov/codecov-action@v7
         with:
           files: lcov.info
-          # Flagging each leg keeps the three reports distinguishable, so a
+          # Flagging each leg keeps the reports distinguishable, so a
           # partial upload is visible rather than looking like a coverage drop.
           flags: ${{ matrix.os.flag }}
 
@@ -202,6 +202,10 @@ jobs:
       # toolchain than the crate itself, and the MSRV is a promise about
       # consuming the library, not about developing it.
       - name: Check
+        env:
+          # rust-toolchain.toml outranks the default toolchain set by the action:
+          # without this, the job silently checks stable instead of the MSRV.
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
         run: mbx check --locked --all-targets
 
   # Link every target on PRs without paying release optimization/LTO costs.
