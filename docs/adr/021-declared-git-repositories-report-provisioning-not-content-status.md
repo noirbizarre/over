@@ -38,29 +38,30 @@ distinction needed — the same one `src/sync/mod.rs` already branches on.
 - `repo_key == ROOT_PATH`: unchanged behavior, renamed `inspect_content` —
   the full dirty/ahead/behind/diverged/merge-in-progress computation this
   module always did.
-- any other `repo_key`: a new `inspect_declared`, which never calls
-  `is_dirty`/`ahead_behind`/reads `repo.state()`. It only checks:
-  1. **Presence** — `Missing` if absent (or, for a declared bare+worktree
-     repository, if any explicitly named `worktrees` directory, or the
-     auto-created default-branch worktree, doesn't exist yet —
-     `actions::git::detect_default_branch` made `pub(crate)` for this,
-     read-only, without re-deriving its HEAD/`origin/HEAD`/main/master
-     fallback chain).
-  2. **Declared configuration** — `declared_config_status` returns
-     `Conflict` ("configuration drift") on the first mismatch: `url`
-     (compared against the `origin` remote), `tag`/`rev` (non-bare only —
-     `actions::git::checkout_ref` never applies these to a bare repo
-     either), extra `remotes`' urls, and arbitrary `config` entries.
-     Otherwise `Applied`.
 
-  Deliberately **not** checked: `config.branch`. `EnsureGitRepository`
-  itself only ever applies a branch at clone time (`RepoBuilder::branch`),
-  never reconciling it on an existing repository — switching branches
-  post-clone risks discarding local work, so `apply` never does it either.
-  Reporting a "drift" here that `apply` can never fix would be misleading.
-  Also deliberately coarse about `remotes` (url only, not
-  `push`/`tagopt`/extras) and `worktree_config` — a natural follow-up, not
-  required by #140's acceptance criteria.
+- any other `repo_key`: a new `inspect_declared`, which never calls
+    `is_dirty`/`ahead_behind`/reads `repo.state()`. It only checks:
+    1. **Presence** — `Missing` if absent (or, for a declared bare+worktree
+       repository, if any explicitly named `worktrees` directory, or the
+       auto-created default-branch worktree, doesn't exist yet —
+       `actions::git::detect_default_branch` made `pub(crate)` for this,
+       read-only, without re-deriving its HEAD/`origin/HEAD`/main/master
+       fallback chain).
+    2. **Declared configuration** — `declared_config_status` returns
+       `Conflict` ("configuration drift") on the first mismatch: `url`
+       (compared against the `origin` remote), `tag`/`rev` (non-bare only —
+       `actions::git::checkout_ref` never applies these to a bare repo
+       either), extra `remotes`' urls, and arbitrary `config` entries.
+       Otherwise `Applied`.
+
+    Deliberately **not** checked: `config.branch`. `EnsureGitRepository`
+    itself only ever applies a branch at clone time (`RepoBuilder::branch`),
+    never reconciling it on an existing repository — switching branches
+    post-clone risks discarding local work, so `apply` never does it either.
+    Reporting a "drift" here that `apply` can never fix would be misleading.
+    Also deliberately coarse about `remotes` (url only, not
+    `push`/`tagopt`/extras) and `worktree_config` — a natural follow-up, not
+    required by #140's acceptance criteria.
 
 `Status::Applied`/`Missing`/`Conflict`'s doc comments gain a
 declared-repo-specific meaning alongside their existing root-checkout one
