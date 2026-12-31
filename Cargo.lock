@@ -2161,7 +2161,6 @@ dependencies = [
  "dialoguer",
  "dirs 7.0.0",
  "etcetera",
- "futures",
  "gethostname",
  "getrandom 0.4.4",
  "git2",
