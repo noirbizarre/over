@@ -2273,7 +2273,24 @@ impl Fixture {
             "selected/over.yaml",
             json!({"uses": ["base"], "hooks": {"pre-sync": [record("selected")], "post-sync": [record("selected")]}}),
         );
-        fixture
+        fixture.applied("selected")
+    }
+
+    /// Sync only handles overlays that are applied.
+    fn applied(self, overlay: &str) -> Self {
+        self.apply_quietly(overlay);
+        self
+    }
+
+    fn apply_quietly(&self, overlay: &str) {
+        self.command()
+            .arg("apply")
+            .arg(overlay)
+            .arg("--target")
+            .arg(&self.target)
+            .arg("--no-prompt")
+            .assert()
+            .success();
     }
 }
 
@@ -2360,6 +2377,7 @@ fn source_with_an_unpushed_commit(fixture: &Fixture, post_sync: &str) -> (PathBu
     fixture.write("plain/note", "local\n");
     git(&fixture.source, &["add", "."]);
     git(&fixture.source, &["commit", "-m", "second"]);
+    fixture.apply_quietly("plain");
     (remote, published)
 }
 

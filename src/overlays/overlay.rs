@@ -10,11 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions;
 use crate::actions::git::config::{GitRepoConfig, deserialize_git_field};
-use crate::desired::DesiredTree;
 use crate::exec::{self, Ctx};
-use crate::git_exclude;
-use crate::materialize::virtual_checkout::legacy;
-use crate::plan::Plan;
 use crate::ui;
 use crate::ui::{emojis, style};
 use crate::utils::short_path;
@@ -129,12 +125,6 @@ impl fmt::Display for Overlay {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.name)
     }
-}
-
-/// Discover the desired state off the runtime thread: it walks sources and targets.
-async fn build_apply_blocking(ctx: &Ctx, overlays: &[Overlay]) -> Result<DesiredTree> {
-    let (ctx, overlays) = (ctx.clone(), overlays.to_vec());
-    tokio::task::spawn_blocking(move || DesiredTree::build_apply(&ctx, &overlays)).await?
 }
 
 impl Overlay {
@@ -463,124 +453,7 @@ impl Overlay {
             // guard here, and discover filesystem-dependent desired state afterward.
             scope.run(&root_hooks, crate::hooks::Event::Install).await?;
         }
-        let mut desired = build_apply_blocking(ctx, overlays).await?;
-        if ctx.source_read_only {
-            crate::materialize::ephemeral::validate_source(&ctx.repository.root)?;
-            crate::materialize::ephemeral::validate_entries(ctx, desired.entries())?;
-        }
-        let has_virtual_checkouts = desired
-            .entries()
-            .iter()
-            .any(|entry| entry.intent.is_virtual_checkout());
-        let ownership = if ctx.dry_run || ctx.source_read_only || !has_virtual_checkouts {
-            None
-        } else {
-            Some(
-                tokio::task::spawn_blocking(
-                    crate::materialize::virtual_checkout::state::mutation_guard,
-                )
-                .await??,
-            )
-        };
-        if ownership.is_some() {
-            // Waiting for another mutation may have changed effective persisted ownership.
-            let current = build_apply_blocking(ctx, overlays).await?;
-            verify_checkout_links(&desired, &current, None)?;
-            desired = current;
-        }
-        // A flat union has no winner: reject every claim before any participant writes.
-        desired.validate_ownership()?;
-        if has_virtual_checkouts {
-            let checkout_state =
-                crate::materialize::virtual_checkout::state::state_file()?.inspect_blocking()?;
-            for entry in desired
-                .entries()
-                .iter()
-                .filter(|entry| entry.intent.is_virtual_checkout())
-            {
-                crate::materialize::virtual_checkout::state::validate_claims(
-                    &checkout_state,
-                    entry,
-                )?;
-                if let Some(record) =
-                    crate::materialize::virtual_checkout::state::record_in_snapshot(
-                        &checkout_state,
-                        entry,
-                    )?
-                {
-                    crate::materialize::virtual_checkout::state::verify(entry, &record)?;
-                }
-            }
-        }
-        let publication_tree = desired.clone();
-        // Freeze the compatible graph-wide union before any participant publishes;
-        // metadata-only and Noop participants still contribute independent fields.
-        tracing::debug!(
-            overlays = ?participants.iter().map(|overlay| overlay.name.as_str()).collect::<Vec<_>>(),
-            entries = publication_tree.entries().len(),
-            "applying overlays in dependency order"
-        );
-        let mut directory_metadata = crate::plan::DirectoryMetadata::prepare(&publication_tree)?;
-        crate::materialize::encrypted::prepare(&publication_tree, ctx).await?;
-        let mut applied: Vec<(&Self, PathBuf)> = Vec::new();
-        let publication = async {
-            for (index, overlay) in participants.iter().enumerate() {
-                let overlay_ctx = ctx.with_overlay(overlay.clone());
-                if let Err(error) = overlay
-                    .apply_own(&overlay_ctx, &mut directory_metadata, &desired)
-                    .await
-                {
-                    // Without this, the file says which overlay failed only through
-                    // the final error text, and never which ones were left undone.
-                    tracing::debug!(overlay = %overlay.name, error = %format!("{error:#}"), "overlay failed to apply");
-                    let not_applied = participants[index + 1..]
-                        .iter()
-                        .map(|overlay| overlay.name.as_str())
-                        .collect::<Vec<_>>();
-                    tracing::debug!(
-                        applied = ?applied.iter().map(|(overlay, _)| overlay.name.as_str()).collect::<Vec<_>>(),
-                        not_applied = ?not_applied,
-                        "apply stopped at the first failing overlay"
-                    );
-                    return Err(error);
-                }
-                tracing::debug!(overlay = %overlay.name, dry_run = ctx.dry_run, "overlay applied");
-                applied.push((overlay, overlay.resolve_target(&overlay_ctx)?));
-            }
-            if !ctx.dry_run {
-                let entries = publication_tree.entries().to_vec();
-                let ctx = ctx.clone();
-                tokio::task::spawn_blocking(move || {
-                    crate::materialize::partial::reconcile_partials(&entries, ctx)
-                })
-                .await??;
-            }
-            anyhow::Ok(())
-        }
-        .await;
-        // Failed publication retains earlier writes; finalize their ownership before returning.
-        directory_metadata.finish(publication).await?;
-        drop(ownership);
-        // A preview deploys nothing, and a read-only apply promises no persistent state.
-        if !ctx.dry_run && !ctx.source_read_only {
-            let deployed = participants
-                .iter()
-                .map(|overlay| {
-                    (
-                        overlay.name.clone(),
-                        crate::applied::witness(&publication_tree, &overlay.name),
-                    )
-                })
-                .collect();
-            // The list only speeds up later reads, and unlisted overlays are still
-            // probed: failing a successful apply over it would be the wrong trade.
-            if let Err(error) = crate::applied::record(&ctx.repository, &ctx.root, deployed).await {
-                ui::warn(format!(
-                    "{} could not update the list of applied overlays: {error:#}",
-                    emojis::warning().for_stderr()
-                ));
-            }
-        }
+        let applied = crate::deploy::deploy(overlays, &participants, ctx).await?;
         // Participant plans leave shared partials and restrictive directory metadata unfinished.
         // Report only after both operation-wide phases succeed, in dependency-first order.
         for (overlay, target) in &applied {
@@ -618,13 +491,16 @@ impl Overlay {
         Ok(())
     }
 
-    /// Run one sync lifecycle event: root hooks once, then each participant dependency-first.
+    /// Run one lifecycle event of `over sync`: root hooks once, then each participant
+    /// dependency-first.
     ///
     /// Mirrors the post-apply dispatch so a hook sees the same context in both commands.
-    pub async fn run_sync_hooks(
+    /// `scope` leaves out what the event does not concern in this run.
+    pub(crate) async fn run_sync_hooks(
         overlays: &[Self],
         ctx: &Ctx,
         event: crate::hooks::Event,
+        scope: HookScope<'_>,
     ) -> Result<()> {
         // A preview must never execute commands, and a nested sync would recurse.
         if ctx.dry_run || overlays.is_empty() || crate::hooks::nested() {
@@ -634,15 +510,24 @@ impl Overlay {
         // Fail on an unreadable descriptor even when only overlays declare hooks.
         let prepared = ctx.prepare_rendering_many(overlays)?;
         let participants = prepared.application_overlays.clone();
-        if root_hooks.is_empty() && participants.iter().all(|overlay| overlay.hooks.is_empty()) {
+        let declared = |hooks: &crate::hooks::Hooks| !hooks.commands(event).is_empty();
+        let root = scope.root && declared(&root_hooks);
+        // Asked only about overlays that declare the event: the answer can require inspecting targets.
+        let participants: Vec<_> = participants
+            .iter()
+            .filter(|overlay| declared(&overlay.hooks) && (scope.overlays)(overlay))
+            .collect();
+        if !root && participants.is_empty() {
             return Ok(());
         }
         // Executable configuration requires an explicitly validated repository.
         prepared.repository.validate_initialization()?;
-        RootHookScope::new(overlays, &prepared)?
-            .run(&root_hooks, event)
-            .await?;
-        for overlay in participants.iter() {
+        if root {
+            RootHookScope::new(overlays, &prepared)?
+                .run(&root_hooks, event)
+                .await?;
+        }
+        for overlay in participants {
             let target = overlay.resolve_target(&prepared.with_overlay(overlay.clone()))?;
             overlay.run_own_hooks(&prepared, &target, event).await?;
         }
@@ -734,93 +619,6 @@ impl Overlay {
         Ok(())
     }
 
-    async fn apply_own(
-        &self,
-        ctx: &Ctx,
-        metadata: &mut crate::plan::DirectoryMetadata,
-        composed: &DesiredTree,
-    ) -> Result<()> {
-        let target = self.resolve_target(ctx)?;
-        // Match plan output's home-relative paths instead of leaking sandbox paths.
-        let display_target = short_path(&target.to_string_lossy());
-        let _progress = ctx.ui_progress.phase(format!(
-            "{} {} {} {} {}",
-            emojis::PACKAGE,
-            style::heading("Applying overlay"),
-            style::overlay(&self.name),
-            style::white_b("to"),
-            style::path(&display_target),
-        ));
-
-        // Preflight before clone-time reconciliation, then rebuild after
-        // provisioning so no stale migration deletes a newly cloned repository.
-        let ctx_with_target =
-            ctx.with_resolved_overlay(self.name.clone(), target.to_string_lossy().to_string());
-        let desired = DesiredTree::build_apply_own(&ctx_with_target, self)?;
-        verify_checkout_links(composed, &desired, Some(&self.name))?;
-        let mut plan = Plan::build(&desired)?;
-        // Human-readable paths under the home directory are shortened everywhere,
-        // including debug output; the plan goes in its own event so it does not
-        // split the fields of the first one.
-        tracing::debug!(overlay = %self.name, target = %display_target, "planned steps follow");
-        tracing::debug!("{plan}");
-        if ctx.verbose || ctx.dry_run {
-            ui::info(format!("{plan}"));
-        }
-        plan.validate_boundaries()?;
-        if self.git.is_some() && plan.has_blocked_children() {
-            // Parallel clone provisioning cannot run through an obstructed scaffold.
-            // The plan authorizes its replacement before provisioning inspects children.
-            plan.prepare_scaffolds(ctx_with_target.clone(), metadata)
-                .await?;
-            plan = Plan::build(&desired)?;
-            plan.validate_boundaries()?;
-        }
-        // Classify every ownership scope before cloning can mutate a destination.
-        if !ctx.dry_run || !plan.has_blocked_children() {
-            // A preview cannot inspect clone destinations through a scaffold it
-            // deliberately leaves intact; the plan reports those pending children.
-            actions::git::clone_repositories(ctx.clone(), self).await?;
-        }
-        if self.git.is_some() {
-            // Cloning may already perform a legacy-checkout migration;
-            // never execute the stale pre-clone destructive operation.
-            if !legacy::observations(composed.entries(), Some(&self.name)).is_empty() {
-                let current = DesiredTree::build_apply_own(&ctx_with_target, self)?;
-                verify_checkout_links(composed, &current, Some(&self.name))?;
-            }
-            plan = Plan::build(&desired)?;
-        }
-        plan.execute_deferred(ctx_with_target, metadata).await?;
-
-        // #146: exclude this overlay's managed paths (symlinks,
-        // checkouts) from any git repository they landed in, so a
-        // target repo's `git status` stops listing them as untracked.
-        // Skipped on `--dry-run` (nothing was actually materialized to
-        // exclude). Real I/O failures propagate like any other apply
-        // step; tracked-path conflicts and malformed blocks are
-        // reported as warnings by `reconcile` itself, never as errors —
-        // it only ever touches `over`'s own marker block, never the
-        // repo's tracked state.
-        if !ctx.dry_run {
-            // A read-only source cannot lose a file, so it is never offered.
-            let interactive = !ctx.source_read_only && actions::git::layout::can_prompt(ctx);
-            let name = self.name.clone();
-            // Git I/O and a prompt: keep them off the async executor, as `sync` does.
-            tokio::task::spawn_blocking(move || -> Result<()> {
-                let report =
-                    git_exclude::reconcile_applied(&desired, false).with_context(|| {
-                        format!("failed to reconcile git excludes for overlay '{name}'")
-                    })?;
-                git_exclude::tracked::offer_removal(&desired, &report, interactive)?;
-                Ok(())
-            })
-            .await??;
-        }
-
-        Ok(())
-    }
-
     pub async fn add_files(&self, ctx: &Ctx, files: &[PathBuf]) -> Result<()> {
         let ingestion = crate::stage::add(ctx, self, files).await?;
         for file in ingestion.copied {
@@ -842,17 +640,12 @@ impl Overlay {
     }
 }
 
-fn verify_checkout_links(
-    expected: &DesiredTree,
-    current: &DesiredTree,
-    participant: Option<&str>,
-) -> Result<()> {
-    anyhow::ensure!(
-        legacy::observations(expected.entries(), participant)
-            == legacy::observations(current.entries(), participant),
-        "destination symlinks changed since apply preflight; rerun to re-evaluate"
-    );
-    Ok(())
+/// Whose hooks one event of `over sync` runs.
+pub(crate) struct HookScope<'a> {
+    /// Whether the hooks of the collection root run.
+    pub root: bool,
+    /// Whether the hooks of an overlay run.
+    pub overlays: &'a (dyn Fn(&Overlay) -> bool + 'a),
 }
 
 /// What the repository root hooks see for one operation over several overlays.

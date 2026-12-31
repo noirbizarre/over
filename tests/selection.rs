@@ -1439,9 +1439,9 @@ fn sync_uses_the_host_only_with_its_own_opt_in(
         assertion.failure().stderr(contains("sync.default_to_host"));
     } else {
         let selected = explicit.unwrap_or(if cwd == "repo/one" { "one" } else { "host" });
-        assertion.success().stdout(contains(format!(
-            "Overlay {selected} has no virtual checkout"
-        )));
+        assertion
+            .success()
+            .stdout(contains(format!("Overlay {selected} is up to date")));
     }
 }
 
@@ -1808,7 +1808,7 @@ fn the_source_repository_never_matches_a_target_so_sync_can_use_the_host(
     if enabled {
         assertion
             .success()
-            .stdout(contains("Overlay host has no virtual checkout"));
+            .stdout(contains("Overlay host is up to date"));
     } else {
         assertion
             .failure()

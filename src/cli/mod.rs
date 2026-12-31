@@ -24,6 +24,7 @@ mod list;
 mod log;
 mod mv;
 mod new;
+mod prepare;
 mod restore;
 mod secret;
 mod selection;
@@ -177,7 +178,7 @@ pub enum Commands {
     Switch(switch::Params),
     #[command(
         name = "sync",
-        about = "Reconcile virtual checkouts, optionally pulling/pushing the Over source repository"
+        about = "Bring applied overlays up to date, optionally pulling/pushing the Over source repository"
     )]
     Sync(sync::Params),
     #[command(

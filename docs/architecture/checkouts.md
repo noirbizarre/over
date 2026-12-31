@@ -51,6 +51,7 @@ sequenceDiagram
     CLI->>Remote: fetch
     CLI->>Branch: rebase local commits on the fetched commits
     CLI->>Host: rebase on the tracked branch
+    CLI->>Target: add what is missing (links, files, repositories)
     CLI->>Target: refresh files that changed only in the source
     opt you staged edits and accept to commit them
         Target->>Host: commit the edits
@@ -61,7 +62,10 @@ sequenceDiagram
 ```
 
 - Without `--pull` and `--push`, or the matching `sync` settings, `over sync`
-  contacts no remote.
+  does not contact the source repository's remote. It still clones declared
+  repositories that are missing.
+- With `--install`, root install hooks run before files are added, and overlay install
+  hooks after the checkouts are refreshed.
 - `--pull-only` and `--push-only` limit the direction of the local step.
 - Over never pushes the host branch.
 - An overlay can [track another branch](../commands/switch.md), which has its own
