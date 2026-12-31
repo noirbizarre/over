@@ -41,6 +41,8 @@ fn help_lists_commands_alphabetically_without_a_help_subcommand(
         .1
         .lines()
         .take_while(|line| !line.trim().is_empty())
+        // Wrapped descriptions continue on deeper-indented lines that name no command.
+        .filter(|line| !line.starts_with("   "))
         .map(|line| line.split_whitespace().next().unwrap())
         .collect::<Vec<_>>();
     let mut sorted = commands.clone();

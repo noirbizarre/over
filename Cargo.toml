@@ -183,7 +183,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dependencies.clap]
-features = ["derive", "env", "unicode", "cargo", "color"]
+features = ["derive", "env", "unicode", "cargo", "color", "wrap_help"]
 version = "4.6"
 
 [dependencies.clap_complete]

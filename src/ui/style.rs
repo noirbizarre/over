@@ -230,12 +230,16 @@ pub fn dialog_theme() -> ThemeDecorator<'static> {
     ThemeDecorator::new(&*DIALOG_BASE)
 }
 
+/// The colors of `--help`, shared with the other projects rendered from the template.
+///
+/// ANSI palette colors rather than RGB, so they follow the terminal's theme.
+/// Errors keep clap's own colors.
 pub fn clap_styles() -> styling::Styles {
-    styling::Styles::plain()
-        .header(styling::AnsiColor::Cyan.on_default().bold())
-        .usage(styling::AnsiColor::Cyan.on_default().bold())
-        .literal(styling::AnsiColor::Green.on_default().bold())
-        .error(styling::AnsiColor::Red.on_default().bold())
+    styling::Styles::styled()
+        .header(styling::AnsiColor::Yellow.on_default().bold())
+        .usage(styling::AnsiColor::Yellow.on_default().bold())
+        .literal(styling::AnsiColor::Cyan.on_default().bold())
+        .placeholder(styling::AnsiColor::Magenta.on_default())
 }
 
 #[cfg(test)]

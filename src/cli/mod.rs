@@ -42,6 +42,8 @@ mod unapply;
     long_about = None,
     disable_help_subcommand = true,
     styles = clap_styles(),
+    // `wrap_help` follows the terminal's width; very long lines are hard to read.
+    max_term_width = 100,
 	// after_help = "over allows you to version your configuration files and workspaces settings",
 )]
 pub struct CLI {
