@@ -54,6 +54,17 @@ impl Fixture {
         self.source.parent().unwrap().join(path)
     }
 
+    /// How over prints a path of the target. Windows does not take the home directory from
+    /// `HOME`, so the path is not shortened to `~` there.
+    fn shown(&self, name: &str) -> String {
+        if cfg!(windows) {
+            let path = self.home.join(name).display().to_string();
+            path.trim_start_matches(r"\\?\").to_owned()
+        } else {
+            format!("~/{name}")
+        }
+    }
+
     fn commit(&self) {
         common::commit_all(
             &git2::Repository::open(&self.source).unwrap(),
@@ -185,12 +196,10 @@ fn a_preview_names_what_would_be_added_and_changes_nothing() {
     fixture.write("source/laptop/.new", "new\n");
     fixture.declare_repository(&fixture.origin(), "");
 
-    fixture
-        .sync()
-        .arg("--dry-run")
-        .assert()
-        .success()
-        .stdout(contains("would add ~/.new").and(contains("would clone ~/tool")));
+    fixture.sync().arg("--dry-run").assert().success().stdout(
+        contains(format!("would add {}", fixture.shown(".new")))
+            .and(contains(format!("would clone {}", fixture.shown("tool")))),
+    );
 
     assert!(!fixture.home.join(".new").exists());
     assert!(!fixture.home.join("tool").exists());
@@ -255,11 +264,9 @@ fn a_file_in_the_way_is_reported_and_kept_while_the_others_are_deployed() {
     fixture.write("source/shell/.later", "overlay\n");
     fixture.commit();
 
-    fixture
-        .sync()
-        .assert()
-        .failure()
-        .stdout(contains("~/.taken already exists").and(contains("2 added")));
+    fixture.sync().assert().failure().stdout(
+        contains(format!("{} already exists", fixture.shown(".taken"))).and(contains("2 added")),
+    );
 
     assert_eq!(
         fs::read_to_string(fixture.home.join(".taken")).unwrap(),
@@ -415,7 +422,7 @@ fn a_repository_added_to_an_applied_overlay_is_cloned() {
         .sync()
         .assert()
         .success()
-        .stdout(contains("added: ~/tool"));
+        .stdout(contains(format!("added: {}", fixture.shown("tool"))));
     assert!(fixture.home.join("tool/.git").exists());
 }
 
