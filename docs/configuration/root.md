@@ -414,13 +414,14 @@ or cwd, resolve execution-only secrets, or spawn a process.
    trigger it.
 2. **`post-init`**: root only, on successful unlocked init, including existing
    checkouts, after any post-clone hooks. Neither init event applies overlays.
-3. **Root `install`**: once per `over apply --install` (or `-i`), after graph,
+3. **Root `install`**: once per `over apply --install` or `over sync --install` (or `-i`), after graph,
    data, and target resolution, before any overlay deployment.
 4. **Overlay `install`**: only with `--install`, after all materialization, Git
    provisioning, and Git-exclude reconciliation succeed. Overlay-local hooks run
    dependency-first in depth-first `uses` list order. Repeated dependencies run once.
 5. **`post-apply`**: after reconciliation and any opted-in overlay install hooks
-   complete, root once then overlays dependency-first.
+   complete, root once then overlays dependency-first. In `over sync`, only the own
+   hooks of overlays it applies for the first time.
 6. **`post-install`**: root only, once with `--install`, after all overlays and
    post-apply hooks succeed.
 7. **`pre-sync`**: only in `over sync`, after overlay selection and before any
@@ -429,7 +430,7 @@ or cwd, resolve execution-only secrets, or spawn a process.
    before any source push, in the same order. It does not run when an overlay
    needs attention. See [sync hooks](../commands/sync.md#hooks).
 
-Ordinary apply skips both root install phases and overlay install hooks entirely.
+Without `--install`, apply and sync skip both root install phases and overlay install hooks entirely.
 A successful no-change apply still executes applicable hooks; repeated install
 runs have no package deduplication or persistent state.
 

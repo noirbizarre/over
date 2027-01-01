@@ -219,7 +219,7 @@ pub(crate) fn choose(
 pub(crate) fn resolve_all(
     ctx: &Context,
     declared: &[(PathBuf, GitRepoConfig)],
-) -> Vec<anyhow::Error> {
+) -> Vec<super::ProvisionFailure> {
     // A preview changes nothing.
     if ctx.dry_run {
         return Vec::new();
@@ -230,7 +230,10 @@ pub(crate) fn resolve_all(
         if let Err(error) = resolve(ctx, target, config, interactive, &mut |target, drift| {
             confirm_overwrite(target, drift)
         }) {
-            errors.push(error);
+            errors.push(super::ProvisionFailure {
+                target: target.clone(),
+                error,
+            });
         }
     }
     errors

@@ -150,6 +150,79 @@ fn is_actionable(operation: &Operation) -> bool {
     }
 }
 
+/// Why a run that must not fail on obstacles leaves `step` alone, and what the user can do.
+fn obstacle(
+    step: &PlanStep,
+    no_prompt: bool,
+) -> Result<Option<(String, Option<crate::ui::rich::Rich>)>> {
+    use crate::ui::rich::{command, rich};
+    let path = crate::utils::short_path(&step.entry.target.to_string_lossy()).to_string();
+    let settle = || {
+        Some(rich![
+            "rerun in a terminal to choose, or replace it with ",
+            command("over apply --force")
+        ])
+    };
+    Ok(match &step.operation {
+        Operation::Migrate {
+            blocked: Some(reason),
+            ..
+        } => Some((format!("{path} cannot change layout: {reason}"), None)),
+        // Never offered for replacement, even with a person to ask.
+        Operation::Conflict { current }
+            if matches!(step.entry.intent, MaterializationIntent::Checkout) =>
+        {
+            Some((
+                format!("{path} is {current}, not the declared repository"),
+                Some(rich!["move it aside and rerun"]),
+            ))
+        }
+        Operation::Conflict { current } if no_prompt => Some((
+            format!("{path} already exists ({current}) and differs from the overlay"),
+            settle(),
+        )),
+        Operation::Migrate {
+            from: MaterializationIntent::Checkout,
+            ..
+        } if no_prompt => Some((
+            format!("replacing the repository at {path} needs a confirmation"),
+            Some(rich!["rerun in a terminal"]),
+        )),
+        Operation::NeedsUnlock if no_prompt => Some((
+            format!("{path} cannot be compared with the overlay while its key is locked"),
+            Some(rich!["run ", command("over unlock")]),
+        )),
+        Operation::Create if no_prompt => match &step.entry.intent {
+            MaterializationIntent::EncryptedFile(recipe) if !recipe.crypto.available()? => Some((
+                format!("{path} cannot be decrypted while its key is locked"),
+                Some(rich!["run ", command("over unlock")]),
+            )),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// What a preview says it would do to a target, or `None` for a plain directory: the files
+/// inside already say where they go.
+fn planned_action(step: &PlanStep) -> Option<String> {
+    if matches!(step.entry.intent, MaterializationIntent::Directory)
+        && matches!(step.operation, Operation::Create)
+    {
+        return None;
+    }
+    let path = crate::utils::short_path(&step.entry.target.to_string_lossy()).to_string();
+    Some(match (&step.operation, &step.entry.intent) {
+        (Operation::Create, MaterializationIntent::Checkout) => format!("clone {path}"),
+        (Operation::Create, intent) if intent.is_virtual_checkout() => {
+            format!("create the checkout at {path}")
+        }
+        (Operation::Create, _) => format!("add {path}"),
+        (Operation::Conflict { .. }, _) => format!("ask how to replace {path}"),
+        _ => format!("update {path}"),
+    })
+}
+
 fn classify(desired: &DesiredTree, entry: &DesiredEntry) -> Result<Operation> {
     let operation = materializer(&entry.intent).classify(entry)?;
     classify_layout(desired, entry, operation)
@@ -206,8 +279,9 @@ fn classify_layout(
                 crate::actions::git::association::read(&repo)?
                 .is_some_and(|name| matches!(&entry.provenance, crate::desired::Provenance::Overlay { overlay, .. } if *overlay == name))
             })
+            // Another overlay can keep its own checkout in a shared directory such as `~`.
             || crate::materialize::virtual_checkout::state::record_for_blocking(&entry.target)?
-                .is_some())
+                .is_some_and(|record| record.overlay == entry.provenance.overlay()))
     {
         // A parent checkout is indivisible: never force-overwrite its
         // individual editable files after a recursive-rule change.
@@ -262,6 +336,7 @@ pub struct Plan {
     metadata_repairs: Vec<Vec<MetadataRepair>>,
     // Children behind a replaceable scaffold have no inspectable actual state yet.
     blocked_by: Vec<Option<std::path::PathBuf>>,
+    withheld: Vec<std::path::PathBuf>,
     desired: DesiredTree,
 }
 
@@ -348,6 +423,7 @@ impl Plan {
             guards,
             metadata_repairs,
             blocked_by,
+            withheld: Vec::new(),
             desired: desired.clone(),
         })
     }
@@ -373,6 +449,78 @@ impl Plan {
         self.steps
             .iter()
             .any(|s| matches!(s.operation, Operation::Conflict { .. }))
+    }
+
+    /// Leave alone every step this run cannot settle, and everything that depends on one, so that
+    /// the rest of the plan can be executed. For a run that reports obstacles in `ctx.deployment`
+    /// instead of failing on the first one.
+    ///
+    /// `provisioned` tells that repositories were already cloned: one that is still missing has
+    /// failed. `note` records the obstacles.
+    pub(crate) fn withhold(&mut self, ctx: &Ctx, provisioned: bool, note: bool) -> Result<()> {
+        let Some(log) = &ctx.deployment else {
+            return Ok(());
+        };
+        let mut withheld: Vec<std::path::PathBuf> = Vec::new();
+        let missing: Vec<_> = self
+            .steps
+            .iter()
+            .filter(|step| {
+                provisioned
+                    && matches!(step.entry.intent, MaterializationIntent::Checkout)
+                    && is_actionable(&step.operation)
+            })
+            .map(|step| step.entry.target.clone())
+            .collect();
+        for index in 0..self.steps.len() {
+            let step = &self.steps[index];
+            let target = &step.entry.target;
+            if step.entry.intent.is_virtual_checkout()
+                && matches!(step.operation, Operation::RepairMetadata { .. })
+            {
+                // The refresh that follows enforces it after writing: a directory made
+                // read-only here would refuse the files the refresh adds.
+                self.steps[index].operation = Operation::Deferred;
+                continue;
+            }
+            // Entries are sorted by target, so an obstacle always precedes what is below it.
+            let below = withheld
+                .iter()
+                .any(|path| target != path && target.starts_with(path));
+            let obstacle = if below || missing.contains(target) {
+                // Reported with the parent, or by the clone that failed.
+                None
+            } else if let Some(obstacle) = obstacle(step, ctx.no_prompt)? {
+                Some(obstacle)
+            } else if step.entry.intent.is_virtual_checkout()
+                && matches!(step.operation, Operation::Create)
+                && let Some(repository) = missing.iter().find(|path| path.starts_with(target))
+            {
+                // Creating the checkout would fill the directory the clone needs empty.
+                Some((
+                    format!(
+                        "waits for the repository at {}",
+                        crate::utils::short_path(&repository.to_string_lossy())
+                    ),
+                    None,
+                ))
+            } else {
+                continue;
+            };
+            withheld.push(target.clone());
+            if note && let Some((issue, hint)) = obstacle {
+                log.blocked(step.entry.provenance.overlay(), target, issue, hint);
+            }
+            self.steps[index].operation = Operation::Deferred;
+            self.blocked_by[index] = None;
+            self.withheld.push(self.steps[index].entry.target.clone());
+        }
+        Ok(())
+    }
+
+    /// The targets [`Self::withhold`] left alone.
+    pub(crate) fn withheld_targets(&self) -> Vec<std::path::PathBuf> {
+        self.withheld.clone()
     }
 
     /// Provisioning must wait until child destinations can be inspected safely.
@@ -443,6 +591,9 @@ impl Plan {
             // Written by `reconcile_partials` after every overlay, so that blocks
             // sharing a file get one edit and one final metadata policy.
             if matches!(step.entry.intent, MaterializationIntent::PartialFile { .. }) {
+                if ctx.dry_run && is_actionable(&step.operation) {
+                    note_change(&ctx, step)?;
+                }
                 continue;
             }
             let refreshed;
@@ -483,6 +634,11 @@ impl Plan {
                 guard.verify()?;
             }
             if !is_actionable(&step.operation) {
+                continue;
+            }
+
+            if ctx.dry_run && ctx.deployment.is_some() {
+                note_change(&ctx, step)?;
                 continue;
             }
 
@@ -549,6 +705,7 @@ impl Plan {
                         );
                         repairs = snapshot_metadata(&step.entry)?;
                     }
+                    note_change(&ctx, step)?;
                     if step.entry.intent.is_virtual_checkout() {
                         // A metadata-only checkout can share parents with later participants too.
                         directory_metadata.extend(repairs);
@@ -644,6 +801,7 @@ impl Plan {
                 }
             }
             publication?;
+            note_change(&ctx, step)?;
             if !ctx.dry_run
                 && !step.entry.intent.is_virtual_checkout()
                 && step.entry.access.has_metadata()
@@ -701,6 +859,34 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+/// Note a completed step, or the one a preview would run, for a deployment that reports.
+fn note_change(ctx: &Ctx, step: &PlanStep) -> Result<()> {
+    use crate::deploy::Event;
+    let Some(log) = &ctx.deployment else {
+        return Ok(());
+    };
+    let Some(action) = planned_action(step) else {
+        return Ok(());
+    };
+    let event = if ctx.dry_run {
+        Event::Planned(action)
+    } else if matches!(step.operation, Operation::Create) {
+        Event::Added
+    } else if matches!(step.operation, Operation::Conflict { .. })
+        && !matches!(
+            materializer(&step.entry.intent).classify(&step.entry)?,
+            Operation::Noop | Operation::Repair { .. }
+        )
+    {
+        // The user chose to keep the file: nothing changed.
+        return Ok(());
+    } else {
+        Event::Updated
+    };
+    log.note(step.entry.provenance.overlay(), &step.entry.target, event);
+    Ok(())
 }
 
 fn validate_boundary(step: &PlanStep) -> Result<()> {
@@ -1213,6 +1399,7 @@ mod tests {
             })
             .collect();
         let plan = Plan {
+            withheld: Vec::new(),
             blocked_by: vec![None; steps.len()],
             steps,
             ..Plan::default()
@@ -1720,6 +1907,7 @@ mod tests {
             permissions: None,
         };
         let plan = Plan {
+            withheld: Vec::new(),
             guards: Vec::new(),
             metadata_repairs: vec![Vec::new()],
             blocked_by: vec![None],

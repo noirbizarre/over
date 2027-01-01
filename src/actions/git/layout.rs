@@ -412,7 +412,7 @@ pub(crate) fn prompt(mismatch: &Mismatch) -> Result<Choice> {
 pub(crate) fn resolve_all(
     ctx: &Context,
     declared: Vec<(PathBuf, GitRepoConfig)>,
-) -> (Vec<(PathBuf, GitRepoConfig)>, Vec<anyhow::Error>) {
+) -> (Vec<(PathBuf, GitRepoConfig)>, Vec<super::ProvisionFailure>) {
     // A preview changes nothing, and the clone step ignores existing repositories in it.
     if ctx.dry_run {
         return (declared, Vec::new());
@@ -430,7 +430,7 @@ pub(crate) fn resolve_all(
         match outcome {
             Ok(Resolution::Proceed) => retained.push((target, config)),
             Ok(Resolution::Skip) => {}
-            Err(error) => errors.push(error),
+            Err(error) => errors.push(super::ProvisionFailure { target, error }),
         }
     }
     (retained, errors)

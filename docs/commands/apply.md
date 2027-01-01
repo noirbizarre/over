@@ -5,6 +5,10 @@ run install hooks (`--install`), provision declared Git repositories, and
 materialize files as links, editable checkouts, or managed blocks according to
 the [configuration](../configuration/materialization.md).
 
+Use `over apply` to apply an overlay for the first time. Afterward,
+[`over sync`](sync.md#adding-what-is-missing) also adds what is missing, so you do not need
+to apply the overlay again when it gains files, repositories or dependencies.
+
 Use the shared [`--log-file` option](index.md#shared-options-and-selection) to
 retain selected diagnostic milestones without recording interactive input.
 

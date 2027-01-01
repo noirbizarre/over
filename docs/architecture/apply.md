@@ -96,6 +96,13 @@ sequenceDiagram
 There is no rollback: if a step fails, the files already written stay in place
 ([`over apply`](../commands/apply.md#lifecycle-hooks)).
 
+## The same engine in `over sync`
+
+On an overlay you already applied, [`over sync`](checkouts.md#what-over-sync-does) uses
+the same plan and materializers to add what is missing. `over apply` stops at the first
+obstacle. `over sync` reports the obstacle as blocked and continues with the other entries
+([ADR-044](../adr/044-sync-completes-an-applied-overlay.md)).
+
 ## Inspecting and removing a deployment
 
 - [`over status`](../commands/status.md) reports the state of each entry without

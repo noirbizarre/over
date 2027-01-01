@@ -117,6 +117,10 @@ pub struct Context {
     /// Consume source inputs without repository writes or persistent deployment state.
     #[serde(skip)]
     pub source_read_only: bool,
+    /// Where a deployment notes what it did and what it left alone. Without one, the first
+    /// obstacle is an error that stops the command.
+    #[serde(skip)]
+    pub(crate) deployment: Option<Arc<crate::deploy::Log>>,
     #[serde(skip)]
     pub(crate) path_inputs: PathInputs,
 
@@ -202,6 +206,7 @@ pub struct ContextBuilder {
     privileged_inspection: bool,
     target_fs: Option<Arc<crate::target_fs::Session>>,
     acquire_checkout_paths: bool,
+    deployment: Option<Arc<crate::deploy::Log>>,
     path_inputs: PathInputs,
     dry_run: bool,
     debug: bool,
@@ -239,6 +244,10 @@ impl ContextBuilder {
     }
     pub fn acquire_checkout_paths(mut self, enabled: bool) -> Self {
         self.acquire_checkout_paths = enabled;
+        self
+    }
+    pub(crate) fn deployment(mut self, log: Arc<crate::deploy::Log>) -> Self {
+        self.deployment = Some(log);
         self
     }
     pub fn install(mut self, install: bool) -> Self {
@@ -332,6 +341,7 @@ impl ContextBuilder {
             privileged_inspection: self.privileged_inspection,
             writes_follow: false,
             source_read_only: self.source_read_only,
+            deployment: self.deployment,
             path_inputs: self.path_inputs,
             current_target: None,
             dry_run: self.dry_run,

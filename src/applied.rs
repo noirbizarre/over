@@ -288,23 +288,7 @@ pub fn probe(
     overlay: &Overlay,
     checkouts: &Result<VirtualCheckoutState>,
 ) -> bool {
-    let ctx = Context::builder()
-        .read_only(true)
-        .root(root.to_path_buf())
-        .repository(repo.clone())
-        .overlay(overlay.clone())
-        .no_uses(true)
-        .build();
-    let Ok(ctx) = ctx.resolve_data() else {
-        return true;
-    };
-    let Ok(target) = overlay.resolve_target(&ctx) else {
-        return true;
-    };
-    let ctx = ctx.with_resolved_overlay(overlay.name.clone(), target.to_string_lossy().to_string());
-    // The reporting build is what the health inspection judges, at a fraction of the
-    // cost: the deployment build checks each checkout source with Git.
-    let Ok(tree) = DesiredTree::build_own_reporting(&ctx, overlay) else {
+    let Ok(tree) = own_entries(repo, root, overlay) else {
         return true;
     };
     let own: Vec<_> = tree
@@ -335,6 +319,90 @@ pub fn probe(
     // so doctor reports it whether or not the overlay is applied. Looked up last
     // because it opens the Git repositories the targets are in.
     deployed || has_malformed_exclude(&tree)
+}
+
+/// What the overlay deploys itself, without what it uses.
+fn own_entries(repo: &Repository, root: &Path, overlay: &Overlay) -> Result<DesiredTree> {
+    let ctx = Context::builder()
+        .read_only(true)
+        .root(root.to_path_buf())
+        .repository(repo.clone())
+        .overlay(overlay.clone())
+        .no_uses(true)
+        .build();
+    let (ctx, _) = ctx.prepare(overlay)?;
+    // The reporting build is what the health inspection judges, at a fraction of the
+    // cost: the deployment build checks each checkout source with Git.
+    DesiredTree::build_own_reporting(&ctx, overlay)
+}
+
+/// Whether `overlay` was applied to `root`, for `over sync` to decide what it may deploy.
+///
+/// The opposite bias of [`probe`]: there, a doubt means one more inspection. Here, "applied"
+/// authorizes writing files, so it takes proof. A target that merely exists is none: the user's
+/// own `~/.bashrc` does not make an overlay that contains one applied.
+pub(crate) fn is_applied(
+    repo: &Repository,
+    root: &Path,
+    overlay: &Overlay,
+    checkouts: &VirtualCheckoutState,
+) -> Result<bool> {
+    if listed(repo, root).contains(&overlay.name) {
+        return Ok(true);
+    }
+    // A descriptor that cannot be read is the user's problem to see, not proof of anything.
+    let tree = own_entries(repo, root, overlay)?;
+    let mut own = tree
+        .entries()
+        .iter()
+        .filter(|entry| {
+            !matches!(entry.intent, MaterializationIntent::Directory)
+                && entry.provenance.overlay() == overlay.name
+        })
+        .peekable();
+    if own.peek().is_none() {
+        // Nothing on disk can show it: an overlay that only composes others is applied when
+        // they all are. One that composes nothing has only its hooks left to apply.
+        let used: Vec<_> = overlay.uses.iter().flatten().collect();
+        if used.is_empty() {
+            return Ok(overlay.hooks.is_empty());
+        }
+        for name in used {
+            // What it composes in turn is not followed: a cycle would recurse forever.
+            let direct = Overlay {
+                uses: None,
+                ..repo.get(name)?
+            };
+            if !is_applied(repo, root, &direct, checkouts)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    Ok(own.any(|entry| deployed_by_overlay(entry, checkouts).unwrap_or(false)))
+}
+
+/// Whether what is at the target can only come from this overlay.
+fn deployed_by_overlay(
+    entry: &crate::desired::DesiredEntry,
+    checkouts: &VirtualCheckoutState,
+) -> Result<bool> {
+    use crate::plan::Operation;
+    match &entry.intent {
+        intent if intent.is_virtual_checkout() => {
+            Ok(vc_state::record_in_snapshot(checkouts, entry)?.is_some())
+        }
+        MaterializationIntent::Checkout => {
+            // The user can have cloned the same repository; only an apply records the overlay.
+            let repo = git2::Repository::open(&entry.target)?;
+            Ok(crate::actions::git::association::read(&repo)?.as_deref()
+                == Some(entry.provenance.overlay()))
+        }
+        intent => Ok(matches!(
+            crate::materialize::materializer(intent).classify(entry)?,
+            Operation::Noop | Operation::Repair { .. }
+        )),
+    }
 }
 
 /// Whether Git's exclude file in any repository the overlay targets holds a block

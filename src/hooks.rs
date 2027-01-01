@@ -240,7 +240,7 @@ impl Hooks {
             && self.post_sync.is_empty()
     }
 
-    fn commands(&self, event: Event) -> &[Hook] {
+    pub(crate) fn commands(&self, event: Event) -> &[Hook] {
         match event {
             Event::Install => &self.install,
             Event::PostInstall => &self.post_install,

@@ -49,7 +49,8 @@ The paths above are illustrative: use a file actually managed by your overlay.
 Follow the [checkout example](../examples.md#edit-ordinary-files-with-checkout)
 for a complete setup. Generated/template files have additional
 [reverse-patching rules](../configuration/materialization.md#editing-and-lifecycle).
-[`over sync`](../commands/sync.md) reconciles checkout changes; source pull/push
+[`over sync`](../commands/sync.md) reconciles checkout changes and adds what your applied
+overlays gained, such as new files or repositories; source pull/push
 are explicit options or configured policy.
 
 ## Reverse and extend the setup

@@ -8,6 +8,7 @@ pub mod applied;
 pub mod cli;
 pub mod commit;
 pub mod crypt;
+pub(crate) mod deploy;
 pub mod desired;
 pub(crate) mod diff;
 pub mod doctor;

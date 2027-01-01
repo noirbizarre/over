@@ -785,13 +785,22 @@ fn source_remote_phases_never_synchronize_declared_root_or_nested_repositories()
         ],
     );
     git(&target, &["clone", f.remote.to_str().unwrap(), "nested"]);
-    let before = snapshot(&f.home);
+    // What an apply records: without it, these are the user's own clones.
+    git(&target, &["config", "over.overlay", "ov"]);
+    git(&target.join("nested"), &["config", "over.overlay", "ov"]);
+    // Sync excludes the nested repository from the outer one, as apply does.
+    let repositories = || {
+        let mut files = snapshot(&f.home);
+        files.remove(Path::new("checkout/.git/info/exclude"));
+        files
+    };
+    let before = repositories();
     f.advance("upstream source update");
     f.command("sync")
         .args(["ov", "--pull", "--push", "--no-prompt"])
         .assert()
         .success();
-    assert_eq!(snapshot(&f.home), before);
+    assert_eq!(repositories(), before);
     assert_eq!(
         fs::read_to_string(f.source.join("ov/file")).unwrap(),
         "upstream source update"

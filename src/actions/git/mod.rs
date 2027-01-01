@@ -39,66 +39,95 @@ use crate::plan::actual::{self, ActualState};
 use crate::ui::{self, style};
 
 pub async fn clone_repositories(ctx: Ctx, overlay: &Overlay) -> Result<()> {
+    ensure_provisioned(provision_repositories(ctx, overlay, &[]).await?)
+}
+
+/// A declared repository that could not be cloned or configured.
+pub(crate) struct ProvisionFailure {
+    pub target: PathBuf,
+    pub error: anyhow::Error,
+}
+
+/// Turn failures into one error naming every repository.
+pub(crate) fn ensure_provisioned(failures: Vec<ProvisionFailure>) -> Result<()> {
+    if failures.is_empty() {
+        return Ok(());
+    }
+    // One line per repository, so the caller can print them once under a single heading.
+    let msgs: Vec<String> = failures
+        .iter()
+        .map(|failure| format!("{:#}", failure.error))
+        .collect();
+    bail!(
+        "Failed to clone {} {}:\n  {}",
+        msgs.len(),
+        if msgs.len() == 1 {
+            "repository"
+        } else {
+            "repositories"
+        },
+        msgs.join("\n  ")
+    );
+}
+
+/// Clone the repositories `overlay` declares and apply their settings, except those at or below
+/// a path in `withheld`. One failure does not hold back the others.
+pub(crate) async fn provision_repositories(
+    ctx: Ctx,
+    overlay: &Overlay,
+    withheld: &[PathBuf],
+) -> Result<Vec<ProvisionFailure>> {
     let routing = overlay.resolve_mappings(&ctx)?;
-    if let Some(git_repos) = &overlay.git {
-        let _progress = ctx.ui_progress.phase("Cloning repositories");
-        let declared: Vec<(PathBuf, GitRepoConfig)> = git_repos
-            .iter()
-            .map(|(path, repo_config)| {
-                let target = if path == ROOT_PATH {
-                    routing.target_for(Path::new(""))
-                } else {
-                    routing.target_for(Path::new(path))
-                };
-                (target, repo_config.clone())
-            })
-            .collect();
-        // Existing repositories with the wrong layout are settled before any clone starts: the
-        // questions and file moves cannot share the concurrent tasks below.
-        let (declared, mut errors) = {
-            let ctx = ctx.clone();
-            spawn_blocking(move || layout::resolve_all(&ctx, declared)).await?
-        };
-        // A remote URL changed since the clone is settled the same way, and for the same
-        // reason: the question cannot be asked from the concurrent tasks below. It follows the
-        // layout step because replacing a repository there makes its old URL irrelevant.
-        errors.extend({
+    let Some(git_repos) = &overlay.git else {
+        return Ok(Vec::new());
+    };
+    let _progress = ctx.ui_progress.phase("Cloning repositories");
+    let declared: Vec<(PathBuf, GitRepoConfig)> = git_repos
+        .iter()
+        .map(|(path, repo_config)| {
+            let target = if path == ROOT_PATH {
+                routing.target_for(Path::new(""))
+            } else {
+                routing.target_for(Path::new(path))
+            };
+            (target, repo_config.clone())
+        })
+        .filter(|(target, _)| !withheld.iter().any(|path| target.starts_with(path)))
+        .collect();
+    // Existing repositories with the wrong layout are settled before any clone starts: the
+    // questions and file moves cannot share the concurrent tasks below.
+    let (declared, mut failures) = {
+        let ctx = ctx.clone();
+        spawn_blocking(move || layout::resolve_all(&ctx, declared)).await?
+    };
+    // A remote URL changed since the clone is settled the same way, and for the same
+    // reason: the question cannot be asked from the concurrent tasks below. It follows the
+    // layout step because replacing a repository there makes its old URL irrelevant.
+    // Sync has already asked, with the choice of recording the URL in the overlay.
+    if ctx.deployment.is_none() {
+        failures.extend({
             let ctx = ctx.clone();
             let declared = declared.clone();
             spawn_blocking(move || remote_urls::resolve_all(&ctx, &declared)).await?
         });
-        let results = join_all(declared.into_iter().map(|(target, repo_config)| {
-            let overlay_name = overlay.name.clone();
-            let ctx = ctx.clone();
-            spawn(async move {
-                let action = EnsureGitRepository::new(target, repo_config, overlay_name);
-                action.execute(ctx).await
-            })
-        }))
-        .await;
-        for result in results {
-            match result {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => errors.push(e),
-                Err(e) => errors.push(anyhow!("clone task panicked: {}", e)),
-            }
+    }
+    let results = join_all(declared.into_iter().map(|(target, repo_config)| {
+        let overlay_name = overlay.name.clone();
+        let ctx = ctx.clone();
+        async move {
+            let action = EnsureGitRepository::new(target.clone(), repo_config, overlay_name);
+            let result = match spawn(async move { action.execute(ctx).await }).await {
+                Ok(result) => result,
+                Err(error) => Err(anyhow!("clone task panicked: {}", error)),
+            };
+            (target, result)
         }
-        if !errors.is_empty() {
-            // One line per repository, so the caller can print them once under a single heading.
-            let msgs: Vec<String> = errors.iter().map(|e| format!("{e:#}")).collect();
-            bail!(
-                "Failed to clone {} {}:\n  {}",
-                msgs.len(),
-                if msgs.len() == 1 {
-                    "repository"
-                } else {
-                    "repositories"
-                },
-                msgs.join("\n  ")
-            );
-        }
-    };
-    Ok(())
+    }))
+    .await;
+    failures.extend(results.into_iter().filter_map(|(target, result)| {
+        result.err().map(|error| ProvisionFailure { target, error })
+    }));
+    Ok(failures)
 }
 
 pub struct EnsureGitRepository {
@@ -289,6 +318,8 @@ impl Action for EnsureGitRepository {
             let overlay_name = self.overlay_name.clone();
             let verbose = ctx.verbose;
             let already_present = exists;
+            // Sync meets the repository in the middle of the user's work, not at its creation.
+            let keep_work = exists && ctx.deployment.is_some();
             spawn_blocking(move || {
                 // Concurrent repositories would interleave their lines; print each group at once.
                 let (result, lines) = capture_verbose(|| {
@@ -298,6 +329,7 @@ impl Action for EnsureGitRepository {
                         &config,
                         &overlay_name,
                         verbose,
+                        keep_work,
                     )
                 });
                 if verbose && (already_present || !lines.is_empty()) {
@@ -329,6 +361,7 @@ fn apply_repository_settings(
     config: &GitRepoConfig,
     overlay_name: &str,
     verbose: bool,
+    keep_work: bool,
 ) -> Result<()> {
     let repo = if config.worktree || config.worktrees.is_some() {
         Repository::open_bare(repo_path)
@@ -344,7 +377,9 @@ fn apply_repository_settings(
     }
 
     // Checkout specific tag or rev if requested (only for non-bare repos)
-    if !(config.worktree || config.worktrees.is_some()) {
+    if !(config.worktree || config.worktrees.is_some())
+        && (!keep_work || ref_may_move(&repo, config)?)
+    {
         checkout_ref(&repo, config)?;
     }
 
@@ -415,6 +450,72 @@ fn set_line(key: &str, value: &str, file: Option<&Path>) -> String {
     match file {
         Some(file) => format!("  Set {setting} in {}", style::path(file.display())),
         None => format!("  Set {setting}"),
+    }
+}
+
+/// Whether HEAD has to move to the declared tag or rev, refusing when that would lose work.
+fn ref_may_move(repo: &Repository, config: &GitRepoConfig) -> Result<bool> {
+    let (declared, name) = match (&config.tag, &config.rev) {
+        (Some(tag), _) => (resolve_tag(repo, tag), format!("tag '{tag}'")),
+        (None, Some(rev)) => (
+            repo.revparse_single(rev)
+                .and_then(|object| object.peel_to_commit())
+                .map_err(Into::into),
+            format!("revision '{rev}'"),
+        ),
+        (None, None) => return Ok(false),
+    };
+    // Sync never fetches a declared repository, so a new tag may not have arrived yet.
+    let declared = declared
+        .with_context(|| format!("{name} is not in the repository; fetch it with git fetch"))?;
+    let Some(current) = found(repo.head())?.and_then(|head| head.peel_to_commit().ok()) else {
+        return Ok(true);
+    };
+    if current.id() == declared.id() {
+        return Ok(false);
+    }
+    let mut options = git2::StatusOptions::new();
+    options.include_untracked(false).include_ignored(false);
+    anyhow::ensure!(
+        repo.state() == git2::RepositoryState::Clean
+            && repo.statuses(Some(&mut options))?.is_empty(),
+        "cannot move to {name}: the repository has uncommitted changes"
+    );
+    // Commits on a detached HEAD belong to no branch; only the reflog would remember them.
+    if repo.head_detached()? {
+        let mut kept = false;
+        for reference in repo.references()? {
+            let Ok(tip) = reference?.peel_to_commit() else {
+                continue;
+            };
+            if tip.id() == current.id() || repo.graph_descendant_of(tip.id(), current.id())? {
+                kept = true;
+                break;
+            }
+        }
+        anyhow::ensure!(
+            kept,
+            "cannot move to {name}: HEAD holds commits that are on no branch"
+        );
+    }
+    Ok(true)
+}
+
+/// A missing or unborn reference is an answer here, not a failure.
+fn found(
+    result: std::result::Result<git2::Reference<'_>, git2::Error>,
+) -> Result<Option<git2::Reference<'_>>> {
+    match result {
+        Ok(reference) => Ok(Some(reference)),
+        Err(error)
+            if matches!(
+                error.code(),
+                git2::ErrorCode::NotFound | git2::ErrorCode::UnbornBranch
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -1779,7 +1880,7 @@ mod tests {
     }
 
     fn apply_settings(base: &Path, config: &GitRepoConfig) {
-        apply_repository_settings(&base.join(".git"), base, config, "ov", false).unwrap();
+        apply_repository_settings(&base.join(".git"), base, config, "ov", false, false).unwrap();
     }
 
     fn upstream(base: &Path, branch: &str) -> Option<String> {

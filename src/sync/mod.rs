@@ -1,9 +1,14 @@
-//! Local virtual-checkout reconciliation.
+//! Reconciliation of applied overlays with their source.
+//!
+//! What is missing from the target is deployed first, by the engine `over apply` uses
+//! ([`crate::deploy`]), for the overlays [`admission`] lets in. This module then refreshes the
+//! virtual checkouts and records their local changes.
 //!
 //! Overlay-declared Git repositories have independent, user-managed lifecycles
-//! (#231), apart from drifted remote URLs, which [`remotes`] reconciles. Provisioning remains in [`crate::materialize::CheckoutMaterializer`];
+//! (#231), apart from drifted remote URLs, which [`remotes`] reconciles. Provisioning remains in [`crate::deploy`];
 //! source-repository remote synchronization is orchestrated separately by the CLI.
 
+pub(crate) mod admission;
 mod merge;
 pub(crate) mod remotes;
 
@@ -64,6 +69,10 @@ pub enum SyncOutcome {
     UpToDate { path: PathBuf },
     /// Refreshed the target from its source or generated desired state.
     FastForwarded { path: PathBuf },
+    /// The overlay declares this target and it did not exist: it was created.
+    Added { path: PathBuf },
+    /// An existing target was changed to match the overlay.
+    Updated { path: PathBuf },
     /// A virtual checkout's local file changes were committed into its
     /// source repository after the user confirmed an interactive prompt
     /// (#141).
@@ -164,6 +173,8 @@ impl SyncOutcome {
         match self {
             SyncOutcome::UpToDate { path }
             | SyncOutcome::FastForwarded { path }
+            | SyncOutcome::Added { path }
+            | SyncOutcome::Updated { path }
             | SyncOutcome::Committed { path, .. }
             | SyncOutcome::RemoteOverwritten { path, .. }
             | SyncOutcome::RemoteBackported { path, .. }
@@ -210,6 +221,24 @@ impl SyncOutcome {
                 style::white("fast-forwarded:"),
                 target
             ),
+            // The overlay alone would not say which of its files arrived.
+            SyncOutcome::Added { path } | SyncOutcome::Updated { path } => {
+                write!(
+                    f,
+                    "{} {} {}",
+                    emojis::checkmark(),
+                    style::white(if matches!(self, SyncOutcome::Added { .. }) {
+                        "added:"
+                    } else {
+                        "updated:"
+                    }),
+                    style::path(short_path(&path.to_string_lossy())),
+                )?;
+                match overlay {
+                    Some(overlay) => write!(f, " {}", style::annotation(format!("({overlay})"))),
+                    None => Ok(()),
+                }
+            }
             SyncOutcome::Committed { files, .. } => write!(
                 f,
                 "{} {} {} {}",
@@ -372,6 +401,22 @@ impl fmt::Display for OverlayOutcome {
     }
 }
 
+impl From<crate::deploy::Note> for OverlayOutcome {
+    fn from(note: crate::deploy::Note) -> Self {
+        use crate::deploy::Event;
+        let path = note.path;
+        Self {
+            overlay: note.overlay,
+            outcome: match note.event {
+                Event::Added => SyncOutcome::Added { path },
+                Event::Updated => SyncOutcome::Updated { path },
+                Event::Planned(action) => SyncOutcome::Preview { path, action },
+                Event::Blocked { issue, hint } => blocked(path, issue, hint),
+            },
+        }
+    }
+}
+
 /// Reconcile local working copies without managing overlay-declared Git repositories.
 pub async fn sync_local(desired: &DesiredTree, opts: &SyncOptions) -> Result<Vec<SyncOutcome>> {
     let mut outcomes = sync_local_many(std::slice::from_ref(desired), opts).await?;
@@ -413,12 +458,8 @@ async fn sync_local_deferred(
     opts: &SyncOptions,
     metadata: &mut DirectoryMetadata,
 ) -> Result<Vec<OverlayOutcome>> {
-    let maintain_exclusions = opts.pull
-        && !opts.dry_run
-        && desired
-            .entries()
-            .iter()
-            .any(|entry| entry.intent.is_virtual_checkout());
+    // Every kind of entry counts: the deployment that precedes this leaves exclusions to it.
+    let maintain_exclusions = opts.pull && !opts.dry_run && !desired.is_empty();
     if maintain_exclusions {
         let desired = desired.clone();
         tokio::task::spawn_blocking(move || crate::git_exclude::protect_sync_desired(&desired))
@@ -515,10 +556,22 @@ async fn sync_virtual_checkout_deferred(
     }
     let inspection = status::virtual_checkout::inspect_details(entry)?;
 
+    let repaired = matches!(inspection.status, Status::Applied | Status::Modified)
+        && opts.pull
+        && repair_metadata(entry, opts, metadata).await?;
+
     match inspection.status {
         Status::Locked => anyhow::bail!("encrypted virtual checkouts are unsupported"),
         Status::Applied => {
-            finish_virtual_checkout_sync(entry, opts, SyncOutcome::UpToDate { path }).await
+            let clean = match (repaired, opts.dry_run) {
+                (false, _) => SyncOutcome::UpToDate { path },
+                (true, false) => SyncOutcome::Updated { path },
+                (true, true) => SyncOutcome::Preview {
+                    path,
+                    action: "update file permissions".into(),
+                },
+            };
+            finish_virtual_checkout_sync(entry, opts, clean).await
         }
         Status::Behind(_) | Status::Diverged { .. } => {
             if !opts.pull {
@@ -589,6 +642,26 @@ async fn sync_virtual_checkout_deferred(
              (there's no notion of the target being ahead of the source)"
         ),
     }
+}
+
+/// Enforce the declared permissions and ownership of a checkout whose content needs no refresh:
+/// a refresh does it itself, after writing. Returns whether something differed.
+async fn repair_metadata(
+    entry: &DesiredEntry,
+    opts: &SyncOptions,
+    metadata: &mut DirectoryMetadata,
+) -> Result<bool> {
+    use crate::materialize::virtual_checkout::metadata as vc_metadata;
+    if vc_metadata::drift(entry)?.is_none() {
+        return Ok(false);
+    }
+    if !opts.dry_run {
+        // Directories are finalized after every checkout, so later ones can still write there.
+        metadata.capture_checkout(entry)?;
+        let entry = entry.clone();
+        tokio::task::spawn_blocking(move || vc_metadata::apply(&entry)).await??;
+    }
+    Ok(true)
 }
 
 /// Merge the files edited on both sides (`--merge`, `--mergetool`), refresh the rest
