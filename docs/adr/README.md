@@ -73,3 +73,4 @@ semantics, use the [configuration reference](../configuration.md) and
 | [041](041-over-commit-records-on-a-host-branch.md) | `over commit` records on a host branch |
 | [042](042-each-virtual-checkout-tracks-its-own-source-branch.md) | Each virtual checkout tracks its own source branch |
 | [043](043-the-default-source-branch-is-configurable.md) | The default source branch is configurable |
+| [044](044-sync-completes-an-applied-overlay.md) | `over sync` completes an applied overlay |

@@ -664,8 +664,8 @@ git:
 
 Apply provisions repositories and their configuration. Manage all declared
 repositories, including root `"."` entries and worktrees, with ordinary Git.
-[`over sync`](../commands/sync.md) reconciles virtual checkouts and optionally
-synchronizes the Over source repository instead.
+[`over sync`](../commands/sync.md#declared-git-repositories) provisions those added to an
+applied overlay, but never fetches, merges or pushes them.
 
 Git configuration leaves accept strings or nonempty ordered lists of strings.
 Lists preserve repeated values (including duplicates) and are applied as the
@@ -690,7 +690,8 @@ compare them, or edit both sides together.
 ## Install configuration
 
 Declare installation commands under `hooks.install`, executed only with
-`over apply --install`, after reconciliation and before post-apply hooks.
+`over apply --install` or `over sync --install`, after reconciliation and before
+post-apply hooks.
 See [Install hooks](../install-config.md) for examples.
 
 ## Overlay hooks

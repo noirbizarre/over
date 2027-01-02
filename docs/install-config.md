@@ -24,7 +24,10 @@ Run them explicitly:
 over apply hosts/laptop --install
 ```
 
-Ordinary `over apply` never runs or prepares install commands. `-i` is an alias
+On an overlay you already applied, `over sync --install` runs them too, for example after
+you added a package.
+
+Without `--install`, `over apply` and `over sync` never run or prepare install commands. `-i` is an alias
 for `--install`; dry runs execute no hooks, even with the flag.
 
 ## Package-manager builtins

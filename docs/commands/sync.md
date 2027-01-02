@@ -1,8 +1,13 @@
 # `over sync`
 
-Reconcile virtual checkouts with the local Over source repository. Optionally
-pull that source repository before reconciliation and push its commits afterward.
-By default, sync is entirely local and contacts no remote.
+Bring applied overlays up to date with the local Over source repository: add what is
+missing from the target, refresh virtual checkouts, and bring your recorded changes into
+the source. Optionally pull the source repository first and push its commits afterward.
+Use [`over apply`](apply.md) once to apply an overlay, then `over sync` every day.
+
+Without `--pull` or `--push`, sync does not contact the source repository's remote. It
+still uses the network to clone a [declared repository](#declared-git-repositories) that
+is missing.
 
 ```text
 Usage: over sync [OPTIONS] [OVERLAY]...
@@ -22,12 +27,13 @@ Options:
       --no-pull             Disable source-repository pull for this invocation
       --push                Push existing source-repository commits after successful local sync
       --no-push             Disable source-repository push for this invocation
-      --pull-only           Only refresh virtual checkouts from the local source
+      --pull-only           Only bring targets up to date with the local source
       --push-only           Only record checkout changes and fast-forward the source to them
       --merge               Merge files edited in the target and in the source, writing conflict markers where both sides differ
       --mergetool[=<TOOL>]  Merge files edited in the target and in the source with Git's merge tool (default: merge.tool)
   -n, --dry-run             Report what would happen without syncing
-      --no-prompt           Never prompt for overlay selection or to commit local changes; report local changes as blocked instead
+  -i, --install             Run root and overlay install lifecycle hooks
+      --no-prompt           Never prompt; report what needs an answer (new overlays, conflicts, local changes) as blocked instead
       --sudo                Use sudo to read protected targets, to infer the overlay and for --dry-run
   -h, --help                Print help
 ```
@@ -57,6 +63,28 @@ host_overlay = "hosts/laptop"
 [sync]
 default_to_host = true
 ```
+
+## Adding what is missing {#adding-what-is-missing}
+
+For each selected overlay, and each overlay it `uses`, sync adds what `over apply` would
+add: links, generated and decrypted files, managed blocks, virtual checkouts, declared
+repositories, and permissions. A link you deleted by hand is created again. Sync does not
+remove the link of a file that was deleted from the overlay. `--push-only` adds nothing.
+
+- **Something else is at the destination.** In a terminal, sync asks the same question as
+  [`over apply`](apply.md). Without a terminal or with `--no-prompt`, it keeps your
+  file, reports it as blocked, and adds the rest.
+- **The overlay was never applied.** Sync reports it as blocked and names the
+  `over apply` command to run. `--all` leaves out overlays that are not applied and prints
+  how many.
+- **An applied overlay `uses` a new one.** Sync asks whether to apply it (default: yes).
+  If you decline, the rest is synced and the next sync asks again. Without a terminal or
+  with `--no-prompt`, the new overlay is reported as blocked.
+
+Sync considers an overlay applied when it is in the
+[list of applied overlays](apply.md#list-of-applied-overlays), or when the target contains
+something only that overlay can have created. A file of yours at a destination is not
+enough. See [ADR-044](../adr/044-sync-completes-an-applied-overlay.md).
 
 ## The host branch
 
@@ -152,20 +180,30 @@ It reports configured operations; remote state may have changed since the last f
 
 ## Hooks
 
-`over sync` runs two [lifecycle hooks](../configuration/root.md#lifecycle-hooks),
+`over sync` runs these [lifecycle hooks](../configuration/root.md#lifecycle-hooks),
 declared in the root descriptor and in overlay descriptors:
 
 | Event | Runs | A failure |
 | --- | --- | --- |
 | `pre-sync` | After overlay selection, before the source pull. | Stops sync before the source repository changes. |
-| `post-sync` | After local reconciliation succeeds, before the source push. | Stops sync before the push; local reconciliation stays done. |
+| Root `install` | With `--install`, before anything is added to the target. | Stops sync before the target changes. |
+| Overlay `install` | With `--install`, after local reconciliation. | Stops sync; local reconciliation stays done. |
+| `post-apply` | Only for an overlay this sync applied for the first time, and only its own hooks. | Stops sync; local reconciliation stays done. |
+| `post-install` | Root only, with `--install`, after the hooks above. | Stops sync; local reconciliation stays done. |
+| `post-sync` | At the end of every sync, after local reconciliation succeeds and before the source push. | Stops sync before the push; local reconciliation stays done. |
 
-For each event, root hooks run once, then the hooks of every selected overlay and
-of the overlays it `uses`, dependency-first, as in `over apply`. `--no-uses` skips
+For `pre-sync` and `post-sync`, root hooks run once, then the hooks of every selected
+overlay and of the overlays it `uses`, dependency-first, as in `over apply`. `--no-uses` skips
 dependency hooks. Hook entries, `when`, `env`, `cwd`, `sudo` and builtins work as in
 `post-apply`. Hooks receive the existing lifecycle variables, with `OVER_HOOK_EVENT`
 set to the event name; sync adds no variables about its results.
 
+- Files added to an applied overlay do not run `post-apply`. Put a command to repeat
+  when files change, such as `fc-cache`, in `post-sync`, and also in `post-apply` if it is
+  needed at the first application.
+- The hooks of an overlay that is not applied never run. If part of a new overlay is
+  blocked, its `post-apply` hooks do not run, and a warning names the `over apply`
+  command to run afterward.
 - `post-sync` does not run when an overlay needs attention, because sync then ends
   with an error before the push.
 - `--dry-run` runs no hooks, and a sync started from inside a hook runs none.
@@ -177,11 +215,16 @@ set to the event name; sync adds no variables about its results.
 ## Declared Git repositories
 
 All repositories declared by an overlay's `git` map, including root entries and
-worktrees, have independent Git lifecycles. `over apply` provisions them; manage
-their fetch, merge, rebase, push, and conflict recovery with ordinary Git.
-`over sync` does not perform Git lifecycle operations on them.
+worktrees, have independent Git lifecycles. Manage their fetch, merge, rebase, push, and
+conflict recovery with ordinary Git: `over sync` does none of these.
 
-It does settle a remote URL that differs from the declaration. In a terminal you
+Sync clones a declared repository that is missing. If the clone fails, the repository
+is reported as blocked and the rest is synced. In an existing repository, sync applies the
+declared settings, such as `config` values, missing remotes and missing worktrees. When the
+declared `tag` or `rev` changed, sync checks it out only if the repository has no uncommitted
+changes and no commit would be lost; otherwise it reports the repository as blocked.
+
+Sync also settles a remote URL that differs from the declaration. In a terminal you
 choose to overwrite the repository's URL (not with `--push-only`), record the
 repository's URL in the overlay (not with `--pull-only`), or skip. Without a
 terminal, with `--no-prompt`, or when skipped, the repository is reported as
@@ -296,13 +339,14 @@ See [ADR-036](../adr/036-a-checkout-follows-an-overlay-renamed-in-its-source-rep
 
 ### Reading the output
 
-Each selected overlay with a checkout or a remote URL to reconcile prints a summary
+Each selected overlay with a checkout, an addition or a remote URL to report prints a summary
 line, then the checkouts that need attention (with `--verbose`, every selected overlay
 prints a line). A checkout declared by an overlay that the selected overlay pulls in
 with `uses` is listed under that overlay's name, because most checkouts share the
 same target (such as `~`).
 
-- `✔` (green): the checkout was refreshed, or the summary counts such outcomes.
+- `✔` (green): something was added or updated, the checkout was refreshed, or the
+  summary counts such outcomes. The name in parentheses is the overlay that declares it.
 - `✨`: staged changes of the checkout were committed.
 - `⚠`: the summary counts previews. Each preview line starts with `would`.
 - `●` (dimmed): nothing changed. These lines appear only with `--verbose`.

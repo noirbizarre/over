@@ -2851,7 +2851,7 @@ fn changing_only_context_rerenders_checkout_and_metadata_does_not_duplicate_valu
 }
 
 #[rstest]
-fn sync_requires_an_initialized_deployment_for_both_checkout_backends(
+fn sync_completes_applied_checkouts_and_refuses_the_others_for_both_backends(
     #[values(false, true)] generated: bool,
     #[values("never", "unapplied", "initializing", "applied", "removed", "replaced")]
     lifecycle: &str,
@@ -2915,8 +2915,23 @@ fn sync_requires_an_initialized_deployment_for_both_checkout_backends(
     if dry_run {
         command.arg("--dry-run");
     }
+    let completes = direction == "--pull-only" && matches!(lifecycle, "initializing" | "removed");
     if lifecycle == "applied" {
         command.assert().success();
+    } else if completes {
+        if generated && lifecycle == "removed" && !dry_run {
+            // The generated base records the deletion as the user's edit, which apply keeps too.
+            command.assert().failure().stdout(contains("local edit"));
+            return;
+        }
+        command.assert().success();
+        if dry_run {
+            assert_eq!(snapshot(), before);
+            assert_eq!(fixture.target.exists(), target_existed);
+        } else {
+            assert!(fixture.target.exists());
+            fixture.sync().arg(direction).assert().success();
+        }
     } else {
         let assertion = command.assert().failure();
         // Exclusion preflight may reject a non-directory root before sync admission.

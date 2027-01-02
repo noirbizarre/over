@@ -211,8 +211,13 @@ pub(crate) async fn prepare(desired: &crate::desired::DesiredTree, ctx: &Ctx) ->
         })
         .collect();
     let prompt = !ctx.no_prompt;
+    // The plan of a sync reports locked files one by one; they must not stop the others.
+    let skip_locked = !prompt && ctx.deployment.is_some();
     tokio::task::spawn_blocking(move || -> Result<()> {
         for (target, recipe, access) in recipes {
+            if skip_locked && !recipe.crypto.available()? {
+                continue;
+            }
             crate::git_exclude::ensure_sensitive_target_untracked_with(&target, &access.fs)?;
             ensure!(
                 access.fs.location(&target)? != crate::overlays::mapping::physical(&recipe.source)?,

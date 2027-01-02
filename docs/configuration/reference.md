@@ -323,8 +323,9 @@ as broken and must be resolved before apply can provision it. `branch` is a
 clone-time choice, not a branch-switching policy for existing clones.
 `recurse_submodules` applies only when creating a fresh non-bare
 clone; it does not update existing repositories or initialize submodules in
-bare/worktree mode. Manage these repositories with ordinary Git;
-[`over sync`](../commands/sync.md) serves a different purpose.
+bare/worktree mode. Manage existing repositories with ordinary Git;
+[`over sync`](../commands/sync.md#declared-git-repositories) clones the missing ones and
+applies declared settings, but never fetches, merges or pushes.
 See [Git declarations](overlay.md#git-declarations) for worktree layout.
 
 Apply makes each declared worktree branch, including the automatic default one,
@@ -419,8 +420,8 @@ child `post-clone`, `post-init`, and `post-install` declarations are accepted bu
 | --- | --- | --- | --- | --- |
 | `hooks.post-clone` | Root | List of hooks | `[]` | After a fresh unlocked init clone, before child discovery. |
 | `hooks.post-init` | Root | List of hooks | `[]` | After successful unlocked init, following any post-clone hooks. |
-| `hooks.install` | Both | List of hooks | `[]` | Root: once before deployment. Overlay: after all overlays reconcile, including Git provisioning and Git-exclude reconciliation. Only with `over apply --install` or `-i`. |
-| `hooks.post-apply` | Both | List of hooks | `[]` | After successful reconciliation and any overlay install hooks; root first, then overlays dependency-first. |
+| `hooks.install` | Both | List of hooks | `[]` | Root: once before deployment. Overlay: after all overlays reconcile, including Git provisioning and Git-exclude reconciliation. Only with `--install` or `-i`, in `over apply` and `over sync`. |
+| `hooks.post-apply` | Both | List of hooks | `[]` | After successful reconciliation and any overlay install hooks; root first, then overlays dependency-first. In `over sync`, only for overlays it applies for the first time, without the root hooks. |
 | `hooks.post-install` | Root | List of hooks | `[]` | Once after all overlays and post-apply hooks succeed, only with `--install` or `-i`. |
 | `hooks.pre-sync` | Both | List of hooks | `[]` | In `over sync`, after overlay selection and before any source pull; root first, then overlays dependency-first. |
 | `hooks.post-sync` | Both | List of hooks | `[]` | In `over sync`, after local reconciliation succeeds and before any source push; root first, then overlays dependency-first. |

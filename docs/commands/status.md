@@ -326,9 +326,9 @@ make it `Modified`/`Ahead`/`Behind`/`Diverged`/`Conflict` — that content
 isn't something `over` manages. This also applies to all of its Git worktrees.
 Configuration drift appears as individual warnings
 in **Git configuration**, separately from content conflicts. Tag/revision drift
-retains its reconciliation conflict classification. Re-running `over apply` reconciles managed
+retains its reconciliation conflict classification. `over sync` and `over apply` reconcile managed
 settings such as declared remotes and Git configuration. A remote URL that differs
-is replaced only when you accept it or pass `--force`; see
+is replaced only when you accept it or pass `--force` to `over apply`; see
 [`over apply`](apply.md#a-remote-url-that-differs) and
 [`over sync`](sync.md#declared-git-repositories). To repair it yourself, inspect
 the checkout and its intended repository identity first:

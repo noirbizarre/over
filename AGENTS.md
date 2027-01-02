@@ -20,6 +20,7 @@ src/
 ├── cli/            argument types for the CLI (cli/git/ is the `over git` group, cli/shell/ the shell integration)
 ├── commit/         `over commit` recording virtual-checkout changes on the host branch
 ├── crypt/          repository-scoped encryption shared by git filters and native secrets
+├── deploy.rs       the deployment engine `over apply` and `over sync` share (ADR-044)
 ├── desired/        the DesiredTree/DesiredEntry desired-state model
 ├── diff/           Git-aware command comparisons, diagnostics and partial-block rendering
 ├── doctor/         `over doctor` diagnostics aggregation and limited repair
@@ -38,7 +39,7 @@ src/
 ├── selection/      read-only overlay selection from configured ownership and invocation paths
 ├── stage/          staging virtual-checkout content (moves.rs is `over mv`)
 ├── status/         `over status` desired-state classification
-├── sync/           `over sync` bidirectional checkout synchronization
+├── sync/           `over sync` checkout synchronization and which overlays take part (admission.rs)
 ├── target_fs/      invocation-scoped privileged effects on targets
 ├── ui/             logging, styling, emojis
 ├── test_support.rs fixtures shared by the unit tests
