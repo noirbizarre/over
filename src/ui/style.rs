@@ -1,10 +1,10 @@
 use std::fmt;
-use std::io::IsTerminal;
 use std::sync::LazyLock;
 
 use choisir::theme::{MinimalTheme, ThemeDecorator};
 use clap::builder::styling;
 use console::{StyledObject, style};
+use console_colors::{ColorLevel, Source, Stream};
 
 pub static TICK_CHARS_BRAILLE_4_6_DOWN: LazyLock<String> = LazyLock::new(|| String::from("⠶⢲⣰⣤⣆⡖"));
 // Same bar as the `choisir` command, whose library does not export it. The remainder differs by
@@ -43,33 +43,34 @@ pub fn stderr() -> console::Style {
     console::Style::new().for_stderr()
 }
 
-/// The output stream a colored value is written to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stream {
-    Stdout,
-    Stderr,
+/// Apply the detected color support to every value styled with `console`.
+///
+/// `console` reads fewer environment variables than `console-colors` and gives them another
+/// precedence, so its own detection must not decide. Call it after recording the
+/// `--color` or `--no-color` choice, and before the first output.
+pub(crate) fn apply_color_support() {
+    let stdout = console_colors::detect_stream(Stream::Stdout);
+    let stderr = console_colors::detect_stream(Stream::Stderr);
+    console::set_colors_enabled(stdout.has_color());
+    console::set_colors_enabled_stderr(stderr.has_color());
+    console::set_true_colors_enabled(stdout.level() == ColorLevel::TrueColor);
+    console::set_true_colors_enabled_stderr(stderr.level() == ColorLevel::TrueColor);
 }
 
-/// Whether `console` allows colors on `stream`, including a forced override
-/// such as `CLICOLOR_FORCE`. Use it where forced colors are wanted.
-pub fn colors_enabled(stream: Stream) -> bool {
+/// Whether output written to `stream` is colored.
+pub(crate) fn colors_enabled(stream: Stream) -> bool {
     match stream {
         Stream::Stdout => console::colors_enabled(),
         Stream::Stderr => console::colors_enabled_stderr(),
     }
 }
 
-/// Whether `stream` is a terminal that should receive colors. A forced override
-/// must not leak escape sequences into redirected output, and a non-empty
-/// `NO_COLOR` always wins (an empty one is ignored, as the convention says).
-pub fn colors_for_terminal(stream: Stream) -> bool {
-    let is_terminal = match stream {
-        Stream::Stdout => std::io::stdout().is_terminal(),
-        Stream::Stderr => std::io::stderr().is_terminal(),
-    };
-    is_terminal
-        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
-        && colors_enabled(stream)
+/// The choice made with `--color` or `--no-color`, for Git commands that print directly.
+///
+/// `None` without an option: Git then follows its own `color.*` settings.
+pub(crate) fn color_option() -> Option<bool> {
+    let support = console_colors::detect_stream(Stream::Stdout);
+    (support.source() == Source::Choice).then(|| support.has_color())
 }
 
 // Semantic roles reserve foreground colors for identities and diagnostic severity.

@@ -15,6 +15,8 @@ Options:
       --sudo             Use sudo to read protected targets while inferring the overlay
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+      --color            Always use color
+      --no-color         Never use color
   -h, --help             Print help
 ```
 
@@ -59,8 +61,8 @@ target attributes are resolved just as for templates; invalid target templates f
 contextual selection, matching deployment. Without it, the root is your home
 directory. This does not expand or rewrite strings stored in `data`.
 
-Stdout contains only JSON followed by a newline. Terminals receive pretty-printed
-JSON; pipes receive compact, uncolored JSON. Values retain their JSON types.
+Stdout contains only JSON followed by a newline. Terminals receive indented
+JSON that follows the [color rules](index.md#colors); pipes receive compact, uncolored JSON. Values retain their JSON types.
 Diagnostics go to stderr. Selection, resolution, or serialization errors return a
 nonzero exit status without a JSON payload.
 

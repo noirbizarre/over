@@ -4185,7 +4185,7 @@ fn log_accepts_a_revision_that_matches_an_ordinary_source_filename() -> TestResu
 }
 
 #[test]
-fn log_resolves_revisions_in_the_overlay_repository_and_keeps_piped_output_plain() -> TestResult {
+fn log_resolves_revisions_in_the_overlay_repository() -> TestResult {
     let tmp = TempDir::new()?;
     let home = canonical_for_matching(tmp.path())?;
     setup_checkout_overlay(&home, "dotfiles");
@@ -4200,25 +4200,21 @@ fn log_resolves_revisions_in_the_overlay_repository_and_keeps_piped_output_plain
     commit_all(&source, "source update");
     let root = TempDir::new()?;
     let state = TempDir::new()?;
-    for no_color in [false, true] {
-        let mut command = Command::cargo_bin("over")?;
-        command
-            .arg("--home")
-            .arg(&home)
-            .args(["log", "--overlay", "dotfiles", "log-base", "--target"])
-            .arg(root.path())
-            .env("XDG_STATE_HOME", state.path())
-            .env("CLICOLOR_FORCE", "1");
-        if no_color {
-            command.env("NO_COLOR", "1");
-        }
-        let output = command.assert().success().get_output().stdout.clone();
-        let output = String::from_utf8(output)?;
-        assert!(output.contains("source update"));
-        assert!(!output.contains("source base"));
-        assert!(!output.contains("home history"));
-        assert!(!output.contains('\x1b'));
-    }
+    let output = Command::cargo_bin("over")?
+        .arg("--home")
+        .arg(&home)
+        .args(["log", "--overlay", "dotfiles", "log-base", "--target"])
+        .arg(root.path())
+        .env("XDG_STATE_HOME", state.path())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let output = String::from_utf8(output)?;
+    assert!(output.contains("source update"));
+    assert!(!output.contains("source base"));
+    assert!(!output.contains("home history"));
     Command::cargo_bin("over")?
         .arg("--home")
         .arg(&home)

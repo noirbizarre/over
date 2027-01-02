@@ -16,6 +16,8 @@ Options:
       --fix                Repair malformed git-exclude blocks and checkouts whose base commit no longer exists
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
+      --color              Always use color
+      --no-color           Never use color
       --rebase-base <REV>  With --fix, use this branch, tag or commit as the new base of checkouts whose base commit no longer exists
       --refresh            Inspect every overlay and rewrite the cached list of applied overlays
   -h, --help               Print help

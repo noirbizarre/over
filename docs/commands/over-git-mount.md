@@ -15,6 +15,8 @@ Options:
       --sudo               Use sudo to read protected targets while inferring the overlay
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
+      --color              Always use color
+      --no-color           Never use color
   -h, --help               Print help
 ```
 

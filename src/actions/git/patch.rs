@@ -100,6 +100,9 @@ impl Git<'_> {
     }
 
     fn wants_color(&self) -> Result<bool> {
+        if let Some(color) = crate::ui::style::color_option() {
+            return Ok(color);
+        }
         let output = self.output(&[
             "config".to_owned(),
             "--get-colorbool".to_owned(),

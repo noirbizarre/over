@@ -20,7 +20,7 @@ commands discover the current Git repository, falling back to the usual Over hom
 (`~/.dotfiles`). Policy add/remove can resolve owned virtual destinations to the
 canonical source; mixed or ambiguous ownership is rejected.
 
-All subcommands accept global `-d`/`--debug`, `-v`/`--verbose`, `--log-file`, and `--help`.
+All subcommands accept global `-d`/`--debug`, `-v`/`--verbose`, `--log-file`, `--color`/`--no-color`, and `--help`.
 Only `add` and `remove` accept `--target` and `--sudo`. There is no overlay option,
 `--dry-run`, or JSON output.
 

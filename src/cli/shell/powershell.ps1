@@ -6,7 +6,7 @@ function global:over {
         $argument = [string]$args[$index]
         if ($argument -in '-H', '--home', '--log-file' -or $argument -cmatch '^-[dv]*H$') {
             $index += 2
-        } elseif ($argument -in '--debug', '--verbose' -or $argument -like '--home=*' -or $argument -like '--log-file=*' -or $argument -cmatch '^-(?:[dv]+|[dv]*H.+)$') {
+        } elseif ($argument -in '--debug', '--verbose', '--color', '--no-color' -or $argument -like '--home=*' -or $argument -like '--log-file=*' -or $argument -cmatch '^-(?:[dv]+|[dv]*H.+)$') {
             $index++
         } else {
             break

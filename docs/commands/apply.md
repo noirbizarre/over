@@ -26,6 +26,8 @@ Options:
   -n, --dry-run              Run without applying changes
   -v, --verbose              Toggle verbose output
       --log-file <PATH>      Append operation diagnostics to a private file
+      --color                Always use color
+      --no-color             Never use color
       --read-only            Apply without source writes or persistent Over state (hooks and Git dependencies still run)
   -f, --force                Overwrite ordinary filesystem conflicts without prompting
       --discard-checkout     Discard owned real checkouts, including local files and Git history

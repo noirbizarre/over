@@ -70,7 +70,7 @@ pub async fn execute(cli: &CLI, args: &Params) -> Result<()> {
         log_scoped_entries(&git_repo, &managed_path, limit, revision.as_deref(), start)
     })
     .await??;
-    let colors = log_colors_enabled();
+    let colors = ui::style::colors_enabled(console_colors::Stream::Stdout);
 
     ui::literal(format!(
         "{} {} {}",
@@ -107,11 +107,6 @@ fn select_input<'a>(
         }
     }
     Ok((None, args.name.as_deref()))
-}
-
-fn log_colors_enabled() -> bool {
-    // Forced color must not leak escape sequences into redirected history or override NO_COLOR.
-    crate::ui::style::colors_for_terminal(crate::ui::style::Stream::Stdout)
 }
 
 /// What `over log` scopes its history to: either a specific overlay's

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, crate_name};
+use console_colors::{ColorArgs, Stream, exit_with_clap_error, set_color_choice};
 
 use crate::ui::style::clap_styles;
 
@@ -73,6 +74,9 @@ pub struct CLI {
         help = "Append operation diagnostics to a private file"
     )]
     log_file: Option<PathBuf>,
+
+    #[command(flatten)]
+    color: ColorArgs,
 
     #[command(subcommand)]
     cmd: Option<Commands>,
@@ -225,7 +229,9 @@ pub async fn main() -> Result<()> {
                 command_path.push(name.to_owned());
                 current = sub;
             }
+            // Options written on both sides of a subcommand only conflict here, without usage.
             CLI::from_arg_matches_mut(&mut matches)
+                .map_err(|error| error.format(&mut interactive_command()))
         }) {
         Ok(args) => args,
         Err(mut error) => {
@@ -240,10 +246,11 @@ pub async fn main() -> Result<()> {
                     ContextValue::String(crate::utils::short_path(argument)),
                 );
             }
-            print_parser_message(&error.render(), error.use_stderr())?;
-            std::process::exit(error.exit_code());
+            exit_with_clap_error(error);
         }
     };
+    set_color_choice(args.color.choice());
+    crate::ui::style::apply_color_support();
 
     // Open the file before tracing starts, so the subscriber can write to it from
     // the first event.
@@ -392,7 +399,7 @@ pub async fn main() -> Result<()> {
                 git::execute(&args, cmd).await?;
             }
             None => {
-                print_parser_message(&interactive_command().render_help(), false)?;
+                print_help()?;
             }
         }
         Ok(())
@@ -428,24 +435,15 @@ pub async fn main() -> Result<()> {
     result
 }
 
-fn print_parser_message(message: &clap::builder::StyledStr, stderr: bool) -> Result<()> {
-    let stream = if stderr {
-        crate::ui::style::Stream::Stderr
+fn print_help() -> Result<()> {
+    let help = interactive_command().render_help();
+    let rendered = if crate::ui::style::colors_enabled(Stream::Stdout) {
+        help.ansi().to_string()
     } else {
-        crate::ui::style::Stream::Stdout
-    };
-    let rendered = if crate::ui::style::colors_enabled(stream) {
-        message.ansi().to_string()
-    } else {
-        message.to_string()
-    };
-    let term = if stderr {
-        console::Term::stderr()
-    } else {
-        console::Term::stdout()
+        help.to_string()
     };
     // Clap supplies its own trailing newline; write_str preserves its output layout.
-    term.write_str(&rendered)?;
+    console::Term::stdout().write_str(&rendered)?;
     Ok(())
 }
 

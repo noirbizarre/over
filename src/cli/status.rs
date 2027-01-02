@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 use clap::Args;
+use console_colors::Stream;
 
 use crate::cli::CLI;
 use crate::desired::{DesiredEntry, Provenance};
@@ -424,12 +425,8 @@ fn issue_heading(label: &str, status: &Status) -> String {
 
 fn diagnostic_style<T>(label: console::StyledObject<T>, short: bool) -> console::StyledObject<T> {
     if short {
-        // Porcelain diagnostics should stay plain in a pipe, even with forced color.
-        label
-            .for_stderr()
-            .force_styling(crate::ui::style::colors_for_terminal(
-                crate::ui::style::Stream::Stderr,
-            ))
+        // Only the rows go to stdout: these diagnostics are written to stderr.
+        label.for_stderr()
     } else {
         label
     }
@@ -456,9 +453,8 @@ fn write_short_failure(overlay: &str, details: &[String]) -> Result<()> {
 fn write_diagnostic(message: &str) -> Result<()> {
     let _pause = ui::progress::pause()?;
     let mut stderr = std::io::stderr().lock();
-    // The shared check ignores an empty `NO_COLOR`, as the convention says, so every
-    // command agrees on when color is off.
-    if !style::colors_for_terminal(style::Stream::Stderr) {
+    // Some labels are styled for stdout, whose colors can differ from those of stderr.
+    if !style::colors_enabled(Stream::Stderr) {
         stderr.write_all(console::strip_ansi_codes(message).as_bytes())?;
     } else {
         stderr.write_all(message.as_bytes())?;
@@ -911,8 +907,8 @@ fn render_health(
 
 fn write_output(output: &str) -> Result<()> {
     let _pause = ui::progress::pause()?;
-    // Even forced console color must not leak ANSI escapes into captured status.
-    if !style::colors_for_terminal(style::Stream::Stdout) {
+    // Some labels are styled for stderr, whose colors can differ from those of stdout.
+    if !style::colors_enabled(Stream::Stdout) {
         ui::literal(console::strip_ansi_codes(output))
     } else {
         ui::literal(output)

@@ -30,6 +30,8 @@ Options:
   -a, --all                Commit every modified or deleted tracked file, not only staged ones (not `over status --all`, which selects every applied overlay)
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
+      --color              Always use color
+      --no-color           Never use color
   -h, --help               Print help
 ```
 

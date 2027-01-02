@@ -488,9 +488,9 @@ dependencies = [
 
 [[package]]
 name = "choisir"
-version = "0.5.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e8678fb22a7ab4f43183085447468cc4e6415eca75672a7dccfa7f4541f364e"
+checksum = "9606b5e45b62f5cc2f7a3cbd7fd7ddfe3286f930a69dfd08d38607a9714a5f8c"
 dependencies = [
  "console",
  "dialoguer",
@@ -618,6 +618,28 @@ dependencies = [
  "libc",
  "unicode-width 0.2.3",
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "console-colors"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a8a389c7266e3945adc56d51df0d9ca76b25ba29e3e1f5128bbfb26e5bddfe8f"
+dependencies = [
+ "clap",
+]
+
+[[package]]
+name = "console-json"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5608d16cb842605eb5266dfa2efb76d131f7891a88ed84a68f0fa0d3790f76d"
+dependencies = [
+ "console",
+ "console-colors",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -2311,6 +2333,8 @@ dependencies = [
  "clap_complete",
  "config",
  "console",
+ "console-colors",
+ "console-json",
  "dialoguer",
  "dirs 7.0.0",
  "etcetera",

@@ -6,7 +6,7 @@ function over {
     while [ "$#" -gt 0 ]; do
         case "$1" in
             -H|--home|--log-file) [ "$#" -ge 2 ] || break; shift 2 ;;
-            --home=*|--log-file=*|--debug|--verbose) shift ;;
+            --home=*|--log-file=*|--debug|--verbose|--color|--no-color) shift ;;
             --*) break ;;
             -*)
                 over_arg=${1#-}
