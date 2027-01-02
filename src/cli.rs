@@ -6,6 +6,7 @@
 
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{Parser, Subcommand};
+use console_colors::ColorArgs;
 
 /// The colours of `--help`. Clap's defaults are only bold and underlined.
 ///
@@ -32,6 +33,10 @@ pub struct Cli {
     /// Increase verbosity. Repeat for more.
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
+
+    /// The `--color` and `--no-color` options.
+    #[command(flatten)]
+    pub color: ColorArgs,
 
     /// The subcommand to run.
     #[command(subcommand)]

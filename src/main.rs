@@ -4,7 +4,6 @@
 
 use std::process::ExitCode;
 
-use clap::Parser;
 use miette_console::ConsoleHandler;
 
 mod cli;
@@ -12,7 +11,10 @@ mod cli;
 use cli::{Cli, Command};
 
 fn main() -> ExitCode {
-    let args = Cli::parse();
+    // Rather than `Cli::parse()`: it also records `--color` or `--no-color`, so
+    // that help, argument errors and error reports all follow the same choice.
+    let args: Cli = console_colors::parse();
+
     let verbose = args.verbose > 0 || std::env::var_os("RUST_BACKTRACE").is_some();
     install_diagnostic_handler(verbose);
 
@@ -37,8 +39,9 @@ fn main() -> ExitCode {
 /// `--verbose` (or `RUST_BACKTRACE`, so a bug report already carries it)
 /// prints the full cause chain; otherwise only the primary diagnostic
 /// shows, since a source error the user did not ask for is noise more
-/// often than it is the answer. Colour is left to the handler's
-/// auto-detection so `NO_COLOR`/`TERM=dumb` still produce plain output.
+/// often than it is the answer. The handler detects color with
+/// `console-colors`, so it follows `--color` and `--no-color`, then `NO_COLOR`,
+/// `FORCE_COLOR` and `TERM=dumb`, like `--help` does.
 fn install_diagnostic_handler(verbose: bool) {
     // Installing only fails when a handler already exists, and `main` calls
     // this once, before any report is created.
