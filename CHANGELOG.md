@@ -4,6 +4,39 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0](https://github.com/noirbizarre/over/compare/0.18.0..0.19.0) - 2027-01-02
+
+### 💫 Features
+
+- **cli**  🚨 **breaking** Add --color and --no-color and use the same color rules everywhere ([#549](https://github.com/noirbizarre/over/issues/549)) - ([1c39b9d](https://github.com/noirbizarre/over/commit/1c39b9d52a611500f7c98a2aedb7c6d70d8835c9))
+- **cli**  🚨 **breaking** Add --color and --no-color and use the same color rules everywhere - ([1c2b163](https://github.com/noirbizarre/over/commit/1c2b163cb23711e8565a4b14db0cede12764458f))
+- **sync**  🚨 **breaking** Add what is missing from the target of an applied overlay ([#548](https://github.com/noirbizarre/over/issues/548)) - ([c7999b1](https://github.com/noirbizarre/over/commit/c7999b177d6aec4358fb5daad2c614c89d72d128))
+
+### 🐛 Bug Fixes
+
+- **git** Set the upstream of declared worktree branches ([#544](https://github.com/noirbizarre/over/issues/544)) - ([2c82853](https://github.com/noirbizarre/over/commit/2c8285389360c02f58c7562172d25ed2f4ae36de))
+
+### 🔨 Refactor
+
+- **git** Drop the futures dependency - ([de01f20](https://github.com/noirbizarre/over/commit/de01f2049906f4a5ff4ca3f2cd6906dc29eb7082))
+
+### 🎨 Style
+
+- **cli** Color and wrap the help as the template does - ([08c1b95](https://github.com/noirbizarre/over/commit/08c1b959cc461810e62ef892542d2b888bb800b2))
+- **ui** Show clone progress and accepted passwords as choisir 0.5.1 does ([#545](https://github.com/noirbizarre/over/issues/545)) - ([4dafd3b](https://github.com/noirbizarre/over/commit/4dafd3b75e6c70c0e9eb2df663eb36fd56e5026a))
+
+### 🏗️ Build
+
+- **deps** Update the Cargo dependencies - ([283a6b1](https://github.com/noirbizarre/over/commit/283a6b15b1b2a33889696110baa6e0ba50db028c))
+- **mise** Update the locked tools - ([017f4bd](https://github.com/noirbizarre/over/commit/017f4bd11a8211b65f9a10ac28de0b4e8d38eeef))
+- Merge template updates - ([af49450](https://github.com/noirbizarre/over/commit/af494505fa6e7d3de54db64cb2d146bb79bd6bd6))
+- Merge template updates - ([6a75e2c](https://github.com/noirbizarre/over/commit/6a75e2c4b6f4dc8a0bc5e333ad000e84b8e0c545))
+
+### Tpl
+
+- Render rust at main - ([1d475ee](https://github.com/noirbizarre/over/commit/1d475ee9d716e32396de1fcc53b7cc288e46108d))
+- Render rust at main - ([cee8138](https://github.com/noirbizarre/over/commit/cee81383e0e883f4287c50e38391c762ee0c9ee9))
+
 ## [0.18.0](https://github.com/noirbizarre/over/compare/0.17.1..0.18.0) - 2026-12-28
 
 ### 💫 Features

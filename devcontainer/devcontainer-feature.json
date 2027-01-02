@@ -1,6 +1,6 @@
 {
     "id": "over",
-    "version": "0.18.0",
+    "version": "0.19.0",
     "name": "Over",
     "description": "Install Over and optionally initialize a repository and apply overlays",
     "documentationURL": "https://noirbizarre.github.io/over/devcontainer/",
