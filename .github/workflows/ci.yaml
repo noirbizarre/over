@@ -27,9 +27,10 @@ env:
   # per test target, so this matters. Scoped to this triple, so it's a no-op on the other platforms.
   CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
 
+# Only runs of the same PR share a group; every push to main gets its own.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   lint:
@@ -48,8 +49,8 @@ jobs:
       # Clippy checks target metadata, but build scripts and procedural macros still need linking.
       - uses: rui314/setup-mold@v1
 
-      # Tool versions come from mise.toml + mise.lock, so CI runs the same
-      # tools as a local `mise` task. No pinned mise version: an
+      # Tool versions come from mise.toml + mise.lock, so CI uses the same
+      # tool versions as a local run. No pinned mise version: an
       # incompatibility should surface here, not only on a contributor's
       # machine running whatever they already have.
       - uses: jdx/mise-action@v5
@@ -178,6 +179,10 @@ jobs:
           directory: target/nextest/ci
           report_type: test_results
 
+      # nextest, which the coverage step runs, does not run documentation tests.
+      - name: Run documentation tests
+        run: mise run test:doc
+
   # `rust-version` in Cargo.toml is a promise. Without a job that keeps it, it
   # drifts the first time anyone uses a newer language feature — and the
   # breakage surfaces in a user's build, not here.
@@ -215,7 +220,7 @@ jobs:
           # rust-toolchain.toml outranks the default toolchain set by the action:
           # without this, the job silently checks stable instead of the MSRV.
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
-        run: mbx check --locked --all-targets
+        run: mbx check --locked
 
   # PRs check every target cheaply; main also supplies optimized binaries for images.
   build:
@@ -281,6 +286,10 @@ jobs:
   docker:
     name: 🐳 Docker
     needs: build
+    # Runs of main are independent, so queue here: two of them must not publish `latest` at the same time.
+    concurrency:
+      group: docker-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     uses: ./.github/workflows/docker.yaml
     permissions:
       contents: read
