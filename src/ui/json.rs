@@ -1,11 +1,15 @@
 //! Shared terminal-aware JSON output for CLI reports.
+//!
+//! Only terminals receive colors: a redirected report is read by a program.
 
 use std::io::{self, IsTerminal, Write};
 
 use anyhow::{Context as _, Result};
+use console_colors::Stream;
+use console_json::{ColorMode, JsonOptions};
 use serde::Serialize;
 
-/// Print neutral JSON, pretty on terminals and compact in pipes.
+/// Print JSON, pretty and colored on terminals, compact and plain in pipes.
 pub fn print_json<T: Serialize>(value: &T) -> Result<()> {
     print_json_with_context(value, DEFAULT_CONTEXT)
 }
@@ -28,31 +32,49 @@ pub(crate) fn print_json_with_context<T: Serialize>(
     context: JsonErrorContext,
 ) -> Result<()> {
     let _pause = super::progress::pause()?;
-    let terminal = io::stdout().is_terminal();
-    write_json(&mut io::stdout().lock(), value, terminal, context)
+    let layout = if io::stdout().is_terminal() {
+        Layout::Pretty {
+            colors: super::style::colors_enabled(Stream::Stdout),
+        }
+    } else {
+        Layout::Compact
+    };
+    write_json(&mut io::stdout().lock(), value, layout, context)
+}
+
+#[derive(Clone, Copy)]
+enum Layout {
+    Pretty { colors: bool },
+    // Without a color setting, so that forced colors cannot reach a redirected report.
+    Compact,
 }
 
 fn write_json<T: Serialize>(
     writer: &mut impl Write,
     value: &T,
-    terminal: bool,
+    layout: Layout,
     context: JsonErrorContext,
 ) -> Result<()> {
     // Finish serialization before writing so failures cannot leave a partial document.
-    let json = format_json(value, terminal).context(context.serialize)?;
+    let json = format_json(value, layout).context(context.serialize)?;
     writer.write_all(&json).context(context.write)?;
     writer.write_all(b"\n").context(context.write)?;
     writer.flush().context(context.flush)
 }
 
-fn format_json<T: Serialize>(value: &T, terminal: bool) -> Result<Vec<u8>> {
-    if terminal {
-        // JSON syntax is not an identity or severity, so it uses the default foreground.
-        Ok(serde_json::to_vec_pretty(value)?)
+fn format_json<T: Serialize>(value: &T, layout: Layout) -> Result<Vec<u8>> {
+    let Layout::Pretty { colors } = layout else {
+        return Ok(serde_json::to_vec(value)?);
+    };
+    // A buffer is not a terminal, so the result of the detection is given explicitly.
+    let color = if colors {
+        ColorMode::Always
     } else {
-        // Bypass all color policy in pipes, even when the environment forces colors.
-        Ok(serde_json::to_vec(value)?)
-    }
+        ColorMode::Never
+    };
+    let mut json = Vec::new();
+    console_json::write_json_with_options(&mut json, value, JsonOptions::default().color(color))?;
+    Ok(json)
 }
 
 #[cfg(test)]
@@ -62,7 +84,7 @@ mod tests {
     use rstest::rstest;
     use serde::ser::{Serialize, SerializeSeq, Serializer};
 
-    use super::{DEFAULT_CONTEXT, JsonErrorContext, format_json, write_json};
+    use super::{DEFAULT_CONTEXT, JsonErrorContext, Layout, format_json, write_json};
 
     #[derive(Default)]
     struct RecordingWriter {
@@ -102,14 +124,15 @@ mod tests {
     }
 
     #[rstest]
-    #[case(false)]
-    #[case(true)]
-    fn late_serialization_errors_leave_the_destination_untouched(#[case] terminal: bool) {
+    #[case(Layout::Compact)]
+    #[case(Layout::Pretty { colors: false })]
+    #[case(Layout::Pretty { colors: true })]
+    fn late_serialization_errors_leave_the_destination_untouched(#[case] layout: Layout) {
         let mut writer = RecordingWriter::default();
         let error = write_json(
             &mut writer,
             &LateSerializationFailure,
-            terminal,
+            layout,
             DEFAULT_CONTEXT,
         )
         .unwrap_err();
@@ -120,13 +143,14 @@ mod tests {
     }
 
     #[rstest]
-    #[case(false)]
-    #[case(true)]
-    fn successful_output_adds_one_newline_and_flushes(#[case] terminal: bool) {
+    #[case(Layout::Compact)]
+    #[case(Layout::Pretty { colors: false })]
+    #[case(Layout::Pretty { colors: true })]
+    fn successful_output_adds_one_newline_and_flushes(#[case] layout: Layout) {
         let value = serde_json::json!({"key": "value"});
         let mut writer = RecordingWriter::default();
-        write_json(&mut writer, &value, terminal, DEFAULT_CONTEXT).unwrap();
-        let mut expected = format_json(&value, terminal).unwrap();
+        write_json(&mut writer, &value, layout, DEFAULT_CONTEXT).unwrap();
+        let mut expected = format_json(&value, layout).unwrap();
         expected.push(b'\n');
         assert_eq!(writer.bytes, expected);
         assert!(writer.flushed);
@@ -148,7 +172,7 @@ mod tests {
         let error = write_json(
             &mut writer,
             &serde_json::json!({}),
-            false,
+            Layout::Compact,
             JsonErrorContext {
                 serialize: "serialize context",
                 write: "write context",
@@ -164,24 +188,22 @@ mod tests {
         assert_eq!(writer.flushed, !fail_write);
     }
 
-    fn formatted(value: &impl serde::Serialize, terminal: bool) -> String {
-        String::from_utf8(format_json(value, terminal).unwrap()).unwrap()
+    fn formatted(value: &impl serde::Serialize, layout: Layout) -> String {
+        String::from_utf8(format_json(value, layout).unwrap()).unwrap()
     }
 
     #[test]
-    fn json_layout_follows_the_output_destination_without_adding_colors() {
+    fn only_terminal_json_is_indented_and_colored() {
         let value = serde_json::json!({"key": "value", "count": 1});
-        let compact = formatted(&value, false);
-        assert!(!compact.contains('\n'));
-        assert!(!compact.contains('\x1b'));
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&compact).unwrap(),
-            value
-        );
+        let compact = formatted(&value, Layout::Compact);
+        assert_eq!(compact, serde_json::to_string(&value).unwrap());
 
-        let pretty = formatted(&value, true);
-        assert!(pretty.contains('\n'));
-        assert!(!pretty.contains('\x1b'));
+        let pretty = serde_json::to_string_pretty(&value).unwrap();
+        assert_eq!(formatted(&value, Layout::Pretty { colors: false }), pretty);
+
+        let colored = formatted(&value, Layout::Pretty { colors: true });
+        assert!(colored.contains('\x1b'), "{colored:?}");
+        assert_eq!(console::strip_ansi_codes(&colored), pretty);
     }
 
     #[test]
@@ -192,7 +214,7 @@ mod tests {
             "values": [true, false, null, -2, 1.25e30]
         });
         let pretty = serde_json::to_string_pretty(&value).unwrap();
-        let rendered = formatted(&value, true);
+        let rendered = formatted(&value, Layout::Pretty { colors: false });
         assert_eq!(rendered, pretty);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&rendered).unwrap(),

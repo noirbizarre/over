@@ -11,6 +11,7 @@ source = "https://github.com/noirbizarre/rust.tpl"
 archive = true
 aur = false
 author = "Axel H. <noirbizarre@gmail.com>"
+bin_feature = ""
 bin_name = "over"
 categories = [
   "command-line-utilities",
@@ -25,6 +26,7 @@ docs = true
 docs_accent = "indigo"
 gh_ship_token_mode = "app"
 homebrew = false
+insta = false
 keywords = "dotfiles, overlay, git, symlink, cli"
 kind = "library+binary"
 logos = [
@@ -36,6 +38,11 @@ mbx = true
 msrv = true
 msrv_version = "1.98"
 owner = "noirbizarre"
+platforms = [
+  "linux",
+  "macos",
+  "windows",
+]
 publish = false
 rolling_prerelease = false
 service = false

@@ -16,6 +16,8 @@ Options:
   -r, --target <TARGET>    Set the target directory (defaults to ~) [env: OVER_TARGET=]
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
+      --color              Always use color
+      --no-color           Never use color
   -n, --dry-run            Run without applying changes
   -f, --force              Replace different overlay content, and keep a symlink's destination without asking
   -p, --patch              Interactively stage virtual-checkout changes by hunk
@@ -189,7 +191,8 @@ offered: name them to stage them.
 Changes are shown as `git add -p` shows them, on standard output and without a
 pager. Over applies these Git settings:
 
-- `color.diff` and `color.ui`, including the `color.diff.*` colors
+- `color.diff` and `color.ui`, including the `color.diff.*` colors, unless
+  [`--color` or `--no-color`](index.md#colors) is used
 - `interactive.diffFilter`, such as `delta --color-only`, when colors are on
 - `diff.context`, `diff.interHunkContext` and `diff.algorithm`
 

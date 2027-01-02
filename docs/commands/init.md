@@ -16,6 +16,8 @@ Options:
       --no-config        Continue without creating missing root configuration
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+      --color            Always use color
+      --no-color         Never use color
       --set-origin       Set an existing checkout's canonical origin without prompting
       --unlock           Explicitly unlock repository encryption during initialization
       --no-unlock        Skip encryption unlock and continue with a locked checkout

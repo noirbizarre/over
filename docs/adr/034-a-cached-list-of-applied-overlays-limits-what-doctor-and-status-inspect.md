@@ -69,18 +69,21 @@ An overlay is inspected when any of these is true:
 
 1. It is in the list and its witness path still exists. A witness that cannot be
    read for a reason other than "not found" keeps the overlay in.
+
 2. It is expected: the configured `host_overlay`, or one named by a checkout
    record of this collection. An expected overlay that is not applied stays an error.
+
 3. A probe finds evidence that it is deployed. The probe builds the overlay's own
    entries as reporting does and looks for:
-   - for a checkout entry, a virtual checkout record (an existing destination
-     may be a shared directory),
-   - for any other entry that is not a plain directory, an existing target, and
-   - a malformed `.git/info/exclude` block, which doctor reports whether or not
-     the overlay is applied.
+    - for a checkout entry, a virtual checkout record (an existing destination
+      may be a shared directory),
+    - for any other entry that is not a plain directory, an existing target, and
+    - a malformed `.git/info/exclude` block, which doctor reports whether or not
+      the overlay is applied.
 
-   An overlay with no entries of its own, and any overlay whose entries cannot be
-   built or read, counts as having evidence, so that its failure is reported.
+    An overlay with no entries of its own, and any overlay whose entries cannot be
+    built or read, counts as having evidence, so that its failure is reported.
+
 4. An applied overlay uses it, directly or not.
 
 The probe is what makes a missing, unreadable, stale or incomplete list safe: an

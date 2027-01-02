@@ -20,7 +20,6 @@ use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use async_trait::async_trait;
-use futures::future::join_all;
 use git2::{Progress, Repository};
 use git2_credentials::CredentialHandler;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -111,22 +110,25 @@ pub(crate) async fn provision_repositories(
             spawn_blocking(move || remote_urls::resolve_all(&ctx, &declared)).await?
         });
     }
-    let results = join_all(declared.into_iter().map(|(target, repo_config)| {
-        let overlay_name = overlay.name.clone();
-        let ctx = ctx.clone();
-        async move {
-            let action = EnsureGitRepository::new(target.clone(), repo_config, overlay_name);
-            let result = match spawn(async move { action.execute(ctx).await }).await {
-                Ok(result) => result,
-                Err(error) => Err(anyhow!("clone task panicked: {}", error)),
-            };
-            (target, result)
+    // Collected before the first await: a lazy iterator would clone one repository at a time.
+    let tasks: Vec<_> = declared
+        .into_iter()
+        .map(|(target, repo_config)| {
+            let action =
+                EnsureGitRepository::new(target.clone(), repo_config, overlay.name.clone());
+            let ctx = ctx.clone();
+            (target, spawn(async move { action.execute(ctx).await }))
+        })
+        .collect();
+    for (target, task) in tasks {
+        let result = match task.await {
+            Ok(result) => result,
+            Err(error) => Err(anyhow!("clone task panicked: {}", error)),
+        };
+        if let Err(error) = result {
+            failures.push(ProvisionFailure { target, error });
         }
-    }))
-    .await;
-    failures.extend(results.into_iter().filter_map(|(target, result)| {
-        result.err().map(|error| ProvisionFailure { target, error })
-    }));
+    }
     Ok(failures)
 }
 

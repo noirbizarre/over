@@ -22,6 +22,8 @@ Options:
   -n, --limit <LIMIT>      Maximum number of commits to show [default: 20]
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
+      --color              Always use color
+      --no-color           Never use color
   -h, --help               Print help
 ```
 
@@ -102,8 +104,8 @@ branch/tag decorations when present, and quieter author and absolute date
 metadata. `HEAD -> branch`, detached `HEAD`, and `tag: NAME` labels remain readable
 without color. Dates use the commit's recorded timestamp and UTC offset.
 
-Styling follows terminal capabilities and is disabled for non-TTY output or a
-nonempty `NO_COLOR` environment variable, even when `CLICOLOR_FORCE` is set.
+The history follows the [color rules](index.md#colors) of every command: redirected
+output is plain unless `--color`, `FORCE_COLOR` or `CLICOLOR_FORCE` enables colors.
 
 Every commit is read directly via `git2` — no shelling out to `git`.
 

@@ -143,10 +143,12 @@ profile/target options.
 
 | Command | What it does |
 |---|---|
+| `mise default` | Format, lint, build and test |
 | `mise build` | Build the project |
 | `mise cli` | Run `over` from source (passes flags through) |
 | `mise setup` | Install `over` locally, into `~/.cargo/bin` |
 | `mise test` | Run the tests (accepts nextest selectors) |
+| `mise test:doc` | Run the documentation tests |
 | `mise test:features` | Test the staged bundled devcontainer Feature (requires both binaries and Docker) |
 | `mise cover` | Run the tests with coverage |
 | `mise format` | Format |
@@ -190,6 +192,9 @@ individually rather than launching every check in parallel by default.
   ```sh
   mise test -p <package> -E 'test(<test_name>)'
   ```
+
+  After changing a library's public API or documentation examples, also run
+  `mise test:doc`.
 
 - **Documentation, workflows or tooling:** run the relevant checks, such as
   `mise lint:md`, `mise spell` or `mise lint:actions`, and

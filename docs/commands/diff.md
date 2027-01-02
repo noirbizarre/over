@@ -21,6 +21,8 @@ Options:
   -a, --all              Diff every overlay, retaining configured host_overlay data
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+      --color            Always use color
+      --no-color         Never use color
       --staged           Show staged changes instead of unstaged changes
       --all-changes      Show both staged and unstaged changes
       --difftool         Use Git's configured difftool
@@ -154,7 +156,8 @@ over diff workstation --staged --difftool
 ```
 
 Configured external diff drivers, attributes, text conversion, colors, pagers,
-and pager-specific settings remain Git's responsibility. A configured
+and pager-specific settings remain Git's responsibility. Only
+[`--color` and `--no-color`](index.md#colors) replace Git's color settings. A configured
 `diff.tool` alone does not launch a GUI; `--difftool` explicitly requests it.
 There is no separate Over tool configuration. Git's ordinary difftool prompts
 and tool options apply. Temporary inputs remain available until Git exits.

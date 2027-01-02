@@ -19,6 +19,8 @@ Options:
       --no-uses          Skip dependency operations, retaining dependency data
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+      --color            Always use color
+      --no-color         Never use color
       --no-prompt        Never prompt to commit local changes
       --sudo             Use sudo to read protected targets while inferring the overlay
   -h, --help             Print help

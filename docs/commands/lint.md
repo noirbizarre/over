@@ -26,6 +26,8 @@ Options:
       --json             Output diagnostics as JSON
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+      --color            Always use color
+      --no-color         Never use color
   -h, --help             Print help
 ```
 
@@ -155,9 +157,9 @@ Messages and hints retain their original text, including backticks. The root
 overlay's identity is an empty string, displayed as `.` only in human output.
 A clean result has an empty `diagnostics` array and zero counts.
 
-Terminal output is pretty-printed using the default foreground. Piped or redirected
-output is compact JSON with a trailing newline and no ANSI colors, even when
-color is forced through the environment.
+Terminal output is indented and follows the [color rules](index.md#colors). Piped or
+redirected output is compact JSON with a trailing newline and no ANSI colors, even when
+color is forced with `--color` or through the environment.
 
 Exit status is unchanged: warnings succeed, errors fail after emitting the
 report. The human-readable report and its summary go to stdout; with `--json`,

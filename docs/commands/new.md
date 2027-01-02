@@ -18,6 +18,8 @@ Options:
   -v, --verbose          Toggle verbose output
       --force            Overwrite an existing descriptor, without offering to absorb files
       --log-file <PATH>  Append operation diagnostics to a private file
+      --color            Always use color
+      --no-color         Never use color
   -h, --help             Print help
 ```
 

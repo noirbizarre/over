@@ -55,7 +55,8 @@ distinguishable in the generated text snapshots.
 
 Git controls colors, paging (`pager.diff`, `core.pager`, and `GIT_PAGER`), and
 configured external diff commands using the host repository's presentation
-settings. Normal Git terminal and piped-output behavior applies. Use `--difftool`
+settings. Normal Git terminal and piped-output behavior applies, unless
+[`--color` or `--no-color`](index.md#colors) is used. Use `--difftool`
 to invoke `git difftool` with your configured tool and prompt preferences;
 setting `diff.tool` alone does not launch it. Tools receive temporary text
 snapshots labelled `overlay` and `local`, containing only selected differing settings.

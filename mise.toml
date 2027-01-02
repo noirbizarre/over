@@ -71,7 +71,15 @@ postinstall = [
 # --- Everyday ---------------------------------------------------------------
 [tasks.default]
 description = "Run format, lint, build and test"
-depends = ["format", "lint", "lint:actions", "lint:md", "build", "test"]
+depends = [
+  "format",
+  "lint",
+  "lint:actions",
+  "lint:md",
+  "build",
+  "test",
+  "test:doc",
+]
 
 [tasks.build]
 description = "Build the project"
@@ -96,6 +104,10 @@ run = "cargo build --locked --target-dir target"
 description = "Run tests (accepts nextest selectors)"
 raw_args = true
 run = "cargo nextest run --locked"
+
+[tasks."test:doc"]
+description = "Run the documentation tests, which nextest does not run"
+run = "cargo test --doc --locked"
 
 [tasks.cover]
 description = "Run tests with coverage"
@@ -131,13 +143,21 @@ run = "actionlint .github/workflows/*.yaml"
 description = "Lint all project Markdown"
 # Install the native binary only for this task; keep its version aligned with
 # the rumdl pre-commit hook in prek.toml.
-tools = { rumdl = "0.3.2" }
+tools = { rumdl = "0.4.5" }
 # The shared rumdl config excludes the generated root CHANGELOG.md.
 run = "rumdl check ."
 
 [tasks.check]
 description = "Run every check that does not modify the working tree"
-depends = ["format:check", "lint", "lint:actions", "lint:md", "spell", "test"]
+depends = [
+  "format:check",
+  "lint",
+  "lint:actions",
+  "lint:md",
+  "spell",
+  "test",
+  "test:doc",
+]
 
 [tasks.ci]
 description = "Run every check and build the documentation"

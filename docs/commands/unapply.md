@@ -23,6 +23,8 @@ Options:
       --discard-checkout  Discard owned real checkouts, including local files and Git history
   -v, --verbose           Toggle verbose output
       --log-file <PATH>   Append operation diagnostics to a private file
+      --color             Always use color
+      --no-color          Never use color
       --no-prompt         Disable prompts; require --yes and leave unapproved risky checkouts untouched
       --yes               Approve unapply without approving real-checkout disposal
       --sudo              Use sudo to read protected targets, to infer the overlay and for --dry-run

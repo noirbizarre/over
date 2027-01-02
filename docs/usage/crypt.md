@@ -213,46 +213,49 @@ index/worktree. It stages the current content of the selected files, including
 any edits you make before re-staging.
 
 1. Set up the first user/key if needed and run `over unlock` **before** adding new
-   protection rules. Initial user enrollment already commits its access metadata.
+    protection rules. Initial user enrollment already commits its access metadata.
+
 2. Edit `.gitattributes`, for example with the rules above. Check effective rules
-   for each selected file, then stage the policy:
+    for each selected file, then stage the policy:
 
-   ```sh
-   git check-attr filter -- .env secrets/example.conf
-   git add -- .gitattributes
-   ```
+    ```sh
+    git check-attr filter -- .env secrets/example.conf
+    git add -- .gitattributes
+    ```
 
-   Each protected file should report `filter: over`. Resolve any conflicting
-   overrides before continuing.
+    Each protected file should report `filter: over`. Resolve any conflicting
+    overrides before continuing.
+
 3. Force Git to run clean again on the specific already tracked files:
 
-   ```sh
-   git add --renormalize -- .env secrets/example.conf
-   ```
+    ```sh
+    git add --renormalize -- .env secrets/example.conf
+    ```
 
-   `--renormalize` only re-adds tracked files. Stage new files separately with
-   `git add -- <new-path>` after verifying their effective attributes. Do not
-   include unrelated files unless you intend to stage their changes too.
+    `--renormalize` only re-adds tracked files. Stage new files separately with
+    `git add -- <new-path>` after verifying their effective attributes. Do not
+    include unrelated files unless you intend to stage their changes too.
+
 4. Verify storage while unlocked:
 
-   ```sh
-   over crypt list
-   git diff --cached --stat
-   ```
+    ```sh
+    over crypt list
+    git diff --cached --stat
+    ```
 
-   Look for an authenticated **index** finding for every selected file, such as
-   `.env index: ciphertext (authenticated)`. `crypt list` (or `over doctor`)
-   reads the raw indexed blob and authenticates it with the local key; unlocked
-   working-tree plaintext is expected. A policy line alone is insufficient.
-   Do not print raw blobs to a terminal or logs to inspect them: a missed rule
-   could expose plaintext. A ciphertext header alone would not authenticate it.
+    Look for an authenticated **index** finding for every selected file, such as
+    `.env index: ciphertext (authenticated)`. `crypt list` (or `over doctor`)
+    reads the raw indexed blob and authenticates it with the local key; unlocked
+    working-tree plaintext is expected. A policy line alone is insufficient.
+    Do not print raw blobs to a terminal or logs to inspect them: a missed rule
+    could expose plaintext. A ciphertext header alone would not authenticate it.
 
-   Before the commit, findings about plaintext in `HEAD` are expected for files
-   being converted; they are distinct from the index you will commit. Resolve
-   index, policy, or driver errors before proceeding. Review the complete staged
-   change, including `.gitattributes` and any necessary access metadata, then
-   commit it. Recheck storage afterward: `HEAD` should now contain ciphertext,
-   but historical exposure findings can remain.
+    Before the commit, findings about plaintext in `HEAD` are expected for files
+    being converted; they are distinct from the index you will commit. Resolve
+    index, policy, or driver errors before proceeding. Review the complete staged
+    change, including `.gitattributes` and any necessary access metadata, then
+    commit it. Recheck storage afterward: `HEAD` should now contain ciphertext,
+    but historical exposure findings can remain.
 
 This protects the newly staged versions only. Earlier plaintext commits, clones,
 backups, and remotes remain exposed; rotate any credentials already disclosed.

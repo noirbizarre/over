@@ -82,7 +82,8 @@ of the repository and target options below.
 
 Every `over` subcommand, including the `git` group, accepts `-H`/`--home`
 (or the `OVER_HOME` environment variable) to point at the overlays root, and
-`-d`/`--debug`, `-v`/`--verbose` for diagnostics.
+`-d`/`--debug`, `-v`/`--verbose` for diagnostics, and `--color` or `--no-color` to
+replace the [detected color support](#colors).
 
 Use `--log-file PATH` to append an opt-in diagnostic record, for example
 `over --log-file ./over.log apply laptop`. Each run records, with timestamps:
@@ -164,3 +165,37 @@ It never uses contextual selection or host fallback.
 For concepts and your first successful apply, start with
 [Getting started](../index.md#getting-started). For supported modes and the
 checkout lifecycle, see [Materialization](../configuration/materialization.md).
+
+## Colors
+
+By default, Over colors its output when the terminal supports it. Use `--color` to
+always color the output, for example in a pager, and `--no-color` to never color it:
+
+```sh
+over --color status | less -R
+over --no-color log
+```
+
+Both options work with every command and also apply to the help and to error messages.
+They cannot be used together. The first matching rule decides, separately for standard
+output and standard error:
+
+1. `--color` or `--no-color`.
+2. `NO_COLOR` disables colors.
+3. `FORCE_COLOR` enables colors, or disables them with `0` or `false`.
+4. `CLICOLOR_FORCE` enables colors, unless it is `0`.
+5. `CLICOLOR=0` disables colors.
+6. Output that is not a terminal has no colors.
+7. Otherwise, the capabilities of the terminal decide.
+
+An empty variable counts as unset. See the
+[`console-colors` rules](https://github.com/noirbizarre/console-colors/blob/0.3.0/README.md#precedence)
+for the details.
+
+JSON reports are indented and colored on a terminal. A redirected JSON report is always
+compact and without colors, even with `--color`, so that programs can read it. JSON from
+[`over secret get`](secret.md) is never colored.
+
+Git prints the output of [`over diff`](diff.md), [`over git config diff`](over-git-config.md)
+and the changes of [`over add -p`](add.md). Without an option, Git's own color settings
+decide for them. `--color` and `--no-color` replace these settings, except with `--difftool`.

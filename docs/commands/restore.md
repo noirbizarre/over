@@ -28,6 +28,8 @@ Options:
       --source <REV>       Restore from a Git revision instead of the default source
   -v, --verbose            Toggle verbose output
       --log-file <PATH>    Append operation diagnostics to a private file
+      --color              Always use color
+      --no-color           Never use color
       --staged             Restore what is staged (default source: the last commit)
       --worktree           Restore materialized working-tree files
   -n, --dry-run            Show destructive effects without applying changes

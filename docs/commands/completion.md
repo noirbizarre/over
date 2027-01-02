@@ -14,6 +14,8 @@ Options:
   -d, --debug            Toggle debug traces
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+      --color            Always use color
+      --no-color         Never use color
   -h, --help             Print help
 ```
 

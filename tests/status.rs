@@ -482,8 +482,6 @@ fn healthy_entries_are_summarized_until_verbose_is_requested() {
         .success();
     command(&source, &root, "status")
         .arg("selected")
-        .env_remove("NO_COLOR")
-        .env("CLICOLOR_FORCE", "1")
         .assert()
         .success()
         .stdout(contains("Reconciliation: Fully applied: ✔ 2 applied"))

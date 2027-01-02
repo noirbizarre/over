@@ -5,7 +5,7 @@ function over
             case -H --home --log-file
                 test (count $argv) -ge 2; or break
                 set -e argv[1..2]
-            case '--home=*' '--log-file=*' --debug --verbose
+            case '--home=*' '--log-file=*' --debug --verbose --color --no-color
                 set -e argv[1]
             case '--*'
                 break

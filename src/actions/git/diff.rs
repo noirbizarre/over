@@ -261,6 +261,9 @@ impl Comparison {
         if !difftool {
             // Porcelain diff normally enables external drivers; be explicit for tree inputs too.
             command.args(["--ext-diff", "--no-relative"]);
+            if let Some(color) = crate::ui::style::color_option() {
+                command.arg(if color { "--color" } else { "--no-color" });
+            }
         }
         if quiet {
             // Exit status alone answers "is there a diff"; no output is wanted.

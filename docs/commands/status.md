@@ -21,6 +21,8 @@ Options:
   -a, --all              Check every applied overlay, retaining configured host_overlay data
   -v, --verbose          Toggle verbose output
       --log-file <PATH>  Append operation diagnostics to a private file
+      --color            Always use color
+      --no-color         Never use color
   -s, --short            Show stable staged/unstaged file rows only
       --sudo             Use sudo to read protected targets
   -h, --help             Print help
@@ -183,8 +185,11 @@ failure without guessing which targets are safe to inspect.
 Status never applies, repairs, installs, runs hooks, fetches, or writes target
 files, Git objects/index/config/excludes, or XDG state/lock files. Virtual-checkout
 association metadata is read as a snapshot; older state schemas migrate only in
-memory. A nonempty `NO_COLOR` and redirected stdout produce readable output without ANSI
-color escapes, even if color is otherwise forced.
+memory.
+
+Status follows the [color rules](index.md#colors) of every command: redirected output is
+plain unless `--color`, `FORCE_COLOR` or `CLICOLOR_FORCE` enables colors. The rows of
+`--short` never have colors.
 
 Protected-content inspection shares the existing crypt operation lock without
 opening it for writing. If that administrative lock is missing, inspection fails

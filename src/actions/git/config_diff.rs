@@ -27,6 +27,9 @@ pub(crate) fn present(repo: &Repository, inputs: (String, String), difftool: boo
     command.arg(if difftool { "difftool" } else { "diff" });
     if !difftool {
         command.arg("--ext-diff");
+        if let Some(color) = ui::style::color_option() {
+            command.arg(if color { "--color" } else { "--no-color" });
+        }
     }
     let status = command
         .args(["--no-index", "--"])
